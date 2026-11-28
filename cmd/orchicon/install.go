@@ -406,14 +406,19 @@ func runInstallBody(args []string, log *slog.Logger, instance string, flags inst
 	// Strictly idempotent: when the CA + leaf are already valid and trusted in the
 	// OS/browser store, this does zero file or trust-store writes (important because
 	// `make rebuild-dev` and `scripts/orchicon.sh rebuild prod` also run through here).
-	if strings.ToLower(strings.TrimSpace(os.Getenv("ORCHICON_TLS_MODE"))) != "off" {
+	tlsDisabled := strings.ToLower(strings.TrimSpace(os.Getenv("ORCHICON_TLS_MODE"))) == "off"
+	var tlsOutcome localtls.TrustResult
+	var tlsSetupErr error
+	if !tlsDisabled {
 		if bundle, tlsErr := localtls.Ensure(localtls.DefaultDir(), nil); tlsErr != nil {
+			tlsSetupErr = tlsErr
 			fmt.Printf("note: local TLS cert setup skipped (%v) — plain HTTP still works\n", tlsErr)
 		} else if status := localtls.TrustStatus(bundle.CAPath); bundle.CreatedCA || bundle.CreatedLeaf || !status.Trusted {
 			installPhase("configuring local TLS certificate (HTTP/2)")
-			tr := localtls.InstallTrust(bundle.CAPath)
-			fmt.Println(tr.Summary())
+			tlsOutcome = localtls.InstallTrust(bundle.CAPath)
+			fmt.Println(tlsOutcome.Summary())
 		} else {
+			tlsOutcome = status
 			fmt.Printf("orchicon: local TLS certificate already configured and trusted (%s)\n", bundle.CertPath)
 		}
 	}
@@ -577,6 +582,7 @@ func runInstallBody(args []string, log *slog.Logger, instance string, flags inst
 	pathOutcome := ensureLoginProfilePATH(installDir)
 
 	printInstallInfo(instance, residency, name, dataVolume, socketDir, healthURL, runtimeImage, installDir, launcher, pathOutcome, ports, containersUsed, healthy, engineStatus)
+	printInstallTLSSummary(os.Stdout, controlPort, tlsOutcome, tlsDisabled, tlsSetupErr)
 
 	// THE HANDOVER, AND IT HAPPENS HERE BECAUSE THE FACT IS KNOWN HERE. ONLY ON A HEALTHY INSTALL.
 	if (flags.LaunchDesktop || env(desktopLauncherEnv, "") == "1") && healthy {

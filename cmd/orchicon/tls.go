@@ -125,3 +125,32 @@ func tlsStatus(out io.Writer) error {
 	fmt.Fprintln(out, res.Summary())
 	return nil
 }
+
+// printInstallTLSSummary renders the final local-TLS / HTTP/2 trust status at
+// the end of `orchicon install` so operators immediately see whether browsers
+// and system tools (e.g. Linux WebKitGTK / curl) trust the local CA and, if
+// not, the exact command to finish trust setup.
+func printInstallTLSSummary(out io.Writer, controlPort string, tr localtls.TrustResult, disabled bool, setupErr error) {
+	fmt.Fprintln(out)
+	switch {
+	case disabled:
+		fmt.Fprintln(out, "  Local TLS (HTTP/2): disabled (ORCHICON_TLS_MODE=off — serving plain HTTP)")
+	case setupErr != nil:
+		fmt.Fprintf(out, "  Local TLS (HTTP/2): skipped (%v) — serving plain HTTP\n", setupErr)
+	case tr.Trusted && tr.SystemTrusted:
+		fmt.Fprintf(out, "  Local TLS (HTTP/2): trusted in OS and browser stores (https://localhost:%s)\n", controlPort)
+	case tr.Trusted && !tr.SystemTrusted:
+		fmt.Fprintf(out, "  Local TLS (HTTP/2): trusted in browsers (Chrome/Edge/Firefox) at https://localhost:%s\n", controlPort)
+		fmt.Fprintln(out, "    System CA store was not modified (install runs non-root).")
+		fmt.Fprintln(out, "    For orchicon-desktop (Linux WebKitGTK) and curl to also trust HTTPS locally, run once:")
+		for _, h := range tr.Hints {
+			fmt.Fprintf(out, "      %s\n", h)
+		}
+	default:
+		fmt.Fprintf(out, "  Local TLS (HTTP/2): NOT yet trusted in OS/browser stores — browsers will show a certificate warning on https://localhost:%s\n", controlPort)
+		for _, h := range tr.Hints {
+			fmt.Fprintf(out, "    -> %s\n", h)
+		}
+		fmt.Fprintln(out, "    Run `orchicon tls status` to inspect trust stores or `orchicon tls install` after installing prerequisites.")
+	}
+}

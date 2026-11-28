@@ -247,6 +247,9 @@ func trustStatusPlatform(res TrustResult) TrustResult {
 				res.Trusted = true
 			}
 		}
+	} else {
+		res.Hints = append(res.Hints,
+			"install `libnss3-tools` (Debian/Ubuntu) or `nss-tools` (Fedora) and re-run `orchicon tls install` so Chrome/Edge/Firefox trust the local CA without sudo")
 	}
 	if sys := detectLinuxSystemStore(); sys != nil {
 		trusted := systemStoreMatches(sys.destPath, res.CAPath)
@@ -258,6 +261,10 @@ func trustStatusPlatform(res TrustResult) TrustResult {
 		if trusted {
 			res.SystemTrusted = true
 			res.Trusted = true
+		} else {
+			res.Hints = append(res.Hints,
+				fmt.Sprintf("for system tools (curl/WebKitGTK), run: sudo cp %q %q && sudo %s",
+					res.CAPath, sys.destPath, strings.Join(sys.updateCmd, " ")))
 		}
 	}
 	return res
