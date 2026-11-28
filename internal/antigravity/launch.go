@@ -150,21 +150,24 @@ func (b *Bridge) isContainer(m scheduler.ExecutionManifest) bool {
 	return b.rt != nil && m.RuntimeWorkflowID != "" && m.ExecutionMode != "local"
 }
 
-// spawnFactory selects the transport: a container child when this execution belongs to a workflow run
-// with a daemon wired and is not local mode, otherwise a host subprocess.
-func (b *Bridge) spawnFactory() acp.ProcFactory {
+// spawnFactory selects the transport for a WORKER execution's child, honouring isContainer(m): a
+// container child only when this execution belongs to a workflow run with a daemon wired and is not
+// local mode, otherwise a host subprocess. The manifest argument is load-bearing — without it a
+// local-mode run with a wired runtime client would be routed into ContainerFactory, which refuses to
+// spawn without a run id and then fails the 45s handshake wait.
+func (b *Bridge) spawnFactory(m scheduler.ExecutionManifest) acp.ProcFactory {
 	if b.factoryOverride != nil {
 		return b.factoryOverride
 	}
-	if b.rt != nil {
+	if b.isContainer(m) {
 		return acp.ContainerFactory(b.rt)
 	}
 	return acp.LocalFactory{}.NewProc
 }
 
-// askFactory selects the transport for an ASK CONVERSATION's child, and it is NOT spawnFactory().
+// askFactory selects the transport for an ASK CONVERSATION's child, and it is NOT spawnFactory(m).
 //
-// AN ASK CONVERSATION HAS NO WORKFLOW RUN. spawnFactory() prefers the CONTAINER transport whenever the
+// AN ASK CONVERSATION HAS NO WORKFLOW RUN. spawnFactory(m) prefers the CONTAINER transport whenever the
 // bridge holds a runtime client — correct for a worker, whose child must live in its run's container —
 // but a conversation is not a run: there is no run id to lease a container by, and the container factory
 // refuses such a spec outright ("acp: no workflow run id for container spawn"). Because EVERY real plane

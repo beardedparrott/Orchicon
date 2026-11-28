@@ -241,7 +241,7 @@ func (s *askSession) ensureLive(ctx context.Context) error {
 
 	// --- 2. THE SPAWN ----------------------------------------------------------------------------
 	// ASK FACTORY, NOT spawnFactory(): a conversation has no workflow run to lease a container by
-	// (see askFactory in launch.go — spawnFactory() here failed EVERY live Ask turn on any plane with a
+	// (see askFactory in launch.go — spawnFactory(m) here failed EVERY live Ask turn on any plane with a
 	// runtime client wired, which is every real plane).
 	client, err := acp.Start(liveCtx, acp.Config{
 		Factory:       s.b.askFactory(),
@@ -343,6 +343,11 @@ func (s *askSession) ensureLive(ctx context.Context) error {
 	// needs no call at all and a mode that may not gets one from prepareTurnMode below.
 	s.appliedMode = agySessionModeDefault
 	s.mapper = newAskMapper(s.b, s.convID)
+	// THE AUTH REGIME REACHES THE USAGE ROW: the mapper's Billing marker (plan-quota vs metered) is
+	// decided by the method the turn actually authenticated with — the same spec.AuthMethod the spawn
+	// and the Authenticate call above used. Without this every Ask turn records as metered and the
+	// recorder fabricates catalog dollar costs for subscription turns.
+	s.mapper.SetAuthMethod(spec.AuthMethod)
 	s.mu.Unlock()
 	s.b.bindAskSessionID(conv.ID(), s)
 

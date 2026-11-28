@@ -300,7 +300,7 @@ func (b *Bridge) ListModelRows(ctx context.Context, tenantID string) ([][2]strin
 
 // modelListFactory picks the transport ONE model listing runs on.
 //
-// IT IS NOT spawnFactory(), AND THAT IS THE WHOLE POINT. spawnFactory() prefers the CONTAINER transport
+// IT IS NOT spawnFactory(m), AND THAT IS THE WHOLE POINT. spawnFactory(m) prefers the CONTAINER transport
 // whenever the bridge holds a runtime client, because a WORKER's child must run inside its run's container.
 // A model listing has no run: it is a picker RPC, not a dispatch, so there is no run id to lease a container
 // by and the container factory refuses it outright ("no workflow run id for container spawn"). MEASURED on a

@@ -71,7 +71,7 @@ func (s *session) run(ctx context.Context) error {
 	procSpec.WorkflowRunID = s.manifest.RuntimeWorkflowID
 
 	client, err := acp.Start(ctx, acp.Config{
-		Factory:       s.b.spawnFactory(),
+		Factory:       s.b.spawnFactory(s.manifest),
 		Launch:        acp.LaunchOptions{Binary: spec.Argv[0]},
 		Spec:          procSpec,
 		Handler:       s.policy,

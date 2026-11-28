@@ -54,6 +54,12 @@ type askToolCall struct {
 type askMapper struct {
 	b      *Bridge
 	convID string
+	// authMethod is the NORMALIZED agy auth method the turn authenticated with, which decides the
+	// usage rows' billing regime (see billingRegimeFor). A SETTER (not a constructor field) for the
+	// same reason as the worker Mapper: the method is only known once the turn has resolved tenant
+	// settings and built the spawn spec. Until it is set, an empty method normalizes to
+	// authmethod.Default — the same regime agy itself would have used.
+	authMethod string
 
 	// handled counts the updates this mapper has finished. It is the barrier's other half (see
 	// askSession.settle): an empty events channel does not mean the last update has been MAPPED, only that
@@ -72,6 +78,12 @@ type askMapper struct {
 // newAskMapper builds the mapper for one conversation.
 func newAskMapper(b *Bridge, convID string) *askMapper {
 	return &askMapper{b: b, convID: convID, tools: make(map[string]askToolCall)}
+}
+
+// SetAuthMethod records the NORMALIZED auth method the turn authenticated with, which decides the
+// usage rows' billing regime (see billingRegimeFor).
+func (m *askMapper) SetAuthMethod(method string) {
+	m.authMethod = method
 }
 
 // handled reports how many updates have been fully mapped.
@@ -364,6 +376,11 @@ func (m *askMapper) recordUsage(ctx context.Context, s *askSession, res *acp.Pro
 		// the tokens. Reporting 0 here is honest; inventing a number would not be.
 		CostUSD:   0,
 		SessionID: m.convID,
+		// Billing carries the turn's auth regime into the row: subscription turns (oauth-*) are
+		// plan-quota (zero cost, never catalog-priced), key/platform turns are metered. Without it
+		// every Ask turn would fall through to metered and the recorder would fabricate catalog
+		// dollar amounts for subscription turns the operator never paid.
+		Billing: billingRegimeFor(m.authMethod),
 	}
 	if err := m.b.usageRecorder(ctx, rec); err != nil {
 		m.b.log.Warn("antigravity ask: record usage failed", "conversation", m.convID, "error", err)

@@ -133,3 +133,47 @@ describe("formatAskMetricsStats", () => {
     expect(formatAskMetricsLine(m)).toBe(`x/y/z · ${stats}`);
   });
 });
+
+describe("plan-quota cost parity (same three cases as the cost explorer and the TUI)", () => {
+  it("renders all plan-quota turns as 'Included in plan' — never '$0.0000'", () => {
+    const m = summarizeAskMetrics(
+      [
+        usage({ promptTokens: 500n, totalTokens: 600n, costUsd: 0, billing: "plan_quota" }),
+        usage({ promptTokens: 1000n, totalTokens: 1200n, costUsd: 0, billing: "plan_quota" }),
+      ],
+      "antigravity/google/gemini-4-neon-high",
+      1048576,
+    );
+    expect(m.recordCount).toBe(2);
+    expect(m.planQuotaRecords).toBe(2);
+    const stats = formatAskMetricsStats(m);
+    expect(stats).toContain("Included in plan");
+    expect(stats).not.toContain("$0.0000");
+    expect(formatAskMetricsLine(m)).toContain("Included in plan");
+  });
+
+  it("renders mixed metered + plan-quota turns as dollars plus the plan-quota count", () => {
+    const m = summarizeAskMetrics(
+      [
+        usage({ promptTokens: 500n, totalTokens: 600n, costUsd: 0.0025, billing: "" }),
+        usage({ promptTokens: 1000n, totalTokens: 1200n, costUsd: 0, billing: "plan_quota" }),
+        usage({ promptTokens: 2000n, totalTokens: 2400n, costUsd: 0, billing: "plan_quota" }),
+      ],
+      "antigravity/google/gemini-4-neon-high",
+      1048576,
+    );
+    expect(m.recordCount).toBe(3);
+    expect(m.planQuotaRecords).toBe(2);
+    expect(formatAskMetricsStats(m)).toContain("$0.0025 + 2 plan-quota turns");
+  });
+
+  it("renders metered-only turns as dollars, exactly as before", () => {
+    const m = summarizeAskMetrics(
+      [usage({ promptTokens: 10n, completionTokens: 10n, totalTokens: 20n, costUsd: 0.5, billing: "" })],
+      "orchicon/anthropic/claude-sonnet-4",
+      1000,
+    );
+    expect(m.planQuotaRecords).toBe(0);
+    expect(formatAskMetricsStats(m)).toContain("$0.5000");
+  });
+});

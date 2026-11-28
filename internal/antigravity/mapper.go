@@ -413,19 +413,27 @@ func (m *Mapper) SetAuthMethod(method string) {
 	m.deps.AuthMethod = method
 }
 
-// billingRegime maps the session's agy auth method onto the usage row's billing marker.
+// billingRegimeFor maps an agy auth method onto the usage row's billing marker. It is package-level
+// so BOTH the worker mapper and the Ask mapper share one rule:
 //
-// oauth-personal and oauth-business draw on a Google subscription: there is no per-token price to record,
-// so the row is db.BillingPlanQuota. gemini-api-key and agent-platform are metered, so the row is left
-// metered ("") and the usage layer prices it from the catalog. An empty method normalizes to
-// authmethod.Default (plan quota), matching what the spawn spec would have authenticated with.
-func (m *Mapper) billingRegime() string {
-	switch authmethod.Normalize(m.deps.AuthMethod) {
+// oauth-personal and oauth-business draw on a Google subscription: there is no per-token price to
+// record, so the row is db.BillingPlanQuota. gemini-api-key and agent-platform are metered, so the
+// row is left metered ("") and the usage layer prices it from the catalog. An empty method
+// normalizes to authmethod.Default (plan quota), matching what the spawn spec would have
+// authenticated with.
+func billingRegimeFor(method string) string {
+	switch authmethod.Normalize(method) {
 	case authmethod.MethodOAuthPersonal, authmethod.MethodOAuthBusiness:
 		return db.BillingPlanQuota
 	default:
 		return ""
 	}
+}
+
+// billingRegime maps the session's agy auth method onto the usage row's billing marker (see
+// billingRegimeFor for the rule).
+func (m *Mapper) billingRegime() string {
+	return billingRegimeFor(m.deps.AuthMethod)
 }
 
 // providerModel resolves the BARE model id for the usage record's pricing key.
