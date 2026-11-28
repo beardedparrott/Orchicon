@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/beardedparrott/orchicon/internal/adapter"
@@ -28,6 +29,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/ephemeral"
 	"github.com/beardedparrott/orchicon/internal/eventbus"
 	"github.com/beardedparrott/orchicon/internal/fileedit"
+	"github.com/beardedparrott/orchicon/internal/localtls"
 	"github.com/beardedparrott/orchicon/internal/logging"
 	"github.com/beardedparrott/orchicon/internal/mcpclient"
 	"github.com/beardedparrott/orchicon/internal/mcpsettings"
@@ -91,6 +93,11 @@ type Server struct {
 	// askService is the Ask Orchicon service, held so plane shutdown can close its per-conversation MCP
 	// clients.
 	askService *askorchicon.Service
+	// redirectHTTP is flipped true once startListeners activates dual-protocol
+	// TLS ("auto" mode) with RedirectHTTP enabled so plain-HTTP browser HTML
+	// navigations upgrade transparently to https:// (HTTP/2).
+	redirectHTTP atomic.Bool
+	baseHandler  http.Handler
 }
 
 // New constructs a Server from configuration.
@@ -659,12 +666,20 @@ func New(cfg config.Config, log *slog.Logger, logWriter *logging.RotatingWriter)
 	// Wrap with OTel tracing interceptor (spans on every API call).
 	handler = telemetry.Middleware(handler)
 
+	// Enable HTTP/1.1, HTTP/2 over TLS (ALPN "h2"), and cleartext HTTP/2 (h2c)
+	// so browsers on https:// and internal Go/Connect clients both multiplex
+	// freely without hitting HTTP/1.1's 6-connection-per-origin ceiling.
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	protocols.SetHTTP2(true)
+	protocols.SetUnencryptedHTTP2(true)
+
 	httpSrv := &http.Server{
 		// Addr is informational only: Run serves explicit listeners (bindPrimary + the optional bridge bind
 		// in listen.go), so this value never itself decides the bind set.
 		Addr:              cfg.HTTPAddr,
-		Handler:           handler,
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
+		Protocols:         protocols,
 	}
 
 	s := &Server{cfg: cfg, log: log, pool: pool, httpSrv: httpSrv, otel: otelShutdown,
@@ -672,6 +687,7 @@ func New(cfg config.Config, log *slog.Logger, logWriter *logging.RotatingWriter)
 		hostServe: hostServe, askHostServe: askServe,
 		hostServePool: hostServePool, askServePool: askServePool,
 		claudeBridge: claudeBridge, antigravityBridge: agyBridge}
+	s.SetHandler(handler)
 	if deps.AskService != nil {
 		// The Ask service holds the per-conversation MCP clients, so it is the
 		// object plane shutdown must reach; keep the reference.
@@ -827,16 +843,27 @@ func New(cfg config.Config, log *slog.Logger, logWriter *logging.RotatingWriter)
 	return s, nil
 }
 
-// Handler returns the current HTTP handler (API + middleware). Used by
+// Handler returns the current unwrapped HTTP handler (API + middleware). Used by
 // the dev subcommand to wrap the handler with frontend serving.
 func (s *Server) Handler() http.Handler {
+	if s.baseHandler != nil {
+		return s.baseHandler
+	}
 	return s.httpSrv.Handler
 }
 
 // SetHandler replaces the HTTP handler. Used by the dev subcommand to
 // inject the embedded frontend SPA serving alongside the API.
 func (s *Server) SetHandler(h http.Handler) {
-	s.httpSrv.Handler = h
+	s.baseHandler = h
+	redirected := localtls.RedirectBrowserToHTTPS(h)
+	s.httpSrv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.redirectHTTP.Load() {
+			redirected.ServeHTTP(w, r)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
 // Run blocks until ctx is cancelled, serving traffic, running the outbox relay and reconciler

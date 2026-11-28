@@ -105,6 +105,8 @@ func main() {
 			os.Exit(exitOnErr(runLogs(os.Args[2:])))
 		case "notices":
 			os.Exit(runNotices(os.Args[2:]))
+		case "tls":
+			os.Exit(exitOnErr(runTLS(os.Args[2:], os.Stdout)))
 		case "e2e":
 			// AN INTERRUPT IS NOT A FAILURE. Ctrl-C cancels the run's context so its cleanup can fire,
 			// which surfaces as context.Canceled — reporting that as an error buries the fact that the
@@ -340,6 +342,9 @@ func printHelp() {
 		{cmd: bin + " status [instance]", desc: []string{
 			"Report whether the instance is up: the plane, the services, where the logs are",
 			"and where the web UI is. Also names the start and stop commands."}},
+		{cmd: bin + " tls <install|uninstall|status|path>", desc: []string{
+			"Manage the per-user local Root CA, localhost leaf certificate, and OS/browser",
+			"trust store registration so local browsers use HTTP/2 over HTTPS cleanly."}},
 		{cmd: bin + " logs [instance]", desc: []string{
 			"Print the plane's recent log lines and then follow it, the way `tail -f` does.",
 			"The path is also printed by `status` and by `start`."}},

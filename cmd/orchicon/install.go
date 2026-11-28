@@ -8,6 +8,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/config"
 	"github.com/beardedparrott/orchicon/internal/containerengine"
 	"github.com/beardedparrott/orchicon/internal/instancectl"
+	"github.com/beardedparrott/orchicon/internal/localtls"
 	workruntime "github.com/beardedparrott/orchicon/internal/runtime"
 	"github.com/beardedparrott/orchicon/internal/version"
 	"io"
@@ -397,6 +398,19 @@ func runInstallBody(args []string, log *slog.Logger, instance string, flags inst
 		}
 		if err := ensureHostDataDir(instance, hostDir, os.Stdout); err != nil {
 			return err
+		}
+	}
+
+	// 4a. Provision local TLS certificate + best-effort browser/OS trust so browsers
+	// connect over HTTPS + HTTP/2 (ALPN "h2") without hitting HTTP/1.1's 6-socket cap.
+	// Non-fatal: the plane still serves HTTP/h2c if trust store tooling is absent.
+	if strings.ToLower(strings.TrimSpace(os.Getenv("ORCHICON_TLS_MODE"))) != "off" {
+		installPhase("configuring local TLS certificate (HTTP/2)")
+		if bundle, tlsErr := localtls.Ensure(localtls.DefaultDir(), nil); tlsErr != nil {
+			fmt.Printf("note: local TLS cert setup skipped (%v) — plain HTTP still works\n", tlsErr)
+		} else {
+			tr := localtls.InstallTrust(bundle.CAPath)
+			fmt.Println(tr.Summary())
 		}
 	}
 
@@ -1151,7 +1165,8 @@ func printInstallInfo(instance, residency, name, dataVolume, socketDir, healthUR
 	} else {
 		fmt.Println("  Plane residency: container — the whole stack runs in the container.")
 	}
-	fmt.Printf("  Control plane:  http://localhost:%s\n", controlPort)
+	fmt.Printf("  Control plane:  https://localhost:%s  (HTTP/2 + local TLS; http://localhost:%s also redirects)\n", controlPort, controlPort)
+	fmt.Printf("  Local TLS CA:   orchicon tls status\n")
 	fmt.Printf("  Health check:   curl %s\n", healthURL)
 	fmt.Println()
 	// The manage-the-instance block names the commands that actually apply to this shape: a container

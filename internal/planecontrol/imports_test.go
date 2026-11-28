@@ -43,10 +43,11 @@ func TestPackageImportsOnlyTheStandardLibrary(t *testing.T) {
 	}
 }
 
-// permittedInternalImports are the module paths this package may import, and both are STDLIB-ONLY
+// permittedInternalImports are the module paths this package may import, and all are STDLIB-ONLY
 // LEAVES — see TestPermittedInternalDependencyIsStdlibOnly.
 var permittedInternalImports = map[string]bool{
 	"github.com/beardedparrott/orchicon/internal/containerengine": true,
+	"github.com/beardedparrott/orchicon/internal/localtls":        true,
 	"github.com/beardedparrott/orchicon/internal/procwin":         true,
 }
 
@@ -62,7 +63,11 @@ func isStdlibPath(importPath string) bool {
 // TestPermittedInternalDependencyIsStdlibOnly keeps the exception from becoming a loophole: the
 // permitted import must itself be a stdlib-only leaf, so AC8 holds TRANSITIVELY.
 func TestPermittedInternalDependencyIsStdlibOnly(t *testing.T) {
-	for _, dir := range []string{filepath.Join("..", "containerengine"), filepath.Join("..", "procwin")} {
+	for _, dir := range []string{
+		filepath.Join("..", "containerengine"),
+		filepath.Join("..", "localtls"),
+		filepath.Join("..", "procwin"),
+	} {
 		testPermittedLeafIsStdlibOnly(t, dir)
 	}
 }
