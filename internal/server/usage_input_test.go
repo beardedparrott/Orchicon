@@ -15,6 +15,7 @@ import (
 	"os"
 	"testing"
 
+	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
 	"github.com/beardedparrott/orchicon/internal/aigateway"
 	"github.com/beardedparrott/orchicon/internal/db"
 	"github.com/beardedparrott/orchicon/internal/scheduler"
@@ -81,6 +82,12 @@ func TestAskUsageRowIsRetrievableBySessionID(t *testing.T) {
 	})
 
 	rec := aigateway.NewUsageRecorder(pool, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	// A catalog resolver IS wired — it prices metered rows — so the assertion
+	// costUSD == 0 below proves the plan-quota exemption fired, not merely that
+	// no resolver existed to price the row.
+	rec.SetPricingResolver(func(ctx context.Context, provider, model string) (*apiv1.ModelCost, bool) {
+		return &apiv1.ModelCost{Input: 3, Output: 15, CacheRead: 0.3, CacheWrite: 0.5}, true
+	})
 
 	// An Antigravity Ask turn exactly as the askMapper emits it: adapter kind + conversation id,
 	// plan-quota billing, real token counts, zero adapter cost.

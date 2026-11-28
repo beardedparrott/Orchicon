@@ -117,7 +117,7 @@ func ListUsageRecords(ctx context.Context, tx pgx.Tx, f ListUsageRecordsFilter) 
 		f.PageSize = 100
 	}
 	const q = `SELECT ur.id, ur.tenant_id, ur.project_id, ur.task_id, ur.execution_id, ur.worker_id,
-		ur.provider, ur.model, ur.session_id, ur.prompt_tokens, ur.completion_tokens, ur.cache_read_tokens,
+		ur.adapter_kind, ur.provider, ur.model, ur.session_id, ur.prompt_tokens, ur.completion_tokens, ur.cache_read_tokens,
 		ur.cache_write_tokens, ur.reasoning_tokens, ur.total_tokens,
 		ur.cost_usd, ur.billing, ur.correlation_id, ur.trace_id, ur.occurred_at, ur.created_at,
 		COALESCE(w.name, '') AS worker_name,
@@ -529,7 +529,7 @@ func scanUsageRecord(ctx context.Context, rows pgx.Rows) (UsageRecordRow, error)
 	var occurredAt, createdAt pgtype.Timestamptz
 	if err := rows.Scan(
 		&r.ID, &r.TenantID, &r.ProjectID, &r.TaskID, &r.ExecutionID, &r.WorkerID,
-		&r.Provider, &r.Model, &r.SessionID, &r.PromptTokens, &r.CompletionTokens, &r.CacheReadTokens,
+		&r.AdapterKind, &r.Provider, &r.Model, &r.SessionID, &r.PromptTokens, &r.CompletionTokens, &r.CacheReadTokens,
 		&r.CacheWriteTokens, &r.ReasoningTokens, &r.TotalTokens,
 		&r.CostUSD, &r.Billing, &r.CorrelationID, &r.TraceID, &occurredAt, &createdAt,
 		&r.WorkerName, &r.TaskTitle,
