@@ -224,13 +224,17 @@ func (r *Reconciler) applyStrategy(ctx context.Context, tx pgx.Tx, tenantID stri
 			return true, fmt.Errorf("applyStrategy(stop): %w", err)
 		}
 		*rec = updated
-		// Mark the task terminal-cancelled; do not requeue.
-		task, err := db.GetWorkItem(ctx, tx, tenantID, rec.TaskID)
-		if err == nil {
-			if _, err := db.UpdateWorkItem(ctx, tx, tenantID, rec.TaskID, task.Version, db.UpdateWorkItemFields{
-				Status: strPtr(domain.WorkItemCancelled),
-			}); err != nil {
-				return true, fmt.Errorf("applyStrategy(stop): mark task cancelled: %w", err)
+		// Standalone recovery owns the task's terminal status; for a workflow step run, the
+		// WorkflowReconciler owns the shared bound work item and reacts to RecoveryFailed via
+		// recoveryDispatchReady.
+		if stepRunForFailedExecution(ctx, tx, tenantID, rec.FailedExecutionID) == nil {
+			task, err := db.GetWorkItem(ctx, tx, tenantID, rec.TaskID)
+			if err == nil {
+				if _, err := db.UpdateWorkItem(ctx, tx, tenantID, rec.TaskID, task.Version, db.UpdateWorkItemFields{
+					Status: strPtr(domain.WorkItemCancelled),
+				}); err != nil {
+					return true, fmt.Errorf("applyStrategy(stop): mark task cancelled: %w", err)
+				}
 			}
 		}
 		_ = enqueueRecoveryEvent(ctx, tx, domain.RecoveryEventEscalated, *rec, "", "", rec.TriggerReason, "strategy=stop; workflow abandoned", "")
@@ -256,16 +260,20 @@ func (r *Reconciler) applyStrategy(ctx context.Context, tx pgx.Tx, tenantID stri
 		return true, nil
 
 	case RecoveryStrategyRetryN:
-		// Bypass the capture / summarize flow entirely; requeue the task so the TaskReconciler dispatches a
-		// fresh execution right away.
-		task, err := db.GetWorkItem(ctx, tx, tenantID, rec.TaskID)
-		if err != nil {
-			return true, fmt.Errorf("applyStrategy(retry_n): get task: %w", err)
-		}
-		if _, err := db.UpdateWorkItem(ctx, tx, tenantID, rec.TaskID, task.Version, db.UpdateWorkItemFields{
-			Status: strPtr(domain.WorkItemReady),
-		}); err != nil {
-			return true, fmt.Errorf("applyStrategy(retry_n): mark ready: %w", err)
+		// Bypass the capture / summarize flow entirely; for a standalone task, requeue it
+		// immediately to ready so the TaskReconciler dispatches a fresh execution right away.
+		// For a workflow step run, the WorkflowReconciler re-dispatches the step when it observes
+		// RecoveryResumed.
+		if stepRunForFailedExecution(ctx, tx, tenantID, rec.FailedExecutionID) == nil {
+			task, err := db.GetWorkItem(ctx, tx, tenantID, rec.TaskID)
+			if err != nil {
+				return true, fmt.Errorf("applyStrategy(retry_n): get task: %w", err)
+			}
+			if _, err := db.UpdateWorkItem(ctx, tx, tenantID, rec.TaskID, task.Version, db.UpdateWorkItemFields{
+				Status: strPtr(domain.WorkItemReady),
+			}); err != nil {
+				return true, fmt.Errorf("applyStrategy(retry_n): mark ready: %w", err)
+			}
 		}
 		now := time.Now().UTC()
 		updated, err := db.UpdateRecoveryExecution(ctx, tx, tenantID, rec.ID, rec.Version, db.UpdateRecoveryExecutionFields{
