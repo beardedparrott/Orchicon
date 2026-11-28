@@ -1873,14 +1873,38 @@ func loopVerdictForFailedStep(decision, verdict string, wiResult map[string]any)
 	return ""
 }
 
+const workerSummaryFailurePrefix = "worker reported failure in its own orchicon worker summary"
+
+// executionDeliveredVerdict returns the worker's own failure verdict directly from a failed
+// execution row, or "" when the execution failed from a crash, stall, tool error, or platform
+// evidence rejection.
+//
+// WHY READ THE EXECUTION ROW DIRECTLY. TaskReconciler.OnResult commits executions.status='failed'
+// (with output and error_message atomically) BEFORE running ReconcileExecutionGit and
+// transitionWorkItemOnResult -> propagateStepRunResults. WorkflowReconciler.pollTaskStep can poll
+// inside that gap (measured: 77ms on run 01M8HPQ6RJPP09ST4WHFZXS469) while sr.Result still carries
+// only dispatch-time keys. Reading the execution row closes that race completely.
+func executionDeliveredVerdict(exec db.ExecutionRow) string {
+	if exec.Status != domain.ExecutionFailed {
+		return ""
+	}
+	if strings.Contains(strings.ToLower(exec.ErrorMessage), workerSummaryFailurePrefix) {
+		return "failure"
+	}
+	if strings.TrimSpace(exec.ErrorMessage) == "" {
+		if d := extractSummaryDecision(string(exec.Output)); d == "failure" {
+			return d
+		}
+	}
+	return ""
+}
+
 // stepDeliveredVerdict returns the worker's OWN decision for a failed step, or "" when the failure was
 // not a judgement (a crash, a stall, a tool error, a dispatch fault).
 //
-// It reads the marker where the task reconciler writes it — on the WORK ITEM's results
-// (`internal/scheduler/reconciler.go`, `results["_verdict"]`) — and falls back to the copy the loop
-// chain leaves on the step run. Sharing ONE reader with loopDecisionUpstreamVerdict would be tidier,
-// but that one keys off the step run's `_work_item_id`; a step run marked terminal in the same pass may
-// not carry it yet, and losing the verdict here is what costs the whole attempt budget.
+// It checks the step run's result (`_verdict`/`_decision`), then the bound work item's results, and
+// finally the failed execution row itself so the race between updateExecStatus and
+// propagateStepRunResults (during ReconcileExecutionGit) can never misclassify a verdict as a crash.
 func (r *WorkflowReconciler) stepDeliveredVerdict(ctx context.Context, tx pgx.Tx, tenantID string, sr db.WorkflowStepRunRow) string {
 	var stepResult struct {
 		Verdict  string `json:"_verdict"`
@@ -1904,7 +1928,16 @@ func (r *WorkflowReconciler) stepDeliveredVerdict(ctx context.Context, tx pgx.Tx
 				// The work item may carry either key; the shared resolver handles both.
 				decision, _ := wiResult["_decision"].(string)
 				verdict, _ := wiResult["_verdict"].(string)
-				return loopVerdictForFailedStep(decision, verdict, wiResult)
+				if v := loopVerdictForFailedStep(decision, verdict, wiResult); v != "" {
+					return v
+				}
+			}
+		}
+	}
+	if sr.WorkerExecutionID != "" {
+		if exec, err := db.GetExecution(ctx, tx, tenantID, sr.WorkerExecutionID); err == nil {
+			if v := executionDeliveredVerdict(exec); v != "" {
+				return v
 			}
 		}
 	}
@@ -1985,28 +2018,39 @@ func (r *WorkflowReconciler) loopDecisionUpstreamFailed(ctx context.Context, tx 
 // loopDecisionUpstreamVerdict reads the worker's own decision for a FAILED upstream step, or "" when the
 // failure was not a judgement.
 //
-// It mirrors the resolution in pollLoopDecisionChain: the marker is written on the WORK ITEM's results
-// (that is where the task reconciler records it), so a failed upstream is asked directly. Only the
-// failure path pays the extra query, which is why this is not read for every dependency.
+// It uses the same resolution chain as stepDeliveredVerdict: step-run `_verdict`/`_decision`, then
+// the bound work item's results, then the failed execution row itself (closing the propagation race
+// and the case where an active workflow run leaves wi.Results empty).
 func loopDecisionUpstreamVerdict(ctx context.Context, tx pgx.Tx, tenantID string, up db.WorkflowStepRunRow) string {
 	var result struct {
 		WorkItemID string `json:"_work_item_id"`
 		Verdict    string `json:"_verdict"`
+		Decision   string `json:"_decision"`
 	}
 	_ = json.Unmarshal(up.Result, &result)
-	if result.Verdict != "" || result.WorkItemID == "" {
-		return result.Verdict
+	if v := loopVerdictForFailedStep(result.Decision, result.Verdict, nil); v != "" {
+		return v
 	}
-	wi, err := db.GetWorkItem(ctx, tx, tenantID, result.WorkItemID)
-	if err != nil || len(wi.Results) == 0 {
-		return ""
+	if result.WorkItemID != "" {
+		if wi, err := db.GetWorkItem(ctx, tx, tenantID, result.WorkItemID); err == nil && len(wi.Results) > 0 {
+			var wiResult map[string]any
+			if json.Unmarshal(wi.Results, &wiResult) == nil {
+				decision, _ := wiResult["_decision"].(string)
+				verdict, _ := wiResult["_verdict"].(string)
+				if v := loopVerdictForFailedStep(decision, verdict, wiResult); v != "" {
+					return v
+				}
+			}
+		}
 	}
-	var wiResult map[string]any
-	if json.Unmarshal(wi.Results, &wiResult) != nil {
-		return ""
+	if up.WorkerExecutionID != "" {
+		if exec, err := db.GetExecution(ctx, tx, tenantID, up.WorkerExecutionID); err == nil {
+			if v := executionDeliveredVerdict(exec); v != "" {
+				return v
+			}
+		}
 	}
-	v, _ := wiResult["_verdict"].(string)
-	return v
+	return ""
 }
 
 // evaluateGate evaluates the step's gate_policy_ref (docs/02 §2.5 Tier 1).
@@ -2257,8 +2301,15 @@ func (r *WorkflowReconciler) dispatchStep(ctx context.Context, tx pgx.Tx, tenant
 				if wi, werr := db.GetWorkItem(ctx, tx, tenantID, upResult.WorkItemID); werr == nil && len(wi.Results) > 0 {
 					var wiResult map[string]any
 					if json.Unmarshal(wi.Results, &wiResult) == nil {
-						verdict = loopVerdictForFailedStep("", "", wiResult)
+						decision, _ := wiResult["_decision"].(string)
+						v, _ := wiResult["_verdict"].(string)
+						verdict = loopVerdictForFailedStep(decision, v, wiResult)
 					}
+				}
+			}
+			if verdict == "" && s.Status == domain.StepRunFailed && s.WorkerExecutionID != "" {
+				if exec, eerr := db.GetExecution(ctx, tx, tenantID, s.WorkerExecutionID); eerr == nil {
+					verdict = executionDeliveredVerdict(exec)
 				}
 			}
 			upInfos = append(upInfos, upInfo{
@@ -2345,7 +2396,7 @@ func (r *WorkflowReconciler) dispatchStep(ctx context.Context, tx pgx.Tx, tenant
 			break
 		}
 
-		// All upstreams succeeded.
+		// All upstreams succeeded (or delivered a verdict that routes instead of recovering).
 		decisions := make([]string, 0, len(upInfos))
 		for _, u := range upInfos {
 			d := u.decision
@@ -2359,6 +2410,9 @@ func (r *WorkflowReconciler) dispatchStep(ctx context.Context, tx pgx.Tx, tenant
 						}
 					}
 				}
+			}
+			if d == "" && u.verdict != "" {
+				d = u.verdict
 			}
 			decisions = append(decisions, d)
 		}
@@ -4071,10 +4125,18 @@ func (r *WorkflowReconciler) stepRunResultWithVerdict(ctx context.Context, tx pg
 			merged["_decision"] = d
 		}
 	}
+	if _, ok := merged["_verdict"]; !ok {
+		if v := executionDeliveredVerdict(exec); v != "" {
+			merged["_verdict"] = v
+		}
+	}
 	if _, ok := merged["_summary"]; !ok {
 		if sum := extractWorkerSummary(output); sum != "" {
 			merged["_summary"] = sum
 		}
+	}
+	if _, ok := merged["_issues"]; !ok && output != "" {
+		extractIssuesLine(output, merged)
 	}
 	if _, ok := merged["_worker"]; !ok && exec.WorkerID != "" {
 		merged["_worker"] = exec.WorkerID

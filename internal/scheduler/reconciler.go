@@ -1441,12 +1441,11 @@ func (r *TaskReconciler) OnResult(ctx context.Context, execID string, succeeded 
 			"recording the execution as failed, because the worker's verdict is the outcome",
 			"execution", execID, "decision", verdict,
 			"summary", truncateForLog(extractWorkerSummary(output), 300))
-		if strings.TrimSpace(errorMessage) == "" {
-			// Give the row a reason, so this is legible wherever failures are listed rather than appearing
-			// as a failure with no cause.
-			errorMessage = "worker reported failure in its own ORCHICON WORKER SUMMARY: " +
-				truncateForLog(extractWorkerSummary(output), 300)
-		}
+		// The worker's own failure verdict IS the failure reason (any errorMessage that arrived
+		// alongside adapterSucceeded==true was an earlier advisory/recovered stream warning, which
+		// must not mask the verdict prefix for downstream classifiers).
+		errorMessage = "worker reported failure in its own ORCHICON WORKER SUMMARY: " +
+			truncateForLog(extractWorkerSummary(output), 300)
 		succeeded = false
 	}
 	// EVIDENCE GATE — ASK THE REPOSITORY, NOT THE REPORT.
@@ -2874,8 +2873,8 @@ func (r *TaskReconciler) propagateStepRunResults(ctx context.Context, tx pgx.Tx,
 		_ = json.Unmarshal([]byte(rawResult), &merged)
 	}
 	// Propagate execution fields onto the step run so the run-view
-	// UI can show them without opening each execution.
-	for _, k := range []string{"_summary", "_decision", "_issues", "_touched_files", "_worker", "_worker_name"} {
+	// UI and downstream loop_decision gates can read them without opening each execution.
+	for _, k := range []string{"_summary", "_decision", "_verdict", "_issues", "_touched_files", "_worker", "_worker_name"} {
 		if v, ok := results[k]; ok {
 			merged[k] = v
 		}
