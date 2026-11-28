@@ -4,6 +4,7 @@ package localtls
 
 import (
 	"bytes"
+	"encoding/pem"
 	"fmt"
 	"os"
 	"os/exec"
@@ -105,6 +106,25 @@ func nssHasCA(dbDir string) bool {
 	return cmd.Run() == nil
 }
 
+// nssMatchesCA reports whether dbDir already contains the exact Root CA cert
+// at caPath (comparing decoded DER bytes so unchanged rebuilds do zero writes
+// while a rotated CA still triggers replacement).
+func nssMatchesCA(certutilBin, dbDir, caPath string) bool {
+	wantCert, err := LoadCertificate(caPath)
+	if err != nil {
+		return false
+	}
+	out, err := exec.Command(certutilBin, "-d", "sql:"+dbDir, "-L", "-n", CACommonName, "-a").Output()
+	if err != nil {
+		return false
+	}
+	block, _ := pem.Decode(out)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return false
+	}
+	return bytes.Equal(block.Bytes, wantCert.Raw)
+}
+
 func systemStoreMatches(destPath, caPath string) bool {
 	a, err1 := os.ReadFile(destPath)
 	b, err2 := os.ReadFile(caPath)
@@ -116,6 +136,12 @@ func installTrustPlatform(res TrustResult) TrustResult {
 	if hasCertutil == nil && certutilBin != "" {
 		for _, dbDir := range discoverNSSDBs(true) {
 			entry := TrustStoreEntry{Name: "NSS browser DB (" + dbDir + ")", Location: dbDir}
+			if nssMatchesCA(certutilBin, dbDir, res.CAPath) {
+				entry.Trusted = true
+				res.Trusted = true
+				res.Stores = append(res.Stores, entry)
+				continue
+			}
 			// Replace any prior entry with the same nickname cleanly.
 			_ = exec.Command(certutilBin, "-d", "sql:"+dbDir, "-D", "-n", CACommonName).Run()
 			cmd := exec.Command(certutilBin, "-d", "sql:"+dbDir, "-A", "-t", "C,,", "-n", CACommonName, "-i", res.CAPath)
@@ -207,9 +233,9 @@ func uninstallTrustPlatform(res TrustResult) TrustResult {
 }
 
 func trustStatusPlatform(res TrustResult) TrustResult {
-	if _, err := exec.LookPath("certutil"); err == nil {
+	if certutilBin, err := exec.LookPath("certutil"); err == nil && certutilBin != "" {
 		for _, dbDir := range discoverNSSDBs(false) {
-			trusted := nssHasCA(dbDir)
+			trusted := nssMatchesCA(certutilBin, dbDir, res.CAPath)
 			res.Stores = append(res.Stores, TrustStoreEntry{
 				Name:     "NSS browser DB (" + dbDir + ")",
 				Location: dbDir,

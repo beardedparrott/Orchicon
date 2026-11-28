@@ -403,14 +403,18 @@ func runInstallBody(args []string, log *slog.Logger, instance string, flags inst
 
 	// 4a. Provision local TLS certificate + best-effort browser/OS trust so browsers
 	// connect over HTTPS + HTTP/2 (ALPN "h2") without hitting HTTP/1.1's 6-socket cap.
-	// Non-fatal: the plane still serves HTTP/h2c if trust store tooling is absent.
+	// Strictly idempotent: when the CA + leaf are already valid and trusted in the
+	// OS/browser store, this does zero file or trust-store writes (important because
+	// `make rebuild-dev` and `scripts/orchicon.sh rebuild prod` also run through here).
 	if strings.ToLower(strings.TrimSpace(os.Getenv("ORCHICON_TLS_MODE"))) != "off" {
-		installPhase("configuring local TLS certificate (HTTP/2)")
 		if bundle, tlsErr := localtls.Ensure(localtls.DefaultDir(), nil); tlsErr != nil {
 			fmt.Printf("note: local TLS cert setup skipped (%v) — plain HTTP still works\n", tlsErr)
-		} else {
+		} else if status := localtls.TrustStatus(bundle.CAPath); bundle.CreatedCA || bundle.CreatedLeaf || !status.Trusted {
+			installPhase("configuring local TLS certificate (HTTP/2)")
 			tr := localtls.InstallTrust(bundle.CAPath)
 			fmt.Println(tr.Summary())
+		} else {
+			fmt.Printf("orchicon: local TLS certificate already configured and trusted (%s)\n", bundle.CertPath)
 		}
 	}
 

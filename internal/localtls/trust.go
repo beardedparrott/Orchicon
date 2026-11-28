@@ -24,6 +24,17 @@ type TrustResult struct {
 	Hints         []string // optional actionable commands when a store requires manual/elevated setup
 }
 
+// AnyChanged reports whether InstallTrust or UninstallTrust modified at least
+// one trust store entry.
+func (r TrustResult) AnyChanged() bool {
+	for _, st := range r.Stores {
+		if st.Changed {
+			return true
+		}
+	}
+	return false
+}
+
 // Summary formats TrustResult into a concise multi-line human-readable block.
 func (r TrustResult) Summary() string {
 	var b strings.Builder
