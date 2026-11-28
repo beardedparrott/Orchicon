@@ -18,6 +18,9 @@ type ToolDef struct {
 	Name        string
 	Description string
 	ParamsJSON  string
+	// ServerID is the owning ServerSpec.ID (for provenance/counting when Name
+	// uses a sanitized ServerSpec.Name or a hash-capped prefix).
+	ServerID string
 }
 
 // Manager owns the MCP client connections for one session/execution: connections are
@@ -25,12 +28,13 @@ type ToolDef struct {
 type Manager struct {
 	log *slog.Logger
 
-	mu        sync.Mutex
-	conns     map[string]*serverConn // by server id
-	connOrder []string               // deterministic defs order
-	defs      []ToolDef              // cached discovery result (all servers)
-	started   bool
-	closed    bool
+	mu         sync.Mutex
+	conns      map[string]*serverConn // by server id
+	toolToConn map[string]*serverConn // by wire tool name (O(1) routing)
+	connOrder  []string               // deterministic defs order
+	defs       []ToolDef              // cached discovery result (all servers)
+	started    bool
+	closed     bool
 	// failures records, per server, why it is NOT part of defs. ONE UNSTARTABLE SERVER MUST NOT COST
 	// THE REST OF THE SURFACE (see Start), so a failure is a recorded fact rather than an abort.
 	failures []ServerFailure
@@ -58,12 +62,13 @@ func (f ServerFailure) Error() string {
 // serverConn is one live connection: the go-sdk client + session + the
 // spec it came from.
 type serverConn struct {
-	spec    ServerSpec
-	client  *mcp.Client
-	session *mcp.ClientSession
-	defs    []ToolDef
-	// toolName maps the local mcp__<server>__<tool> name back to the
-	// server tool name.
+	spec     ServerSpec
+	client   *mcp.Client
+	session  *mcp.ClientSession
+	rawTools []*mcp.Tool
+	defs     []ToolDef
+	// toolName maps the capped wire mcp__<server>__<tool> name back to the
+	// upstream server tool name.
 	toolName map[string]string
 }
 
@@ -72,7 +77,11 @@ func NewManager(log *slog.Logger) *Manager {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Manager{log: log, conns: make(map[string]*serverConn)}
+	return &Manager{
+		log:        log,
+		conns:      make(map[string]*serverConn),
+		toolToConn: make(map[string]*serverConn),
+	}
 }
 
 // Its failure is recorded in Failures() for the caller to log and for the model to be told about,
@@ -89,6 +98,8 @@ func (m *Manager) Start(ctx context.Context, specs []ServerSpec) ([]ToolDef, err
 	m.started = true
 
 	var defs []ToolDef
+	usedServers := make(map[string]bool, len(specs))
+	usedTools := make(map[string]bool)
 	for _, spec := range specs {
 		conn, err := m.connectOne(ctx, spec)
 		if err != nil {
@@ -101,10 +112,28 @@ func (m *Manager) Start(ctx context.Context, specs []ServerSpec) ([]ToolDef, err
 				"started", len(m.connOrder), "failed", len(m.failures), "remaining", len(specs)-len(m.connOrder)-len(m.failures))
 			continue
 		}
+		serverSeg := allocateServerNamespace(spec, usedServers)
+		conn.toolName = make(map[string]string, len(conn.rawTools))
+		for _, t := range conn.rawTools {
+			if t == nil || t.Name == "" {
+				continue
+			}
+			wire := wireToolName(serverSeg, spec.ID, t.Name, usedTools)
+			conn.toolName[wire] = t.Name
+			m.toolToConn[wire] = conn
+			def := ToolDef{Name: wire, Description: t.Description, ServerID: spec.ID}
+			if t.InputSchema != nil {
+				if schema, serr := json.Marshal(t.InputSchema); serr == nil {
+					def.ParamsJSON = string(schema)
+				}
+			}
+			conn.defs = append(conn.defs, def)
+		}
+		conn.rawTools = nil
 		m.conns[spec.ID] = conn
 		m.connOrder = append(m.connOrder, spec.ID)
 		defs = append(defs, conn.defs...)
-		m.log.Info("mcp: server started", "server", spec.ID, "tools", len(conn.defs))
+		m.log.Info("mcp: server started", "server", spec.ID, "namespace", serverSeg, "tools", len(conn.defs))
 	}
 	m.defs = defs
 	// THE SURFACE IS EMPTY AND THAT IS NOT A PARTIAL FAILURE.
@@ -178,14 +207,12 @@ func (m *Manager) Execute(ctx context.Context, name string, argsJSON string) (st
 	return text, nil
 }
 
-// connFor returns the connection that owns a tool name (nil if unknown).
+// connFor returns the connection that owns a wire tool name (nil if unknown).
 func (m *Manager) connFor(name string) *serverConn {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, id := range m.connOrder {
-		if strings.HasPrefix(name, ToolName(id, "")) {
-			return m.conns[id]
-		}
+	if c := m.toolToConn[name]; c != nil {
+		return c
 	}
 	return nil
 }
@@ -214,13 +241,9 @@ func (m *Manager) teardownLocked() error {
 		}
 	}
 	m.conns = make(map[string]*serverConn)
+	m.toolToConn = make(map[string]*serverConn)
 	m.connOrder = nil
 	return firstErr
-}
-
-// ToolName builds the namespaced tool name mcp__<server>__<tool>.
-func ToolName(server, tool string) string {
-	return "mcp__" + server + "__" + tool
 }
 
 // RenderResult renders a CallToolResult into a plain-text string the model can read.
