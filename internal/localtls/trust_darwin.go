@@ -7,9 +7,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/beardedparrott/orchicon/internal/procwin"
 )
 
 func macLoginKeychain() string {
@@ -35,7 +36,7 @@ func macCertTrusted(caPath, keychain string) bool {
 	if keychain != "" {
 		args = append(args, keychain)
 	}
-	out, err := exec.Command("security", args...).CombinedOutput()
+	out, err := procwin.Command("security", args...).CombinedOutput()
 	if err != nil {
 		return false
 	}
@@ -57,7 +58,7 @@ func installTrustPlatform(res TrustResult) TrustResult {
 		args = append(args, "-k", kc)
 	}
 	args = append(args, res.CAPath)
-	if out, err := exec.Command("security", args...).CombinedOutput(); err != nil {
+	if out, err := procwin.Command("security", args...).CombinedOutput(); err != nil {
 		entry.Error = strings.TrimSpace(string(out))
 		if entry.Error == "" {
 			entry.Error = err.Error()
@@ -77,7 +78,7 @@ func installTrustPlatform(res TrustResult) TrustResult {
 func uninstallTrustPlatform(res TrustResult) TrustResult {
 	kc := macLoginKeychain()
 	entry := TrustStoreEntry{Name: "macOS Login Keychain", Location: kc}
-	if out, err := exec.Command("security", "remove-trusted-cert", res.CAPath).CombinedOutput(); err != nil {
+	if out, err := procwin.Command("security", "remove-trusted-cert", res.CAPath).CombinedOutput(); err != nil {
 		entry.Error = strings.TrimSpace(string(out))
 		if entry.Error == "" {
 			entry.Error = err.Error()

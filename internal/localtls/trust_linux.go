@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/beardedparrott/orchicon/internal/procwin"
 )
 
 type linuxSystemStore struct {
@@ -78,7 +80,7 @@ func discoverNSSDBs(createChromium bool) []string {
 	} else if createChromium {
 		if _, err := exec.LookPath("certutil"); err == nil {
 			if err := os.MkdirAll(chromiumDB, 0o700); err == nil {
-				cmd := exec.Command("certutil", "-d", "sql:"+chromiumDB, "-N", "--empty-password")
+				cmd := procwin.Command("certutil", "-d", "sql:"+chromiumDB, "-N", "--empty-password")
 				if err := cmd.Run(); err == nil {
 					add(chromiumDB)
 				}
@@ -102,7 +104,7 @@ func discoverNSSDBs(createChromium bool) []string {
 }
 
 func nssHasCA(dbDir string) bool {
-	cmd := exec.Command("certutil", "-d", "sql:"+dbDir, "-L", "-n", CACommonName)
+	cmd := procwin.Command("certutil", "-d", "sql:"+dbDir, "-L", "-n", CACommonName)
 	return cmd.Run() == nil
 }
 
@@ -114,7 +116,7 @@ func nssMatchesCA(certutilBin, dbDir, caPath string) bool {
 	if err != nil {
 		return false
 	}
-	out, err := exec.Command(certutilBin, "-d", "sql:"+dbDir, "-L", "-n", CACommonName, "-a").Output()
+	out, err := procwin.Command(certutilBin, "-d", "sql:"+dbDir, "-L", "-n", CACommonName, "-a").Output()
 	if err != nil {
 		return false
 	}
@@ -143,8 +145,8 @@ func installTrustPlatform(res TrustResult) TrustResult {
 				continue
 			}
 			// Replace any prior entry with the same nickname cleanly.
-			_ = exec.Command(certutilBin, "-d", "sql:"+dbDir, "-D", "-n", CACommonName).Run()
-			cmd := exec.Command(certutilBin, "-d", "sql:"+dbDir, "-A", "-t", "C,,", "-n", CACommonName, "-i", res.CAPath)
+			_ = procwin.Command(certutilBin, "-d", "sql:"+dbDir, "-D", "-n", CACommonName).Run()
+			cmd := procwin.Command(certutilBin, "-d", "sql:"+dbDir, "-A", "-t", "C,,", "-n", CACommonName, "-i", res.CAPath)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				entry.Error = strings.TrimSpace(string(out))
 				if entry.Error == "" {
@@ -173,7 +175,7 @@ func installTrustPlatform(res TrustResult) TrustResult {
 				entry.Error = err.Error()
 			} else if err := os.WriteFile(sys.destPath, data, 0o644); err != nil {
 				entry.Error = err.Error()
-			} else if out, err := exec.Command(sys.updateCmd[0], sys.updateCmd[1:]...).CombinedOutput(); err != nil {
+			} else if out, err := procwin.Command(sys.updateCmd[0], sys.updateCmd[1:]...).CombinedOutput(); err != nil {
 				entry.Error = strings.TrimSpace(string(out))
 				if entry.Error == "" {
 					entry.Error = err.Error()
@@ -199,7 +201,7 @@ func uninstallTrustPlatform(res TrustResult) TrustResult {
 		for _, dbDir := range discoverNSSDBs(false) {
 			entry := TrustStoreEntry{Name: "NSS browser DB (" + dbDir + ")", Location: dbDir}
 			if nssHasCA(dbDir) {
-				if out, err := exec.Command(certutilBin, "-d", "sql:"+dbDir, "-D", "-n", CACommonName).CombinedOutput(); err != nil {
+				if out, err := procwin.Command(certutilBin, "-d", "sql:"+dbDir, "-D", "-n", CACommonName).CombinedOutput(); err != nil {
 					entry.Error = strings.TrimSpace(string(out))
 					entry.Trusted = true
 				} else {
@@ -217,7 +219,7 @@ func uninstallTrustPlatform(res TrustResult) TrustResult {
 					entry.Error = err.Error()
 					entry.Trusted = true
 				} else {
-					_ = exec.Command(sys.updateCmd[0], sys.updateCmd[1:]...).Run()
+					_ = procwin.Command(sys.updateCmd[0], sys.updateCmd[1:]...).Run()
 					entry.Changed = true
 				}
 			} else {
