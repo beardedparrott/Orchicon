@@ -75,6 +75,7 @@ export function useListExecutions(opts?: {
   sortBy?: string;
   sortOrder?: string;
   enabled?: boolean;
+  refetchInterval?: number | false;
 }) {
   return useQuery({
       queryKey: executionKeys.list(opts?.projectId, opts?.status, opts?.sortOrder),
@@ -92,7 +93,7 @@ export function useListExecutions(opts?: {
       return res.executions as WorkerExecution[];
     },
     enabled: opts?.enabled,
-    refetchInterval: 3_000,
+    refetchInterval: opts?.refetchInterval !== undefined ? opts.refetchInterval : 3_000,
   });
 }
 
@@ -105,14 +106,15 @@ export function useGetExecution(id: string, opts?: { pollMs?: number }) {
       return res.execution as WorkerExecution;
     },
     enabled: !!id,
-    // Poll so the page updates even when the event stream is not
-    // delivering real-time events (e.g. the stream consumer missed events
-    // during reconnect, or the outbox relay is batching). Callers that
-    // hold a healthy live stream pass pollMs: 0 to suspend the poll and
-    // free the HTTP slot (the stream is the liveness source then); the
-    // poll resumes automatically when the stream drops. Default 1s keeps
-    // the legacy behavior for callers without a stream.
-    refetchInterval: pollMs > 0 ? pollMs : undefined,
+    // Poll while active so the page updates if the event stream drops.
+    // Stop automatically once the execution reaches a terminal status (7/8/9/10)
+    // so open tabs viewing completed executions do not poll every second forever.
+    refetchInterval: (query) => {
+      if (pollMs <= 0) return false;
+      const st = query.state.data?.status;
+      if (st === 7 || st === 8 || st === 9 || st === 10) return false;
+      return pollMs;
+    },
     refetchIntervalInBackground: pollMs > 0,
   });
 }
@@ -130,7 +132,7 @@ export function useStreamExecutionEvents(opts: {
   };
   return useStream({
     name: "execution-events",
-    stream: (req) => executionClient.streamExecutionEvents(req),
+    stream: (req, opts) => executionClient.streamExecutionEvents(req, opts),
     request,
     getEventId: (resp: StreamExecutionEventsResponse) => {
       const evt = resp.event;
@@ -231,7 +233,7 @@ export function useBatchDeleteExecutions() {
 
 // --- Tier 2 approval ---
 
-export function useListPendingApprovals(executionId?: string) {
+export function useListPendingApprovals(executionId?: string, opts?: { enabled?: boolean }) {
   return useQuery({
     queryKey: executionKeys.pendingApprovals(executionId),
     queryFn: async () => {
@@ -240,6 +242,7 @@ export function useListPendingApprovals(executionId?: string) {
       });
       return res.approvals as ApprovalRequest[];
     },
+    enabled: opts?.enabled ?? true,
     refetchInterval: 5_000, // poll every 5s for pending approvals
   });
 }

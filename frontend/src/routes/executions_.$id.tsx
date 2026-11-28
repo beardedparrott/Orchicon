@@ -156,8 +156,8 @@ function ExecutionDetailPage() {
   });
   useEffect(() => setStreamStatus(status), [status]);
 
-  // Tier 2 pending approvals (docs/05 §7.1).
-  const { data: pendingApprovals } = useListPendingApprovals(id);
+  // Tier 2 pending approvals (docs/05 §7.1) — skip 5s polling on terminal executions.
+  const { data: pendingApprovals } = useListPendingApprovals(id, { enabled: !isTerminal });
 
   if (isLoading) {
     return (

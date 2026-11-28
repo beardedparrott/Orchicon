@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { TerminalSquare } from "lucide-react";
 import type { ParsedTool } from "@/components/executions/sessionItems";
 import { collapseWhitespace, isWebTool, rowSubject } from "@/lib/tool-row-subject";
@@ -8,7 +8,7 @@ interface ToolCardProps {
   className?: string;
 }
 
-export function ToolCard({ tool, className }: ToolCardProps) {
+export const ToolCard = memo(function ToolCard({ tool, className }: ToolCardProps) {
   const [open, setOpen] = useState(false);
   const hasOutput = tool.output.length > 0;
   // A FAILED CALL'S REASON IS DRAWN IN FULL, OUTSIDE THE TOGGLE. Truncating output to a byte count and a
@@ -115,4 +115,4 @@ export function ToolCard({ tool, className }: ToolCardProps) {
       </div>
     </div>
   );
-}
+});

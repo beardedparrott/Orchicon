@@ -197,6 +197,7 @@ on this host — see [ARCHITECTURE.md §One shape](ARCHITECTURE.md).
 |---|---|
 | `<install-dir>/orchicon` | The `orchicon` binary (control plane + embedded frontend) |
 | `~/.local/share/orchicon/` | Runtime state, PID files, logs (`.dev/`), blob store (`data/`) |
+| `~/.orchicon/tls/` | Per-user local Root CA and localhost certificate for HTTPS + HTTP/2 (`orchicon tls status`) |
 
 ### Commands
 
@@ -204,7 +205,8 @@ on this host — see [ARCHITECTURE.md §One shape](ARCHITECTURE.md).
 |---|---|
 | `orchicon serve` | Run the control plane with embedded frontend (headless) |
 | `orchicon serve --detach` / `--stop` | Fork/stop a background server |
-| `orchicon install` | One-command setup: acquire the infrastructure binaries (Postgres, NATS), start the runtime daemon, start this instance's services and plane, print connection info. Offers the optional runtime images (default: none) |
+| `orchicon install` | One-command setup: acquire the infrastructure binaries (Postgres, NATS), provision local TLS + HTTP/2 certs, start the runtime daemon, start this instance's services and plane, print connection info. Offers the optional runtime images (default: none) |
+| `orchicon tls <install\|uninstall\|status\|path>` | Manage the per-user local Root CA + localhost cert (`~/.orchicon/tls`) and OS/browser trust stores for local HTTPS + HTTP/2 (prints the optional Linux `sudo` system-CA command when installing non-root) |
 | `orchicon runtime-daemon` | Host process owning the Docker socket; owns the warm pool of per-workflow runtime containers |
 | `orchicon runtime-supervisor` | Runtime container PID 1 (hosts the container's adapter serve, when the run needs one) |
 | `orchicon runtime-client` | Forwards daemon requests (serve handshake / ping) into the runtime container |
@@ -239,10 +241,14 @@ tasks are in the `Makefile` (`make help`).
 
 ```bash
 make instance-build           # build bin/orchicon + bin/orch (binaries only — no image)
-make instance-up              # start the dev instance on :8080 (host plane + services)
+make instance-up              # start the dev instance on :8080 (HTTPS + HTTP/2 by default)
 # or: scripts/orchicon.sh start dev
 curl http://localhost:8080/healthz   # {"status":"ok"}
+# Web UI: https://localhost:8080 (http://localhost:8080 redirects to https://)
+# Inspect/manage local CA trust: ./bin/orchicon tls status
 ```
+
+Local HTTPS + HTTP/2 is enabled automatically (`ORCHICON_TLS_MODE=auto`). On Windows (`CurrentUser\Root`), macOS (Login Keychain), and Linux browsers (NSS via `certutil`), `orchicon install` trusts the local CA automatically without admin/root. On Linux, `curl` and `orchicon-desktop` (WebKitGTK) read the root-owned system CA store instead of NSS — run `orchicon tls status` for the exact distro one-liner if you want system-store trust (see [USERGUIDE.md](USERGUIDE.md#local-https--http2-orchicon-tls)).
 
 Frontend development against a running instance: `make fe-install` (first
 time) then `make fe-dev` — the Vite dev server on :5173 proxies the API to

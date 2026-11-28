@@ -9,13 +9,13 @@ import (
 	"github.com/beardedparrott/orchicon/internal/containerengine"
 	"io"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/beardedparrott/orchicon/internal/localtls"
 	"github.com/beardedparrott/orchicon/internal/procwin"
 )
 
@@ -102,9 +102,19 @@ func PlaneEnv(instance string, ports map[string]int, hostDataDir, runtimeSocket 
 	if url != "" {
 		env = append(env, "ORCHICON_PLANE_PUBLIC_URL="+url)
 	}
-	// Identity/keys the operator already set are INHERITED rather than invented — a deployment that
-	// picked its own tenant or signing key must keep them.
-	for _, k := range []string{"ORCHICON_DEPLOYMENT_TENANT_ID", "ORCHICON_AUTH_SIGNING_KEY", "ORCHICON_SECRETS_KEK"} {
+	// Identity/keys and TLS overrides the operator already set are INHERITED rather than invented —
+	// a deployment that picked its own tenant, signing key, or TLS config must keep them.
+	for _, k := range []string{
+		"ORCHICON_DEPLOYMENT_TENANT_ID",
+		"ORCHICON_AUTH_SIGNING_KEY",
+		"ORCHICON_SECRETS_KEK",
+		"ORCHICON_TLS_MODE",
+		"ORCHICON_TLS_DIR",
+		"ORCHICON_TLS_CERT_FILE",
+		"ORCHICON_TLS_KEY_FILE",
+		"ORCHICON_TLS_EXTRA_HOSTS",
+		"ORCHICON_TLS_REDIRECT",
+	} {
 		if v, ok := os.LookupEnv(k); ok && v != "" {
 			env = append(env, k+"="+v)
 		}
@@ -143,9 +153,10 @@ type Health struct {
 // Healthy reports whether the plane is reachable AND answers 200.
 func (h Health) Healthy() bool { return h.Reachable && h.StatusCode == 200 }
 
-// Probe is the ONE health probe.
+// Probe is the ONE health probe. Uses a transport that trusts Orchicon's local
+// Root CA (and speaks HTTP/2) so both http:// and https:// planes verify cleanly.
 func Probe(url string, timeout time.Duration) Health {
-	client := &http.Client{Timeout: timeout}
+	client := localtls.HTTPClient("", timeout)
 	resp, err := client.Get(url)
 	if err != nil {
 		return Health{Reachable: false, Err: err}

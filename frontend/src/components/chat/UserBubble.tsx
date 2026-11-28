@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 
 import { Markdown } from "@/components/markdown";
 
@@ -27,7 +27,7 @@ interface UserBubbleProps {
   actions?: ReactNode;
 }
 
-export function UserBubble({ text, source = "you", at, className, highlight = "", actions }: UserBubbleProps) {
+export const UserBubble = memo(function UserBubble({ text, source = "you", at, className, highlight = "", actions }: UserBubbleProps) {
   const label =
     source === "nudge"
       ? "liveness check"
@@ -65,4 +65,4 @@ export function UserBubble({ text, source = "you", at, className, highlight = ""
       </div>
     </div>
   );
-}
+});

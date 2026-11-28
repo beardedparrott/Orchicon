@@ -19,6 +19,7 @@ import (
 
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
 	apiv1connect "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1/apiv1connect"
+	"github.com/beardedparrott/orchicon/internal/localtls"
 )
 
 // SessionClient carries refreshable password-mode state.
@@ -97,7 +98,7 @@ type RefreshResponse struct {
 }
 
 func tlsConfig(insecure bool) *tls.Config {
-	return &tls.Config{InsecureSkipVerify: insecure}
+	return localtls.ClientTLSConfig("", insecure)
 }
 
 // refreshTransports holds ONE transport per TLS mode, shared by every refresh attempt.
@@ -113,7 +114,8 @@ func refreshTransportFor(insecure bool) *http.Transport {
 		return tr
 	}
 	tr := &http.Transport{
-		TLSClientConfig: tlsConfig(insecure),
+		TLSClientConfig:   tlsConfig(insecure),
+		ForceAttemptHTTP2: true,
 		// BOUNDED, because this client is long-lived.
 		MaxIdleConns:        4,
 		MaxIdleConnsPerHost: 2,

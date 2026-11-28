@@ -11,12 +11,14 @@
 // re-flowed: the notices are written as (what was lost) / (why it ran) / (where the
 // original went), and running them together would bury the archive path.
 
+import { memo } from "react";
+
 interface NoticeBubbleProps {
   text: string;
   className?: string;
 }
 
-export function NoticeBubble({ text, className }: NoticeBubbleProps) {
+export const NoticeBubble = memo(function NoticeBubble({ text, className }: NoticeBubbleProps) {
   const paragraphs = text
     .split(/\n{2,}/)
     .map((p) => p.trim())
@@ -39,4 +41,4 @@ export function NoticeBubble({ text, className }: NoticeBubbleProps) {
       </div>
     </div>
   );
-}
+});

@@ -1,7 +1,7 @@
-import { useMemo, useCallback, useEffect, useState } from "react";
+import { useMemo, useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useSession } from "@/auth/auth";
-import { authClient, executionClient, workflowClient, projectClient, workItemClient } from "@/api/clients";
+import { authClient, executionClient, workflowClient, workItemClient } from "@/api/clients";
 import { useNotificationCursor } from "./useNotificationCursor";
 import type { AuditEvent } from "@/api/gen/orchicon/api/v1/auth_service_pb";
 import { WorkflowRunStatus } from "@/api/gen/orchicon/api/v1/workflow_pb";
@@ -353,10 +353,19 @@ export function mergeNotifications(
   return deduped;
 }
 
-export function useNotifications(opts?: { enabled?: boolean }) {
+export function useNotifications(opts?: { enabled?: boolean; open?: boolean }) {
   const session = useSession();
   const enabled = (opts?.enabled ?? true) && !!session.authenticated;
+  const open = opts?.open ?? false;
   const { lastReadAt, markRead } = useNotificationCursor();
+
+  // NotificationBell is mounted in TopHeader on EVERY tab. Polling 4+ endpoints
+  // every 15s (plus on every window focus) while the panel is closed multiplies
+  // across open tabs and starves the browser's connection pool. Poll gently
+  // (60s) when closed for the unread dot, and step up to 15s + immediate
+  // refresh when the user opens the panel.
+  const pollMs = open ? 15_000 : 60_000;
+  const staleMs = open ? 10_000 : 45_000;
 
   const auditQuery = useQuery({
     queryKey: ["notifications", "audit", session.tenant_id ?? "", session.identity_id ?? ""],
@@ -365,10 +374,10 @@ export function useNotifications(opts?: { enabled?: boolean }) {
       return (res.events ?? []) as AuditEvent[];
     },
     enabled,
-    refetchInterval: 15_000,
+    refetchInterval: pollMs,
     refetchIntervalInBackground: false,
-    refetchOnWindowFocus: true,
-    staleTime: 10_000,
+    refetchOnWindowFocus: open,
+    staleTime: staleMs,
     retry: 1,
   });
 
@@ -381,10 +390,10 @@ export function useNotifications(opts?: { enabled?: boolean }) {
       return (res.runs ?? []) as unknown[];
     },
     enabled,
-    refetchInterval: 15_000,
+    refetchInterval: pollMs,
     refetchIntervalInBackground: false,
-    refetchOnWindowFocus: true,
-    staleTime: 10_000,
+    refetchOnWindowFocus: open,
+    staleTime: staleMs,
     retry: 1,
   });
 
@@ -395,49 +404,28 @@ export function useNotifications(opts?: { enabled?: boolean }) {
       return (res.executions ?? []) as unknown[];
     },
     enabled,
-    refetchInterval: 15_000,
+    refetchInterval: pollMs,
     refetchIntervalInBackground: false,
-    refetchOnWindowFocus: true,
-    staleTime: 10_000,
+    refetchOnWindowFocus: open,
+    staleTime: staleMs,
     retry: 1,
   });
 
-  const projectsQuery = useQuery({
-    queryKey: ["notifications", "projects", session.tenant_id ?? ""],
-    queryFn: async () => {
-      const res = await projectClient.listProjects({ pageSize: 20 });
-      return (res.projects ?? []) as { id: string }[];
-    },
-    enabled,
-    refetchInterval: 30_000,
-    refetchIntervalInBackground: false,
-    refetchOnWindowFocus: true,
-    staleTime: 20_000,
-    retry: 1,
-  });
-
+  // Single tenant-wide RPC (empty projectId = all projects) instead of
+  // listProjects + N per-project listWorkItems fan-out on every poll.
   const recurringQuery = useQuery({
-    queryKey: ["notifications", "recurring", session.tenant_id ?? "", (projectsQuery.data ?? []).map((p) => p.id).join(",")],
+    queryKey: ["notifications", "recurring", session.tenant_id ?? ""],
     queryFn: async () => {
-      const projects = projectsQuery.data ?? [];
-      if (projects.length === 0) return [] as WorkItem[];
-      const all: WorkItem[] = [];
-      await Promise.all(
-        projects.map(async (p) => {
-          try {
-            const res = await workItemClient.listWorkItems({
-              projectId: p.id,
-              recurringFilter: RecurringFilter.ONLY_RECURRING,
-              pageSize: 20,
-              // created_at, NOT updated_at: ListWorkItems honours only
-              // title|priority|created_at and silently falls back to id order otherwise.
-              sortBy: "created_at",
-              sortOrder: "desc",
-            });
-            all.push(...((res.workItems ?? []) as WorkItem[]));
-          } catch { /* per-project listing failure is non-fatal for notifications */ }
-        }),
-      );
+      const res = await workItemClient.listWorkItems({
+        projectId: "",
+        recurringFilter: RecurringFilter.ONLY_RECURRING,
+        pageSize: 20,
+        // created_at, NOT updated_at: ListWorkItems honours only
+        // title|priority|created_at and silently falls back to id order otherwise.
+        sortBy: "created_at",
+        sortOrder: "desc",
+      });
+      const all = [...((res.workItems ?? []) as WorkItem[])];
       all.sort((a, b) => {
         const at = workItemTimestamps(a);
         const bt = workItemTimestamps(b);
@@ -445,19 +433,34 @@ export function useNotifications(opts?: { enabled?: boolean }) {
       });
       return all.slice(0, 20);
     },
-    enabled: enabled && !!projectsQuery.data && projectsQuery.data.length > 0,
-    refetchInterval: 15_000,
+    enabled,
+    refetchInterval: pollMs,
     refetchIntervalInBackground: false,
-    refetchOnWindowFocus: true,
-    staleTime: 10_000,
+    refetchOnWindowFocus: open,
+    staleTime: staleMs,
     retry: 1,
   });
 
+  // Refresh immediately when the operator opens the panel so the list is fresh
+  // despite the gentler closed-state poll interval.
+  const wasOpenRef = useRef(open);
+  useEffect(() => {
+    if (open && !wasOpenRef.current && enabled) {
+      void auditQuery.refetch();
+      void workflowRunsQuery.refetch();
+      void executionsQuery.refetch();
+      void recurringQuery.refetch();
+    }
+    wasOpenRef.current = open;
+  }, [open, enabled, auditQuery, workflowRunsQuery, executionsQuery, recurringQuery]);
+
+  // Only tick relative timestamps while the panel is actually visible.
   const [, setTick] = useState(0);
   useEffect(() => {
+    if (!open) return;
     const id = setInterval(() => setTick((x) => x + 1), 30_000);
     return () => clearInterval(id);
-  }, []);
+  }, [open]);
 
   const items: NotificationItem[] = useMemo(() => {
     return mergeNotifications(
@@ -499,7 +502,6 @@ export function useNotifications(opts?: { enabled?: boolean }) {
       auditQuery.refetch();
       workflowRunsQuery.refetch();
       executionsQuery.refetch();
-      projectsQuery.refetch();
       recurringQuery.refetch();
     },
     markItemRead,

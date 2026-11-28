@@ -1,4 +1,4 @@
-import { Children, cloneElement, isValidElement } from "react";
+import { Children, cloneElement, isValidElement, memo, useMemo } from "react";
 import type { ReactElement, ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkEmoji from "remark-emoji";
@@ -150,13 +150,17 @@ const COMPONENTS: Components = {
   ),
 };
 
+// Module-level plugin arrays so ReactMarkdown never sees a fresh array reference on re-render.
+const REMARK_PLUGINS = [remarkGfm, remarkEmoji];
+const REMARK_PLUGINS_PRESERVE_BREAKS = [remarkGfm, remarkEmoji, remarkHardBreaks];
+
 // NOTE ON `prose-custom`, which used to be on the wrapper div: it was DEAD. Introduced with this
 // component and never defined — not in src/index.css (checked across the whole tree, and absent
 // from the built stylesheet too), and `@tailwindcss/typography`, whose `prose` modifiers the name
 // imitates, is not a dependency. It styled nothing. It also was not needed: the wrapper sets the
 // text utilities it actually wants (text-sm / leading-relaxed / the wrapping rule) and every
 // element is styled explicitly through COMPONENTS below, so dropping the class changes no pixel.
-export function Markdown({
+export const Markdown = memo(function Markdown({
   children,
   className,
   preserveBreaks = false,
@@ -182,15 +186,16 @@ export function Markdown({
    */
   highlight?: string;
 }) {
+  const components = useMemo(() => componentsFor(highlight), [highlight]);
   if (!children) return null;
   const remarkPlugins = preserveBreaks
-    ? [remarkGfm, remarkEmoji, remarkHardBreaks]
-    : [remarkGfm, remarkEmoji];
+    ? REMARK_PLUGINS_PRESERVE_BREAKS
+    : REMARK_PLUGINS;
   return (
     <div className={cn("text-sm leading-relaxed break-words [overflow-wrap:anywhere]", className)}>
-      <ReactMarkdown components={componentsFor(highlight)} remarkPlugins={remarkPlugins}>
+      <ReactMarkdown components={components} remarkPlugins={remarkPlugins}>
         {children}
       </ReactMarkdown>
     </div>
   );
-}
+});
