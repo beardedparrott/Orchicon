@@ -1,5 +1,5 @@
 import { createRoute, useNavigate } from "@tanstack/react-router";
-import { useState, useCallback, useRef, useEffect, useMemo, type MutableRefObject } from "react";
+import { memo, useState, useCallback, useRef, useEffect, useMemo, type MutableRefObject } from "react";
 import {
   Plus,
   Trash2,
@@ -283,6 +283,25 @@ const EMPTY_STREAM: ConvStream = {
   asks: [],
 };
 
+// Coalesce consecutive same-kind/same-phase text or reasoning chunks in O(1) at
+// the tail instead of growing `items` to thousands of per-token entries per turn.
+// Preserves the first chunk's key and arrival timestamp so React keys and bubble
+// timestamps remain stable across chunks.
+function appendStreamItem(
+  prevItems: StreamItem[],
+  kind: "text" | "reasoning",
+  content: string,
+  key: string,
+): StreamItem[] {
+  const last = prevItems[prevItems.length - 1];
+  if (last && last.kind === kind && last.phase === "p-0") {
+    const next = prevItems.slice();
+    next[next.length - 1] = { ...last, text: last.text + content };
+    return next;
+  }
+  return [...prevItems, { kind, text: content, at: Date.now(), key, phase: "p-0" }];
+}
+
 // THERE IS NO LAST-RESORT MODEL, because every candidate was a lie.
 //
 // This mirrored the server's old hardcoded fallback, `opencode/deepseek-v4-flash-free`, and the
@@ -310,8 +329,25 @@ function useNow(intervalMs: number | false): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!intervalMs) return;
-    const t = window.setInterval(() => setNow(Date.now()), intervalMs);
-    return () => window.clearInterval(t);
+    const tick = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      setNow(Date.now());
+    };
+    const t = window.setInterval(tick, intervalMs);
+    const onVis = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        setNow(Date.now());
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVis);
+    }
+    return () => {
+      window.clearInterval(t);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVis);
+      }
+    };
   }, [intervalMs]);
   return now;
 }
@@ -396,6 +432,16 @@ function AskOrchiconPage() {
   // the restore effect re-arms it, making the Stop button flicker continuously
   // and unclickable. Set true while runStream's for-await runs, false after.
   const liveStreamRef = useRef<Record<string, boolean>>({});
+  // Live mirror of `streams` so visibility/unmount handlers can inspect active
+  // slots without re-subscribing listeners on every incoming chunk.
+  const streamsRef = useRef<Record<string, ConvStream>>(streams);
+  streamsRef.current = streams;
+  // Per-conversation AbortController for WatchTurnStream / ChatStream /
+  // InterjectConversationTurn sockets so unmount, stop, and tab-hide actually
+  // release the underlying HTTP connection instead of leaking browser slots.
+  const streamAbortRef = useRef<Record<string, AbortController>>({});
+  const streamAckedRef = useRef<Record<string, boolean>>({});
+  const hiddenPauseRef = useRef(false);
   // Per-conversation sent text, mirrored out of the stream slot so the
   // completion effect can copy it on reply-failure without depending on
   // `streams` (which changes on every chunk and would re-run the effect).
@@ -717,23 +763,31 @@ function AskOrchiconPage() {
   //
   // It is carried on the message's `reasoning` field (one entry per bubble, boundaries preserved) and an
   // EMPTY content, so MessageBubble draws a ReasoningBubble and no empty assistant shell.
-  const liveBlocks: TranscriptBlock[] = hasLive
-    ? groupedStream
-        .filter((it) => it.kind === "text" || it.kind === "user" || it.kind === "reasoning")
-        .map((it) => ({
-          kind: "message" as const,
-          at: it.at,
-          message: {
-            id: `live-${it.key}`,
-            role: "assistant",
-            content: it.kind === "reasoning" ? "" : it.text,
-            ...(it.kind === "reasoning" ? { reasoning: [it.text] } : {}),
-          } as ChatMessage,
-        }))
-    : [];
+  const liveBlocks = useMemo<TranscriptBlock[]>(
+    () =>
+      hasLive
+        ? groupedStream
+            .filter((it) => it.kind === "text" || it.kind === "user" || it.kind === "reasoning")
+            .map((it) => ({
+              kind: "message" as const,
+              at: it.at,
+              message: {
+                id: `live-${it.key}`,
+                role: "assistant",
+                content: it.kind === "reasoning" ? "" : it.text,
+                ...(it.kind === "reasoning" ? { reasoning: [it.text] } : {}),
+              } as ChatMessage,
+            }))
+        : [],
+    [hasLive, groupedStream],
+  );
 
-  const durableOrdered = orderInjectedBeforeReply(
-    dropSupersededMirror(messages ?? [], pendingReplyId, isStreaming, liveItemsPresent),
+  const durableOrdered = useMemo(
+    () =>
+      orderInjectedBeforeReply(
+        dropSupersededMirror(messages ?? [], pendingReplyId, isStreaming, liveItemsPresent),
+      ),
+    [messages, pendingReplyId, isStreaming, liveItemsPresent],
   );
 
   // THE LIVE REPLY TAKES ITS ANCHOR IN THE TRANSCRIPT, not a trailing section (§ anchorLiveReply).
@@ -742,10 +796,14 @@ function AskOrchiconPage() {
   // render, the search blocks and the mirror selection — so merging later would leave one of them disagreeing
   // about where the streaming text sits. The merged blocks carry the anchor row's own position, which is what
   // keeps a streaming reply BELOW an interjection that a refresh made durable.
-  const anchored = anchorLiveReply(
-    durableOrdered,
-    liveBlocks.map((b) => (b as { kind: "message"; message: ChatMessage }).message),
-    pendingReplyId,
+  const anchored = useMemo(
+    () =>
+      anchorLiveReply(
+        durableOrdered,
+        liveBlocks.map((b) => (b as { kind: "message"; message: ChatMessage }).message),
+        pendingReplyId,
+      ),
+    [durableOrdered, liveBlocks, pendingReplyId],
   );
   const durableMessages = anchored.messages;
 
@@ -778,8 +836,14 @@ function AskOrchiconPage() {
   // So it is LIFTED OUT of the row and emitted after the live items, which is where it belongs: the newest
   // thing in the turn, and the thing being asked of the operator. Only while live items exist — with no live
   // stream the row IS the turn (a reload, another tab), and the card draws in its own place.
-  const inFlightMsg = durableMessages.find((m) => m.id === pendingReplyId);
-  const liftedCard = hasLive && inFlightMsg ? askCardOf(activeConvId ?? "", inFlightMsg) : null;
+  const inFlightMsg = useMemo(
+    () => durableMessages.find((m) => m.id === pendingReplyId),
+    [durableMessages, pendingReplyId],
+  );
+  const liftedCard = useMemo(
+    () => (hasLive && inFlightMsg ? askCardOf(activeConvId ?? "", inFlightMsg) : null),
+    [hasLive, inFlightMsg, activeConvId],
+  );
 
   // A LIVE BLOCK HAS NO createdAt, so it must borrow its ANCHOR's clock.
   //
@@ -795,29 +859,32 @@ function AskOrchiconPage() {
   // liveBlockAt: the live copy takes the anchor row's clock, so its sort key agrees with the position
   // anchorLiveReply already gave it — and a consent card arriving mid-turn is inserted against a truthful
   // time rather than against zero.
-  const liveAtById = new Map<string, number>();
-  for (const b of liveBlocks) {
-    if (b.kind === "message") liveAtById.set(b.message.id, b.at);
-  }
-  const anchorAt = Number(inFlightMsg?.createdAt?.seconds ?? 0) * 1000;
+  const transcriptBlocks = useMemo<TranscriptBlock[]>(() => {
+    const liveAtById = new Map<string, number>();
+    for (const b of liveBlocks) {
+      if (b.kind === "message") liveAtById.set(b.message.id, b.at);
+    }
+    const anchorAt = Number(inFlightMsg?.createdAt?.seconds ?? 0) * 1000;
 
-  const transcriptBlocks: TranscriptBlock[] = [];
-  for (const msg of durableMessages) {
-    const liveAt = liveAtById.get(msg.id);
-    transcriptBlocks.push({
-      kind: "message",
-      at:
-        liveAt === undefined
-          ? Number(msg.createdAt?.seconds ?? 0) * 1000
-          : liveBlockAt(anchorAt, liveAt),
-      message: msg,
-    });
-  }
-  if (showOptimistic) {
-    // Stamped LAST so the echo lands at the end of what has arrived, which is
-    // where a just-sent message belongs.
-    transcriptBlocks.push({ kind: "optimistic", at: Date.now(), text: optimisticUserMsg! });
-  }
+    const blocks: TranscriptBlock[] = [];
+    for (const msg of durableMessages) {
+      const liveAt = liveAtById.get(msg.id);
+      blocks.push({
+        kind: "message",
+        at:
+          liveAt === undefined
+            ? Number(msg.createdAt?.seconds ?? 0) * 1000
+            : liveBlockAt(anchorAt, liveAt),
+        message: msg,
+      });
+    }
+    if (showOptimistic) {
+      // Stamped LAST so the echo lands at the end of what has arrived, which is
+      // where a just-sent message belongs.
+      blocks.push({ kind: "optimistic", at: Date.now(), text: optimisticUserMsg! });
+    }
+    return blocks;
+  }, [durableMessages, liveBlocks, inFlightMsg, showOptimistic, optimisticUserMsg]);
 
   // IN-TRANSCRIPT SEARCH (acceptance: filter matching messages case-insensitively,
   // show a match count, step with prev/next, an explicit no-match state, and clearing
@@ -842,18 +909,22 @@ function AskOrchiconPage() {
   // each match counted twice, and next/prev stepped onto the same words in two copies, one of which is
   // drawn nowhere. Tied to the same `anchored.inserted` flag the trailing section uses, so there is one
   // copy in the search exactly when there is one copy on screen.
-  const searchBlocks = searchActive
-    ? [
-        ...transcriptBlocks.filter(
-          (b) =>
-            !(
-              b.kind === "message" &&
-              mirrorRowProseLifted(b.message, pendingReplyId, isStreaming, liveItemsPresent)
+  const searchBlocks = useMemo(
+    () =>
+      searchActive
+        ? [
+            ...transcriptBlocks.filter(
+              (b) =>
+                !(
+                  b.kind === "message" &&
+                  mirrorRowProseLifted(b.message, pendingReplyId, isStreaming, liveItemsPresent)
+                ),
             ),
-        ),
-        ...(anchored.inserted ? [] : liveBlocks),
-      ]
-    : transcriptBlocks;
+            ...(anchored.inserted ? [] : liveBlocks),
+          ]
+        : transcriptBlocks,
+    [searchActive, transcriptBlocks, pendingReplyId, isStreaming, liveItemsPresent, anchored.inserted, liveBlocks],
+  );
 
   // AN UNANSWERED QUESTION IS NOT A TRANSCRIPT ENTRY — IT BELONGS AT THE BOTTOM.
   //
@@ -874,19 +945,30 @@ function AskOrchiconPage() {
   // When a question is answered it moves to the settled side and takes its place in the timeline, so a
   // scroll-back still shows what was asked and what was chosen.
   const asksAll = activeStream?.asks;
-  const settledAsks = (asksAll ?? []).filter((a) => a.outcome !== null);
-  const openAsks = (asksAll ?? []).filter((a) => a.outcome === null);
+  const { settledAsks, openAsks } = useMemo(() => {
+    const settledAsks = (asksAll ?? []).filter((a) => a.outcome !== null);
+    const openAsks = (asksAll ?? []).filter((a) => a.outcome === null);
+    return { settledAsks, openAsks };
+  }, [asksAll]);
 
-  const transcriptSlots: TranscriptSlot[] = interleave(searchBlocks, settledAsks);
-  const visibleSlots = filterByQuery(
-    transcriptSlots,
-    searchQuery,
-    slotSearchText,
-    (slot) => slot.isAsk,
+  const transcriptSlots = useMemo<TranscriptSlot[]>(
+    () => interleave(searchBlocks, settledAsks),
+    [searchBlocks, settledAsks],
   );
-  const searchMatchCount = searchActive
-    ? visibleSlots.filter((slot) => !slot.isAsk).length
-    : 0;
+  const visibleSlots = useMemo(
+    () =>
+      filterByQuery(
+        transcriptSlots,
+        searchQuery,
+        slotSearchText,
+        (slot) => slot.isAsk,
+      ),
+    [transcriptSlots, searchQuery],
+  );
+  const searchMatchCount = useMemo(
+    () => (searchActive ? visibleSlots.filter((slot) => !slot.isAsk).length : 0),
+    [searchActive, visibleSlots],
+  );
   // Refs to the rendered match wrappers, so next/prev can bring the current match
   // into the middle of the viewport.
   const searchMatchRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -1019,10 +1101,9 @@ function AskOrchiconPage() {
     // There is no conversation-changes stream to subscribe to (the Ask service has List/Get and the per-turn
     // streams, and nothing that broadcasts a mode change), so a slow poll is what makes the two clients agree.
     //
-    // 5s at rest is the same cadence the TUI's rolling window already uses for its own list re-read, and it is
-    // the bound on how long the mode control can disagree with the boundary the SERVER will enforce — which is
-    // the case that matters, because a stale control turns a correct refusal into an inexplicable one.
-    setListPollMs(anyStreaming || serverRunning ? 3000 : 5000);
+    // 15s at rest syncs cross-client mode/title changes (with instant refetch on
+    // window focus) without creating steady multi-tab polling churn.
+    setListPollMs(anyStreaming || serverRunning ? 3000 : 15000);
   }, [conversations, anyStreaming]);
   const createConv = useCreateConversation();
   // The tenant's projects, for the scope dropdown. Every project is listed, including ones with no
@@ -1466,6 +1547,9 @@ function AskOrchiconPage() {
     async (convId: string) => {
       try {
         await abortTurn.mutateAsync(convId);
+        streamAbortRef.current[convId]?.abort();
+        delete streamAbortRef.current[convId];
+        delete streamAckedRef.current[convId];
         liveStreamRef.current[convId] = false;
         delete sentTextRef.current[convId];
         setStream(convId, (prev) => ({
@@ -1516,13 +1600,20 @@ function AskOrchiconPage() {
   // No duplicate turns (watch dispatches nothing), no dispatchGen race.
   const runWatch = useCallback(
     async (convId: string, replyId: string, gen: number): Promise<void> => {
+      streamAbortRef.current[convId]?.abort();
+      const ac = new AbortController();
+      streamAbortRef.current[convId] = ac;
       let watch;
       try {
-        watch = askOrchiconClient.watchTurnStream({
-          conversationId: convId,
-          assistantMessageId: replyId,
-        });
+        watch = askOrchiconClient.watchTurnStream(
+          {
+            conversationId: convId,
+            assistantMessageId: replyId,
+          },
+          { signal: ac.signal },
+        );
       } catch {
+        if (streamAbortRef.current[convId] === ac) delete streamAbortRef.current[convId];
         return; // poll resolves completion; a failed watch is not fatal
       }
       liveStreamRef.current[convId] = true;
@@ -1538,10 +1629,7 @@ function AskOrchiconPage() {
               setStream(convId, (prev) => ({
                 ...prev,
                 reconnecting: false,
-                items: [
-                  ...prev.items,
-                  { kind: "text", text: content, at: Date.now(), key, phase: "p-0" },
-                ],
+                items: appendStreamItem(prev.items, "text", content, key),
               }));
             }
           } else if (chunk.event.case === "reasoning") {
@@ -1553,10 +1641,7 @@ function AskOrchiconPage() {
               setStream(convId, (prev) => ({
                 ...prev,
                 reconnecting: false,
-                items: [
-                  ...prev.items,
-                  { kind: "reasoning", text: content, at: Date.now(), key, phase: "p-0" },
-                ],
+                items: appendStreamItem(prev.items, "reasoning", content, key),
               }));
             }
           } else if (chunk.event.case === "heartbeat") {
@@ -1589,10 +1674,13 @@ function AskOrchiconPage() {
           }
         }
       } catch {
-        // Watch socket dropped again (or the hub closed on finalize) —
-        // the slot stays reconnecting and the poll resolves completion.
+        // Watch socket dropped again (or aborted on tab hide / unmount / hub close) —
+        // the slot stays reconnecting and the poll or visibilitychange re-dial resolves it.
       } finally {
         liveStreamRef.current[convId] = false;
+        if (streamAbortRef.current[convId] === ac) {
+          delete streamAbortRef.current[convId];
+        }
       }
     },
     [setStream, applyAsk],
@@ -1631,18 +1719,29 @@ function AskOrchiconPage() {
       const gen = (dispatchGenRef.current[convId] ?? 0) + 1;
       dispatchGenRef.current[convId] = gen;
 
+      streamAbortRef.current[convId]?.abort();
+      const ac = new AbortController();
+      streamAbortRef.current[convId] = ac;
+      streamAckedRef.current[convId] = false;
+
       const stream =
         mode === "interject"
-          ? askOrchiconClient.interjectConversationTurn({
-              conversationId: convId,
-              message: text,
-              attachments: attachments ?? [],
-            })
-          : askOrchiconClient.chatStream({
-              conversationId: convId,
-              message: text,
-              attachments: attachments ?? [],
-            });
+          ? askOrchiconClient.interjectConversationTurn(
+              {
+                conversationId: convId,
+                message: text,
+                attachments: attachments ?? [],
+              },
+              { signal: ac.signal },
+            )
+          : askOrchiconClient.chatStream(
+              {
+                conversationId: convId,
+                message: text,
+                attachments: attachments ?? [],
+              },
+              { signal: ac.signal },
+            );
 
       // fail tears down the stream slot ONLY when the turn was never acked
       // (no pendingReplyId) AND this stream is still the current dispatch.
@@ -1694,6 +1793,7 @@ function AskOrchiconPage() {
               reconnecting: false,
             }));
             acked = true;
+            streamAckedRef.current[convId] = true;
             // THE RAIL IS REFRESHED AT ONCE, so the row marks the conversation it just started. The ack is
             // the FIRST moment the turn provably exists server-side, and the running set already includes
             // this conversation from the LOCAL half (streams[convId].isStreaming, set by sendStreaming before
@@ -1709,16 +1809,7 @@ function AskOrchiconPage() {
               const key = nextChunkKey("st", seq);
               setStream(convId, (prev) => ({
                 ...prev,
-                items: [
-                  ...prev.items,
-                  {
-                    kind: "text",
-                    text: content,
-                    at: Date.now(),
-                    key,
-                    phase: "p-0",
-                  },
-                ],
+                items: appendStreamItem(prev.items, "text", content, key),
               }));
             }
           } else if (chunk.event.case === "reasoning") {
@@ -1729,16 +1820,7 @@ function AskOrchiconPage() {
               const key = nextChunkKey("sr", seq);
               setStream(convId, (prev) => ({
                 ...prev,
-                items: [
-                  ...prev.items,
-                  {
-                    kind: "reasoning",
-                    text: content,
-                    at: Date.now(),
-                    key,
-                    phase: "p-0",
-                  },
-                ],
+                items: appendStreamItem(prev.items, "reasoning", content, key),
               }));
             }
           } else if (chunk.event.case === "heartbeat") {
@@ -1785,14 +1867,62 @@ function AskOrchiconPage() {
         // until the page was reloaded.
         qc.invalidateQueries({ queryKey: askKeys.messages(convId) });
       } catch (err: unknown) {
+        if (ac.signal.aborted) {
+          // Intentional abort (tab hidden, unmount, or superseded dispatch).
+          // On tab-hide after ack, keep the slot attached so visibilitychange
+          // re-dials WatchTurnStream when the tab becomes visible again.
+          if (acked && hiddenPauseRef.current && dispatchGenRef.current[convId] === gen) {
+            setStream(convId, (prev) => ({ ...prev, isThinking: false, reconnecting: true }));
+          }
+          return acked;
+        }
         fail(err);
       } finally {
         liveStreamRef.current[convId] = false;
+        if (streamAbortRef.current[convId] === ac) {
+          delete streamAbortRef.current[convId];
+          delete streamAckedRef.current[convId];
+        }
       }
       return acked;
     },
     [toast, setStream, runWatch, applyAsk, qc],
   );
+
+  // Release open Ask stream sockets when the tab is hidden or the route unmounts
+  // so background tabs do not hold HTTP/1.1 connection slots (6 per origin).
+  // Acked turns keep running server-side; on return to visible we re-dial
+  // WatchTurnStream seamlessly.
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        hiddenPauseRef.current = true;
+        for (const [cid, ac] of Object.entries(streamAbortRef.current)) {
+          if (streamAckedRef.current[cid] !== false) {
+            ac.abort();
+          }
+        }
+      } else {
+        hiddenPauseRef.current = false;
+        for (const [cid, slot] of Object.entries(streamsRef.current)) {
+          if (slot.isStreaming && slot.pendingReplyId && !liveStreamRef.current[cid]) {
+            const gen = dispatchGenRef.current[cid] ?? 0;
+            dispatchGenRef.current[cid] = gen;
+            void runWatch(cid, slot.pendingReplyId, gen);
+          }
+        }
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      for (const ac of Object.values(streamAbortRef.current)) {
+        ac.abort();
+      }
+      streamAbortRef.current = {};
+      streamAckedRef.current = {};
+    };
+  }, [runWatch]);
 
   // A normal send: starts a fresh turn on the conversation.
   const sendStreaming = useCallback(
@@ -2339,6 +2469,31 @@ function AskOrchiconPage() {
     return [...durable, ...groupedStream] as ChatMessage[];
   }, [messages, isStreaming, groupedStream, pendingReplyId]);
 
+  // Stable array identity for ChatScrollContainer so unrelated ticks (such as
+  // the 1s activity-verb clock) do not force a layout-reflowing scroll effect.
+  const scrollItems = useMemo(
+    () => [displayMessages, isThinking, optimisticUserMsg],
+    [displayMessages, isThinking, optimisticUserMsg],
+  );
+
+  // Stable props for memoized MessageBubble rows so ticking or streaming only
+  // re-renders the active bubble instead of every historical markdown message.
+  const messageActionsDisabledReason =
+    isStreaming || serverTurnInFlight
+      ? "A reply is in progress — stop it or wait before removing messages"
+      : undefined;
+  const handleBubbleSelectOption = useCallback(
+    (label: string, askId: string) => {
+      if (askId) {
+        if (!activeConvId) return;
+        void handleAskDecision(activeConvId, askId, PermissionChoice.UNSPECIFIED, label);
+      } else {
+        void handleSendMessage(label);
+      }
+    },
+    [activeConvId, handleAskDecision, handleSendMessage],
+  );
+
   // (There was a `lastMessageId` here, used to decide whether a clarifying-question
   // card was still interactive by asking "does a later message exist?". That was right
   // while answering SENT the choice as the next user message, and became permanently
@@ -2600,9 +2755,7 @@ function AskOrchiconPage() {
             />
 
             {/* Messages — auto-stick scroll */}
-            <ChatScrollContainer
-              items={[displayMessages, isThinking, optimisticUserMsg]}
-            >
+            <ChatScrollContainer items={scrollItems}>
               <div className="space-y-4 px-6 py-6">
                 {msgsLoading && (
                   <p className="text-center text-sm text-muted-foreground">
@@ -2706,29 +2859,12 @@ function AskOrchiconPage() {
                             // card's only durable state. Sending the label as an ordinary message left
                             // the marker in place, so the card stayed open to every other client and
                             // came back on the next reload: "I answer it and it asks again".
-                            onSelectOption={(label, askId) =>
-                              askId
-                                ? void handleAskDecision(
-                                    activeConvId!,
-                                    askId,
-                                    PermissionChoice.UNSPECIFIED,
-                                    label,
-                                  )
-                                : handleSendMessage(label)
-                            }
+                            onSelectOption={handleBubbleSelectOption}
                             highlight={searchQuery}
                             // The per-message edit menu. Offered only when no turn is running: the server
                             // refuses a delete then, because the reply is being written as it streams.
-                            messageActions={
-                              <MessageActions
-                                disabledReason={
-                                  isStreaming || serverTurnInFlight
-                                    ? "A reply is in progress — stop it or wait before removing messages"
-                                    : undefined
-                                }
-                                onAction={(action) => handleMessageAction(block.message, action)}
-                              />
-                            }
+                            onMessageAction={handleMessageAction}
+                            actionsDisabledReason={messageActionsDisabledReason}
                             // The in-flight row's card is drawn after the live text instead (see
                             // liftedCard): inside this row it would be stranded mid-reply.
                             cardLifted={
@@ -3464,10 +3600,11 @@ function askCardOf(convId: string, message: ChatMessage) {
   };
 }
 
-function MessageBubble({
+const MessageBubble = memo(function MessageBubble({
   convId,
   message,
-  messageActions,
+  onMessageAction,
+  actionsDisabledReason,
   onRetry,
   onSelectOption,
   highlight = "",
@@ -3482,10 +3619,12 @@ function MessageBubble({
   convId: string;
   message: ChatMessage;
   /**
-   * messageActions is the per-message edit menu, passed DOWN rather than built here: this bubble renders every
-   * role, and only a USER message can be undone — the assistant reply is the model's record of what it did.
+   * Per-message edit action handler and optional disabled reason; rendered as
+   * `<MessageActions>` only for user messages so assistant rows don't allocate
+   * a fresh element tree on every parent render.
    */
-  messageActions?: React.ReactNode;
+  onMessageAction?: (message: ChatMessage, action: MessageActionValue) => void;
+  actionsDisabledReason?: string;
   onRetry?: () => void;
   // onSelectOption sends a clicked clarifying-question option as the answer to the
   // PAUSED turn (it goes over the reply RPC as the ask_user tool result).
@@ -3539,7 +3678,14 @@ function MessageBubble({
         text={message.content}
         source="you"
         highlight={highlight}
-        actions={messageActions}
+        actions={
+          onMessageAction ? (
+            <MessageActions
+              disabledReason={actionsDisabledReason}
+              onAction={(action) => onMessageAction(message, action)}
+            />
+          ) : undefined
+        }
         at={atOverride}
       />
     );
@@ -3673,7 +3819,7 @@ function MessageBubble({
       )}
     </>
   );
-}
+});
 
 // parseComposerCommand lives in @/lib/composer-command (a pure, unit-tested
 // module) because the grammar must stay identical to the TUI's ParseSlash — see

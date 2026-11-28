@@ -73,8 +73,9 @@ describe("useStream closes its connection", () => {
     ).toMatch(/abortRef\.current\?\.abort\(\)/);
   });
 
-  // And every hook in the app must actually declare the signal, or the fix covers one route only.
-  it("every useStream wrapper declares a signal-capable stream", () => {
+  // And every hook in the app must actually forward the second argument (`opts` carrying `{ signal }`),
+  // or `useStream`'s AbortController aborts nothing and every HTTP/1.1 stream leaks forever.
+  it("every useStream wrapper forwards the signal options argument to the Connect client", () => {
     for (const rel of [
       "src/api/executions.ts",
       "src/api/fileEdits.ts",
@@ -84,14 +85,11 @@ describe("useStream closes its connection", () => {
     ]) {
       const src = code(read(rel));
       expect(src, `${rel} does not name a stream`).toContain("stream:");
-      // Each wrapper passes a bare `(req) => client.method(req)`; the hook supplies the signal, so a
-      // wrapper only needs to NOT swallow the extra argument. Arrow functions with exactly one
-      // parameter would silently drop it — this pins that they take (req) and forward it.
       expect(
         src,
-        `${rel}: the stream arrow must forward its request argument (the hook passes the signal as ` +
-          `the second argument, and a zero-argument wrapper cannot honour an abort)`,
-      ).toMatch(/stream:\s*\(\s*req\s*\)\s*=>/);
+        `${rel}: the stream arrow MUST accept AND forward the second (options/signal) argument, ` +
+          `e.g. \`(req, opts) => client.stream*(req, opts)\` — a 1-arg wrapper silently drops the AbortSignal`,
+      ).toMatch(/stream:\s*\(\s*req\s*,\s*opts\s*\)\s*=>\s*[A-Za-z0-9_$.]+\(\s*req\s*,\s*opts\s*\)/);
     }
   });
 });
