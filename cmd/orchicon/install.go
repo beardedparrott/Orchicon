@@ -8,6 +8,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/config"
 	"github.com/beardedparrott/orchicon/internal/containerengine"
 	"github.com/beardedparrott/orchicon/internal/instancectl"
+	"github.com/beardedparrott/orchicon/internal/localtls"
 	workruntime "github.com/beardedparrott/orchicon/internal/runtime"
 	"github.com/beardedparrott/orchicon/internal/version"
 	"io"
@@ -400,6 +401,28 @@ func runInstallBody(args []string, log *slog.Logger, instance string, flags inst
 		}
 	}
 
+	// 4a. Provision local TLS certificate + best-effort browser/OS trust so browsers
+	// connect over HTTPS + HTTP/2 (ALPN "h2") without hitting HTTP/1.1's 6-socket cap.
+	// Strictly idempotent: when the CA + leaf are already valid and trusted in the
+	// OS/browser store, this does zero file or trust-store writes (important because
+	// `make rebuild-dev` and `scripts/orchicon.sh rebuild prod` also run through here).
+	tlsDisabled := strings.ToLower(strings.TrimSpace(os.Getenv("ORCHICON_TLS_MODE"))) == "off"
+	var tlsOutcome localtls.TrustResult
+	var tlsSetupErr error
+	if !tlsDisabled {
+		if bundle, tlsErr := localtls.Ensure(localtls.DefaultDir(), nil); tlsErr != nil {
+			tlsSetupErr = tlsErr
+			fmt.Printf("note: local TLS cert setup skipped (%v) — plain HTTP still works\n", tlsErr)
+		} else if status := localtls.TrustStatus(bundle.CAPath); bundle.CreatedCA || bundle.CreatedLeaf || !status.Trusted {
+			installPhase("configuring local TLS certificate (HTTP/2)")
+			tlsOutcome = localtls.InstallTrust(bundle.CAPath)
+			fmt.Println(tlsOutcome.Summary())
+		} else {
+			tlsOutcome = status
+			fmt.Printf("orchicon: local TLS certificate already configured and trusted (%s)\n", bundle.CertPath)
+		}
+	}
+
 	// 4b. BRING THE SERVICES UP — ALWAYS AS HOST PROCESSES.
 	//
 	// This used to branch on whether a container engine was present, which made the INSTANCE SHAPE depend on
@@ -559,6 +582,7 @@ func runInstallBody(args []string, log *slog.Logger, instance string, flags inst
 	pathOutcome := ensureLoginProfilePATH(installDir)
 
 	printInstallInfo(instance, residency, name, dataVolume, socketDir, healthURL, runtimeImage, installDir, launcher, pathOutcome, ports, containersUsed, healthy, engineStatus)
+	printInstallTLSSummary(os.Stdout, controlPort, tlsOutcome, tlsDisabled, tlsSetupErr)
 
 	// THE HANDOVER, AND IT HAPPENS HERE BECAUSE THE FACT IS KNOWN HERE. ONLY ON A HEALTHY INSTALL.
 	if (flags.LaunchDesktop || env(desktopLauncherEnv, "") == "1") && healthy {
@@ -1151,7 +1175,8 @@ func printInstallInfo(instance, residency, name, dataVolume, socketDir, healthUR
 	} else {
 		fmt.Println("  Plane residency: container — the whole stack runs in the container.")
 	}
-	fmt.Printf("  Control plane:  http://localhost:%s\n", controlPort)
+	fmt.Printf("  Control plane:  https://localhost:%s  (HTTP/2 + local TLS; http://localhost:%s also redirects)\n", controlPort, controlPort)
+	fmt.Printf("  Local TLS CA:   orchicon tls status\n")
 	fmt.Printf("  Health check:   curl %s\n", healthURL)
 	fmt.Println()
 	// The manage-the-instance block names the commands that actually apply to this shape: a container

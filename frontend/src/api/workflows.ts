@@ -459,7 +459,7 @@ export function useListWorkflowRuns(opts?: {
 
 // useGetWorkflowStepRuns fetches all step runs for a workflow run. Used
 // by the run view to overlay live step transitions on the canvas.
-export function useGetWorkflowStepRuns(runId: string) {
+export function useGetWorkflowStepRuns(runId: string, opts?: { pollMs?: number | false }) {
   return useQuery({
     queryKey: workflowKeys.stepRuns(runId),
     queryFn: async () => {
@@ -467,8 +467,9 @@ export function useGetWorkflowStepRuns(runId: string) {
       return res.stepRuns as WorkflowStepRun[];
     },
     enabled: !!runId,
-    // Poll every 2s so step transitions refresh even without the stream.
-    refetchInterval: 2_000,
+    // Poll every 2s while live so step transitions refresh even without the stream;
+    // callers pass pollMs: false once the run is terminal.
+    refetchInterval: opts?.pollMs !== undefined ? opts.pollMs : 2_000,
   });
 }
 

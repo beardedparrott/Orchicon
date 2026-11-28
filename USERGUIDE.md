@@ -269,6 +269,33 @@ a failing install is not a window that vanishes. The whole run is transcribed to
 it. If the stack setup fails, the **binary is still installed** and the installer
 prints the exact command that resumes it — a re-run is idempotent.
 
+### Local HTTPS & HTTP/2 (`orchicon tls`)
+
+Orchicon serves **HTTPS + HTTP/2 (ALPN `h2`)** on its control port (e.g. `https://localhost:8080`)
+using a per-user local Root CA and localhost certificate stored in `~/.orchicon/tls`
+(`ORCHICON_TLS_DIR`). Browsers require TLS to negotiate HTTP/2; HTTP/2 multiplexes all
+streams and RPCs across a single connection so opening many tabs never hits HTTP/1.1's
+6-connection-per-origin ceiling. Plain-HTTP browser navigations to `http://localhost:8080`
+automatically 307-redirect to `https://localhost:8080`, while API/health probes and
+runtime-container bridge callbacks continue working on the same port.
+
+`orchicon install` provisions the local CA and registers trust automatically where possible:
+
+| Platform | Automatic during `orchicon install` | Notes / manual step if needed |
+|---|---|---|
+| **Windows** | `CurrentUser\Root` (`certutil -user -addstore Root`) — no UAC/admin | Trusted automatically by Chrome, Edge, WebView2 (`orchicon-desktop`), and Go. |
+| **macOS** | Login Keychain (`security add-trusted-cert`) | Trusted automatically by Safari, Chrome, Edge, WKWebView (`orchicon-desktop`), and Go (macOS may prompt once for Keychain auth). |
+| **Linux (browsers)** | NSS databases (`~/.pki/nssdb` + Firefox profiles) — no `sudo` | Requires `certutil` (`libnss3-tools` on Debian/Ubuntu, `nss-tools` on Fedora, `nss` on Arch). If `certutil` was not installed yet, install it and run `orchicon tls install`. |
+| **Linux (system store)** | **Not automatic** when installing as a non-root user | Needed only for `orchicon-desktop` (WebKitGTK) TLS loopback and `curl` without `--cacert`. `orchicon install` and `orchicon tls status` print the exact distro-specific one-liner to run once with `sudo` (e.g. Debian/Ubuntu `update-ca-certificates`, Fedora/RHEL `update-ca-trust extract`, Arch `trust extract-compat`). |
+
+Useful commands and environment overrides:
+
+- `orchicon tls status` — show certificate paths, expiry, SANs, per-store trust status, and any missing one-line setup command.
+- `orchicon tls install [--hosts h1,h2]` — generate/renew the local CA + leaf cert (with optional extra SANs) and register trust idempotently.
+- `orchicon tls uninstall` — remove the local CA from OS/browser trust stores.
+- `ORCHICON_TLS_MODE=auto|on|off` — `auto` (default, dual-protocol HTTPS/HTTP2 + plain HTTP/h2c), `on` (strict HTTPS-only), or `off` (plain HTTP only, e.g. behind an external TLS reverse proxy).
+- `ORCHICON_TLS_CERT_FILE` / `ORCHICON_TLS_KEY_FILE` — supply an explicit certificate pair instead of the auto-provisioned local CA.
+
 **Prerequisites:**
 
 - **Windows 10 21H2+ / Windows 11.** Nothing else for a native install: no WSL2 distro and
@@ -3008,6 +3035,7 @@ The `orchicon` binary runs the plane and its supporting services.
 | `orchicon services <up\|down\|status> [instance]` | The **services only** — this instance's Postgres + NATS on the host. `up` is idempotent; `down` verifies the ports came free, and stops this instance's **own** container from an older install if that is what still holds them. `down --force` also terminates this instance's leftover processes — never one it does not own |
 | `orchicon serve` | Run the control plane with the embedded frontend (headless, migrations on boot) |
 | `orchicon serve --detach` / `--status` / `--stop` | Manage a **background** `serve` process. `--status` reports the same thing as `orchicon plane status` — the instance, its residency, the plane PID, the serving binary and whether it has been superseded, plus health — through the same code path, and exits `0` only when the PID file names a live process. **There is no `serve --start`**: `orchicon start` starts (or restarts) the instance, and `orchicon plane start` starts the plane alone |
+| `orchicon tls <install\|uninstall\|status\|path>` | Manage the per-user local Root CA, localhost leaf certificate (`~/.orchicon/tls`), and OS/browser trust store registration for local HTTPS + HTTP/2. `status` reports per-store trust and prints the Linux `sudo` command if the system CA store is not yet updated |
 | `orchicon container` | **Internal.** The supervisor the host services re-exec as; not a supported way to run an instance |
 | `orchicon runtime-daemon` | Host process owning the container engine; spawns **per-workflow runtime containers** — the only thing a container is used for |
 | `orchicon runtime-supervisor` | Runtime container PID 1 |

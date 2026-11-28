@@ -151,8 +151,13 @@ function RunViewInner({ workflowId, runId }: { workflowId: string; runId: string
   ]);
   const { data: wfData } = useGetWorkflow(workflowId);
   const { data: run, isLoading, error } = useGetWorkflowRun(runId);
-  const { data: stepRuns } = useGetWorkflowStepRuns(runId);
-  const { data: runExecs } = useListExecutions({ workflowRunId: runId, sortOrder: "asc" });
+  const runTerminal = workflowRunIsTerminal(run?.status);
+  const { data: stepRuns } = useGetWorkflowStepRuns(runId, { pollMs: runTerminal ? false : 2_000 });
+  const { data: runExecs } = useListExecutions({
+    workflowRunId: runId,
+    sortOrder: "asc",
+    refetchInterval: runTerminal ? false : 3_000,
+  });
   const abortRun = useAbortWorkflow();
   const forceProgress = useForceProgressWorkflowRun();
   const retryFailed = useRetryFailedWorkflowRun();

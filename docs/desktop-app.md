@@ -5,8 +5,15 @@ Third packaging of existing parts — not a second client.
 
 ## The origin decision (the crux)
 
-The shell runs its own loopback HTTP server (`http://127.0.0.1:<ephemeral>`, `internal/desktop`),
+The shell runs its own loopback server (`127.0.0.1:<ephemeral>`, `internal/desktop`),
 serves the **embedded** SPA from it, and reverse-proxies the plane's API paths to the configured plane.
+When Orchicon's per-user local Root CA (`~/.orchicon/tls/rootCA.pem`) is trusted in the OS/webview
+system trust store (automatic on Windows `CurrentUser\Root` and macOS Login Keychain; on Linux
+WebKitGTK requires running the one-time `sudo` command shown by `orchicon tls status`), the shell
+automatically upgrades its loopback origin to `https://127.0.0.1:<ephemeral>` so the webview
+negotiates **HTTP/2 (ALPN `h2`)**. Otherwise it falls back cleanly to `http://127.0.0.1:<ephemeral>`
+with zero certificate errors, and its Go reverse proxy still trusts `~/.orchicon/tls/rootCA.pem`
+directly when talking to an HTTPS plane.
 
 | Rejected alternative | Why |
 | --- | --- |

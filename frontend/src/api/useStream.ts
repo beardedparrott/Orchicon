@@ -14,7 +14,7 @@
 // Usage:
 //   const { events, status, lastSequence } = useStream({
 //     name: "project-events",
-//     stream: (req) => projectClient.streamProjectEvents(req),
+//     stream: (req, opts) => projectClient.streamProjectEvents(req, opts),
 //     request: { projectId: id },
 //     getEventId: (r) => r.event?.eventId ?? "",
 //     getSequence: (r) => r.sequence,
@@ -182,12 +182,12 @@ export function useStream<
       }
 
       // Stream ended normally (server closed).
-      if (!cancelledRef.current) {
+      if (!cancelledRef.current && !ac.signal.aborted) {
         setStatus("closed");
         scheduleReconnectRef.current();
       }
     } catch (err) {
-      if (cancelledRef.current) return;
+      if (cancelledRef.current || ac.signal.aborted) return;
       const e = err instanceof Error ? err : new Error(String(err));
       setError(e);
       setStatus("error");

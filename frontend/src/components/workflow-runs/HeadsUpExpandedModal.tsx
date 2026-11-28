@@ -65,11 +65,13 @@ export function HeadsUpExpandedModal({ tile, onClose }: HeadsUpExpandedModalProp
     };
   }, [onClose]);
 
-  // Stream events invalidate the detail/session/usage queries so the pane and its context go live while
+  // Stream events invalidate the detail/todos/usage queries so the pane and its context go live while
   // running. Coalesced behind a trailing debounce so a token-frequency burst collapses to one batch.
+  // Deliberately omits executionKeys.session(execId) (matching executions_.$id.tsx): that key fetches
+  // up to 10,000 transcript parts (~400 kB) and invalidating it per event burst saturated the plane.
   const scheduleInvalidation = useDebouncedInvalidation([
     executionKeys.detail(execId),
-    executionKeys.session(execId),
+    executionKeys.todos(execId),
     usageKeys.records(undefined, execId),
   ]);
 

@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/beardedparrott/orchicon/internal/localtls"
 )
 
 // DeploymentMode selects how the control plane validates its runtime environment.
@@ -74,12 +76,33 @@ type BlobStoreConfig struct {
 	S3Endpoint string // empty for AWS; set for MinIO/other S3-compatible
 }
 
+// TLSConfig controls HTTPS + HTTP/2 (ALPN "h2") termination on the control
+// plane's primary listener.
+//
+// Modes:
+//   - "auto" (default): provisions/reuses the per-user local Root CA + localhost
+//     leaf cert in Dir and serves BOTH HTTPS/HTTP2 and plain HTTP/h2c on HTTPAddr
+//     (redirecting plain-HTTP browser HTML navigations to https:// unless
+//     RedirectHTTP is false).
+//   - "on": strict TLS-only (HTTP/2 + HTTP/1.1 over TLS); fails boot if certs
+//     cannot be loaded or generated.
+//   - "off": plain HTTP (+ h2c) only, e.g. behind an external TLS reverse proxy.
+type TLSConfig struct {
+	Mode         string   // "auto" | "on" | "off" ("" treated as "off" in struct literals)
+	Dir          string   // directory for auto-provisioned local CA/leaf (ORCHICON_TLS_DIR)
+	CertFile     string   // optional explicit server cert PEM (ORCHICON_TLS_CERT_FILE)
+	KeyFile      string   // optional explicit server key PEM (ORCHICON_TLS_KEY_FILE)
+	ExtraHosts   []string // optional extra DNS names or IP literals for auto-minted leaf SANs
+	RedirectHTTP bool     // in "auto" mode, 307-redirect plain-HTTP browser HTML GETs to https://
+}
+
 // Config holds all control-plane runtime configuration.
 type Config struct {
 	HTTPAddr string
 	// ExtraBind is an optional SECOND HTTP bind (ORCHICON_HTTP_EXTRA_BIND): a concrete docker-bridge
 	// "host:port".
 	ExtraBind    string
+	TLS          TLSConfig
 	GRPCAddr     string
 	PostgresDSN  string
 	NATSURL      string
@@ -161,9 +184,26 @@ func Default() Config {
 	if abs, aerr := filepath.Abs(dataDir); aerr == nil {
 		dataDir = abs
 	}
+	tlsMode := strings.ToLower(strings.TrimSpace(env("ORCHICON_TLS_MODE", "auto")))
+	var extraTLSHosts []string
+	if raw := strings.TrimSpace(os.Getenv("ORCHICON_TLS_EXTRA_HOSTS")); raw != "" {
+		for _, part := range strings.Split(raw, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				extraTLSHosts = append(extraTLSHosts, p)
+			}
+		}
+	}
 	return Config{
-		HTTPAddr:           env("ORCHICON_HTTP_ADDR", ":8080"),
-		ExtraBind:          env("ORCHICON_HTTP_EXTRA_BIND", ""),
+		HTTPAddr:  env("ORCHICON_HTTP_ADDR", ":8080"),
+		ExtraBind: env("ORCHICON_HTTP_EXTRA_BIND", ""),
+		TLS: TLSConfig{
+			Mode:         tlsMode,
+			Dir:          env("ORCHICON_TLS_DIR", localtls.DefaultDir()),
+			CertFile:     env("ORCHICON_TLS_CERT_FILE", ""),
+			KeyFile:      env("ORCHICON_TLS_KEY_FILE", ""),
+			ExtraHosts:   extraTLSHosts,
+			RedirectHTTP: envBool("ORCHICON_TLS_REDIRECT", true),
+		},
 		GRPCAddr:           env("ORCHICON_GRPC_ADDR", ":9090"),
 		PostgresDSN:        env("ORCHICON_POSTGRES_DSN", "postgres://orchicon:orchicon@localhost:5432/orchicon?sslmode=disable"),
 		NATSURL:            env("ORCHICON_NATS_URL", "nats://localhost:4222"),
@@ -280,6 +320,14 @@ func (c Config) Validate() error {
 	}
 	if err := validateExtraBind(c.ExtraBind); err != nil {
 		return err
+	}
+	switch strings.ToLower(strings.TrimSpace(c.TLS.Mode)) {
+	case "", "auto", "on", "off":
+	default:
+		return fmt.Errorf("config: ORCHICON_TLS_MODE %q must be \"auto\", \"on\", or \"off\"", c.TLS.Mode)
+	}
+	if (c.TLS.CertFile != "") != (c.TLS.KeyFile != "") {
+		return fmt.Errorf("config: ORCHICON_TLS_CERT_FILE and ORCHICON_TLS_KEY_FILE must both be set when either is specified")
 	}
 	if c.DeploymentTenantID == "" {
 		return fmt.Errorf("config: DeploymentTenantID must be set (ORCHICON_DEPLOYMENT_TENANT_ID)")

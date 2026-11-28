@@ -39,7 +39,8 @@ function RecoveryDetailPage() {
   const { id } = Route.useParams();
   const navigate = useNavigate();
   const { data: recovery, isLoading } = useGetRecovery(id);
-  const { data: stepRuns } = useGetRecoveryStepRuns(id);
+  const recoveryTerminal = recoveryIsTerminal(recovery?.status);
+  const { data: stepRuns } = useGetRecoveryStepRuns(id, { pollMs: recoveryTerminal ? false : 2_000 });
   const { data: plan } = useGetContinuationPlan(id);
   const cancelRecovery = useCancelRecovery();
   const approvePlan = useApproveContinuationPlan();
