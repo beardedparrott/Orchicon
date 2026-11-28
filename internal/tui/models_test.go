@@ -230,3 +230,76 @@ func TestCurrentModeLabel(t *testing.T) {
 		t.Fatalf("default mode label = %q, want brainstorm (the server default)", got)
 	}
 }
+
+// fmtAskCost is the strip's cost segment with the SAME three cases the web strip and the cost
+// explorer use. The bug it pins: both metricsStats() and metricsLine() unconditionally formatted
+// "$0.0000", so a plan-quota session read as a free metered session instead of "Included in plan".
+func TestFmtAskCost(t *testing.T) {
+	cases := []struct {
+		name             string
+		usd              float64
+		planQuotaRecords int
+		recordCount      int
+		want             string
+	}{
+		{"all plan-quota renders the label, never $0.0000", 0, 2, 2, "Included in plan"},
+		{"single plan-quota turn renders the label", 0, 1, 1, "Included in plan"},
+		{"mixed metered and plan-quota renders dollars plus the count", 0.0025, 2, 3, "$0.0025 + 2 plan-quota turns"},
+		{"one plan-quota turn among metered uses the singular", 0.0025, 1, 3, "$0.0025 + 1 plan-quota turn"},
+		{"metered-only renders the dollars, exactly as before", 0.5, 0, 1, "$0.5000"},
+		{"no records renders the dollars", 0, 0, 0, "$0.0000"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := fmtAskCost(c.usd, c.planQuotaRecords, c.recordCount); got != c.want {
+				t.Errorf("fmtAskCost(%v, %d, %d) = %q, want %q",
+					c.usd, c.planQuotaRecords, c.recordCount, got, c.want)
+			}
+		})
+	}
+}
+
+// planQuotaMetrics builds a roll-up the way the GetUsage loop does: totals summed across turns
+// with the record and plan-quota counts carried alongside.
+func planQuotaMetrics(costUSD float64, planQuotaRecords, recordCount int) sessionMetrics {
+	return sessionMetrics{
+		have: true, model: "antigravity/google/gemini-4-neon-high",
+		ctxUsed: 124000, ctxWindow: 1048576, tokens: 1800, costUSD: costUSD,
+		recordCount: recordCount, planQuotaRecords: planQuotaRecords,
+	}
+}
+
+func TestMetricsStatsPlanQuotaParity(t *testing.T) {
+	statsOf := func(mx sessionMetrics) string { return (&App{chatConvID: "conv_1", metrics: mx}).metricsStats() }
+	if got := statsOf(planQuotaMetrics(0, 2, 2)); !strings.Contains(got, "Included in plan") {
+		t.Errorf("all plan-quota metricsStats = %q, want it to contain %q", got, "Included in plan")
+	}
+	if got := statsOf(planQuotaMetrics(0, 2, 2)); strings.Contains(got, "$0.0000") {
+		t.Errorf("all plan-quota metricsStats = %q, want NO $0.0000", got)
+	}
+	if got := statsOf(planQuotaMetrics(0.0025, 2, 3)); !strings.Contains(got, "$0.0025 + 2 plan-quota turns") {
+		t.Errorf("mixed metricsStats = %q, want it to contain the mixed figure", got)
+	}
+	if got := statsOf(planQuotaMetrics(0.5, 0, 1)); !strings.Contains(got, "$0.5000") {
+		t.Errorf("metered metricsStats = %q, want it to contain $0.5000", got)
+	}
+}
+
+func TestMetricsLinePlanQuotaParity(t *testing.T) {
+	newApp := func(mx sessionMetrics) *App {
+		m := &App{chatConvID: "conv_1", metrics: mx}
+		return m
+	}
+	if got := newApp(planQuotaMetrics(0, 2, 2)).metricsLine(); !strings.Contains(got, "Included in plan") {
+		t.Errorf("all plan-quota metricsLine = %q, want it to contain %q", got, "Included in plan")
+	}
+	if got := newApp(planQuotaMetrics(0, 2, 2)).metricsLine(); strings.Contains(got, "$0.0000") {
+		t.Errorf("all plan-quota metricsLine = %q, want NO $0.0000", got)
+	}
+	if got := newApp(planQuotaMetrics(0.0025, 2, 3)).metricsLine(); !strings.Contains(got, "$0.0025 + 2 plan-quota turns") {
+		t.Errorf("mixed metricsLine = %q, want it to contain the mixed figure", got)
+	}
+	if got := newApp(planQuotaMetrics(0.5, 0, 1)).metricsLine(); !strings.Contains(got, "$0.5000") {
+		t.Errorf("metered metricsLine = %q, want it to contain $0.5000", got)
+	}
+}

@@ -290,33 +290,7 @@ func New(cfg config.Config, log *slog.Logger, logWriter *logging.RotatingWriter)
 	// (internal/server/pricing_resolver.go) resolves per provider/model so the recorded CostUSD.
 	usageRecorder.SetPricingResolver(pricingResolver(modelDiscoverer))
 	usageRecorderFn := func(ctx context.Context, in scheduler.UsageRecord) error {
-		// Adapter parity: attribute the sample to the adapter that ACTUALLY drove the model call.
-		adapterKind := in.AdapterKind
-		if adapterKind == "" {
-			adapterKind = "opencode"
-		}
-		_, err := usageRecorder.Record(ctx, aigateway.UsageInput{
-			TenantID:         in.TenantID,
-			ProjectID:        in.ProjectID,
-			TaskID:           in.TaskID,
-			ExecutionID:      in.ExecutionID,
-			WorkerID:         in.WorkerID,
-			Provider:         in.Provider,
-			Model:            in.Model,
-			PromptTokens:     in.PromptTokens,
-			CacheReadTokens:  in.CacheReadTokens,
-			CacheWriteTokens: in.CacheWriteTokens,
-			CompletionTokens: in.CompletionTokens,
-			ReasoningTokens:  in.ReasoningTokens,
-			CostUSD:          in.CostUSD,
-			AdapterKind:      adapterKind,
-			CorrelationID:    in.CorrelationID,
-			TraceID:          in.TraceID,
-			WorkflowRunID:    in.WorkflowRunID,
-			// Carried through so a plan-quota turn keeps its zero cost: the recorder skips catalog
-			// pricing for it, and the cost explorer can say "included in plan" rather than "$0.0000".
-			Billing: in.Billing,
-		})
+		_, err := usageRecorder.Record(ctx, usageInputFromRecord(in))
 		return err
 	}
 	adapterBridge.SetUsageRecorder(usageRecorderFn)
@@ -512,7 +486,9 @@ func New(cfg config.Config, log *slog.Logger, logWriter *logging.RotatingWriter)
 			ReasoningTokens:  in.ReasoningTokens,
 			CostUSD:          in.CostUSD,
 			// AdapterKind/SessionID are carried through so ONE callback serves both shapes: a worker execution
-			// self-describes as "orchicon" with an empty SessionID.
+			// self-describes with its adapter kind and an empty SessionID, while an Ask turn carries the
+			// conversation id in SessionID. Dropping SessionID here orphans every non-native Ask usage row
+			// (its session_id persists as "") so GetUsage({SessionId}) never sees those turns.
 			AdapterKind:   in.AdapterKind,
 			SessionID:     in.SessionID,
 			CorrelationID: in.CorrelationID,
