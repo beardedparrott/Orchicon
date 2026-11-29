@@ -207,6 +207,12 @@ func GitGuidanceBlock(worktreeStatus, worktreeBranch, projectDir, gitStrategy st
 			sb.WriteString("- Ship by **committing everything to your run branch** and reporting `success` with the commit SHA (`git rev-parse --short HEAD`).\n")
 			sb.WriteString("- **Do NOT merge, and do NOT move `develop`.** The platform integrates your branch into `develop` after the run completes (`git push .`, `git checkout develop`, `git merge`, and `git branch` on `develop` will all fail or fight it — `develop` is checked out in the operator's own working tree). Your hand-off is a clean, committed run branch.\n")
 		} else {
+			if gitStrategy == "pr" {
+				// SAY IT. This block used to state the strategy only for `local` and `none`, so a worker told
+				// to "establish which shape applies from this block" found nothing for `pr`, guessed `local`,
+				// and stopped at "awaiting platform integration" with the work never pushed.
+				sb.WriteString("- **This project ships by PULL REQUEST (`git_strategy=pr`): the project has a git remote.** Your work is NOT done at the commit — push the run branch to origin, open the PR into `develop`, and merge it as your role text describes (check `gh pr list --head <branch> --state all` first). Do NOT end with `AWAITING PLATFORM INTEGRATION`: that hand-off is for `git_strategy=local` only, and in a `pr` project nothing integrates your branch for you.\n")
+			}
 			sb.WriteString("- **PR / merge ownership is defined by YOUR workflow's step contract** — the role text and AGENTS.md in this prompt name who opens the PR and merges into `develop` (some paths are single-step all-in-one workers that open + merge their own PR; others hand off to a dedicated DevOps step). Follow that contract; this block only fixes the branch discipline.\n")
 			// THE PUSH IS IMPOSSIBLE IN A CONTAINER WITHOUT A CREDENTIAL, and a GitHub MCP gives API access
 			// rather than git credentials — two separable problems the onboarding text used to conflate.

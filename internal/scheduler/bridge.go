@@ -78,6 +78,12 @@ type ExecutionManifest struct {
 	// SequenceContinue (opt-in, DEFAULT OFF) marks this execution as part of a sequence chain.
 	SequenceContinue      bool
 	ContinueFromSessionID string
+	// TranscriptStartSeq is the NEXT free durable-transcript seq for a RESUMED session (a follow-up). A
+	// session numbers its execution_session_parts from 1, and the insert is ON CONFLICT DO NOTHING — so a
+	// resumed session that starts at 1 again has every part (the user's question, the reply, tool calls)
+	// silently dropped against the original run's rows, and the UI shows "worker is responding" forever.
+	// Zero means a fresh run (numbering starts at 1).
+	TranscriptStartSeq int64
 }
 
 // ExecutionCallbacks are the status callbacks the adapter bridge uses to inform the TaskReconciler
@@ -483,4 +489,38 @@ type PolicyEvaluator interface {
 // WorkerExecution immediately after creating it (docs/03 §8 invariant #1.
 type TaskDispatcher interface {
 	DispatchTask(ctx context.Context, taskID, stepRunID string) error
+}
+
+// SeqBefore converts a manifest's TranscriptStartSeq (the next free seq; 0 = fresh run) into the value a
+// session's pre-increment counter must hold so its first recorded part lands exactly on that seq.
+func SeqBefore(startSeq int64) int64 {
+	if startSeq <= 1 {
+		return 0
+	}
+	return startSeq - 1
+}
+
+// RecordFollowUpQuestion writes the user's follow-up as a durable user_message part at opts.StartSeq so the
+// session chat shows the bubble immediately (opencode does the same), and returns the next free seq — the
+// value a resumed session must start numbering from. A nil store or a failed write is non-fatal: it returns
+// the seq unchanged so the reply still has a free slot.
+func RecordFollowUpQuestion(ctx context.Context, store SessionStoreFunc, opts ContinueSessionOpts) (next int64, err error) {
+	seq := opts.StartSeq
+	if seq <= 0 {
+		seq = 1
+	}
+	if store == nil {
+		return seq, nil
+	}
+	part := db.SessionPart{
+		ExecutionID: opts.ExecutionID,
+		TenantID:    opts.TenantID,
+		Seq:         seq,
+		Kind:        db.SessionPartUserMessage,
+		Payload:     db.MarshalPartPayload(map[string]any{"text": opts.Message, "source": "follow_up"}),
+	}
+	if err := store(ctx, opts.ExecutionID, opts.TenantID, []db.SessionPart{part}); err != nil {
+		return seq, err
+	}
+	return seq + 1, nil
 }
