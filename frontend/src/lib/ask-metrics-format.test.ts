@@ -41,6 +41,34 @@ describe("summarizeAskMetrics", () => {
     expect(m.have).toBe(true);
   });
 
+  it("prefers the adapter-reported context over the cumulative token columns", () => {
+    // THE REGRESSION: agy records one row per turn whose token columns are the turn's CUMULATIVE spend
+    // (6M here), while its own gauge says the window holds 412K. Deriving occupancy from the columns
+    // rendered "ctx 6.0M/1.0M" — a window more than full.
+    const m = summarizeAskMetrics(
+      [
+        usage({
+          promptTokens: 40_000n, cacheReadTokens: 5_900_000n, cacheWriteTokens: 100_000n,
+          completionTokens: 936n, totalTokens: 6_040_936n, contextTokens: 412_000n,
+        }),
+      ],
+      "antigravity/google/gemini-4-neon-high",
+      1_048_576,
+    );
+    expect(m.ctxUsed).toBe(412_000);
+    expect(m.tokens).toBe(6_040_936); // spend stays the spend
+    expect(formatAskMetricsStats(m)).toContain("ctx 412K/1.0M");
+  });
+
+  it("falls back to the input side when the adapter reports no context", () => {
+    const m = summarizeAskMetrics(
+      [usage({ promptTokens: 500n, cacheReadTokens: 400n, cacheWriteTokens: 100n, totalTokens: 1000n, contextTokens: 0n })],
+      "orchicon/a/b",
+      200_000,
+    );
+    expect(m.ctxUsed).toBe(1000);
+  });
+
   it("reports nothing when the session has no usage yet", () => {
     const m = summarizeAskMetrics([], "orchicon/a/b", 0);
     expect(m.have).toBe(false);

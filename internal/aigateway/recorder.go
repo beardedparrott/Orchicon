@@ -57,6 +57,9 @@ type UsageInput struct {
 	// NEVER repriced from the catalog: its cost is zero because the subscription already paid for it,
 	// and substituting a catalog price would invent a charge the operator did not incur.
 	Billing string
+	// ContextTokens is the adapter-reported context-window occupancy for this sample (0 = not
+	// reported). Persisted verbatim; see db.UsageRecordRow.ContextTokens.
+	ContextTokens int64
 }
 
 // Record performs the dual-write: inserts a usage_records row in Postgres (in its own transaction —
@@ -85,6 +88,7 @@ func (u *UsageRecorder) Record(ctx context.Context, in UsageInput) (db.UsageReco
 		CreatedAt:        time.Now().UTC(),
 		WorkflowRunID:    in.WorkflowRunID,
 		Billing:          in.Billing,
+		ContextTokens:    in.ContextTokens,
 	}
 
 	// Cost authority: if a pricing resolver is wired, the catalog price is authoritative — even when it

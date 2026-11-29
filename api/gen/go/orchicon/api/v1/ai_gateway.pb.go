@@ -388,7 +388,14 @@ type UsageRecord struct {
 	// because it was already paid for — NOT because it was free. Empty means
 	// metered (the default: a per-token call priced from the catalog). Clients
 	// must render "included in plan" for plan_quota rather than "$0.0000".
-	Billing       string `protobuf:"bytes,21,opt,name=billing,proto3" json:"billing,omitempty"`
+	Billing string `protobuf:"bytes,21,opt,name=billing,proto3" json:"billing,omitempty"`
+	// context_tokens is the adapter's own report of how full the model's context
+	// window was after this sample, when it reports one (Antigravity's
+	// usage_update.used). 0 = not reported. Clients that show context occupancy
+	// MUST prefer it over prompt+cache tokens: an adapter that runs a whole turn
+	// behind one usage row (agy) records the turn's CUMULATIVE spend in those
+	// columns, which can exceed the window many times over.
+	ContextTokens int64 `protobuf:"varint,22,opt,name=context_tokens,json=contextTokens,proto3" json:"context_tokens,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -568,6 +575,13 @@ func (x *UsageRecord) GetBilling() string {
 		return x.Billing
 	}
 	return ""
+}
+
+func (x *UsageRecord) GetContextTokens() int64 {
+	if x != nil {
+		return x.ContextTokens
+	}
+	return 0
 }
 
 // CostSummary is a roll-up of cost + tokens over a time window, grouped
@@ -1248,7 +1262,7 @@ const file_orchicon_api_v1_ai_gateway_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
 	"\aenabled\x18\x03 \x01(\bR\aenabled\x12\x16\n" +
 	"\x06models\x18\x04 \x03(\tR\x06models\x12\x16\n" +
-	"\x06custom\x18\x05 \x01(\bR\x06custom\"\xd6\x05\n" +
+	"\x06custom\x18\x05 \x01(\bR\x06custom\"\xfd\x05\n" +
 	"\vUsageRecord\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x1d\n" +
@@ -1276,7 +1290,8 @@ const file_orchicon_api_v1_ai_gateway_proto_rawDesc = "" +
 	"\x10reasoning_tokens\x18\x13 \x01(\x03R\x0freasoningTokens\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x14 \x01(\tR\tsessionId\x12\x18\n" +
-	"\abilling\x18\x15 \x01(\tR\abilling\"\x87\x06\n" +
+	"\abilling\x18\x15 \x01(\tR\abilling\x12%\n" +
+	"\x0econtext_tokens\x18\x16 \x01(\x03R\rcontextTokens\"\x87\x06\n" +
 	"\vCostSummary\x12\x19\n" +
 	"\bgroup_by\x18\x01 \x01(\tR\agroupBy\x12\x1b\n" +
 	"\tgroup_key\x18\x02 \x01(\tR\bgroupKey\x12\x1d\n" +

@@ -107,6 +107,7 @@ func newSession(b *Bridge, execID, tenantID string, manifest scheduler.Execution
 		manifest: manifest,
 		cbs:      cbs,
 		resumed:  strings.TrimSpace(manifest.ContinueFromSessionID),
+		seq:      scheduler.SeqBefore(manifest.TranscriptStartSeq),
 		wake:     make(chan struct{}, 1),
 	}
 	if cbs == nil {

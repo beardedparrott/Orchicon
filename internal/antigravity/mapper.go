@@ -353,6 +353,9 @@ func (m *Mapper) recordUsage(ctx context.Context, res *acp.PromptResult) {
 		return
 	}
 
+	// THE CONTEXT GAUGE is read first: it rides the usage row (ContextTokens) AND the step_finish part.
+	used, size := m.ContextGauge()
+
 	rec := scheduler.UsageRecord{
 		TenantID:         m.deps.TenantID,
 		ProjectID:        m.deps.Manifest.ProjectID,
@@ -378,13 +381,14 @@ func (m *Mapper) recordUsage(ctx context.Context, res *acp.PromptResult) {
 		// prices it from the catalog.
 		CostUSD: 0,
 		Billing: m.billingRegime(),
+		// agy's own context-window gauge; the token fields are the turn's cumulative spend.
+		ContextTokens: used,
 	}
 	if err := m.deps.UsageRecorder(ctx, rec); err != nil {
 		m.deps.Log.Warn("antigravity: record usage failed", "execution", m.execID, "error", err)
 	}
-	// The context gauge travels in the step_finish part: scheduler.UsageRecord has no window field and
-	// inventing a DB column for it is not this adapter's call.
-	used, size := m.ContextGauge()
+	// The window SIZE still travels only in the step_finish part (the usage row carries the occupancy,
+	// ContextTokens, but the window is a property of the model, not of the sample).
 	m.recordPart(ctx, db.SessionPartStepFinish, map[string]any{
 		"usage": map[string]any{
 			"input":          u.InputTokens,

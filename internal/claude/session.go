@@ -83,6 +83,7 @@ func newSession(b *Bridge, execID, tenantID string, manifest scheduler.Execution
 		cbs:         cbs,
 		model:       modelForRef(m),
 		resumeID:    manifest.ContinueFromSessionID,
+		seq:         scheduler.SeqBefore(manifest.TranscriptStartSeq),
 		ladder:      opencode.ParseBudgetLadder(manifest.Budgets),
 		spend:       opencode.NewBudgetSpend(),
 		startedAt:   time.Now(),

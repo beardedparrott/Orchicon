@@ -47,7 +47,17 @@ type UsageRecordRow struct {
 	// the operator's subscription and agy reports no money at all, so CostUSD is 0 — the same number an
 	// unpriced or genuinely free call would produce. The cost explorer needs to tell those apart, so the
 	// regime travels with the row instead of being inferred from a zero.
-	Billing       string
+	Billing string
+	// ContextTokens is the adapter's own report of the model's context-window occupancy after this
+	// sample (0 = the adapter reports none).
+	//
+	// WHY IT CANNOT BE DERIVED FROM THE TOKEN COLUMNS. For most adapters one usage row is one model
+	// request, so prompt + cache-read + cache-write IS the context at that moment. agy runs a whole
+	// turn (dozens of tool-calling model requests) behind ONE session/prompt and reports ONE usage
+	// object for it: the turn's CUMULATIVE spend. Read as occupancy, a 6M-token turn on a 1M window
+	// renders "ctx 6.0M/1.0M". The real figure — agy's `usage_update.used` — travels beside it, and
+	// this column is where it is kept so the strip can show it.
+	ContextTokens int64
 	CorrelationID string
 	TraceID       string
 	OccurredAt    time.Time
@@ -75,13 +85,13 @@ func CreateUsageRecord(ctx context.Context, tx pgx.Tx, row UsageRecordRow) (Usag
 		(id, tenant_id, project_id, task_id, execution_id, worker_id,
 		 adapter_kind, session_id, provider, model, prompt_tokens, completion_tokens,
 		 total_tokens, cost_usd, correlation_id, trace_id, occurred_at, created_at,
-		 workflow_run_id, cache_read_tokens, cache_write_tokens, reasoning_tokens, billing)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)`
+		 workflow_run_id, cache_read_tokens, cache_write_tokens, reasoning_tokens, billing, context_tokens)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)`
 	if _, err := tx.Exec(ctx, q,
 		row.ID, row.TenantID, row.ProjectID, row.TaskID, row.ExecutionID, row.WorkerID,
 		row.AdapterKind, row.SessionID, row.Provider, row.Model, row.PromptTokens, row.CompletionTokens,
 		row.TotalTokens, row.CostUSD, row.CorrelationID, row.TraceID, row.OccurredAt, row.CreatedAt,
-		row.WorkflowRunID, row.CacheReadTokens, row.CacheWriteTokens, row.ReasoningTokens, row.Billing,
+		row.WorkflowRunID, row.CacheReadTokens, row.CacheWriteTokens, row.ReasoningTokens, row.Billing, row.ContextTokens,
 	); err != nil {
 		return UsageRecordRow{}, fmt.Errorf("db: create usage record: %w", err)
 	}
@@ -119,7 +129,7 @@ func ListUsageRecords(ctx context.Context, tx pgx.Tx, f ListUsageRecordsFilter) 
 	const q = `SELECT ur.id, ur.tenant_id, ur.project_id, ur.task_id, ur.execution_id, ur.worker_id,
 		ur.adapter_kind, ur.provider, ur.model, ur.session_id, ur.prompt_tokens, ur.completion_tokens, ur.cache_read_tokens,
 		ur.cache_write_tokens, ur.reasoning_tokens, ur.total_tokens,
-		ur.cost_usd, ur.billing, ur.correlation_id, ur.trace_id, ur.occurred_at, ur.created_at,
+		ur.cost_usd, ur.billing, ur.context_tokens, ur.correlation_id, ur.trace_id, ur.occurred_at, ur.created_at,
 		COALESCE(w.name, '') AS worker_name,
 		COALESCE(wi.title, '') AS task_title
 		FROM usage_records ur
@@ -531,7 +541,7 @@ func scanUsageRecord(ctx context.Context, rows pgx.Rows) (UsageRecordRow, error)
 		&r.ID, &r.TenantID, &r.ProjectID, &r.TaskID, &r.ExecutionID, &r.WorkerID,
 		&r.AdapterKind, &r.Provider, &r.Model, &r.SessionID, &r.PromptTokens, &r.CompletionTokens, &r.CacheReadTokens,
 		&r.CacheWriteTokens, &r.ReasoningTokens, &r.TotalTokens,
-		&r.CostUSD, &r.Billing, &r.CorrelationID, &r.TraceID, &occurredAt, &createdAt,
+		&r.CostUSD, &r.Billing, &r.ContextTokens, &r.CorrelationID, &r.TraceID, &occurredAt, &createdAt,
 		&r.WorkerName, &r.TaskTitle,
 	); err != nil {
 		return UsageRecordRow{}, fmt.Errorf("db: scan usage record: %w", err)

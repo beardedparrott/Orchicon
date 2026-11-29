@@ -186,6 +186,7 @@ func TestBridge_ContinueSessionResumesWithTheStoredSessionID(t *testing.T) {
 		WorkerID:     h.manifest.WorkerID,
 		SessionID:    stored,
 		Message:      "what did you just do?",
+		StartSeq:     followUpStartSeq,
 	})
 	if err != nil {
 		t.Fatalf("ContinueSession: %v", err)
@@ -232,7 +233,30 @@ func TestBridge_ContinueSessionResumesWithTheStoredSessionID(t *testing.T) {
 	if got := followUp[0].Text; !strings.Contains(got, "what did you just do?") {
 		t.Errorf("follow-up prompt = %q, want the follow-up message", got)
 	}
+
+	// THE TRANSCRIPT: the follow-up's parts must land at or after StartSeq. execution_session_parts is
+	// ON CONFLICT DO NOTHING on (execution, seq); a resumed session that renumbered from 1 had its question
+	// and reply dropped against the original run's rows.
+	waitFor(t, "the follow-up question to be recorded at StartSeq", func() bool {
+		for _, p := range h.partsOfKind(db.SessionPartUserMessage) {
+			if p.Seq == followUpStartSeq && strings.Contains(string(p.Payload), "what did you just do?") {
+				return true
+			}
+		}
+		return false
+	})
+	waitFor(t, "a part from the resumed session at or after StartSeq+1", func() bool {
+		for _, p := range h.sessionParts() {
+			if p.Seq > followUpStartSeq {
+				return true
+			}
+		}
+		return false
+	})
 }
+
+// followUpStartSeq is a seq far above anything the first run in these tests wrote.
+const followUpStartSeq = 500
 
 // TestBridge_ContinueSessionWithoutALiveSessionOrIDRefuses: with neither a live session nor a stored id there
 // is nothing to resume, and returning an error is what tells the RPC layer to say so.

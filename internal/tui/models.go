@@ -277,22 +277,7 @@ func (m *App) refreshMetrics() tea.Cmd {
 			if err != nil {
 				return metricsMsg{convID: convID, err: err}
 			}
-			// Records are newest-first, so the FIRST record's input side is the best available proxy for the
-			// conversation's CURRENT context occupancy (the sum across turns is not the context size).
-			for i, r := range resp.Msg.GetRecords() {
-				out.tokens += r.GetTotalTokens()
-				out.cacheRead += r.GetCacheReadTokens()
-				out.prompt += r.GetPromptTokens()
-				out.costUSD += r.GetCostUsd()
-				out.recordCount++
-				// Billing parity: a plan-quota turn is "the plan paid", not "$0.0000".
-				if r.GetBilling() == db.BillingPlanQuota {
-					out.planQuotaRecords++
-				}
-				if i == 0 {
-					out.ctxUsed = r.GetPromptTokens() + r.GetCacheReadTokens() + r.GetCacheWriteTokens()
-				}
-			}
+			out = foldUsageRecords(out, resp.Msg.GetRecords())
 		}
 		if needWindow && model != "" {
 			if w, err := modelpick.ContextWindow(ctx, cl, model); err == nil {
@@ -301,6 +286,36 @@ func (m *App) refreshMetrics() tea.Cmd {
 		}
 		return metricsMsg{convID: convID, m: out}
 	}
+}
+
+// foldUsageRecords rolls a conversation's usage records (NEWEST FIRST) into the strip's numbers.
+//
+// Context occupancy comes from the NEWEST record: the sum across turns is not the context size. That
+// record's occupancy is the ADAPTER'S OWN report (ContextTokens) when it gave one, else its input side
+// (prompt + cache reads + cache writes). The preference is load-bearing: an adapter that runs a whole
+// turn behind one usage row (agy) stores the turn's CUMULATIVE spend in the token columns, so deriving
+// occupancy from them rendered "ctx 6.0M/1.0M". It mirrors summarizeAskMetrics in the web client
+// (frontend/src/lib/ask-metrics-format.ts) — the two must agree.
+func foldUsageRecords(out sessionMetrics, records []*apiv1.UsageRecord) sessionMetrics {
+	for i, r := range records {
+		out.tokens += r.GetTotalTokens()
+		out.cacheRead += r.GetCacheReadTokens()
+		out.prompt += r.GetPromptTokens()
+		out.costUSD += r.GetCostUsd()
+		out.recordCount++
+		// Billing parity: a plan-quota turn is "the plan paid", not "$0.0000".
+		if r.GetBilling() == db.BillingPlanQuota {
+			out.planQuotaRecords++
+		}
+		if i == 0 {
+			if reported := r.GetContextTokens(); reported > 0 {
+				out.ctxUsed = reported
+			} else {
+				out.ctxUsed = r.GetPromptTokens() + r.GetCacheReadTokens() + r.GetCacheWriteTokens()
+			}
+		}
+	}
+	return out
 }
 
 // applyMetrics installs a finished read, dropping a result that belongs to a

@@ -45,5 +45,6 @@ func usageInputFromRecord(in scheduler.UsageRecord) aigateway.UsageInput {
 		TraceID:          in.TraceID,
 		WorkflowRunID:    in.WorkflowRunID,
 		Billing:          in.Billing,
+		ContextTokens:    in.ContextTokens,
 	}
 }

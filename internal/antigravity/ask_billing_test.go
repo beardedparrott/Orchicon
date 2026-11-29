@@ -120,3 +120,43 @@ func TestPlanQuotaRowsKeepZeroCost(t *testing.T) {
 		t.Fatalf("oauth-personal regime = %q, want plan_quota — without it CostUSD 0 would be repriced", got)
 	}
 }
+
+// TestAskTurnRecordsTheContextGaugeNotTheCumulativeSpend is the "ctx 6.0M/1.0M" regression, end to end.
+//
+// agy answers a whole turn (dozens of tool-calling model requests) with ONE usage object — the turn's
+// CUMULATIVE spend — and reports the window's real fill level separately as `usage_update.used`. The
+// usage row used to carry only the former, so every client that derived occupancy from the token columns
+// painted a window more than full. The row must carry the gauge.
+func TestAskTurnRecordsTheContextGaugeNotTheCumulativeSpend(t *testing.T) {
+	h := newAskHarness(t, script{
+		// 6M cumulative spend (the measured shape: cache re-reads across many requests)…
+		usage: &acp.Usage{InputTokens: 40_000, CachedReadTokens: 5_900_000, OutputTokens: 936, TotalTokens: 5_940_936},
+		// …but the window itself holds 412K, and 412K is the LAST gauge agy reported.
+		updates: []string{updateUsage(100_000, 1048576), updateMessage("done"), updateUsage(412_000, 1048576)},
+	})
+	ctx := h.turnCtx(askmode.Iteration)
+	h.subscribe(ctx)
+	sid := h.create(askmode.Iteration)
+	_ = sid
+
+	col := drainSince(t, h)
+	sent := h.sendTurn(ctx, h.sessionID(), askmode.Iteration, "how full is the window?")
+	waitFor(t, "the prompt to reach agy", func() bool {
+		p := h.procOrNil(0)
+		return p != nil && len(p.promptsSeen()) >= 1
+	})
+	h.proc(0).release()
+	waitFor(t, "the turn to end", func() bool { return len(col.ofKind("idle")) >= 1 })
+	<-sent
+	recs := h.usageRecords()
+	if len(recs) != 1 {
+		t.Fatalf("recorded %d usage samples, want 1", len(recs))
+	}
+	if recs[0].ContextTokens != 412_000 {
+		t.Fatalf("ContextTokens = %d, want 412000 (agy's last usage_update.used) — without it clients show the "+
+			"turn's cumulative spend as context occupancy", recs[0].ContextTokens)
+	}
+	if recs[0].CacheReadTokens != 5_900_000 {
+		t.Fatalf("CacheReadTokens = %d: the spend columns must stay the spend", recs[0].CacheReadTokens)
+	}
+}

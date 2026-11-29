@@ -159,3 +159,54 @@ func TestUsageBillingCheckConstraintRejectsUnknownRegimes(t *testing.T) {
 			"regime outside the closed vocabulary ('', 'plan_quota')")
 	}
 }
+
+// TestUsageContextTokensColumnRoundTrips: usage_records.context_tokens (the adapter-reported
+// context-window occupancy) survives the write and the read, and defaults to 0 ("not reported") for a row
+// that never sets it — which is what every pre-migration row and every per-request adapter holds.
+func TestUsageContextTokensColumnRoundTrips(t *testing.T) {
+	dsn := os.Getenv("ORCHICON_TEST_DSN")
+	if dsn == "" {
+		t.Skip("ORCHICON_TEST_DSN not set; skipping DB-backed usage context-tokens test")
+	}
+	ctx := context.Background()
+	pool, err := db.Open(ctx, dsn)
+	if err != nil {
+		t.Fatalf("open test pool: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	if err := migrate.Run(ctx, pool, assets.MigrationsFS, assets.MigrationsDir); err != nil {
+		t.Fatalf("apply migrations: %v", err)
+	}
+
+	const tnt = "tnt_usage_ctx_test"
+	if err := db.SeedDevTenant(ctx, pool, tnt); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	now := time.Now().UTC()
+	const sess = "conv_ctx_tokens_probe"
+	ttx, err := pool.BeginTenantTx(ctx, tnt)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	defer ttx.Rollback(ctx)
+	// Newest first on read: the reported row is inserted LAST so it is returned FIRST.
+	for _, ctxTokens := range []int64{0, 412_000} {
+		if _, err := db.CreateUsageRecord(ctx, ttx.Tx, db.UsageRecordRow{
+			TenantID: tnt, SessionID: sess, Provider: "google", Model: "gemini-4-neon-high",
+			PromptTokens: 100, CacheReadTokens: 5_900_000, CompletionTokens: 10,
+			ContextTokens: ctxTokens, OccurredAt: now.Add(time.Duration(ctxTokens) * time.Microsecond), CreatedAt: now,
+		}); err != nil {
+			t.Fatalf("insert usage record: %v", err)
+		}
+	}
+	rows, err := db.ListUsageRecords(ctx, ttx.Tx, db.ListUsageRecordsFilter{TenantID: tnt, SessionID: sess})
+	if err != nil {
+		t.Fatalf("ListUsageRecords: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("got %d rows, want 2", len(rows))
+	}
+	if rows[0].ContextTokens != 412_000 || rows[1].ContextTokens != 0 {
+		t.Fatalf("context_tokens newest-first = [%d, %d], want [412000, 0]", rows[0].ContextTokens, rows[1].ContextTokens)
+	}
+}

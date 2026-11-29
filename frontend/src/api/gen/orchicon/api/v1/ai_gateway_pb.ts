@@ -414,6 +414,18 @@ export class UsageRecord extends Message<UsageRecord> {
    */
   billing = "";
 
+  /**
+   * context_tokens is the adapter's own report of how full the model's context
+   * window was after this sample, when it reports one (Antigravity's
+   * usage_update.used). 0 = not reported. Clients that show context occupancy
+   * MUST prefer it over prompt+cache tokens: an adapter that runs a whole turn
+   * behind one usage row (agy) records the turn's CUMULATIVE spend in those
+   * columns, which can exceed the window many times over.
+   *
+   * @generated from field: int64 context_tokens = 22;
+   */
+  contextTokens = protoInt64.zero;
+
   constructor(data?: PartialMessage<UsageRecord>) {
     super();
     proto3.util.initPartial(data, this);
@@ -443,6 +455,7 @@ export class UsageRecord extends Message<UsageRecord> {
     { no: 19, name: "reasoning_tokens", kind: "scalar", T: 3 /* ScalarType.INT64 */ },
     { no: 20, name: "session_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
     { no: 21, name: "billing", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 22, name: "context_tokens", kind: "scalar", T: 3 /* ScalarType.INT64 */ },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): UsageRecord {

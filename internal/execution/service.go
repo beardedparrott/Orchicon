@@ -1322,6 +1322,19 @@ func (s *Service) ContinueExecutionSession(ctx context.Context, req *connect.Req
 	if exec.WorktreePath != nil {
 		worktreePath = *exec.WorktreePath
 	}
+	// A terminal run's worktree is reaped; re-attach its surviving branch so the follow-up can act on it
+	// rather than resume in the operator's checkout.
+	if worktreePath != "" {
+		branch := ""
+		if exec.WorktreeBranch != nil {
+			branch = *exec.WorktreeBranch
+		}
+		restored, werr := ensureFollowUpWorktree(ctx, projectDir, worktreePath, branch)
+		if werr != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, werr)
+		}
+		worktreePath = restored
+	}
 
 	reply, err := s.continueSession(ctx, scheduler.ContinueSessionOpts{
 		ExecutionID:        msg.ExecutionId,
