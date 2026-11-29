@@ -143,6 +143,58 @@ func loopStepsDownstreamOf(allSteps []workflow.StepWire, stepID string) []workfl
 	return found
 }
 
+// loopOwesVerdictRouting reports whether the run's failed active step(s) are ALL verdict-routable
+// by a still-live direct loop_decision step (and at least one such failed step exists).
+//
+// Why this cannot merely ask "is any loop_decision still pending": on a workflow like SDLC, if
+// step-sse (or step-q4xlbg6v) fails with an infrastructure/stall fault whose recovery stopped, all
+// three downstream loop_decision steps are still `pending`. Returning true for those loops spared
+// them from the failure sweep while skipping step-pr-reviewer, then wedged step-9gfybwnv in `ready`
+// forever with the workflow run stuck `running` (measured on run 01M8J4CNQ64V4D6ERK7N02BY5T).
+func loopOwesVerdictRouting(
+	allSteps []workflow.StepWire,
+	stepRuns []db.WorkflowStepRunRow,
+	runsOf stepRunsByStepIDFunc,
+	verdictFor func(db.WorkflowStepRunRow) string,
+) bool {
+	hasDirectLiveLoop := func(failedStepID string) bool {
+		for _, ld := range allSteps {
+			if ld.Kind != domain.StepKindLoopDecision {
+				continue
+			}
+			directDep := false
+			for _, dep := range ld.DependsOn {
+				if dep == failedStepID {
+					directDep = true
+					break
+				}
+			}
+			if directDep && loopStillRouting(ld, runsOf) {
+				return true
+			}
+		}
+		return false
+	}
+	routable := false
+	for _, sr := range stepRuns {
+		if sr.SupersededBy != "" || sr.Status != domain.StepRunFailed {
+			continue
+		}
+		verdict := ""
+		if verdictFor != nil {
+			verdict = verdictFor(sr)
+		}
+		if upstreamFaultedByInfra(sr.Status, verdict) {
+			return false
+		}
+		if !hasDirectLiveLoop(sr.StepID) {
+			return false
+		}
+		routable = true
+	}
+	return routable
+}
+
 // childrenByStep indexes every step by the steps that depend on it.
 func childrenByStep(allSteps []workflow.StepWire) map[string][]string {
 	children := make(map[string][]string, len(allSteps))

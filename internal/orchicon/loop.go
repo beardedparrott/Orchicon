@@ -285,9 +285,28 @@ func (s *Session) Run(ctx context.Context, callbacks scheduler.ExecutionCallback
 			return nil
 		}
 
+		s.noteMu.Lock()
+		awaitingProbeBeforeTurn := s.completionProbeAwaiting
+		s.noteMu.Unlock()
+
 		text, reasoning, finish, toolCalls, usage, streamErr := s.drain(ctx, callbacks, stream)
 		_ = stream.Close()
 		s.pm.observeStepFinish(usage)
+		// Classify the isolated turn text for WORKING before falling into StopStop so concatenated
+		// prior turns in s.output ("...WORKING" + "WORKING" = "...WORKINGWORKING") can never break
+		// the word-boundary check.
+		answeredWorking := false
+		if awaitingProbeBeforeTurn && len(toolCalls) == 0 {
+			if kind, idx := completionProbeReply(text); kind == probeReplyWorking && idx >= 0 {
+				answeredWorking = true
+				s.noteMu.Lock()
+				s.completionProbeAwaiting = false
+				s.completionProbeSawReply = false
+				s.completionProbeDeferrals = 0
+				s.completionProbesSent = 0
+				s.noteMu.Unlock()
+			}
+		}
 		// A completed turn is reply evidence ONLY when it carried content: an EMPTY turn (zero deltas —
 		// deltas already fired nudgeObserved in drain) proves nothing.
 		if len(text) > 0 || len(toolCalls) > 0 || usage.OutputTokens > 0 {
@@ -358,9 +377,15 @@ func (s *Session) Run(ctx context.Context, callbacks scheduler.ExecutionCallback
 					return err
 				}
 				s.appendAssistantToolUse(text, toolCalls, reasoning)
-				// First executed tool call = the session has demonstrably begun its work.
+				// First executed tool call = the session has demonstrably begun its work, and any pending
+				// completion probe / WORKING streak is resolved by real tool progress.
 				s.noteMu.Lock()
 				s.probeWorkStarted = true
+				s.completionProbeAwaiting = false
+				s.completionProbeSawReply = false
+				s.completionProbeDeferrals = 0
+				s.completionProbesSent = 0
+				s.consecutiveWorkingReplies = 0
 				s.noteMu.Unlock()
 				// Execute pending tool calls (parallel where independent),
 				// append results to history, drain injection queue, loop.
@@ -423,6 +448,17 @@ func (s *Session) Run(ctx context.Context, callbacks scheduler.ExecutionCallback
 			// Success gate (opencode parity — decision-signal guard): a session that ends WITHOUT a real
 			// ORCHICON WORKER SUMMARY is not a completed worker.
 			if !s.decisionMarkerPresent() {
+				// Record the assistant's text turn before appending a continuation/probe user turn so
+				// history stays alternating (assistant → user) and the model sees its own reply.
+				if text != "" || strings.TrimSpace(reasoning) != "" {
+					s.appendAssistantToolUse(text, nil, reasoning)
+				}
+				if answeredWorking {
+					if !s.handleWorkingProbeReply(ctx, callbacks) {
+						return nil // repeated WORKING without tool calls — OnResult already fired
+					}
+					continue
+				}
 				s.noteMu.Lock()
 				started := s.probeWorkStarted
 				s.noteMu.Unlock()

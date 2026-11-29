@@ -574,3 +574,86 @@ func TestQADecisionGateEmptyFirstTurnNotProbed(t *testing.T) {
 		}
 	}
 }
+
+// Regression for execution 01M8JB2NJ4PF5XPYYARKERNCCH (and 01M8J76T2Q26T3TTESXECR4MT1):
+// When work has begun and the model obeys a completion probe by replying literally "WORKING"
+// (StopStop, no tool call), the loop MUST acknowledge WORKING and tell the model to resume tool
+// work — NEVER re-send completionProbeText on that same WORKING turn (which caused a
+// WORKING→probe→WORKINGWORKING→fail death spiral in 4 seconds).
+func TestQADecisionGateWorkingReplyAcknowledgesAndResumes(t *testing.T) {
+	prov := &mockProvider{turns: []scriptedTurn{
+		// Turn 1: real tool work arms the completion-probe gate.
+		{events: []Event{ToolCallStart{Index: 0, ToolCallID: "t1", Name: "noop"}, ToolCallEnd{Index: 0}}, finish: StopToolUse, bare: true, usage: Usage{InputTokens: 100, OutputTokens: 10}},
+		// Turn 2: markerless status line → fires completion probe #1.
+		{events: []Event{TextDelta{Text: "Triage almost done, then scenario runs begin."}}, finish: StopStop, bare: true, usage: Usage{InputTokens: 120, OutputTokens: 12}},
+		// Turn 3: model obeys the probe literally with "WORKING" (nothing else).
+		{events: []Event{TextDelta{Text: "WORKING"}}, finish: StopStop, bare: true, usage: Usage{InputTokens: 140, OutputTokens: 2}},
+		// Turn 4: after receiving the continuation ack (NOT another probe!), model resumes tool work.
+		{events: []Event{ToolCallStart{Index: 0, ToolCallID: "t2", Name: "noop"}, ToolCallEnd{Index: 0}}, finish: StopToolUse, bare: true, usage: Usage{InputTokens: 160, OutputTokens: 10}},
+		// Turn 5: another markerless status line later → probe fires again, model replies WORKING again
+		// (tests that concatenated s.output "...WORKING...WORKING" never breaks boundary detection).
+		{events: []Event{TextDelta{Text: "Halfway through scenarios."}}, finish: StopStop, bare: true, usage: Usage{InputTokens: 180, OutputTokens: 8}},
+		{events: []Event{TextDelta{Text: "WORKING"}}, finish: StopStop, bare: true, usage: Usage{InputTokens: 190, OutputTokens: 2}},
+		// Turn 7: finishes with a real decision marker → success.
+		{events: []Event{TextDelta{Text: "ORCHICON WORKER SUMMARY: success — all scenarios verified"}}, finish: StopStop, bare: true, usage: Usage{InputTokens: 200, OutputTokens: 15}},
+	}}
+	s := qaSession(t, prov, nil)
+	cb := &recordedCallback{}
+	if err := s.Run(context.Background(), cb); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	_, _, _, _, _, _, results := cb.snapshot()
+	if len(results) != 1 || !results[0].succeeded {
+		t.Fatalf("OnResult = %+v, want success after WORKING ack and resumed tool work", results)
+	}
+	if got := prov.requestCount(); got != 7 {
+		t.Fatalf("StreamTurn calls = %d, want 7", got)
+	}
+	// Verify Turn 4 (immediately after Turn 3's WORKING reply) received the continuation ack, NOT
+	// another completionProbeText, and preserved the assistant's WORKING turn in history.
+	prov.mu.Lock()
+	turn4Req := prov.requests[3]
+	prov.mu.Unlock()
+	if len(turn4Req.Messages) < 2 {
+		t.Fatalf("turn 4 history too short: %+v", turn4Req.Messages)
+	}
+	last := turn4Req.Messages[len(turn4Req.Messages)-1]
+	prev := turn4Req.Messages[len(turn4Req.Messages)-2]
+	if prev.Role != RoleAssistant || len(prev.Content) == 0 || prev.Content[0].Text == nil || *prev.Content[0].Text != "WORKING" {
+		t.Errorf("turn 4 penultimate message = %+v, want assistant WORKING", prev)
+	}
+	if last.Role != RoleUser || len(last.Content) == 0 || last.Content[0].Text == nil || !strings.Contains(*last.Content[0].Text, "Acknowledged") {
+		t.Errorf("turn 4 last message = %+v, want user continuation ack (not a re-sent probe)", last)
+	}
+	if strings.Contains(*last.Content[0].Text, "cut off before your final ORCHICON WORKER SUMMARY") {
+		t.Errorf("turn 4 re-sent completionProbeText immediately after WORKING: %q", *last.Content[0].Text)
+	}
+}
+
+// A stuck model that replies WORKING repeatedly without ever issuing a tool call must still be
+// bounded and fail honestly instead of looping forever.
+func TestQADecisionGateWorkingWithoutProgressIsBounded(t *testing.T) {
+	prov := &mockProvider{turns: []scriptedTurn{
+		{events: []Event{ToolCallStart{Index: 0, ToolCallID: "t1", Name: "noop"}, ToolCallEnd{Index: 0}}, finish: StopToolUse, bare: true, usage: Usage{InputTokens: 100, OutputTokens: 10}},
+		{events: []Event{TextDelta{Text: "Status 1."}}, finish: StopStop, bare: true, usage: Usage{InputTokens: 110, OutputTokens: 5}},
+		{events: []Event{TextDelta{Text: "WORKING"}}, finish: StopStop, bare: true, usage: Usage{InputTokens: 120, OutputTokens: 2}},
+		{events: []Event{TextDelta{Text: "Status 2."}}, finish: StopStop, bare: true, usage: Usage{InputTokens: 130, OutputTokens: 5}},
+		{events: []Event{TextDelta{Text: "WORKING"}}, finish: StopStop, bare: true, usage: Usage{InputTokens: 140, OutputTokens: 2}},
+		{events: []Event{TextDelta{Text: "Status 3."}}, finish: StopStop, bare: true, usage: Usage{InputTokens: 150, OutputTokens: 5}},
+		{events: []Event{TextDelta{Text: "WORKING"}}, finish: StopStop, bare: true, usage: Usage{InputTokens: 160, OutputTokens: 2}},
+		{events: []Event{TextDelta{Text: "Status 4."}}, finish: StopStop, bare: true, usage: Usage{InputTokens: 170, OutputTokens: 5}},
+		{events: []Event{TextDelta{Text: "WORKING"}}, finish: StopStop, bare: true, usage: Usage{InputTokens: 180, OutputTokens: 2}},
+	}}
+	s := qaSession(t, prov, nil)
+	cb := &recordedCallback{}
+	if err := s.Run(context.Background(), cb); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	_, _, _, _, _, _, results := cb.snapshot()
+	if len(results) != 1 || results[0].succeeded {
+		t.Fatalf("OnResult = %+v, want bounded failure after repeated WORKING with zero tool calls", results)
+	}
+	if !strings.Contains(results[0].errMsg, "working_without_progress") {
+		t.Errorf("errMsg = %q, want working_without_progress", results[0].errMsg)
+	}
+}
