@@ -51,7 +51,7 @@ func Run(args []string) error {
 		taskTimeout = fs.Duration("task-timeout", 20*time.Minute, "per-task dispatch timeout")
 		orchRef     = fs.String("orchicon-model", "orchicon/deepseek/deepseek-v4-flash", "model_ref for the orchicon adapter")
 		claudeRef   = fs.String("claude-model", "", "model_ref for the claude adapter, e.g. claude/anthropic/claude-sonnet-4 (empty: skip)")
-		agyRef      = fs.String("antigravity-model", "", "model_ref for the antigravity adapter, e.g. antigravity/google/gemini-4-neon-low (empty: skip)")
+		agyRef      = fs.String("antigravity-model", "antigravity/google/gemini-4-hydrogen-low", "model_ref for the antigravity adapter (empty: skip)")
 		openRef     = fs.String("opencode-model", "opencode/deepseek/deepseek-v4-flash", "model_ref for the opencode adapter (empty: skip)")
 	)
 	if err := fs.Parse(args); err != nil {

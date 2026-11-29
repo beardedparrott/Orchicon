@@ -26,7 +26,7 @@ func TestOptsAdaptersIncludesAllFourInOrder(t *testing.T) {
 	c := opts{
 		orchiconRef:    "orchicon/deepseek/deepseek-v4-flash",
 		claudeRef:      "claude/anthropic/claude-sonnet-4",
-		antigravityRef: "antigravity/google/gemini-4-neon-low",
+		antigravityRef: "antigravity/google/gemini-4-hydrogen-low",
 		opencodeRef:    "opencode/deepseek/deepseek-v4-flash",
 	}
 	got := adapterNames(c.adapters())
@@ -49,7 +49,7 @@ func TestAssignMatrixSlotsCoversAllFourAdaptersLocalAndRuntime(t *testing.T) {
 	adapters := []adapter{
 		{kind: "orchicon", ref: "orchicon/deepseek/deepseek-v4-flash"},
 		{kind: "claude", ref: "claude/anthropic/claude-sonnet-4"},
-		{kind: "antigravity", ref: "antigravity/google/gemini-4-neon-low"},
+		{kind: "antigravity", ref: "antigravity/google/gemini-4-hydrogen-low"},
 		{kind: "opencode", ref: "opencode/deepseek/deepseek-v4-flash"},
 	}
 
@@ -83,7 +83,7 @@ func TestAssignMatrixSlotsLocalOnlyCoversAllFourEvenOnSixTasks(t *testing.T) {
 	adapters := []adapter{
 		{kind: "orchicon", ref: "orchicon/deepseek/deepseek-v4-flash"},
 		{kind: "claude", ref: "claude/anthropic/claude-sonnet-4"},
-		{kind: "antigravity", ref: "antigravity/google/gemini-4-neon-low"},
+		{kind: "antigravity", ref: "antigravity/google/gemini-4-hydrogen-low"},
 		{kind: "opencode", ref: "opencode/deepseek/deepseek-v4-flash"},
 	}
 

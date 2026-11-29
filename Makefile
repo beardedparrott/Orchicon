@@ -582,7 +582,7 @@ services-status: ## Show this instance's local services state and its DSN
 # The adapter/mode matrix, run against a LIVE instance. Setup-only by default: it creates a
 # throwaway project, one worker per adapter and the eight-task epic (2 per adapter: local + runtime).
 #   make e2e-adapters ARGS="-local-only"                      # no containers (cloud Mac)
-#   make e2e-adapters ARGS="-claude-model claude/anthropic/claude-sonnet-4 -antigravity-model antigravity/google/gemini-4-neon-low -launch"
+#   make e2e-adapters ARGS="-claude-model claude/anthropic/claude-sonnet-4 -launch"
 #
 # A CONVENIENCE WRAPPER over `orchicon e2e`, which is the real surface: an INSTALLED copy has the
 # subcommand and needs no Makefile or Go toolchain, which is the only thing that works on Windows.
