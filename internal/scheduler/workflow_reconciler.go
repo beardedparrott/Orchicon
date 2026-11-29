@@ -725,6 +725,7 @@ func (r *WorkflowReconciler) reconcileRun(ctx context.Context, tenantID, runID s
 		}
 
 		// Progress pending steps whose deps are satisfied → ready.
+		unroutableFailure := r.hasUnroutableFailure(ctx, ttx.Tx, tenantID, runID, steps, stepRuns)
 		for _, sr := range stepRuns {
 			if sr.SupersededBy != "" {
 				continue
@@ -740,6 +741,14 @@ func (r *WorkflowReconciler) reconcileRun(ctx context.Context, tenantID, runID s
 			}
 			step, ok := stepByID[sr.StepID]
 			if !ok {
+				continue
+			}
+			// When an active step has already failed without a routable verdict, do not promote
+			// unrelated pending steps (e.g. a downstream task whose upstream loop_decision was
+			// just marked skipped) — they belong to the failure settle sweep below. Still allow a
+			// loop_decision whose direct dependency is failed so its upstream-failure recovery hook
+			// can run.
+			if unroutableFailure && !isDirectLoopForFailedDep(step, runByID) {
 				continue
 			}
 			// D3 rule 4 — hold-at-PENDING.
@@ -778,12 +787,13 @@ func (r *WorkflowReconciler) reconcileRun(ctx context.Context, tenantID, runID s
 				if sr.SupersededBy != "" {
 					continue
 				}
+				// Always consult runByID so a step already transitioned earlier in this pass (e.g.
+				// pending→ready or recovering→failed) is never acted on with a stale slice copy.
+				if r2, ok := runByID[sr.StepID]; ok {
+					sr = r2
+				}
 				if sr.Status != domain.StepRunReady && sr.Status != domain.StepRunRecovering {
-					if r2, ok := runByID[sr.StepID]; ok && (r2.Status == domain.StepRunReady || r2.Status == domain.StepRunRecovering) {
-						sr = r2
-					} else {
-						continue
-					}
+					continue
 				}
 				// For recovering steps, hold the dispatch until the recovery is READY: terminal `resumed` AND a
 				// seed resolvable for the exact dispatching worker (the file gate then writes/verifies.
@@ -1026,13 +1036,20 @@ func (r *WorkflowReconciler) reconcileRun(ctx context.Context, tenantID, runID s
 			allSucceeded = false
 		case domain.StepRunRunning:
 			allSucceeded = false
-			anyRunning = true
+			if stepBlocksRunFailureSettle(sr) {
+				anyRunning = true
+			} else {
+				nonTerminal = append(nonTerminal, sr)
+			}
 		case domain.StepRunApprovalPending:
 			allSucceeded = false
 		case domain.StepRunRecovering:
-			// Recovering is not terminal — the step is being retried.
-			// Keep the run running (don't set anyFailed).
+			// Recovering is not terminal — when no other step has failed, keep the run running
+			// (don't set anyFailed). Include it in nonTerminal so that if the run DOES fail from
+			// another unroutable step, the failure sweep skips it instead of leaving it stranded
+			// in recovering across abort/resume.
 			allSucceeded = false
+			nonTerminal = append(nonTerminal, sr)
 		default:
 			allSucceeded = false
 			nonTerminal = append(nonTerminal, sr)
@@ -1049,9 +1066,12 @@ func (r *WorkflowReconciler) reconcileRun(ctx context.Context, tenantID, runID s
 		// to failed. The loop never got the turn it was waiting for.
 		//
 		// Runs whose loops have all decided return an empty set here and keep today's behaviour exactly.
-		oweLoop := loopDesiredDownstreams(steps, r.stepRunsOf(ctx, ttx.Tx, tenantID, runID))
+		var oweLoop map[string]bool
+		if r.loopOwesRouting(ctx, ttx.Tx, tenantID, runID, steps) {
+			oweLoop = loopDesiredDownstreams(steps, r.stepRunsOf(ctx, ttx.Tx, tenantID, runID))
+		}
 		for _, cur := range nonTerminal {
-			if cur.Status == domain.StepRunRunning {
+			if stepBlocksRunFailureSettle(cur) {
 				continue
 			}
 			if oweLoop[cur.StepID] {
@@ -1188,6 +1208,17 @@ func (r *WorkflowReconciler) reconcileRun(ctx context.Context, tenantID, runID s
 		reapRuntime = true
 		if err := r.enqueueRunEvent(ctx, ttx.Tx, domain.WorkflowEventRunFailed, run, ""); err != nil {
 			return fmt.Errorf("enqueue run_failed: %w", err)
+		}
+	}
+
+	// Prune dispatchedSteps against the exact committed step-run rows before releasing them to
+	// dispatchInline: a step dispatched in an earlier inner pass can be superseded by a loop
+	// re-entry or skipped by the failure sweep in a later pass of the same transaction.
+	if len(dispatchedSteps) > 0 {
+		if latestStepRuns, lerr := db.ListWorkflowStepRuns(ctx, ttx.Tx, tenantID, runID); lerr == nil {
+			dispatchedSteps = filterActiveDispatches(dispatchedSteps, latestStepRuns)
+		} else {
+			dispatchedSteps = filterActiveDispatches(dispatchedSteps, stepRuns)
 		}
 	}
 
@@ -1955,19 +1986,29 @@ func stepRunWorkItemID(sr db.WorkflowStepRunRow) string {
 	return result.WorkItemID
 }
 
-// loopOwesRouting reports whether any loop_decision in this run still has to route on a failure.
+// loopOwesRouting reports whether any loop_decision in this run still has to route on a DELIVERED
+// VERDICT failure.
 //
-// It is the run-settle gate: while a loop is owed its turn, a run must not be declared failed, because
-// failing it is what stops the loop from ever firing. Once every loop has decided, this returns false
-// and a failing run fails exactly as before.
+// It is the run-settle gate: while a loop has a direct failed upstream that delivered a verdict
+// (not an infra fault / stall / stopped recovery) and the loop itself has not decided yet, the run
+// must stay open so the loop can fire and route back. When a step failed by infrastructure fault
+// (no verdict) or has no direct loop_decision dependent (e.g. SSE/Architect failed upstream of PR
+// Reviewer), no loop can route it — returning false lets the failure sweep skip pending steps and
+// settle the run to failed instead of wedging in `running` forever.
 func (r *WorkflowReconciler) loopOwesRouting(ctx context.Context, tx pgx.Tx, tenantID, runID string, allSteps []workflow.StepWire) bool {
-	runsOf := r.stepRunsOf(ctx, tx, tenantID, runID)
-	for _, ld := range allSteps {
-		if loopStillRouting(ld, runsOf) {
-			return true
-		}
+	runs, err := db.ListWorkflowStepRuns(ctx, tx, tenantID, runID)
+	if err != nil {
+		return false
 	}
-	return false
+	return loopOwesVerdictRouting(allSteps, runs, r.stepRunsOf(ctx, tx, tenantID, runID), func(sr db.WorkflowStepRunRow) string {
+		return loopDecisionUpstreamVerdict(ctx, tx, tenantID, sr)
+	})
+}
+
+func (r *WorkflowReconciler) hasUnroutableFailure(ctx context.Context, tx pgx.Tx, tenantID, runID string, allSteps []workflow.StepWire, stepRuns []db.WorkflowStepRunRow) bool {
+	return runHasUnroutableFailure(allSteps, stepRuns, r.stepRunsOf(ctx, tx, tenantID, runID), func(sr db.WorkflowStepRunRow) string {
+		return loopDecisionUpstreamVerdict(ctx, tx, tenantID, sr)
+	})
 }
 
 // stepRunsOf returns a lister for every step run of a step id in this run, for the verdict-routing
@@ -2321,8 +2362,15 @@ func (r *WorkflowReconciler) dispatchStep(ctx context.Context, tx pgx.Tx, tenant
 				fmt.Errorf("loop_decision step %q: no upstream step result found", step.Name))
 		}
 		// Wait until every upstream reaches a terminal state before deciding.
+		// If an upstream was SKIPPED (e.g. an earlier step failed by infra fault), no verdict will
+		// ever arrive — mark this loop_decision skipped instead of spinning in Ready forever.
+		hasSkippedUpstream := false
 		allTerminal := true
 		for _, u := range upInfos {
+			if u.run.Status == domain.StepRunSkipped {
+				hasSkippedUpstream = true
+				continue
+			}
 			if u.run.Status != domain.StepRunSucceeded && u.run.Status != domain.StepRunFailed {
 				allTerminal = false
 				break
@@ -2330,6 +2378,18 @@ func (r *WorkflowReconciler) dispatchStep(ctx context.Context, tx pgx.Tx, tenant
 		}
 		if !allTerminal {
 			break
+		}
+		if hasSkippedUpstream {
+			now := time.Now().UTC()
+			updated, err := db.UpdateWorkflowStepRun(ctx, tx, tenantID, sr.ID, sr.Version, db.UpdateWorkflowStepRunFields{
+				Status:  strPtr(domain.StepRunSkipped),
+				EndedAt: &now,
+			})
+			if err != nil {
+				return fmt.Errorf("skip loop_decision with skipped upstream: %w", err)
+			}
+			runs[sr.StepID] = updated
+			return nil
 		}
 
 		// If any upstream failed (crash, stall, tool error), trigger recovery for each failed step and
@@ -5087,8 +5147,10 @@ func (r *WorkflowReconciler) pollLoopDecisionChain(ctx context.Context, tx pgx.T
 		if active.ID == "" {
 			return false, nil
 		}
-		// A chain step is complete once it reaches a terminal state.
-		if active.Status != domain.StepRunSucceeded {
+		// Intermediate chain steps must have succeeded; direct upstream dependencies of this
+		// loop_decision may also be failed (e.g. a second rejection verdict on Iteration 1) so
+		// the loop wakes up and re-evaluates.
+		if !loopChainStepReady(*stepDef, cid, active.Status) {
 			return false, nil
 		}
 	}

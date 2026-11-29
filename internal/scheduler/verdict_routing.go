@@ -143,6 +143,139 @@ func loopStepsDownstreamOf(allSteps []workflow.StepWire, stepID string) []workfl
 	return found
 }
 
+// loopOwesVerdictRouting reports whether the run's failed active step(s) are ALL verdict-routable
+// by a still-live direct loop_decision step (and at least one such failed step exists).
+//
+// Why this cannot merely ask "is any loop_decision still pending": on a workflow like SDLC, if
+// step-sse (or step-q4xlbg6v) fails with an infrastructure/stall fault whose recovery stopped, all
+// three downstream loop_decision steps are still `pending`. Returning true for those loops spared
+// them from the failure sweep while skipping step-pr-reviewer, then wedged step-9gfybwnv in `ready`
+// forever with the workflow run stuck `running` (measured on run 01M8J4CNQ64V4D6ERK7N02BY5T).
+func loopOwesVerdictRouting(
+	allSteps []workflow.StepWire,
+	stepRuns []db.WorkflowStepRunRow,
+	runsOf stepRunsByStepIDFunc,
+	verdictFor func(db.WorkflowStepRunRow) string,
+) bool {
+	hasDirectLiveLoop := func(failedStepID string) bool {
+		for _, ld := range allSteps {
+			if ld.Kind != domain.StepKindLoopDecision {
+				continue
+			}
+			directDep := false
+			for _, dep := range ld.DependsOn {
+				if dep == failedStepID {
+					directDep = true
+					break
+				}
+			}
+			if directDep && loopStillRouting(ld, runsOf) {
+				return true
+			}
+		}
+		return false
+	}
+	routable := false
+	for _, sr := range stepRuns {
+		if sr.SupersededBy != "" || sr.Status != domain.StepRunFailed {
+			continue
+		}
+		verdict := ""
+		if verdictFor != nil {
+			verdict = verdictFor(sr)
+		}
+		if upstreamFaultedByInfra(sr.Status, verdict) {
+			return false
+		}
+		if !hasDirectLiveLoop(sr.StepID) {
+			return false
+		}
+		routable = true
+	}
+	return routable
+}
+
+// runHasUnroutableFailure reports whether the run already has an active failed or blocked step
+// that no live loop_decision is going to route on.
+//
+// When true, the DAG progression loop must not promote unrelated pending steps to ready/running:
+// otherwise a skipped intermediate step (e.g. a loop_decision marked skipped by hasSkippedUpstream)
+// satisfies depsSatisfied (which treats skipped as terminal-success) and dispatches downstream
+// steps onto an already-failed run before the settle sweep runs (measured on run
+// 01M8J4CNQ64V4D6ERK7N02BY5T, where step-9gfybwnv being skipped unblocked step-qa even though
+// step-sse had already failed without a verdict).
+func runHasUnroutableFailure(
+	allSteps []workflow.StepWire,
+	stepRuns []db.WorkflowStepRunRow,
+	runsOf stepRunsByStepIDFunc,
+	verdictFor func(db.WorkflowStepRunRow) string,
+) bool {
+	hasFailure := false
+	for _, sr := range stepRuns {
+		if sr.SupersededBy != "" {
+			continue
+		}
+		if sr.Status == domain.StepRunFailed || sr.Status == domain.StepRunBlocked {
+			hasFailure = true
+			break
+		}
+	}
+	if !hasFailure {
+		return false
+	}
+	return !loopOwesVerdictRouting(allSteps, stepRuns, runsOf, verdictFor)
+}
+
+// isDirectLoopForFailedDep reports whether step is a loop_decision whose direct upstream dependency
+// is currently active and in StepRunFailed — the narrow case where a loop_decision still needs to
+// transition pending→ready so its upstream-failure recovery hook can run.
+func isDirectLoopForFailedDep(step workflow.StepWire, runs map[string]db.WorkflowStepRunRow) bool {
+	if step.Kind != domain.StepKindLoopDecision {
+		return false
+	}
+	for _, dep := range step.DependsOn {
+		sr, ok := runs[dep]
+		if ok && sr.SupersededBy == "" && sr.Status == domain.StepRunFailed {
+			return true
+		}
+	}
+	return false
+}
+
+// stepBlocksRunFailureSettle reports whether a running step run represents real in-flight work
+// that must finish before a failing workflow run settles to `failed`.
+//
+// A `loop_decision` in `StepRunRunning` is NOT a live worker execution — it is a chain wait-handle
+// set by loopDecisionReenter while waiting for its loop chain to finish. Treating it as anyRunning
+// wedged run 01M8J4CNQ64V4D6ERK7N02BY5T in `running` forever when step-sse failed mid-chain while
+// step-b2bmqv2p was waiting. When another step fails without a routable verdict, a waiting
+// loop_decision belongs in nonTerminal so the failure sweep skips it (and when a verdict-routable
+// loop IS owed, oweLoop spares it and loopOwesRouting keeps the run open).
+func stepBlocksRunFailureSettle(sr db.WorkflowStepRunRow) bool {
+	return sr.Status == domain.StepRunRunning && sr.StepKind != domain.StepKindLoopDecision
+}
+
+// loopChainStepReady reports whether a chain step inside pollLoopDecisionChain has reached a state
+// that allows the waiting loop_decision to re-evaluate.
+//
+// Intermediate steps in the chain must have succeeded. The loop_decision's own direct upstream
+// dependencies (e.g. step-qa for step-b2bmqv2p) may be either succeeded OR failed — a reviewer that
+// rejects work on Iteration 1 ends StepRunFailed with a delivered verdict, and refusing StepRunFailed
+// here prevented Iteration 2 from ever firing.
+func loopChainStepReady(stepDef workflow.StepWire, chainStepID, status string) bool {
+	if status == domain.StepRunSucceeded {
+		return true
+	}
+	if status == domain.StepRunFailed {
+		for _, dep := range stepDef.DependsOn {
+			if dep == chainStepID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // childrenByStep indexes every step by the steps that depend on it.
 func childrenByStep(allSteps []workflow.StepWire) map[string][]string {
 	children := make(map[string][]string, len(allSteps))

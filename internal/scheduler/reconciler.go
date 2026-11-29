@@ -405,9 +405,13 @@ func (r *TaskReconciler) reconcileOne(ctx context.Context, taskID, stepRunID str
 			}
 			return fmt.Errorf("get step run: %w", err)
 		}
-		// Idempotency: already linked to an execution (a prior inline
-		// dispatch won) — don't double-dispatch this step.
-		if sr.WorkerExecutionID != "" {
+		// Refuse dispatch if this step run was superseded by a later loop iteration, already linked
+		// to an execution, or moved out of running/ready (e.g. aborted, failed, skipped, or reset).
+		if !stepRunDispatchable(sr) {
+			r.log.Info("dispatch refused: step run not dispatchable",
+				"task", task.ID, "step_run", sr.ID, "step", sr.StepID,
+				"status", sr.Status, "superseded_by", sr.SupersededBy,
+				"worker_execution_id", sr.WorkerExecutionID)
 			return nil
 		}
 		stepRun = &sr
@@ -527,6 +531,24 @@ func (r *TaskReconciler) reconcileOne(ctx context.Context, taskID, stepRunID str
 	// unknowable and pollTaskStep resolves it with a 15s stopwatch. Measured cost of that stopwatch on
 	// run 01M8FE5CWEZ9WP7QXQREDJDM9D: two sessions, 66 minutes, one worktree.
 	if stepRun != nil {
+		// Serialize concurrent dispatch transactions for the same (tenant, run, step) so two
+		// parallel dispatchInline goroutines cannot both observe an empty liveExecutionForStep
+		// under READ COMMITTED before either commits CreateExecution.
+		if err := lockStepDispatch(ctx, ttx.Tx, tenantID, stepRun.WorkflowRunID, stepRun.StepID); err != nil {
+			return fmt.Errorf("lock step dispatch: %w", err)
+		}
+		// Re-check stepRun after acquiring the per-step lock in case a sibling transaction just
+		// linked or superseded it while we waited.
+		if freshSR, ferr := db.GetWorkflowStepRun(ctx, ttx.Tx, tenantID, stepRun.ID); ferr == nil {
+			if !stepRunDispatchable(freshSR) {
+				r.log.Info("dispatch refused after lock: step run no longer dispatchable",
+					"task", task.ID, "step_run", freshSR.ID, "step", freshSR.StepID,
+					"status", freshSR.Status, "superseded_by", freshSR.SupersededBy,
+					"worker_execution_id", freshSR.WorkerExecutionID)
+				return nil
+			}
+			stepRun = &freshSR
+		}
 		if live, lerr := liveExecutionForStep(ctx, ttx.Tx, tenantID, stepRun.WorkflowRunID, stepRun.StepID); lerr != nil {
 			return fmt.Errorf("check live execution for step: %w", lerr)
 		} else if live != "" {

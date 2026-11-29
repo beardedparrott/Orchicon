@@ -3,6 +3,7 @@ package scheduler
 import (
 	"testing"
 
+	"github.com/beardedparrott/orchicon/internal/db"
 	"github.com/beardedparrott/orchicon/internal/domain"
 )
 
@@ -83,5 +84,109 @@ func TestBudgetNumberReadsTuningKnobs(t *testing.T) {
 		if _, ok := budgetNumber(raw, "max_tool_output_bytes"); ok {
 			t.Errorf("unparseable/empty budgets (%q) must report unset", raw)
 		}
+	}
+}
+
+// TestStepRunDispatchable pins the single-step dispatch guard in TaskReconciler.reconcileOne.
+// A step run superseded by a later loop iteration (even while still marked running) must be
+// refused — otherwise dispatchInline launches both Iter 0 and Iter 1 against the same worktree.
+func TestStepRunDispatchable(t *testing.T) {
+	cases := []struct {
+		name string
+		sr   db.WorkflowStepRunRow
+		want bool
+	}{
+		{
+			name: "active unlinked running step run is dispatchable",
+			sr:   db.WorkflowStepRunRow{ID: "sr-1", Status: domain.StepRunRunning},
+			want: true,
+		},
+		{
+			name: "active unlinked ready step run is dispatchable",
+			sr:   db.WorkflowStepRunRow{ID: "sr-1", Status: domain.StepRunReady},
+			want: true,
+		},
+		{
+			name: "superseded running step run is refused",
+			sr:   db.WorkflowStepRunRow{ID: "sr-0", Status: domain.StepRunRunning, SupersededBy: "sr-1"},
+			want: false,
+		},
+		{
+			name: "already-linked running step run is refused",
+			sr:   db.WorkflowStepRunRow{ID: "sr-1", Status: domain.StepRunRunning, WorkerExecutionID: "exec-1"},
+			want: false,
+		},
+		{
+			name: "skipped step run is refused",
+			sr:   db.WorkflowStepRunRow{ID: "sr-1", Status: domain.StepRunSkipped},
+			want: false,
+		},
+		{
+			name: "failed step run is refused",
+			sr:   db.WorkflowStepRunRow{ID: "sr-1", Status: domain.StepRunFailed},
+			want: false,
+		},
+		{
+			name: "pending step run is refused",
+			sr:   db.WorkflowStepRunRow{ID: "sr-1", Status: domain.StepRunPending},
+			want: false,
+		},
+		{
+			name: "recovering step run is refused",
+			sr:   db.WorkflowStepRunRow{ID: "sr-1", Status: domain.StepRunRecovering},
+			want: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := stepRunDispatchable(tc.sr); got != tc.want {
+				t.Errorf("stepRunDispatchable(%+v) = %v, want %v", tc.sr, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestFilterActiveDispatchesDropsSupersededSameStep reproduces run 01M8J4CNQ64V4D6ERK7N02BY5T:
+// Pass 1 dispatches step-sse (Iter 0), Pass 2 loop-reenters and supersedes Iter 0 with Iter 1,
+// Pass 3 dispatches step-sse (Iter 1). Only Iter 1 may reach dispatchInline.
+func TestFilterActiveDispatchesDropsSupersededSameStep(t *testing.T) {
+	dispatched := []dispatchReq{
+		{taskID: "wi-1", stepRunID: "sr-sse-0"},
+		{taskID: "wi-1", stepRunID: "sr-sse-1"},
+		{taskID: "wi-1", stepRunID: "sr-sse-1"}, // duplicate entry
+		{taskID: "wi-1", stepRunID: "sr-branch-b"},
+		{taskID: "wi-1", stepRunID: "sr-skipped"},
+	}
+	stepRuns := []db.WorkflowStepRunRow{
+		{ID: "sr-sse-0", StepID: "step-sse", Status: domain.StepRunRunning, SupersededBy: "sr-sse-1", Iteration: 0},
+		{ID: "sr-sse-1", StepID: "step-sse", Status: domain.StepRunRunning, Iteration: 1},
+		{ID: "sr-branch-b", StepID: "step-branch-b", Status: domain.StepRunRunning, Iteration: 0},
+		{ID: "sr-skipped", StepID: "step-skipped", Status: domain.StepRunSkipped, Iteration: 0},
+	}
+	got := filterActiveDispatches(dispatched, stepRuns)
+	if len(got) != 2 {
+		t.Fatalf("filterActiveDispatches returned %d entries (%+v), want 2 (sr-sse-1 + sr-branch-b)", len(got), got)
+	}
+	if got[0].stepRunID != "sr-sse-1" || got[1].stepRunID != "sr-branch-b" {
+		t.Fatalf("filterActiveDispatches = %+v, want [sr-sse-1, sr-branch-b]", got)
+	}
+}
+
+// TestStepDispatchLockKeyScoping verifies the advisory-lock key is deterministic per
+// (tenant, run, step) and distinct across different steps, runs, and tenants.
+func TestStepDispatchLockKeyScoping(t *testing.T) {
+	k1 := stepDispatchLockKey("tnt_dev", "run-1", "step-sse")
+	k2 := stepDispatchLockKey("tnt_dev", "run-1", "step-sse")
+	if k1 != k2 {
+		t.Fatalf("lock key not deterministic: %d != %d", k1, k2)
+	}
+	if k1 == stepDispatchLockKey("tnt_dev", "run-1", "step-qa") {
+		t.Fatal("different steps must not share a lock key")
+	}
+	if k1 == stepDispatchLockKey("tnt_dev", "run-2", "step-sse") {
+		t.Fatal("different runs must not share a lock key")
+	}
+	if k1 == stepDispatchLockKey("tnt_other", "run-1", "step-sse") {
+		t.Fatal("different tenants must not share a lock key")
 	}
 }

@@ -41,7 +41,7 @@ func Run(args []string) error {
 		cleanupAfter = fs.Bool("cleanup", false,
 			"REMOVE everything this run created (default: leave the project, workers and tasks in place)")
 		launch = fs.Bool("launch", false,
-			"after setup, run the six tasks ONE AT A TIME, each with a different adapter")
+			"after setup, run the matrix tasks ONE AT A TIME, each with a different adapter")
 		launchOnly = fs.Bool("launch-only", false,
 			"skip setup and launch the tasks already in -project (re-pointing each at a different adapter)")
 		cleanupOnly = fs.Bool("cleanup-only", false,
@@ -51,7 +51,7 @@ func Run(args []string) error {
 		taskTimeout = fs.Duration("task-timeout", 20*time.Minute, "per-task dispatch timeout")
 		orchRef     = fs.String("orchicon-model", "orchicon/deepseek/deepseek-v4-flash", "model_ref for the orchicon adapter")
 		claudeRef   = fs.String("claude-model", "", "model_ref for the claude adapter, e.g. claude/anthropic/claude-sonnet-4 (empty: skip)")
-		agyRef      = fs.String("antigravity-model", "", "model_ref for the antigravity adapter, e.g. antigravity/google/gemini-3.8-flash-medium (empty: skip)")
+		agyRef      = fs.String("antigravity-model", "antigravity/google/gemini-4-hydrogen-low", "model_ref for the antigravity adapter (empty: skip)")
 		openRef     = fs.String("opencode-model", "opencode/deepseek/deepseek-v4-flash", "model_ref for the opencode adapter (empty: skip)")
 	)
 	if err := fs.Parse(args); err != nil {
@@ -120,7 +120,7 @@ func Run(args []string) error {
 
 	adapters := c.adapters()
 	if len(adapters) == 0 {
-		return errors.New("no adapters selected: pass -orchicon-model, -claude-model and/or -opencode-model")
+		return errors.New("no adapters selected: pass -orchicon-model, -claude-model, -antigravity-model and/or -opencode-model")
 	}
 	fmt.Printf("adapters : %s\n", strings.Join(adapterNames(adapters), ", "))
 	if c.localOnly {
@@ -204,7 +204,7 @@ func Run(args []string) error {
 			if ctx.Err() != nil {
 				fmt.Printf("\ninterrupted — everything created is LEFT IN PLACE (pass -cleanup to remove it)\n")
 			}
-			fmt.Printf("\nkept     : project %s, %d worker(s) and the six tasks are in place\n", projectID2, len(workers))
+			fmt.Printf("\nkept     : project %s, %d worker(s) and %d tasks are in place\n", projectID2, len(workers), len(planEpic.tasks))
 			fmt.Printf("           launch them from the console, or chain them with: -launch-only -project %s\n", projectID2)
 			return
 		}
@@ -229,8 +229,9 @@ func Run(args []string) error {
 		}
 	}
 
-	// 2 — the epic and its six tasks, created by us. The Ask is exercised in step 1; it does not own the
-	// plan, because a model that answers with a clarifying question leaves the matrix with nothing to run.
+	// 2 — the epic and its eight tasks (2 per adapter across all 4 adapters: local + runtime),
+	// created by us. The Ask is exercised in step 1; it does not own the plan, because a model that
+	// answers with a clarifying question leaves the matrix with nothing to run.
 	_, tasks, err := createPlan(ctx, cs, rep, projectID2)
 	if err != nil {
 		return err
@@ -241,18 +242,14 @@ func Run(args []string) error {
 	// THE WORKFLOW IS THE LEVER. The dispatcher resolves the worker from the workflow STEP's ref, so binding
 	// the task to a per-adapter workflow is what makes this task run that adapter. An earlier version bound
 	// every task to Quick Work and re-assigned the ITEM's worker, which the bound-workflow path never reads —
-	// so all six ran one adapter and the matrix looked fine.
-	for i := range tasks {
-		a := adapters[(i/2)%len(adapters)]
-		mode := apiv1.ExecutionMode_EXECUTION_MODE_LOCAL
-		if !c.localOnly && i%2 == 1 {
-			mode = apiv1.ExecutionMode_EXECUTION_MODE_RUNTIME
+	// so every task ran one adapter and the matrix looked fine.
+	slots := assignMatrixSlots(tasks, adapters, c.localOnly)
+	for _, s := range slots {
+		if err := bindTaskToWorkflow(ctx, cs, s.task.id, workflows[s.adapter.kind], s.mode, c.runtimeImage); err != nil {
+			return fmt.Errorf("pin task %d: %w", s.index, err)
 		}
-		if err := bindTaskToWorkflow(ctx, cs, tasks[i].id, workflows[a.kind], mode, c.runtimeImage); err != nil {
-			return fmt.Errorf("pin task %d: %w", i+1, err)
-		}
-		rep.plan = append(rep.plan, matrixRow{n: i + 1, adapter: a.kind, mode: modeString(mode), title: tasks[i].title})
-		fmt.Printf("task %d/6  : %-8s %-9s %s\n", i+1, a.kind, modeString(mode), truncate(tasks[i].title, 60))
+		rep.plan = append(rep.plan, matrixRow{n: s.index, adapter: s.adapter.kind, mode: modeString(s.mode), title: s.task.title})
+		fmt.Printf("task %d/%d  : %-11s %-9s %s\n", s.index, len(slots), s.adapter.kind, modeString(s.mode), truncate(s.task.title, 60))
 	}
 
 	// 5 — optionally launch them one at a time, each re-pointed at a different adapter.
@@ -263,7 +260,7 @@ func Run(args []string) error {
 	return nil
 }
 
-// runLaunches drives the six tasks sequentially, re-binding each to its adapter's worker first.
+// runLaunches drives the matrix tasks sequentially, re-binding each to its adapter's worker first.
 func runLaunches(ctx context.Context, cs *client.Clients, rep *report, projectID string,
 	adapters []adapter, c opts) error {
 
@@ -277,7 +274,7 @@ func runLaunches(ctx context.Context, cs *client.Clients, rep *report, projectID
 		return err
 	}
 	for _, p := range plan {
-		if err := launchOne(ctx, cs, rep, p, wf, c.runtimeImage, c.taskTimeout); err != nil {
+		if err := launchOne(ctx, cs, rep, p, len(plan), wf, c.runtimeImage, c.taskTimeout); err != nil {
 			return err
 		}
 	}

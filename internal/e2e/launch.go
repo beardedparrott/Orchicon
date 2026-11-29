@@ -1,6 +1,6 @@
 package e2e
 
-// launch.go — run the six pinned tasks ONE AT A TIME, each with a different adapter.
+// launch.go — run the pinned matrix tasks ONE AT A TIME, each with a different adapter.
 //
 // THE POINT IS THE MODEL-REF CHANGE BETWEEN RUNS. A work item's adapter is decided by its assigned
 // worker's model_ref, so exercising the matrix one task after another means re-pointing that binding
@@ -28,11 +28,38 @@ type launchPlan struct {
 	mode    apiv1.ExecutionMode
 }
 
-// discoverLaunchPlan reads the epic's six children back from the plane, so launching works on a project
+// assignMatrixSlots maps tasks onto (adapter, execution_mode) slots.
+//
+// In local+runtime mode, each adapter gets a (local, runtime) pair in sequence so an 8-task epic
+// exercises all four adapters (orchicon, claude, antigravity, opencode) in both modes.
+// In -local-only mode, slots round-robin one-by-one across adapters so every adapter runs even on
+// a smaller legacy project.
+func assignMatrixSlots(tasks []workItem, adapters []adapter, localOnly bool) []launchPlan {
+	if len(tasks) == 0 || len(adapters) == 0 {
+		return nil
+	}
+	plan := make([]launchPlan, 0, len(tasks))
+	for i, t := range tasks {
+		var a adapter
+		mode := apiv1.ExecutionMode_EXECUTION_MODE_LOCAL
+		if localOnly {
+			a = adapters[i%len(adapters)]
+		} else {
+			a = adapters[(i/2)%len(adapters)]
+			if i%2 == 1 {
+				mode = apiv1.ExecutionMode_EXECUTION_MODE_RUNTIME
+			}
+		}
+		plan = append(plan, launchPlan{index: i + 1, task: t, adapter: a, mode: mode})
+	}
+	return plan
+}
+
+// discoverLaunchPlan reads the epic's children back from the plane, so launching works on a project
 // that was set up by an EARLIER run — which is the whole reason the artifacts are left in place.
 //
 // The adapter and mode per task are re-derived from the flags rather than stored, because they are the
-// thing being varied: the same six tasks can be re-run against a different set of adapters.
+// thing being varied: the same tasks can be re-run against a different set of adapters.
 func discoverLaunchPlan(ctx context.Context, cs *client.Clients, projectID string, adapters []adapter,
 	localOnly bool) ([]launchPlan, error) {
 
@@ -62,16 +89,7 @@ func discoverLaunchPlan(ctx context.Context, cs *client.Clients, projectID strin
 		return nil, fmt.Errorf("the epic in project %s has no tasks — run the setup pass first", projectID)
 	}
 
-	plan := make([]launchPlan, 0, len(kids))
-	for i, t := range kids {
-		a := adapters[(i/2)%len(adapters)]
-		mode := apiv1.ExecutionMode_EXECUTION_MODE_LOCAL
-		if !localOnly && i%2 == 1 {
-			mode = apiv1.ExecutionMode_EXECUTION_MODE_RUNTIME
-		}
-		plan = append(plan, launchPlan{index: i + 1, task: t, adapter: a, mode: mode})
-	}
-	return plan, nil
+	return assignMatrixSlots(kids, adapters, localOnly), nil
 }
 
 // launchOne re-points the task at the adapter's worker, then starts it and waits.
@@ -79,18 +97,18 @@ func discoverLaunchPlan(ctx context.Context, cs *client.Clients, projectID strin
 // A TASK THAT IS NOT RE-LAUNCHABLE IS SKIPPED, NOT RETRIED. An item that already succeeded, is running, or
 // is still recovering cannot be started again — re-binding it and asking it to auto-start silently does
 // nothing, and waiting on it reports a timeout on work that is not happening. Saying so is the useful
-// behaviour: a matrix run reports six outcomes, and "already succeeded" is one of them.
+// behaviour: a matrix run reports every task's outcome, and "already succeeded" is one of them.
 //
 // THE REBIND IS THE TEST. AssignWorker writes the worker_ref the dispatcher resolves, so changing it
 // between runs is what makes the next run use a different adapter. The model_ref itself lives on the
 // WORKER (one per adapter, created by the setup pass), not on the item.
-func launchOne(ctx context.Context, cs *client.Clients, rep *report, p launchPlan,
+func launchOne(ctx context.Context, cs *client.Clients, rep *report, p launchPlan, total int,
 	workflows map[string]string, image string, timeout time.Duration) error {
 
 	if !launchable(p.task.status) {
 		st := shortStatus(p.task.status)
 		rep.tasks = append(rep.tasks, taskRow{n: p.index, title: p.task.title, status: "skipped (" + st + ")"})
-		fmt.Printf("launch %d/6: %-8s %-9s SKIPPED — task is %s\n", p.index, p.adapter.kind,
+		fmt.Printf("launch %d/%d: %-11s %-9s SKIPPED — task is %s\n", p.index, total, p.adapter.kind,
 			modeString(p.mode), st)
 		return nil
 	}
@@ -121,9 +139,9 @@ func launchOne(ctx context.Context, cs *client.Clients, rep *report, p launchPla
 		fmt.Printf("           (server warning: %s)\n", oneLine(warn))
 	}
 
-	fmt.Printf("launch %d/6: %-8s %-9s %s\n", p.index, p.adapter.kind, modeString(p.mode),
+	fmt.Printf("launch %d/%d: %-11s %-9s %s\n", p.index, total, p.adapter.kind, modeString(p.mode),
 		truncate(p.task.title, 50))
-	waitTask(ctx, cs, rep, p.task, p.index, timeout)
+	waitTask(ctx, cs, rep, p.task, p.index, total, timeout)
 	return nil
 }
 

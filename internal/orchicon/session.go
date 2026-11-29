@@ -88,6 +88,9 @@ type Session struct {
 	// completionProbeDeferrals bounds the consecutive unanswered-probe deferrals (runCompletionProbe):
 	// an EMPTY provider turn for a probe (zero deltas → immediate StopStop) clears nothing.
 	completionProbeDeferrals int
+	// consecutiveWorkingReplies bounds back-to-back WORKING probe answers that make no tool calls,
+	// reset to 0 whenever a real tool call executes.
+	consecutiveWorkingReplies int
 	// probeWorkStarted is the probe-startup guard (2026-09-09, transcript 01M23C2MTF1ZYYHE8ACK17PMKV):
 	// set true the first time the session executes a tool call.
 	probeWorkStarted bool

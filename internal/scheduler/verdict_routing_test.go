@@ -121,6 +121,79 @@ func TestLoopDesiredDownstreamsCoversTheLoopsRemit(t *testing.T) {
 	}
 }
 
+// TestLoopOwesVerdictRoutingDistinguishesVerdictFromInfraAndNonDirectFailures guards the exact
+// livelock measured on run 01M8J4CNQ64V4D6ERK7N02BY5T: when step-sse failed with an infra/stall
+// fault (no verdict) while downstream loop_decision steps were still pending, loopOwesRouting used
+// to return true forever and wedge the workflow run in `running`.
+func TestLoopOwesVerdictRoutingDistinguishesVerdictFromInfraAndNonDirectFailures(t *testing.T) {
+	steps := sdlcSteps()
+	allLoopsPending := runsFrom(map[string][]db.WorkflowStepRunRow{
+		"step-9gfybwnv": {{ID: "sr-9gf", StepID: "step-9gfybwnv", Status: domain.StepRunPending}},
+		"step-b2bmqv2p": {{ID: "sr-b2b", StepID: "step-b2bmqv2p", Status: domain.StepRunPending}},
+		"step-3rplua0d": {{ID: "sr-3rp", StepID: "step-3rplua0d", Status: domain.StepRunPending}},
+	})
+
+	t.Run("infra failure on step-sse does not owe loop routing", func(t *testing.T) {
+		sr := []db.WorkflowStepRunRow{
+			{ID: "sr-arch", StepID: "step-q4xlbg6v", Status: domain.StepRunSucceeded},
+			{ID: "sr-sse", StepID: "step-sse", Status: domain.StepRunFailed},
+		}
+		if loopOwesVerdictRouting(steps, sr, allLoopsPending, func(db.WorkflowStepRunRow) string { return "" }) {
+			t.Fatal("infra-failed step-sse must NOT hold the run open for downstream pending loop_decision steps")
+		}
+	})
+
+	t.Run("verdict failure on step-sse (non-direct upstream of loop) does not owe loop routing", func(t *testing.T) {
+		sr := []db.WorkflowStepRunRow{
+			{ID: "sr-sse", StepID: "step-sse", Status: domain.StepRunFailed},
+		}
+		if loopOwesVerdictRouting(steps, sr, allLoopsPending, func(db.WorkflowStepRunRow) string { return "failure" }) {
+			t.Fatal("step-sse has task step-pr-reviewer between it and step-9gfybwnv — no direct loop can route it")
+		}
+	})
+
+	t.Run("infra failure on step-qa (no verdict) does not owe loop routing", func(t *testing.T) {
+		sr := []db.WorkflowStepRunRow{
+			{ID: "sr-qa", StepID: "step-qa", Status: domain.StepRunFailed},
+		}
+		if loopOwesVerdictRouting(steps, sr, allLoopsPending, func(db.WorkflowStepRunRow) string { return "" }) {
+			t.Fatal("infra-failed step-qa without a delivered verdict must NOT hold the run open")
+		}
+	})
+
+	t.Run("verdict failure on step-qa owes routing to pending step-b2bmqv2p", func(t *testing.T) {
+		sr := []db.WorkflowStepRunRow{
+			{ID: "sr-qa", StepID: "step-qa", Status: domain.StepRunFailed},
+		}
+		if !loopOwesVerdictRouting(steps, sr, allLoopsPending, func(db.WorkflowStepRunRow) string { return "failure" }) {
+			t.Fatal("verdict-failed step-qa MUST hold the run open so step-b2bmqv2p can route it back to SSE")
+		}
+	})
+
+	t.Run("verdict failure on step-pr-reviewer owes routing to pending step-9gfybwnv", func(t *testing.T) {
+		sr := []db.WorkflowStepRunRow{
+			{ID: "sr-pr", StepID: "step-pr-reviewer", Status: domain.StepRunFailed},
+		}
+		if !loopOwesVerdictRouting(steps, sr, allLoopsPending, func(db.WorkflowStepRunRow) string { return "failure" }) {
+			t.Fatal("verdict-failed step-pr-reviewer MUST hold the run open so step-9gfybwnv can route it back to SSE")
+		}
+	})
+
+	t.Run("verdict failure on step-qa after step-b2bmqv2p already decided does not owe routing", func(t *testing.T) {
+		decided := runsFrom(map[string][]db.WorkflowStepRunRow{
+			"step-9gfybwnv": {{ID: "sr-9gf", StepID: "step-9gfybwnv", Status: domain.StepRunSucceeded}},
+			"step-b2bmqv2p": {{ID: "sr-b2b", StepID: "step-b2bmqv2p", Status: domain.StepRunFailed}},
+			"step-3rplua0d": {{ID: "sr-3rp", StepID: "step-3rplua0d", Status: domain.StepRunPending}},
+		})
+		sr := []db.WorkflowStepRunRow{
+			{ID: "sr-qa", StepID: "step-qa", Status: domain.StepRunFailed},
+		}
+		if loopOwesVerdictRouting(steps, sr, decided, func(db.WorkflowStepRunRow) string { return "failure" }) {
+			t.Fatal("once step-b2bmqv2p has decided (failed), step-qa must NOT keep holding the run open")
+		}
+	})
+}
+
 // TestVerdictRoutingWiredAtBothSites guards the wiring itself. These rules are worthless if nothing
 // calls them — the failure mode this whole change exists to remove is a gate that is satisfied by its
 // own neighbour. Asserted against source with comments stripped, because this file's prose names the
@@ -150,4 +223,153 @@ func readWorkflowReconcilerSource(t *testing.T) string {
 		t.Fatalf("read workflow_reconciler.go: %v", err)
 	}
 	return stripCommentsForGate(string(b))
+}
+
+// TestRunHasUnroutableFailureBlocksDownstreamAfterSkippedLoop reproduces the exact wedge follow-on
+// on run 01M8J4CNQ64V4D6ERK7N02BY5T: after step-sse failed by infra fault (no verdict) and
+// step-9gfybwnv was marked skipped because its upstream step-pr-reviewer was skipped, step-qa
+// must NOT be promoted on the next DAG pass (even though depsSatisfied treats skipped as satisfied).
+func TestRunHasUnroutableFailureBlocksDownstreamAfterSkippedLoop(t *testing.T) {
+	steps := sdlcSteps()
+	var qaStep, prLoopStep workflow.StepWire
+	for _, s := range steps {
+		switch s.ID {
+		case "step-qa":
+			qaStep = s
+		case "step-9gfybwnv":
+			prLoopStep = s
+		}
+	}
+
+	t.Run("infra-failed SSE + skipped loop_decision blocks pending step-qa", func(t *testing.T) {
+		rows := []db.WorkflowStepRunRow{
+			{StepID: "step-q4xlbg6v", Status: domain.StepRunSucceeded},
+			{StepID: "step-sse", Status: domain.StepRunFailed}, // infra stall, no verdict
+			{StepID: "step-pr-reviewer", Status: domain.StepRunSkipped},
+			{StepID: "step-9gfybwnv", Status: domain.StepRunSkipped},
+			{StepID: "step-qa", Status: domain.StepRunPending},
+			{StepID: "step-b2bmqv2p", Status: domain.StepRunPending},
+		}
+		runsByID := map[string]db.WorkflowStepRunRow{}
+		for _, r := range rows {
+			runsByID[r.StepID] = r
+		}
+		runsOf := func(id string) ([]db.WorkflowStepRunRow, error) {
+			if r, ok := runsByID[id]; ok {
+				return []db.WorkflowStepRunRow{r}, nil
+			}
+			return nil, nil
+		}
+		if !runHasUnroutableFailure(steps, rows, runsOf, func(db.WorkflowStepRunRow) string { return "" }) {
+			t.Fatal("expected runHasUnroutableFailure=true when step-sse failed without a verdict")
+		}
+		if isDirectLoopForFailedDep(qaStep, runsByID) {
+			t.Fatal("step-qa is not a loop_decision and must not bypass unroutableFailure hold")
+		}
+	})
+
+	t.Run("verdict-failed QA with live loop_decision is routable (not unroutable)", func(t *testing.T) {
+		rows := []db.WorkflowStepRunRow{
+			{StepID: "step-q4xlbg6v", Status: domain.StepRunSucceeded},
+			{StepID: "step-sse", Status: domain.StepRunSucceeded},
+			{StepID: "step-pr-reviewer", Status: domain.StepRunSucceeded},
+			{StepID: "step-9gfybwnv", Status: domain.StepRunSucceeded},
+			{StepID: "step-qa", Status: domain.StepRunFailed},
+			{StepID: "step-b2bmqv2p", Status: domain.StepRunPending},
+		}
+		runsOf := func(id string) ([]db.WorkflowStepRunRow, error) {
+			for _, r := range rows {
+				if r.StepID == id {
+					return []db.WorkflowStepRunRow{r}, nil
+				}
+			}
+			return nil, nil
+		}
+		verdictFor := func(sr db.WorkflowStepRunRow) string {
+			if sr.StepID == "step-qa" {
+				return "failure"
+			}
+			return ""
+		}
+		if runHasUnroutableFailure(steps, rows, runsOf, verdictFor) {
+			t.Fatal("verdict-failed step-qa with pending step-b2bmqv2p is routable — must not be treated as unroutable")
+		}
+	})
+
+	t.Run("direct loop_decision on infra-failed upstream still allowed for recovery hook", func(t *testing.T) {
+		runsByID := map[string]db.WorkflowStepRunRow{
+			"step-pr-reviewer": {StepID: "step-pr-reviewer", Status: domain.StepRunFailed},
+			"step-9gfybwnv":    {StepID: "step-9gfybwnv", Status: domain.StepRunPending},
+		}
+		if !isDirectLoopForFailedDep(prLoopStep, runsByID) {
+			t.Fatal("direct loop_decision whose upstream is StepRunFailed must stay eligible for upstream-failure recovery")
+		}
+	})
+
+	t.Run("healthy run with skipped branch is not an unroutable failure", func(t *testing.T) {
+		rows := []db.WorkflowStepRunRow{
+			{StepID: "step-q4xlbg6v", Status: domain.StepRunSucceeded},
+			{StepID: "step-sse", Status: domain.StepRunSkipped},
+			{StepID: "step-pr-reviewer", Status: domain.StepRunPending},
+		}
+		if runHasUnroutableFailure(steps, rows, nil, nil) {
+			t.Fatal("a healthy run with no failed/blocked steps must not report unroutableFailure")
+		}
+	})
+}
+
+// TestStepBlocksRunFailureSettle pins the wedge on run 01M8J4CNQ64V4D6ERK7N02BY5T: a
+// loop_decision in StepRunRunning is a chain wait-handle, not a live worker execution, so it must
+// NOT keep anyRunning=true when another step fails without a routable verdict.
+func TestStepBlocksRunFailureSettle(t *testing.T) {
+	if !stepBlocksRunFailureSettle(db.WorkflowStepRunRow{StepKind: domain.StepKindTask, Status: domain.StepRunRunning}) {
+		t.Error("a running task step must hold anyRunning=true until its worker execution finishes")
+	}
+	if !stepBlocksRunFailureSettle(db.WorkflowStepRunRow{StepKind: domain.StepKindApproval, Status: domain.StepRunRunning}) {
+		t.Error("a running worker-backed approval step must hold anyRunning=true")
+	}
+	if stepBlocksRunFailureSettle(db.WorkflowStepRunRow{StepKind: domain.StepKindLoopDecision, Status: domain.StepRunRunning}) {
+		t.Error("a running loop_decision is a chain wait-handle, not a worker execution — holding anyRunning=true wedges failed runs forever")
+	}
+	if stepBlocksRunFailureSettle(db.WorkflowStepRunRow{StepKind: domain.StepKindTask, Status: domain.StepRunPending}) {
+		t.Error("a non-running step must not hold anyRunning=true")
+	}
+}
+
+// TestLoopChainStepReady pins pollLoopDecisionChain's chain completion rule: intermediate steps
+// must have succeeded, while a direct upstream dependency of the loop_decision may also be failed
+// so a second reviewer rejection wakes the loop and enters the next iteration.
+func TestLoopChainStepReady(t *testing.T) {
+	qaLoop := workflow.StepWire{
+		ID:        "step-b2bmqv2p",
+		Kind:      domain.StepKindLoopDecision,
+		DependsOn: []string{"step-qa"},
+	}
+	if !loopChainStepReady(qaLoop, "step-sse", domain.StepRunSucceeded) {
+		t.Error("succeeded intermediate step must be ready")
+	}
+	if loopChainStepReady(qaLoop, "step-sse", domain.StepRunFailed) {
+		t.Error("failed intermediate step (step-sse) must NOT wake step-b2bmqv2p")
+	}
+	if loopChainStepReady(qaLoop, "step-qa", domain.StepRunPending) ||
+		loopChainStepReady(qaLoop, "step-qa", domain.StepRunRunning) ||
+		loopChainStepReady(qaLoop, "step-qa", domain.StepRunSkipped) {
+		t.Error("non-terminal or skipped direct upstream must not wake the loop_decision")
+	}
+	if !loopChainStepReady(qaLoop, "step-qa", domain.StepRunFailed) {
+		t.Error("failed direct upstream (e.g. QA rejecting work on Iteration 1) must wake step-b2bmqv2p so Iteration 2 can fire")
+	}
+	if !loopChainStepReady(qaLoop, "step-qa", domain.StepRunSucceeded) {
+		t.Error("succeeded direct upstream must wake step-b2bmqv2p")
+	}
+}
+
+func TestWorkflowReconcilerUsesLoopSettleAndChainHelpers(t *testing.T) {
+	src := readWorkflowReconcilerSource(t)
+	if !strings.Contains(src, "stepBlocksRunFailureSettle(") {
+		t.Error("reconcileRun settle must gate anyRunning / failure-sweep skipping on stepBlocksRunFailureSettle")
+	}
+	if !strings.Contains(src, "loopChainStepReady(") {
+		t.Error("pollLoopDecisionChain must use loopChainStepReady so direct-upstream rejection wakes Iteration 2+")
+	}
 }
