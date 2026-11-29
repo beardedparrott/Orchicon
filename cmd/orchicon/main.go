@@ -464,7 +464,13 @@ func runMCP(ctx context.Context, args []string, log *slog.Logger) int {
 		}
 		// The run-state dir is where the todo snapshot the PLANE reads is written.
 		runState := worktree.RunStateDir(pr, os.Getenv("ORCHICON_MCP_WORKFLOW_RUN_ID"))
-		mcpSrv := mcp.New(log, nil, mcp.NewWorktreeRegistry(wd, pr, runState))
+		reg := mcp.NewWorktreeRegistry(wd, pr, runState)
+		// ORCHICON_MCP_TODOS_ONLY=1: the agent has its own file tools (agy), so expose ONLY
+		// todowrite/todoread rather than duplicating read/write/edit.
+		if os.Getenv("ORCHICON_MCP_TODOS_ONLY") == "1" {
+			reg = mcp.NewTodosOnlyRegistry(wd, pr, runState)
+		}
+		mcpSrv := mcp.New(log, nil, reg)
 		log.Info("mcp server started (worktree tools, stdio transport)",
 			"worktree", wd, "project", pr, "run_state", runState)
 		if err := mcpSrv.Run(ctx); err != nil {

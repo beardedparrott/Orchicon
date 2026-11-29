@@ -109,6 +109,12 @@ type propertySchema struct {
 	// could ever carry it, and the failure was invisible to every test that did not make a live call.
 	// A QA worker found it by doing the live run it was told to do.
 	Items *propertySchema `json:"items,omitempty"`
+	// Properties / Required describe an OBJECT-typed property (or an array's object elements), so an
+	// array-of-objects schema such as todowrite.todos serialises as valid JSON Schema.
+	Properties map[string]propertySchema `json:"properties,omitempty"`
+	Required   []string                  `json:"required,omitempty"`
+	// Enum restricts a string property to a closed set.
+	Enum []string `json:"enum,omitempty"`
 }
 
 // ToolRegistry is the interface the MCP server needs to list and execute tools.

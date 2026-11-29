@@ -80,6 +80,11 @@ type session struct {
 	mapper *Mapper
 	policy *PolicyHandler
 
+	// followUp is true for a ContinueSession Q&A resume (callbacks are the minimal followUpCallbacks).
+	// A follow-up is a question, not a worker run: it is never forced to emit a worker summary and does
+	// not get the worker system-prompt addendum.
+	followUp bool
+
 	mu       sync.Mutex
 	finished bool
 	aborted  bool
@@ -112,6 +117,9 @@ func newSession(b *Bridge, execID, tenantID string, manifest scheduler.Execution
 	}
 	if cbs == nil {
 		s.cbs = &followUpCallbacks{log: b.log, execID: execID}
+	}
+	if _, ok := s.cbs.(*followUpCallbacks); ok {
+		s.followUp = true
 	}
 	s.policy = &PolicyHandler{
 		ProjectDir:  manifest.ProjectDir,

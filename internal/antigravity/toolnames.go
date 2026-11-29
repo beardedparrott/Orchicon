@@ -84,6 +84,11 @@ func canonicalToolName(name string) string {
 	if c, ok := canonicalToolNames[strings.ToLower(n)]; ok {
 		return c
 	}
+	// The worker's MCP todo tools (mcp_orchicon-todos_todowrite, mcp__orchicon__todowrite, …) are the
+	// canonical todowrite/todoread so the shared todo parser reads them with no adapter branch.
+	if c := mcpTodoTool(n); c != "" {
+		return c
+	}
 	return n
 }
 
@@ -212,4 +217,24 @@ func artifactTypeFromPath(path string) string {
 	default:
 		return "text"
 	}
+}
+
+// mcpTodoTool returns "todowrite"/"todoread" when name is an MCP-spelled todo tool of one of the
+// platform's own servers (orchicon, orchicon-todos, orchicon-worktree), else "".
+func mcpTodoTool(name string) string {
+	n := strings.ToLower(strings.TrimSpace(name))
+	if !isMCPTool(n) {
+		return ""
+	}
+	for _, t := range []string{"todowrite", "todoread"} {
+		if strings.HasSuffix(n, "_"+t) {
+			rest := strings.TrimSuffix(n, "_"+t)
+			rest = strings.TrimPrefix(strings.TrimPrefix(rest, "mcp__"), "mcp_")
+			rest = strings.Trim(rest, "_")
+			if rest == "orchicon" || strings.HasPrefix(rest, "orchicon-") {
+				return t
+			}
+		}
+	}
+	return ""
 }

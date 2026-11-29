@@ -30,7 +30,7 @@ func (r *worktreeRegistry) List() []ToolDef {
 			Name:        "batch_read",
 			Description: "Read several files (or every file in a directory subtree) in a single call. Use this instead of one-at-a-time `read`s. Returns content with a per-file header, hard output caps, and explicit truncation markers so you never need to re-read a file for content you already have. Paths are project-relative; a directory is expanded recursively (bounded, skips .git/node_modules/dist/build/vendor).",
 			Properties: map[string]propertySchema{
-				"paths":        {Type: "array", Description: "Project-relative file or directory paths to read in one call (directories expand recursively)."},
+				"paths":        {Type: "array", Items: &propertySchema{Type: "string"}, Description: "Project-relative file or directory paths to read in one call (directories expand recursively)."},
 				"max_bytes":    {Type: "integer", Description: "Total output cap (default 128000)."},
 				"per_file_max": {Type: "integer", Description: "Per-file cap (default 32000)."},
 				"line_numbers": {Type: "boolean", Description: "Prefix each line with its 1-based line number."},
@@ -41,8 +41,8 @@ func (r *worktreeRegistry) List() []ToolDef {
 			Name:        "batch_grep",
 			Description: "Search several literal patterns across a subtree in a single call. Use this instead of one pattern per `grep` call. Returns only file:line matches (plus optional context), capped at a bounded number of matches. Paths are project-relative; a path naming a directory searches its WHOLE subtree recursively (skips .git/node_modules/dist/build/vendor); omit `paths` to search the whole worktree. If the walk hits its file cap the summary says so.",
 			Properties: map[string]propertySchema{
-				"patterns":      {Type: "array", Description: "Literal substrings to match (non-regex)."},
-				"paths":         {Type: "array", Description: "Project-relative paths/subtree to search (default [\".\"])."},
+				"patterns":      {Type: "array", Items: &propertySchema{Type: "string"}, Description: "Literal substrings to match (non-regex)."},
+				"paths":         {Type: "array", Items: &propertySchema{Type: "string"}, Description: "Project-relative paths/subtree to search (default [\".\"])."},
 				"context_lines": {Type: "integer", Description: "Lines of context before/after a match."},
 				"max_matches":   {Type: "integer", Description: "Bounded match-line cap (default 250)."},
 			},
@@ -52,7 +52,17 @@ func (r *worktreeRegistry) List() []ToolDef {
 			Name:        "batch_write",
 			Description: "Apply several file writes in a single call. Use this instead of a long chain of one-at-a-time `write`/`edit` calls. Each write is {path, mode, content?, old?, new?}; mode is create|overwrite|edit|append. edit replaces every occurrence of `old` with `new`. The whole batch is validated up front and is all-or-nothing (nothing is written if any op is invalid).",
 			Properties: map[string]propertySchema{
-				"writes": {Type: "array", Description: "[{path, mode, content?, old?, new?}] — path is project-relative, mode is create|overwrite|edit|append."},
+				"writes": {Type: "array", Items: &propertySchema{
+					Type: "object",
+					Properties: map[string]propertySchema{
+						"path":    {Type: "string", Description: "Project-relative file path."},
+						"mode":    {Type: "string", Enum: []string{"create", "overwrite", "edit", "append"}},
+						"content": {Type: "string", Description: "Content for create/overwrite/append."},
+						"old":     {Type: "string", Description: "Substring to replace (mode edit)."},
+						"new":     {Type: "string", Description: "Replacement text (mode edit)."},
+					},
+					Required: []string{"path", "mode"},
+				}, Description: "[{path, mode, content?, old?, new?}] — path is project-relative, mode is create|overwrite|edit|append."},
 			},
 			Required: []string{"writes"},
 			Mutating: true,
@@ -103,7 +113,7 @@ func (r *worktreeRegistry) List() []ToolDef {
 			Name:        "list",
 			Description: "List a directory's entries (the `ls` equivalent of glob — cheap path enumeration, never content). Pass one or more project-relative paths; directories expand to their entry names (subdirectories suffixed with /), files report their size. Bounded per directory. Prefer glob for pattern-based finding; use list to see what is actually in a directory.",
 			Properties: map[string]propertySchema{
-				"paths":       {Type: "array", Description: "Project-relative directories (or files) to list (default [\".\"])."},
+				"paths":       {Type: "array", Items: &propertySchema{Type: "string"}, Description: "Project-relative directories (or files) to list (default [\".\"])."},
 				"max_entries": {Type: "integer", Description: "Entries returned per directory (default 500)."},
 			},
 		},
@@ -113,7 +123,15 @@ func (r *worktreeRegistry) List() []ToolDef {
 			Name:        "todowrite",
 			Description: "Replace your live todo list with this FULL array (not a patch). Emit a fresh complete array at every turn boundary so your plan stays visible to the operator in the execution view; `todoread` re-reads it cheaply. status is one of pending|in_progress|completed|cancelled.",
 			Properties: map[string]propertySchema{
-				"todos": {Type: "array", Description: "[{content, status, priority}] — the COMPLETE list, replacing any previous one. status: pending|in_progress|completed|cancelled."},
+				"todos": {Type: "array", Items: &propertySchema{
+					Type: "object",
+					Properties: map[string]propertySchema{
+						"content":  {Type: "string", Description: "The todo item text."},
+						"status":   {Type: "string", Enum: []string{"pending", "in_progress", "completed", "cancelled"}},
+						"priority": {Type: "string", Enum: []string{"high", "medium", "low"}},
+					},
+					Required: []string{"content", "status"},
+				}, Description: "[{content, status, priority}] — the COMPLETE list, replacing any previous one. status: pending|in_progress|completed|cancelled."},
 			},
 			Required: []string{"todos"},
 		},
@@ -251,4 +269,32 @@ func (r *worktreeRegistry) Execute(_ context.Context, _ *db.Pool, name string, a
 		return json.RawMessage(out), nil
 	}
 	return nil, fmt.Errorf("unknown worktree tool: %s", name)
+}
+
+// todosOnlyRegistry exposes ONLY todowrite/todoread from the worktree registry. An agent with its own
+// file tools (agy) gets the live todo list without duplicate read/write/edit tools.
+type todosOnlyRegistry struct{ inner ToolRegistry }
+
+// NewTodosOnlyRegistry returns the worktree registry filtered down to todowrite and todoread.
+func NewTodosOnlyRegistry(baseDir, projectRoot, runStateDir string) ToolRegistry {
+	return &todosOnlyRegistry{inner: NewWorktreeRegistry(baseDir, projectRoot, runStateDir)}
+}
+
+func isTodoToolName(n string) bool { return n == "todowrite" || n == "todoread" }
+
+func (r *todosOnlyRegistry) List() []ToolDef {
+	var out []ToolDef
+	for _, d := range r.inner.List() {
+		if isTodoToolName(d.Name) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func (r *todosOnlyRegistry) Execute(ctx context.Context, pool *db.Pool, name string, args json.RawMessage) (json.RawMessage, error) {
+	if !isTodoToolName(name) {
+		return nil, fmt.Errorf("unknown tool %q", name)
+	}
+	return r.inner.Execute(ctx, pool, name, args)
 }

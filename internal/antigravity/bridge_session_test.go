@@ -33,12 +33,12 @@ func TestBridge_TextStreamsToOnText(t *testing.T) {
 		updateUsage(0, 1048576),
 		updateMessage("I have created "),
 		updateMessage("a.txt with content `x`"),
-		updateMessage(" All done!"),
+		updateMessage(" All done! ORCHICON WORKER SUMMARY: success"),
 		updateUsage(9664, 1048576),
 	}})
 	h.startAndWait()
 
-	want := "I have created a.txt with content `x` All done!"
+	want := "I have created a.txt with content `x` All done! ORCHICON WORKER SUMMARY: success"
 	got := h.outputText()
 	if got != want {
 		t.Fatalf("OnText accumulated %q, want %q", got, want)

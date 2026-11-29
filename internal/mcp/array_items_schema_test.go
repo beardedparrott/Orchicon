@@ -70,3 +70,64 @@ func TestAskUserOptionsDeclaresItsElements(t *testing.T) {
 	}
 	t.Skip("ask_user not registered")
 }
+
+// TestWorktreeArrayPropertiesCarryItems is the same guard for the worktree registry the Antigravity
+// worker sidecar exposes: todowrite.todos and batch_write.writes were `type: "array"` with no `items`.
+func TestWorktreeArrayPropertiesCarryItems(t *testing.T) {
+	var checked int
+	for _, def := range NewWorktreeRegistry("/tmp/wt", "/tmp/proj", "").List() {
+		for name, prop := range def.Properties {
+			if prop.Type != "array" {
+				continue
+			}
+			checked++
+			if prop.Items == nil {
+				t.Errorf("%s.%s is type \"array\" with nil Items — Gemini 400s with `missing field: items`", def.Name, name)
+				continue
+			}
+			b, err := json.Marshal(prop)
+			if err != nil || !strings.Contains(string(b), `"items"`) {
+				t.Errorf("%s.%s serialises without items: %s (%v)", def.Name, name, b, err)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("worktree registry has no array properties to inspect")
+	}
+}
+
+func TestTodowriteTodosDescribesItsElements(t *testing.T) {
+	for _, def := range NewWorktreeRegistry("/tmp/wt", "/tmp/proj", "").List() {
+		if def.Name != "todowrite" {
+			continue
+		}
+		it := def.Properties["todos"].Items
+		if it == nil || it.Type != "object" {
+			t.Fatalf("todos.items = %+v, want an object schema", it)
+		}
+		for _, k := range []string{"content", "status", "priority"} {
+			if _, ok := it.Properties[k]; !ok {
+				t.Errorf("todos.items missing property %q", k)
+			}
+		}
+		if len(it.Properties["status"].Enum) != 4 {
+			t.Errorf("status enum = %v", it.Properties["status"].Enum)
+		}
+		return
+	}
+	t.Fatal("todowrite not registered")
+}
+
+func TestTodosOnlyRegistryExposesJustTodoTools(t *testing.T) {
+	reg := NewTodosOnlyRegistry("/tmp/wt", "/tmp/proj", "")
+	var names []string
+	for _, d := range reg.List() {
+		names = append(names, d.Name)
+	}
+	if strings.Join(names, ",") != "todowrite,todoread" {
+		t.Fatalf("tools = %v", names)
+	}
+	if _, err := reg.Execute(nil, nil, "read", nil); err == nil {
+		t.Error("read must not be callable through the todos-only registry")
+	}
+}
