@@ -646,9 +646,10 @@ work, the operator stops reading them.
 - **What it does NOT waive:** a **deny** entry (that is a decision the policy already made — no card
   is raised for it, so there is nothing to waive) and the **never-allow class** (refused before any
   permission decision is reached). Fullsend does not open `~/.ssh`, and it does not run `sudo`.
-- **Scope and lifetime:** one conversation, in memory, dying with the plane — the same scope and
-  lifetime as a session grant, and for the same reason: a bypass that survives a restart is one the
-  operator has forgotten is on. It is never persisted.
+- **Scope and lifetime:** one conversation, persisted per conversation in Postgres
+  (`ask_orchicon_conversations.fullsend`) so it survives plane restarts while still obeying deny
+  entries and never-allow rules (off by default on new conversations). Unlike session grants, which
+  remain in memory and clear on restart, Fullsend stays armed until turned off.
 - **Toggleable mid-turn**, which is its primary use: nobody arms it before starting; you reach for it
   when you are already being asked too often. It takes effect on the next ask with no restart.
 - **Turning it on clears a permission card already on screen**, because that card exists only because
@@ -1564,7 +1565,7 @@ Before marking any change complete:
 12. **Silence is a denial, and the model is told which** — a timeout fails closed, but is reported as *expired* rather than as an operator refusal (the operator did not refuse, and the call will ask again)
 13. **The transcript is the server's truth for what happened to an ask** — a decision is written into the turn's ledger keyed by ask id and persisted with the message, so any client (a second tab, another device, a reload) settles the same way the answering client did
 14. **A mode is enforced by the adapter, not requested in a prompt** — the tool boundary for brainstorm/iteration/quick-work is applied below the model, so it holds for every adapter
-15. **A permission bypass lives in memory and dies with the plane** — session grants and Fullsend are never persisted, because a bypass that survives a restart is one the operator has forgotten is on
+15. **Session directory grants live in memory and die with the plane; Fullsend persists per conversation** — directory grants clear on restart, while `fullsend` is persisted in Postgres (`ask_orchicon_conversations.fullsend`) and still obeys deny entries and never-allow rules
 
 ### Styling & Conventions
 

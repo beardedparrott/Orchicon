@@ -40,12 +40,14 @@ import { cn } from "@/lib/utils";
 import { ProjectScopeSelect } from "@/components/conversations/ProjectScopeSelect";
 import {
   ALL_PROJECTS,
+  activeConversationFullsend,
   categoriesForScope,
   composerProjectChoices,
-  effectiveComposerProject,
+  composerProjectForView,
   filterConversationsByScope,
   filterConversationsBySearch,
   conversationDisplayTitle,
+  resolveRememberedScope,
   scopeLabel,
   scopeOptions,
   type ScopeOption,
@@ -2204,10 +2206,21 @@ function AskOrchiconPage() {
   }, [armClickSuppressionBackstop]);
 
   // THE PROJECT SCOPE. A project is a WORKSPACE: the sidebar shows one at a time, and the categories reappear
-  // inside it holding only that scope's conversations. Defaults to All projects so nothing that predates the
-  // project column — which defaults to empty — is hidden on first load.
-  const [projectScope, setProjectScope] = useState<string>(ALL_PROJECTS);
+  // inside it holding only that scope's conversations. Remembered in browser localStorage only (persists
+  // across Web reloads and within a Desktop session; TUI intentionally keeps its launch-directory default in
+  // internal/tui/railprojects.go). Defaults to All projects so nothing is hidden on first load.
+  const [projectScope, setProjectScope] = usePersistentState<string>(
+    "ask-orchicon:projectScope",
+    ALL_PROJECTS,
+  );
   const projectScopeOptions = useMemo(() => scopeOptions(projects, conversations), [projects, conversations]);
+  useEffect(() => {
+    if (convsLoading || projects === undefined) return;
+    const resolved = resolveRememberedScope(projectScope, projectScopeOptions);
+    if (resolved !== projectScope) {
+      setProjectScope(resolved);
+    }
+  }, [convsLoading, projects, projectScope, projectScopeOptions, setProjectScope]);
   // SCOPE, THEN SEARCH — and at this ONE point, so every consumer (the folders, the row list, and
   // "select all of what is shown") agrees about what is visible. Search narrows what you are already
   // looking at, so it can never surface a conversation from a project you have scoped away.
@@ -2265,17 +2278,21 @@ function AskOrchiconPage() {
     setComposerProjectId(null);
   }, [activeConvId]);
 
-  // THE PROJECT THE COMPOSER SHOWS AND USES. An explicit pick wins; otherwise the rail's scope, so a
-  // conversation started while the sidebar is scoped to a workspace is created in it without the
-  // operator having to also touch the pill. "All projects" and the unassigned scope both yield "", so
-  // an unscoped view still creates unassigned, and a "not chosen" pill cannot silently invent a home.
-  // The DECISION lives in lib/conversationProjects, as a pure function, because this route cannot be
-  // rendered by the test setup — logic left inline here is logic nothing can assert. See its own tests.
-  const effectiveProjectId = effectiveComposerProject(
-    composerProjectId,
+  // THE PROJECT THE COMPOSER SHOWS AND USES. When a conversation is open, the pill reflects THAT
+  // conversation's bound project (never falling back to the sidebar's scopeProjectId); on the hero screen,
+  // an explicit pick wins or falls back to the sidebar's scope. The DECISION lives in
+  // lib/conversationProjects as a pure function because this route cannot be rendered by the test setup.
+  const activeConvProjectId =
+    conversations?.find((c) => c.id === activeConvId)?.projectId ??
+    activeConv?.projectId ??
+    "";
+  const effectiveProjectId = composerProjectForView({
+    activeConvId,
+    activeConvProjectId,
+    pickedProjectId: composerProjectId,
     scopeProjectId,
     projects,
-  );
+  });
 
   // The option list for the composer pill: the same choices the rail's move control offers, minus
   // "All projects" (a way to LOOK at the list, not a place to put a conversation).
@@ -2289,15 +2306,18 @@ function AskOrchiconPage() {
   // controls in this one — cannot disagree about what "belongs to a project" means.
   //
   // WITH NO OPEN CONVERSATION THERE IS NOTHING TO WRITE, so the choice is simply held for the create
-  // that follows; with one open, the choice is applied immediately and the list is invalidated by the
-  // mutation so the rail's scope and counts follow it.
+  // that follows (keeping "" intact for "No project" rather than coercing to null); with one open, the
+  // choice is applied immediately and the optimistic pick clears on settle so server state drives the pill.
   const handleComposerProjectChange = useCallback(
     (next: string) => {
-      setComposerProjectId(next || null);
+      setComposerProjectId(next);
       if (activeConvId) {
         setConvProject.mutate(
           { id: activeConvId, projectId: next },
-          { onError: () => toast.error("Failed to move conversation", { title: "Error" }) },
+          {
+            onError: () => toast.error("Failed to move conversation", { title: "Error" }),
+            onSettled: () => setComposerProjectId(null),
+          },
         );
       }
     },
@@ -3063,7 +3083,7 @@ function AskOrchiconPage() {
                 projectOptions={composerProjectOptions}
                 projectId={effectiveProjectId}
                 onProjectChange={handleComposerProjectChange}
-                fullsend={!!activeConv?.fullsend}
+                fullsend={activeConversationFullsend(activeConvId, conversations, activeConv)}
                 onFullsendChange={handleFullsendChange}
                 convId={activeConvId}
                 modelRef={askModel}

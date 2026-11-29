@@ -217,6 +217,25 @@ func TestAntigravityEmptyTierStatesTheInstallSentence(t *testing.T) {
 	}
 }
 
+// TestAntigravityWithNoProviderSelectedPromptsToChooseProvider verifies that before a provider is
+// selected (`provider == ""`), the picker prompts to choose a provider rather than claiming `agy`
+// is not installed.
+func TestAntigravityWithNoProviderSelectedPromptsToChooseProvider(t *testing.T) {
+	mp := kit2.NewModelPicker("Ask model")
+	mp.SetScreen(100, 30)
+	mp.SetAdapters(adapterKindsForTest(), adapter.CatalogSourcedAdapterKinds())
+	mp.Open(adapter.KindAntigravity, "", "")
+	mp.SetProviders(adapter.KindAntigravity, provsGoogle())
+
+	view := ansi.Strip(mp.View())
+	if !strings.Contains(view, "choose a provider above to list its models") {
+		t.Fatalf("antigravity with empty provider must prompt to choose a provider:\n%s", view)
+	}
+	if strings.Contains(view, "Antigravity CLI") {
+		t.Fatalf("antigravity with empty provider falsely claimed agy is not installed:\n%s", view)
+	}
+}
+
 // provsGoogle is the adapter-scoped provider tier agy reports.
 func provsGoogle() []kit2.PickerOption {
 	return []kit2.PickerOption{{Value: "google", Label: "Google"}}

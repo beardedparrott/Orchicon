@@ -22,6 +22,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/permpolicy"
 	"github.com/beardedparrott/orchicon/internal/protectedpath"
 	"github.com/beardedparrott/orchicon/internal/scheduler"
+	"github.com/beardedparrott/orchicon/internal/tenant"
 )
 
 // ---------------------------------------------------------------------------
@@ -1364,6 +1365,13 @@ func (ct *consentTurn) wake() {
 	}
 }
 
+func (ct *consentTurn) tenantCtx(ctx context.Context) context.Context {
+	if tenant.FromContext(ctx) != "" || ct.tenantID == "" {
+		return ctx
+	}
+	return tenant.WithID(ctx, ct.tenantID)
+}
+
 // scopeFor resolves (once per turn) the conversation's file/shell boundary.
 func (ct *consentTurn) scopeFor(ctx context.Context) AskFileScope {
 	ct.scopeOnce.Do(func() {
@@ -1484,7 +1492,7 @@ func (ct *consentTurn) decide(ctx context.Context, sid string, evt scheduler.Ses
 	}
 	// FULLSEND: the operator has waived the PROMPT for this conversation, so an action that would have
 	// raised a card proceeds instead.
-	if ct.svc.fullsend.Enabled(ct.convID) {
+	if ct.svc.isFullsendEnabled(ct.tenantCtx(ctx), ct.convID) {
 		ct.record(a, "fullsend", "")
 		return "once", nil, ""
 	}

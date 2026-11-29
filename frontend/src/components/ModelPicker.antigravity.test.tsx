@@ -6,6 +6,7 @@ import { projectPickerModels } from "@/api/providers";
 import { ProviderModel } from "@/api/gen/orchicon/api/v1/provider_pb";
 import { formatModelRef, parseModelRef } from "@/lib/model-ref";
 import { ANTIGRAVITY_NOT_INSTALLED_MESSAGE } from "@/lib/adapter-errors";
+import { emptyModelTierMessage } from "./ModelPicker";
 
 // The GUI model tier for the SECOND catalog-sourced non-native kind, `antigravity`.
 //
@@ -144,11 +145,73 @@ describe("ModelPicker antigravity adapter tier (source contract)", () => {
     expect(fn).not.toContain("onChange(");
   });
 
-  it("shows the install sentence in the model tier's empty state for antigravity", () => {
-    // The state a host with no `agy` produces: no rows, no error. Rendering "No models match your search"
-    // there tells the operator their search was too narrow and leaves them with no next step.
+  it("routes empty-state text through emptyModelTierMessage so provider-unselected does not claim agy is missing", () => {
     expect(src).toContain("ANTIGRAVITY_NOT_INSTALLED_MESSAGE");
-    expect(src).toContain('adapter === "antigravity" && !search.trim()');
+    expect(src).toContain("emptyModelTierMessage({");
+
+    // Provider not selected yet: never claim `agy` is missing; ask the user to select a provider first.
+    expect(
+      emptyModelTierMessage({
+        adapter: "antigravity",
+        provider: "",
+        usesCatalogSourcing: true,
+        search: "",
+        hasLoadedModels: false,
+      }),
+    ).toBe("Select a provider above to list models");
+
+    // Same for orchicon and claude before a provider is clicked.
+    expect(
+      emptyModelTierMessage({
+        adapter: "orchicon",
+        provider: "",
+        usesCatalogSourcing: true,
+        search: "",
+        hasLoadedModels: false,
+      }),
+    ).toBe("Select a provider above to list models");
+    expect(
+      emptyModelTierMessage({
+        adapter: "claude",
+        provider: "",
+        usesCatalogSourcing: true,
+        search: "",
+        hasLoadedModels: false,
+      }),
+    ).toBe("Select a provider above to list models");
+
+    // Provider selected, query settled empty, empty search -> show the antigravity install sentence.
+    expect(
+      emptyModelTierMessage({
+        adapter: "antigravity",
+        provider: "google",
+        usesCatalogSourcing: true,
+        search: "",
+        hasLoadedModels: true,
+      }),
+    ).toBe(ANTIGRAVITY_NOT_INSTALLED_MESSAGE);
+
+    // Provider selected, before query settles -> do not flash not-installed.
+    expect(
+      emptyModelTierMessage({
+        adapter: "antigravity",
+        provider: "google",
+        usesCatalogSourcing: true,
+        search: "",
+        hasLoadedModels: false,
+      }),
+    ).toBe("No models match your search");
+
+    // Provider selected, non-empty search -> search empty state, not install message.
+    expect(
+      emptyModelTierMessage({
+        adapter: "antigravity",
+        provider: "google",
+        usesCatalogSourcing: true,
+        search: "foo",
+        hasLoadedModels: true,
+      }),
+    ).toBe("No models match your search");
   });
 
   it("surfaces the server's degraded bit as a 'may be stale' note beside the list", () => {

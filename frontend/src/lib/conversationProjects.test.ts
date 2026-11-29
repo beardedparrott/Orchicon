@@ -18,14 +18,17 @@ import { describe, expect, it } from "vitest";
 import { ProjectStatus } from "@/api/gen/orchicon/api/v1/project_pb";
 import {
   ALL_PROJECTS,
+  activeConversationFullsend,
   categoriesForScope,
   composerProjectChoices,
+  composerProjectForView,
   effectiveComposerProject,
   filterConversationsByScope,
   conversationMatchesSearch,
   filterConversationsBySearch,
   isArchivedProject,
   projectStatusWord,
+  resolveRememberedScope,
   scopeLabel,
   scopeOptions,
 } from "@/lib/conversationProjects";
@@ -352,5 +355,130 @@ describe("filterConversationsBySearch", () => {
 
   it("returns nothing when nothing matches — an honest empty, not the whole list", () => {
     expect(filterConversationsBySearch(list, "nonexistent")).toHaveLength(0);
+  });
+});
+
+describe("composerProjectForView", () => {
+  const projects = [
+    { id: "p1", name: "One", status: ProjectStatus.ACTIVE },
+    { id: "p2", name: "Two", status: ProjectStatus.ACTIVE },
+  ];
+
+  it("shows the active conversation's bound project, never falling back to scopeProjectId", () => {
+    expect(
+      composerProjectForView({
+        activeConvId: "c1",
+        activeConvProjectId: "p1",
+        pickedProjectId: null,
+        scopeProjectId: "p2",
+        projects,
+      }),
+    ).toBe("p1");
+  });
+
+  it("shows No project ('') when the active conversation is unassigned, even if sidebar is scoped", () => {
+    expect(
+      composerProjectForView({
+        activeConvId: "c1",
+        activeConvProjectId: "",
+        pickedProjectId: null,
+        scopeProjectId: "p2",
+        projects,
+      }),
+    ).toBe("");
+  });
+
+  it("shows an optimistic pick (including '' for No project) while a move mutation is in flight", () => {
+    expect(
+      composerProjectForView({
+        activeConvId: "c1",
+        activeConvProjectId: "p1",
+        pickedProjectId: "",
+        scopeProjectId: "p2",
+        projects,
+      }),
+    ).toBe("");
+    expect(
+      composerProjectForView({
+        activeConvId: "c1",
+        activeConvProjectId: "p1",
+        pickedProjectId: "p2",
+        scopeProjectId: "",
+        projects,
+      }),
+    ).toBe("p2");
+  });
+
+  it("falls back to scopeProjectId on the hero screen unless explicitly overridden", () => {
+    expect(
+      composerProjectForView({
+        activeConvId: null,
+        activeConvProjectId: "p1",
+        pickedProjectId: null,
+        scopeProjectId: "p2",
+        projects,
+      }),
+    ).toBe("p2");
+  });
+
+  it("preserves explicit '' ('No project') on the hero screen rather than bouncing to scopeProjectId", () => {
+    expect(
+      composerProjectForView({
+        activeConvId: null,
+        activeConvProjectId: "",
+        pickedProjectId: "",
+        scopeProjectId: "p2",
+        projects,
+      }),
+    ).toBe("");
+  });
+});
+
+describe("resolveRememberedScope", () => {
+  const opts = scopeOptions(projects, convs);
+
+  it("keeps a remembered valid project ID", () => {
+    expect(resolveRememberedScope("p-1", opts)).toBe("p-1");
+  });
+
+  it("keeps '' ('No project') distinct from ALL_PROJECTS", () => {
+    expect(resolveRememberedScope("", opts)).toBe("");
+  });
+
+  it("keeps ALL_PROJECTS", () => {
+    expect(resolveRememberedScope(ALL_PROJECTS, opts)).toBe(ALL_PROJECTS);
+  });
+
+  it("falls back to ALL_PROJECTS when a remembered project was deleted and has no conversations", () => {
+    expect(resolveRememberedScope("p-deleted", opts)).toBe(ALL_PROJECTS);
+  });
+});
+
+describe("activeConversationFullsend", () => {
+  it("prefers the polled conversations list over a stale activeConv detail cache", () => {
+    expect(
+      activeConversationFullsend(
+        "c1",
+        [{ id: "c1", fullsend: false }],
+        { fullsend: true },
+      ),
+    ).toBe(false);
+    expect(
+      activeConversationFullsend(
+        "c1",
+        [{ id: "c1", fullsend: true }],
+        { fullsend: false },
+      ),
+    ).toBe(true);
+  });
+
+  it("falls back to activeConv when the list has not loaded or omits the conversation", () => {
+    expect(activeConversationFullsend("c1", undefined, { fullsend: true })).toBe(true);
+    expect(activeConversationFullsend("c1", [{ id: "c2", fullsend: false }], { fullsend: true })).toBe(true);
+  });
+
+  it("returns false when no conversation is open or neither cache has it", () => {
+    expect(activeConversationFullsend(null, [{ id: "c1", fullsend: true }], { fullsend: true })).toBe(false);
+    expect(activeConversationFullsend("c1", undefined, undefined)).toBe(false);
   });
 });
