@@ -33,6 +33,7 @@ const (
 	maxContextFiles = 1000    // max number of context files
 	maxFilePathLen  = 4096    // max length of a single file path
 	maxDirEntries   = 10000   // max entries returned by listDirectory
+	maxReadBytes    = 2 << 20 // 2 MiB; max content returned by ReadProjectFile
 )
 
 // slugRE defines the canonical slug character set: lowercase alphanumerics and hyphens, must start
@@ -330,11 +331,17 @@ func listDirectory(rootDir string, relPath string) (string, string, []*apiv1.Fil
 		if err != nil {
 			continue
 		}
-		out = append(out, &apiv1.FileTreeEntry{
-			Name:  e.Name(),
-			Path:  abs,
-			IsDir: childInfo.IsDir(),
-		})
+		entry := &apiv1.FileTreeEntry{
+			Name:       e.Name(),
+			Path:       abs,
+			IsDir:      childInfo.IsDir(),
+			ModifiedAt: timestamppb.New(childInfo.ModTime()),
+		}
+		if !childInfo.IsDir() {
+			entry.Size = childInfo.Size()
+			entry.IsBinary = childInfo.Mode().IsRegular() && sniffBinaryFile(abs)
+		}
+		out = append(out, entry)
 	}
 	return subpath, dirName, out, nil
 }
