@@ -725,6 +725,7 @@ func (r *WorkflowReconciler) reconcileRun(ctx context.Context, tenantID, runID s
 		}
 
 		// Progress pending steps whose deps are satisfied → ready.
+		unroutableFailure := r.hasUnroutableFailure(ctx, ttx.Tx, tenantID, runID, steps, stepRuns)
 		for _, sr := range stepRuns {
 			if sr.SupersededBy != "" {
 				continue
@@ -740,6 +741,14 @@ func (r *WorkflowReconciler) reconcileRun(ctx context.Context, tenantID, runID s
 			}
 			step, ok := stepByID[sr.StepID]
 			if !ok {
+				continue
+			}
+			// When an active step has already failed without a routable verdict, do not promote
+			// unrelated pending steps (e.g. a downstream task whose upstream loop_decision was
+			// just marked skipped) — they belong to the failure settle sweep below. Still allow a
+			// loop_decision whose direct dependency is failed so its upstream-failure recovery hook
+			// can run.
+			if unroutableFailure && !isDirectLoopForFailedDep(step, runByID) {
 				continue
 			}
 			// D3 rule 4 — hold-at-PENDING.
@@ -1031,9 +1040,12 @@ func (r *WorkflowReconciler) reconcileRun(ctx context.Context, tenantID, runID s
 		case domain.StepRunApprovalPending:
 			allSucceeded = false
 		case domain.StepRunRecovering:
-			// Recovering is not terminal — the step is being retried.
-			// Keep the run running (don't set anyFailed).
+			// Recovering is not terminal — when no other step has failed, keep the run running
+			// (don't set anyFailed). Include it in nonTerminal so that if the run DOES fail from
+			// another unroutable step, the failure sweep skips it instead of leaving it stranded
+			// in recovering across abort/resume.
 			allSucceeded = false
+			nonTerminal = append(nonTerminal, sr)
 		default:
 			allSucceeded = false
 			nonTerminal = append(nonTerminal, sr)
@@ -1192,6 +1204,17 @@ func (r *WorkflowReconciler) reconcileRun(ctx context.Context, tenantID, runID s
 		reapRuntime = true
 		if err := r.enqueueRunEvent(ctx, ttx.Tx, domain.WorkflowEventRunFailed, run, ""); err != nil {
 			return fmt.Errorf("enqueue run_failed: %w", err)
+		}
+	}
+
+	// Prune dispatchedSteps against the exact committed step-run rows before releasing them to
+	// dispatchInline: a step dispatched in an earlier inner pass can be superseded by a loop
+	// re-entry or skipped by the failure sweep in a later pass of the same transaction.
+	if len(dispatchedSteps) > 0 {
+		if latestStepRuns, lerr := db.ListWorkflowStepRuns(ctx, ttx.Tx, tenantID, runID); lerr == nil {
+			dispatchedSteps = filterActiveDispatches(dispatchedSteps, latestStepRuns)
+		} else {
+			dispatchedSteps = filterActiveDispatches(dispatchedSteps, stepRuns)
 		}
 	}
 
@@ -1974,6 +1997,12 @@ func (r *WorkflowReconciler) loopOwesRouting(ctx context.Context, tx pgx.Tx, ten
 		return false
 	}
 	return loopOwesVerdictRouting(allSteps, runs, r.stepRunsOf(ctx, tx, tenantID, runID), func(sr db.WorkflowStepRunRow) string {
+		return loopDecisionUpstreamVerdict(ctx, tx, tenantID, sr)
+	})
+}
+
+func (r *WorkflowReconciler) hasUnroutableFailure(ctx context.Context, tx pgx.Tx, tenantID, runID string, allSteps []workflow.StepWire, stepRuns []db.WorkflowStepRunRow) bool {
+	return runHasUnroutableFailure(allSteps, stepRuns, r.stepRunsOf(ctx, tx, tenantID, runID), func(sr db.WorkflowStepRunRow) string {
 		return loopDecisionUpstreamVerdict(ctx, tx, tenantID, sr)
 	})
 }

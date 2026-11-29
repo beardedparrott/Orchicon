@@ -224,3 +224,96 @@ func readWorkflowReconcilerSource(t *testing.T) string {
 	}
 	return stripCommentsForGate(string(b))
 }
+
+// TestRunHasUnroutableFailureBlocksDownstreamAfterSkippedLoop reproduces the exact wedge follow-on
+// on run 01M8J4CNQ64V4D6ERK7N02BY5T: after step-sse failed by infra fault (no verdict) and
+// step-9gfybwnv was marked skipped because its upstream step-pr-reviewer was skipped, step-qa
+// must NOT be promoted on the next DAG pass (even though depsSatisfied treats skipped as satisfied).
+func TestRunHasUnroutableFailureBlocksDownstreamAfterSkippedLoop(t *testing.T) {
+	steps := sdlcSteps()
+	var qaStep, prLoopStep workflow.StepWire
+	for _, s := range steps {
+		switch s.ID {
+		case "step-qa":
+			qaStep = s
+		case "step-9gfybwnv":
+			prLoopStep = s
+		}
+	}
+
+	t.Run("infra-failed SSE + skipped loop_decision blocks pending step-qa", func(t *testing.T) {
+		rows := []db.WorkflowStepRunRow{
+			{StepID: "step-q4xlbg6v", Status: domain.StepRunSucceeded},
+			{StepID: "step-sse", Status: domain.StepRunFailed}, // infra stall, no verdict
+			{StepID: "step-pr-reviewer", Status: domain.StepRunSkipped},
+			{StepID: "step-9gfybwnv", Status: domain.StepRunSkipped},
+			{StepID: "step-qa", Status: domain.StepRunPending},
+			{StepID: "step-b2bmqv2p", Status: domain.StepRunPending},
+		}
+		runsByID := map[string]db.WorkflowStepRunRow{}
+		for _, r := range rows {
+			runsByID[r.StepID] = r
+		}
+		runsOf := func(id string) ([]db.WorkflowStepRunRow, error) {
+			if r, ok := runsByID[id]; ok {
+				return []db.WorkflowStepRunRow{r}, nil
+			}
+			return nil, nil
+		}
+		if !runHasUnroutableFailure(steps, rows, runsOf, func(db.WorkflowStepRunRow) string { return "" }) {
+			t.Fatal("expected runHasUnroutableFailure=true when step-sse failed without a verdict")
+		}
+		if isDirectLoopForFailedDep(qaStep, runsByID) {
+			t.Fatal("step-qa is not a loop_decision and must not bypass unroutableFailure hold")
+		}
+	})
+
+	t.Run("verdict-failed QA with live loop_decision is routable (not unroutable)", func(t *testing.T) {
+		rows := []db.WorkflowStepRunRow{
+			{StepID: "step-q4xlbg6v", Status: domain.StepRunSucceeded},
+			{StepID: "step-sse", Status: domain.StepRunSucceeded},
+			{StepID: "step-pr-reviewer", Status: domain.StepRunSucceeded},
+			{StepID: "step-9gfybwnv", Status: domain.StepRunSucceeded},
+			{StepID: "step-qa", Status: domain.StepRunFailed},
+			{StepID: "step-b2bmqv2p", Status: domain.StepRunPending},
+		}
+		runsOf := func(id string) ([]db.WorkflowStepRunRow, error) {
+			for _, r := range rows {
+				if r.StepID == id {
+					return []db.WorkflowStepRunRow{r}, nil
+				}
+			}
+			return nil, nil
+		}
+		verdictFor := func(sr db.WorkflowStepRunRow) string {
+			if sr.StepID == "step-qa" {
+				return "failure"
+			}
+			return ""
+		}
+		if runHasUnroutableFailure(steps, rows, runsOf, verdictFor) {
+			t.Fatal("verdict-failed step-qa with pending step-b2bmqv2p is routable — must not be treated as unroutable")
+		}
+	})
+
+	t.Run("direct loop_decision on infra-failed upstream still allowed for recovery hook", func(t *testing.T) {
+		runsByID := map[string]db.WorkflowStepRunRow{
+			"step-pr-reviewer": {StepID: "step-pr-reviewer", Status: domain.StepRunFailed},
+			"step-9gfybwnv":    {StepID: "step-9gfybwnv", Status: domain.StepRunPending},
+		}
+		if !isDirectLoopForFailedDep(prLoopStep, runsByID) {
+			t.Fatal("direct loop_decision whose upstream is StepRunFailed must stay eligible for upstream-failure recovery")
+		}
+	})
+
+	t.Run("healthy run with skipped branch is not an unroutable failure", func(t *testing.T) {
+		rows := []db.WorkflowStepRunRow{
+			{StepID: "step-q4xlbg6v", Status: domain.StepRunSucceeded},
+			{StepID: "step-sse", Status: domain.StepRunSkipped},
+			{StepID: "step-pr-reviewer", Status: domain.StepRunPending},
+		}
+		if runHasUnroutableFailure(steps, rows, nil, nil) {
+			t.Fatal("a healthy run with no failed/blocked steps must not report unroutableFailure")
+		}
+	})
+}

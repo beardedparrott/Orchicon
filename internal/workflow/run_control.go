@@ -47,9 +47,9 @@ func retryFailedRunInner(ctx context.Context, tx pgx.Tx, tenantID string, run db
 			continue // archived iteration — never mutate
 		}
 		switch sr.Status {
-		case domain.StepRunFailed, domain.StepRunSkipped, domain.StepRunBlocked:
+		case domain.StepRunFailed, domain.StepRunSkipped, domain.StepRunBlocked, domain.StepRunRecovering:
 		default:
-			continue // succeeded / pending / ready / running / approval_pending / recovering stay
+			continue // succeeded / pending / ready / running / approval_pending stay
 		}
 		carried := priorAttemptContext(sr.Result)
 		attempt := 0 // a resume is a genuine fresh chance, not a continuation of a spent budget

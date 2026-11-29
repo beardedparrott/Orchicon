@@ -780,7 +780,7 @@ func AbortRunInTx(ctx context.Context, tx pgx.Tx, tenantID, runID, workItemStatu
 	}
 	var abortedExecs []string
 	for _, sr := range stepRuns {
-		if sr.Status == domain.StepRunPending || sr.Status == domain.StepRunReady || sr.Status == domain.StepRunRunning || sr.Status == domain.StepRunApprovalPending {
+		if sr.SupersededBy == "" && (sr.Status == domain.StepRunPending || sr.Status == domain.StepRunReady || sr.Status == domain.StepRunRunning || sr.Status == domain.StepRunApprovalPending || sr.Status == domain.StepRunRecovering) {
 			if _, err := db.UpdateWorkflowStepRun(ctx, tx, tenantID, sr.ID, sr.Version, db.UpdateWorkflowStepRunFields{
 				Status:  strPtr(domain.StepRunFailed),
 				EndedAt: &now,

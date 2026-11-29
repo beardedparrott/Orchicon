@@ -2,6 +2,8 @@ package workflow
 
 import (
 	"encoding/json"
+	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -110,5 +112,45 @@ func TestMarkRunResumedColdCountsEveryResume(t *testing.T) {
 			t.Errorf("run context lost _pr_url on resume: %v", m)
 		}
 		ctx = next
+	}
+}
+
+// TestAbortAndRetryHandleRecoveringSteps pins the defect from run 01M8J4CNQ64V4D6ERK7N02BY5T:
+// a step run left in `recovering` across a run failure or abort survived RetryFailedWorkflowRun
+// untouched, then failed on the first reconcile pass after resume with its stale verdict and
+// triggered an immediate loop re-entry while Iteration 0 was already queued in dispatchedSteps.
+func TestAbortAndRetryHandleRecoveringSteps(t *testing.T) {
+	runControl, err := os.ReadFile("run_control.go")
+	if err != nil {
+		t.Fatalf("read run_control.go: %v", err)
+	}
+	rcSrc := string(runControl)
+	retryStart := strings.Index(rcSrc, "func retryFailedRunInner(")
+	if retryStart < 0 {
+		t.Fatal("retryFailedRunInner not found in run_control.go")
+	}
+	retryBody := rcSrc[retryStart:]
+	if end := strings.Index(retryBody[1:], "\nfunc "); end > 0 {
+		retryBody = retryBody[:end+1]
+	}
+	if !strings.Contains(retryBody, "domain.StepRunRecovering") {
+		t.Error("retryFailedRunInner does not reset domain.StepRunRecovering — a stranded recovering step will survive resume and race the restarted step")
+	}
+
+	serviceBytes, err := os.ReadFile("service.go")
+	if err != nil {
+		t.Fatalf("read service.go: %v", err)
+	}
+	svcSrc := string(serviceBytes)
+	abortStart := strings.Index(svcSrc, "func AbortRunInTx(")
+	if abortStart < 0 {
+		t.Fatal("AbortRunInTx not found in service.go")
+	}
+	abortBody := svcSrc[abortStart:]
+	if end := strings.Index(abortBody[1:], "\nfunc "); end > 0 {
+		abortBody = abortBody[:end+1]
+	}
+	if !strings.Contains(abortBody, "domain.StepRunRecovering") {
+		t.Error("AbortRunInTx does not fail domain.StepRunRecovering — aborting a run with a recovering step leaves it stranded")
 	}
 }

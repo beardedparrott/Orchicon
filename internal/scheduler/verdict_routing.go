@@ -195,6 +195,53 @@ func loopOwesVerdictRouting(
 	return routable
 }
 
+// runHasUnroutableFailure reports whether the run already has an active failed or blocked step
+// that no live loop_decision is going to route on.
+//
+// When true, the DAG progression loop must not promote unrelated pending steps to ready/running:
+// otherwise a skipped intermediate step (e.g. a loop_decision marked skipped by hasSkippedUpstream)
+// satisfies depsSatisfied (which treats skipped as terminal-success) and dispatches downstream
+// steps onto an already-failed run before the settle sweep runs (measured on run
+// 01M8J4CNQ64V4D6ERK7N02BY5T, where step-9gfybwnv being skipped unblocked step-qa even though
+// step-sse had already failed without a verdict).
+func runHasUnroutableFailure(
+	allSteps []workflow.StepWire,
+	stepRuns []db.WorkflowStepRunRow,
+	runsOf stepRunsByStepIDFunc,
+	verdictFor func(db.WorkflowStepRunRow) string,
+) bool {
+	hasFailure := false
+	for _, sr := range stepRuns {
+		if sr.SupersededBy != "" {
+			continue
+		}
+		if sr.Status == domain.StepRunFailed || sr.Status == domain.StepRunBlocked {
+			hasFailure = true
+			break
+		}
+	}
+	if !hasFailure {
+		return false
+	}
+	return !loopOwesVerdictRouting(allSteps, stepRuns, runsOf, verdictFor)
+}
+
+// isDirectLoopForFailedDep reports whether step is a loop_decision whose direct upstream dependency
+// is currently active and in StepRunFailed — the narrow case where a loop_decision still needs to
+// transition pending→ready so its upstream-failure recovery hook can run.
+func isDirectLoopForFailedDep(step workflow.StepWire, runs map[string]db.WorkflowStepRunRow) bool {
+	if step.Kind != domain.StepKindLoopDecision {
+		return false
+	}
+	for _, dep := range step.DependsOn {
+		sr, ok := runs[dep]
+		if ok && sr.SupersededBy == "" && sr.Status == domain.StepRunFailed {
+			return true
+		}
+	}
+	return false
+}
+
 // childrenByStep indexes every step by the steps that depend on it.
 func childrenByStep(allSteps []workflow.StepWire) map[string][]string {
 	children := make(map[string][]string, len(allSteps))
