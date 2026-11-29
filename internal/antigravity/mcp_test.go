@@ -299,8 +299,8 @@ func TestBridge_MCPMissingServerFailsTheLaunch(t *testing.T) {
 	if err := json.Unmarshal(params[0], &wire); err != nil {
 		t.Fatalf("decode session/new params: %v", err)
 	}
-	if len(wire.MCPServers) != 1 || wire.MCPServers[0].Name != "orchicon" {
-		t.Errorf("mcpServers = %+v, want exactly the built-in orchicon server after a failed resolution",
+	if len(wire.MCPServers) != 2 || wire.MCPServers[0].Name != "orchicon" || wire.MCPServers[1].Name != "orchicon-todos" {
+		t.Errorf("mcpServers = %+v, want the built-in orchicon server plus the worker todos sidecar after a failed resolution",
 			wire.MCPServers)
 	}
 }
@@ -333,8 +333,8 @@ func TestBridge_MCPSecretResolutionFailureKeepsTheBuiltin(t *testing.T) {
 	if err := json.Unmarshal(params[0], &wire); err != nil {
 		t.Fatalf("decode session/new params: %v", err)
 	}
-	if len(wire.MCPServers) != 1 || wire.MCPServers[0].Name != "orchicon" {
-		t.Errorf("mcpServers = %+v, want the built-in only — an unexpandable secret must not cost the worker "+
+	if len(wire.MCPServers) != 2 || wire.MCPServers[0].Name != "orchicon" || wire.MCPServers[1].Name != "orchicon-todos" {
+		t.Errorf("mcpServers = %+v, want the built-in (+ todos sidecar) only — an unexpandable secret must not cost the worker "+
 			"its orchicon_* tools", wire.MCPServers)
 	}
 }

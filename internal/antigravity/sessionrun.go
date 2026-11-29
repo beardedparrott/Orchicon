@@ -151,7 +151,7 @@ func (s *session) run(ctx context.Context) error {
 			Cwd:                   cwd,
 			MCPServers:            servers,
 			AdditionalDirectories: addDirs,
-			SystemPromptAppend:    s.manifest.SystemPrompt,
+			SystemPromptAppend:    s.systemPrompt(),
 		})
 		if err != nil {
 			// `session/resume` is the PREFERRED call because it replays nothing. Older/!resume builds only
@@ -164,7 +164,7 @@ func (s *session) run(ctx context.Context) error {
 				Cwd:                   cwd,
 				MCPServers:            servers,
 				AdditionalDirectories: addDirs,
-				SystemPromptAppend:    s.manifest.SystemPrompt,
+				SystemPromptAppend:    s.systemPrompt(),
 			})
 		}
 	} else {
@@ -172,7 +172,7 @@ func (s *session) run(ctx context.Context) error {
 			Cwd:                   cwd,
 			MCPServers:            servers,
 			AdditionalDirectories: addDirs,
-			SystemPromptAppend:    s.manifest.SystemPrompt,
+			SystemPromptAppend:    s.systemPrompt(),
 		})
 	}
 	if err != nil {
@@ -253,9 +253,44 @@ func (s *session) run(ctx context.Context) error {
 	return err
 }
 
+// maxSummaryContinuations bounds how many times a primary worker execution is re-prompted on the SAME live
+// agy session after an end_turn that carried no ORCHICON WORKER SUMMARY. A package var so tests can
+// override it.
+var maxSummaryContinuations = 2
+
+// workerSummaryMarker is the platform's verdict marker (case-insensitive).
+const workerSummaryMarker = "ORCHICON WORKER SUMMARY:"
+
+// summaryContinuationPrompt is the follow-up turn sent when a worker ended its turn with no verdict.
+const summaryContinuationPrompt = "Your previous turn ended without an ORCHICON WORKER SUMMARY verdict (Orchicon worker runs do not auto-wake after end_turn). " +
+	"If you were waiting on background commands, check their status with manage_task now, finish running and verifying tests, " +
+	"commit and ship your changes per the project's git strategy, and conclude with AC REPORT: and ORCHICON WORKER SUMMARY: success|failure."
+
+// antigravityWorkerAddendum is appended to a WORKER execution's system prompt (never Ask, never a Q&A
+// follow-up). It overrides agy's built-in "end your turn to wait for notifications" rule, which would
+// terminate an Orchicon execution: the platform does not auto-wake a session after end_turn.
+const antigravityWorkerAddendum = `## Antigravity worker run rules (Orchicon — these override any built-in guidance to "end your turn to wait for notifications")
+- Orchicon ACP worker runs do NOT auto-wake after end_turn. Ending your turn terminates this execution immediately and kills every background process.
+- NEVER end your turn while run_command background tasks are still running. Wait for and check them with manage_task until they have finished.
+- Do not end your turn until tests have completed, your changes are committed, the project's git strategy (PR/merge or local commit) has been executed, and you have emitted "AC REPORT:" and "ORCHICON WORKER SUMMARY: success" or "ORCHICON WORKER SUMMARY: failure".
+- Keep your live plan visible with the MCP todowrite / todoread tools (the orchicon-todos server; agy shows them as mcp_orchicon-todos_todowrite / mcp_orchicon-todos_todoread). todowrite replaces the FULL list each call.`
+
+// systemPrompt is the text sent as systemPrompt.append: the manifest's prompt plus, for a primary worker
+// execution, the Antigravity worker addendum.
+func (s *session) systemPrompt() string {
+	if s.followUp {
+		return s.manifest.SystemPrompt
+	}
+	if strings.TrimSpace(s.manifest.SystemPrompt) == "" {
+		return antigravityWorkerAddendum
+	}
+	return strings.TrimRight(s.manifest.SystemPrompt, "\n") + "\n\n" + antigravityWorkerAddendum
+}
+
 // driveTurns runs the first turn, then every queued turn, until the queue is drained or the turn fails.
 func (s *session) driveTurns(ctx context.Context, conv *acp.Session, first queuedTurn) error {
 	turn := first
+	continuations := 0
 	for {
 		// AN ABORTED SESSION DOES NOT RUN ANOTHER TURN: the queue's contents were queued for a run that a
 		// human has since stopped.
@@ -333,6 +368,18 @@ func (s *session) driveTurns(ctx context.Context, conv *acp.Session, first queue
 			}
 			if s.isFinished() {
 				return nil
+			}
+			// A PRIMARY WORKER THAT ENDED ITS TURN WITHOUT A VERDICT IS RE-PROMPTED ON THE SAME LIVE
+			// SESSION (so backgrounded run_command processes survive and their notifications land in the
+			// next turn) — bounded, so a worker that never concludes still terminates.
+			if !s.followUp && res != nil && res.StopReason == acp.StopReasonEndTurn &&
+				continuations < maxSummaryContinuations &&
+				!strings.Contains(strings.ToUpper(s.mapper.Output()), workerSummaryMarker) {
+				continuations++
+				s.b.log.Info("antigravity: turn ended without a worker summary — continuing on the same session",
+					"execution", s.execID, "continuation", continuations, "max", maxSummaryContinuations)
+				turn = queuedTurn{text: summaryContinuationPrompt, kind: "summary_continuation"}
+				continue
 			}
 			s.finish(ctx, true, "", nil)
 			return nil

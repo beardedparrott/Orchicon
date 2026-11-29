@@ -44,6 +44,38 @@ import (
 // is the same degradation claude's mcpArgs makes. What it must never do is silently produce an EMPTY set,
 // because then the worker has no `orchicon_*` tools at all and its reports go nowhere.
 func (b *Bridge) renderACPMCPServers(ctx context.Context, tenantID string, manifest scheduler.ExecutionManifest, inContainer bool) ([]acp.MCPServer, error) {
+	servers, err := b.renderACPMCPServersBase(ctx, tenantID, manifest, inContainer)
+	// THE WORKER'S LIVE TODO LIST: agy has no built-in todo tool and never emits ACP `plan`, so the
+	// worker-scoped todos-only sidecar is attached on top (never for Ask — Ask has its own session).
+	return append(servers, b.todosACPServer(manifest, inContainer)), err
+}
+
+// todosServerName is the ACP server name; agy spells its tools mcp_orchicon-todos_todowrite.
+const todosServerName = "orchicon-todos"
+
+// todosACPServer is the worker-scoped `orchicon mcp` sidecar in worktree mode, filtered to
+// todowrite/todoread (ORCHICON_MCP_TODOS_ONLY) so agy's own file tools are not duplicated. It writes the
+// same todo snapshots opencode's todowrite does.
+func (b *Bridge) todosACPServer(manifest scheduler.ExecutionManifest, inContainer bool) acp.MCPServer {
+	env := map[string]string{
+		"ORCHICON_MCP_WORKTREE_DIR": executionDir(manifest),
+		"ORCHICON_MCP_TODOS_ONLY":   "1",
+	}
+	if pd := strings.TrimSpace(manifest.ProjectDir); pd != "" {
+		env["ORCHICON_MCP_PROJECT_DIR"] = pd
+	}
+	if runID := strings.TrimSpace(manifest.RuntimeWorkflowID); runID != "" {
+		env[claude.MCPWorkflowRunEnv] = runID
+	}
+	return acpMCPServer(claude.MCPServer{
+		Name:    todosServerName,
+		Command: claude.HookBinaryFor(inContainer),
+		Args:    []string{"mcp"},
+		Env:     env,
+	})
+}
+
+func (b *Bridge) renderACPMCPServersBase(ctx context.Context, tenantID string, manifest scheduler.ExecutionManifest, inContainer bool) ([]acp.MCPServer, error) {
 	builtin := b.orchiconACPServer(tenantID, manifest, inContainer)
 
 	res, err := b.resolveMCP(ctx, tenantID, mcpclient.ScopeRef{

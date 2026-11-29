@@ -568,6 +568,9 @@ func (m *Mapper) handleToolUpdate(ctx context.Context, info acp.ToolCallInfo) {
 		m.mu.Lock()
 		delete(m.tools, info.ToolCallID)
 		m.mu.Unlock()
+		if canonical == "todowrite" {
+			m.saveTodoSnapshot(input)
+		}
 
 		if isFileEditTool(canonical) || toolKindWrites(kind) {
 			paths := editedPaths(info, input)
@@ -592,6 +595,24 @@ func (m *Mapper) handleToolUpdate(ctx context.Context, info acp.ToolCallInfo) {
 			m.cbs.OnToolCall(ctx, m.execID, canonical, marshalToolInput(input), []byte(output))
 		}
 	}
+}
+
+// saveTodoSnapshot persists a completed MCP todowrite call's list for the plane's todo reader — the
+// same snapshot emitPlan writes. The MCP sidecar writes it too; this keeps it correct if the sidecar's
+// directories differ from the mapper's.
+func (m *Mapper) saveTodoSnapshot(input map[string]any) {
+	if m.deps.ExecDir == "" || input == nil {
+		return
+	}
+	raw, err := json.Marshal(input["todos"])
+	if err != nil {
+		return
+	}
+	var items []worktree.TodoItem
+	if json.Unmarshal(raw, &items) != nil || len(items) == 0 {
+		return
+	}
+	worktree.SaveTodoSnapshot(worktree.BaseFor(m.deps.ExecDir), items)
 }
 
 // emitPlan maps an ACP `plan` onto the SAME todowrite envelope the GUI, the TUI and the todo snapshot
