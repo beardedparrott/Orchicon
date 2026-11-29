@@ -1036,7 +1036,11 @@ func (r *WorkflowReconciler) reconcileRun(ctx context.Context, tenantID, runID s
 			allSucceeded = false
 		case domain.StepRunRunning:
 			allSucceeded = false
-			anyRunning = true
+			if stepBlocksRunFailureSettle(sr) {
+				anyRunning = true
+			} else {
+				nonTerminal = append(nonTerminal, sr)
+			}
 		case domain.StepRunApprovalPending:
 			allSucceeded = false
 		case domain.StepRunRecovering:
@@ -1067,7 +1071,7 @@ func (r *WorkflowReconciler) reconcileRun(ctx context.Context, tenantID, runID s
 			oweLoop = loopDesiredDownstreams(steps, r.stepRunsOf(ctx, ttx.Tx, tenantID, runID))
 		}
 		for _, cur := range nonTerminal {
-			if cur.Status == domain.StepRunRunning {
+			if stepBlocksRunFailureSettle(cur) {
 				continue
 			}
 			if oweLoop[cur.StepID] {
@@ -5143,8 +5147,10 @@ func (r *WorkflowReconciler) pollLoopDecisionChain(ctx context.Context, tx pgx.T
 		if active.ID == "" {
 			return false, nil
 		}
-		// A chain step is complete once it reaches a terminal state.
-		if active.Status != domain.StepRunSucceeded {
+		// Intermediate chain steps must have succeeded; direct upstream dependencies of this
+		// loop_decision may also be failed (e.g. a second rejection verdict on Iteration 1) so
+		// the loop wakes up and re-evaluates.
+		if !loopChainStepReady(*stepDef, cid, active.Status) {
 			return false, nil
 		}
 	}

@@ -242,6 +242,40 @@ func isDirectLoopForFailedDep(step workflow.StepWire, runs map[string]db.Workflo
 	return false
 }
 
+// stepBlocksRunFailureSettle reports whether a running step run represents real in-flight work
+// that must finish before a failing workflow run settles to `failed`.
+//
+// A `loop_decision` in `StepRunRunning` is NOT a live worker execution — it is a chain wait-handle
+// set by loopDecisionReenter while waiting for its loop chain to finish. Treating it as anyRunning
+// wedged run 01M8J4CNQ64V4D6ERK7N02BY5T in `running` forever when step-sse failed mid-chain while
+// step-b2bmqv2p was waiting. When another step fails without a routable verdict, a waiting
+// loop_decision belongs in nonTerminal so the failure sweep skips it (and when a verdict-routable
+// loop IS owed, oweLoop spares it and loopOwesRouting keeps the run open).
+func stepBlocksRunFailureSettle(sr db.WorkflowStepRunRow) bool {
+	return sr.Status == domain.StepRunRunning && sr.StepKind != domain.StepKindLoopDecision
+}
+
+// loopChainStepReady reports whether a chain step inside pollLoopDecisionChain has reached a state
+// that allows the waiting loop_decision to re-evaluate.
+//
+// Intermediate steps in the chain must have succeeded. The loop_decision's own direct upstream
+// dependencies (e.g. step-qa for step-b2bmqv2p) may be either succeeded OR failed — a reviewer that
+// rejects work on Iteration 1 ends StepRunFailed with a delivered verdict, and refusing StepRunFailed
+// here prevented Iteration 2 from ever firing.
+func loopChainStepReady(stepDef workflow.StepWire, chainStepID, status string) bool {
+	if status == domain.StepRunSucceeded {
+		return true
+	}
+	if status == domain.StepRunFailed {
+		for _, dep := range stepDef.DependsOn {
+			if dep == chainStepID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // childrenByStep indexes every step by the steps that depend on it.
 func childrenByStep(allSteps []workflow.StepWire) map[string][]string {
 	children := make(map[string][]string, len(allSteps))

@@ -317,3 +317,59 @@ func TestRunHasUnroutableFailureBlocksDownstreamAfterSkippedLoop(t *testing.T) {
 		}
 	})
 }
+
+// TestStepBlocksRunFailureSettle pins the wedge on run 01M8J4CNQ64V4D6ERK7N02BY5T: a
+// loop_decision in StepRunRunning is a chain wait-handle, not a live worker execution, so it must
+// NOT keep anyRunning=true when another step fails without a routable verdict.
+func TestStepBlocksRunFailureSettle(t *testing.T) {
+	if !stepBlocksRunFailureSettle(db.WorkflowStepRunRow{StepKind: domain.StepKindTask, Status: domain.StepRunRunning}) {
+		t.Error("a running task step must hold anyRunning=true until its worker execution finishes")
+	}
+	if !stepBlocksRunFailureSettle(db.WorkflowStepRunRow{StepKind: domain.StepKindApproval, Status: domain.StepRunRunning}) {
+		t.Error("a running worker-backed approval step must hold anyRunning=true")
+	}
+	if stepBlocksRunFailureSettle(db.WorkflowStepRunRow{StepKind: domain.StepKindLoopDecision, Status: domain.StepRunRunning}) {
+		t.Error("a running loop_decision is a chain wait-handle, not a worker execution — holding anyRunning=true wedges failed runs forever")
+	}
+	if stepBlocksRunFailureSettle(db.WorkflowStepRunRow{StepKind: domain.StepKindTask, Status: domain.StepRunPending}) {
+		t.Error("a non-running step must not hold anyRunning=true")
+	}
+}
+
+// TestLoopChainStepReady pins pollLoopDecisionChain's chain completion rule: intermediate steps
+// must have succeeded, while a direct upstream dependency of the loop_decision may also be failed
+// so a second reviewer rejection wakes the loop and enters the next iteration.
+func TestLoopChainStepReady(t *testing.T) {
+	qaLoop := workflow.StepWire{
+		ID:        "step-b2bmqv2p",
+		Kind:      domain.StepKindLoopDecision,
+		DependsOn: []string{"step-qa"},
+	}
+	if !loopChainStepReady(qaLoop, "step-sse", domain.StepRunSucceeded) {
+		t.Error("succeeded intermediate step must be ready")
+	}
+	if loopChainStepReady(qaLoop, "step-sse", domain.StepRunFailed) {
+		t.Error("failed intermediate step (step-sse) must NOT wake step-b2bmqv2p")
+	}
+	if loopChainStepReady(qaLoop, "step-qa", domain.StepRunPending) ||
+		loopChainStepReady(qaLoop, "step-qa", domain.StepRunRunning) ||
+		loopChainStepReady(qaLoop, "step-qa", domain.StepRunSkipped) {
+		t.Error("non-terminal or skipped direct upstream must not wake the loop_decision")
+	}
+	if !loopChainStepReady(qaLoop, "step-qa", domain.StepRunFailed) {
+		t.Error("failed direct upstream (e.g. QA rejecting work on Iteration 1) must wake step-b2bmqv2p so Iteration 2 can fire")
+	}
+	if !loopChainStepReady(qaLoop, "step-qa", domain.StepRunSucceeded) {
+		t.Error("succeeded direct upstream must wake step-b2bmqv2p")
+	}
+}
+
+func TestWorkflowReconcilerUsesLoopSettleAndChainHelpers(t *testing.T) {
+	src := readWorkflowReconcilerSource(t)
+	if !strings.Contains(src, "stepBlocksRunFailureSettle(") {
+		t.Error("reconcileRun settle must gate anyRunning / failure-sweep skipping on stepBlocksRunFailureSettle")
+	}
+	if !strings.Contains(src, "loopChainStepReady(") {
+		t.Error("pollLoopDecisionChain must use loopChainStepReady so direct-upstream rejection wakes Iteration 2+")
+	}
+}
