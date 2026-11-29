@@ -349,10 +349,10 @@ func printHelp() {
 			"Print the plane's recent log lines and then follow it, the way `tail -f` does.",
 			"The path is also printed by `status` and by `start`."}},
 		{cmd: bin + " e2e [flags]", desc: []string{
-			"Exercise Ask in both modes across every adapter, build a six-task epic pinned to",
-			"Quick Work, dispatch it (with -dispatch) and report. Uses your `orch` profile for the",
-			"plane and credential, so an INSTALLED copy needs no Makefile or Go toolchain.",
-			"-local-only skips runtime-mode tasks (no container engine); -keep skips cleanup."}},
+			"Exercise Ask in both modes across every adapter, build an eight-task epic pinned to",
+			"Quick Work (local + runtime across up to 4 adapters), launch it (with -launch) and report.",
+			"Uses your `orch` profile for the plane and credential, so an INSTALLED copy needs no Makefile or Go toolchain.",
+			"-local-only skips runtime-mode tasks (no container engine); -cleanup removes created artifacts."}},
 		{cmd: bin + " restart", desc: []string{
 			"Restart the instance so its components re-read their environment.",
 			"Use this after installing an adapter CLI or changing PATH: a plane inherits its",

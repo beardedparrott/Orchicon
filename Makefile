@@ -580,9 +580,9 @@ services-status: ## Show this instance's local services state and its DSN
 	$(GO) run -ldflags "$(LDFLAGS)" ./cmd/orchicon services status $(instance)
 
 # The adapter/mode matrix, run against a LIVE instance. Setup-only by default: it creates a
-# throwaway project, one worker per adapter and the six-task epic, then cleans up.
+# throwaway project, one worker per adapter and the eight-task epic (2 per adapter: local + runtime).
 #   make e2e-adapters ARGS="-local-only"                      # no containers (cloud Mac)
-#   make e2e-adapters ARGS="-claude-model claude/anthropic/claude-sonnet-4 -dispatch"
+#   make e2e-adapters ARGS="-claude-model claude/anthropic/claude-sonnet-4 -antigravity-model antigravity/google/gemini-4-neon-low -launch"
 #
 # A CONVENIENCE WRAPPER over `orchicon e2e`, which is the real surface: an INSTALLED copy has the
 # subcommand and needs no Makefile or Go toolchain, which is the only thing that works on Windows.
