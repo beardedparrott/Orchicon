@@ -27,6 +27,41 @@ import {
 // providers sourcing view, so `claude` lists its anthropic models with no
 // opencode binary on the plane, and the GUI cannot drift from the TUI.
 
+export interface EmptyModelTierMessageInput {
+  adapter: string;
+  provider: string;
+  usesCatalogSourcing: boolean;
+  search: string;
+  hasLoadedModels: boolean;
+}
+
+/**
+ * emptyModelTierMessage decides what the Tier-3 model list renders when no rows are shown.
+ *
+ * Provider selection precedes adapter-specific empty states: catalog-sourced adapters (`orchicon`,
+ * `claude`, `antigravity`) disable their model query while `provider === ""`, so `filtered` is empty
+ * simply because no provider has been clicked yet — never because `agy` is missing. Checking
+ * `usesCatalogSourcing && !provider` first matches the TUI (`internal/tui/screens/kit2/modelpicker.go`).
+ */
+export function emptyModelTierMessage({
+  adapter,
+  provider,
+  usesCatalogSourcing,
+  search,
+  hasLoadedModels,
+}: EmptyModelTierMessageInput): string {
+  if (usesCatalogSourcing && !provider) {
+    return "Select a provider above to list models";
+  }
+  if (search.trim()) {
+    return "No models match your search";
+  }
+  if (adapter === "antigravity" && hasLoadedModels) {
+    return ANTIGRAVITY_NOT_INSTALLED_MESSAGE;
+  }
+  return "No models match your search";
+}
+
 interface ModelPickerProps {
   value: string;
   onChange: (value: string) => void;
@@ -673,14 +708,13 @@ export function ModelPicker({ value, onChange, askMode = false, inline = false }
                 )}
                 {!modelsLoading && !modelsError && filtered.length === 0 && (
                   <p className="p-4 text-xs text-muted-foreground text-center">
-                    {/* THE EMPTY / NOT-INSTALLED STATE. An antigravity tier that answered with nothing to
-                        select is the install precondition in practice (no `agy`, or a host agy cannot
-                        serve), so it says what to do instead of "no models match your search" — which
-                        reads as "your search was too narrow" and leaves the operator with no next step.
-                        The sentence is the server's, so the TUI renders the same words. */}
-                    {adapter === "antigravity" && !search.trim()
-                      ? ANTIGRAVITY_NOT_INSTALLED_MESSAGE
-                      : "No models match your search"}
+                    {emptyModelTierMessage({
+                      adapter,
+                      provider,
+                      usesCatalogSourcing,
+                      search,
+                      hasLoadedModels: models !== undefined,
+                    })}
                   </p>
                 )}
                 {!modelsLoading && !modelsError && modelsDegraded && filtered.length > 0 && (
