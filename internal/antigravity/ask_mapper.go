@@ -381,6 +381,10 @@ func (m *askMapper) recordUsage(ctx context.Context, s *askSession, res *acp.Pro
 		// every Ask turn would fall through to metered and the recorder would fabricate catalog
 		// dollar amounts for subscription turns the operator never paid.
 		Billing: billingRegimeFor(m.authMethod),
+		// THE REAL CONTEXT GAUGE (agy's usage_update.used). The token fields above are the turn's
+		// CUMULATIVE spend across every model request agy made inside it, so a client that reads them as
+		// occupancy shows e.g. 6.0M/1.0M. This is the one number that is the window's fill level.
+		ContextTokens: used,
 	}
 	if err := m.b.usageRecorder(ctx, rec); err != nil {
 		m.b.log.Warn("antigravity ask: record usage failed", "conversation", m.convID, "error", err)

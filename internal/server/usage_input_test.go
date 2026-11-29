@@ -27,8 +27,12 @@ func TestUsageInputFromRecordForwardsAskAttribution(t *testing.T) {
 		Provider: "google", Model: "gemini-4-neon-high",
 		PromptTokens: 100, CompletionTokens: 50,
 		AdapterKind: "antigravity", SessionID: "conv_123", Billing: db.BillingPlanQuota,
+		ContextTokens: 412_000,
 	}
 	got := usageInputFromRecord(in)
+	if got.ContextTokens != 412_000 {
+		t.Fatalf("ContextTokens = %d, want 412000 — dropping it here sends clients back to deriving context occupancy from cumulative spend", got.ContextTokens)
+	}
 	if got.SessionID != "conv_123" {
 		t.Fatalf("SessionID = %q, want conv_123 — without it the Ask turn is orphaned from GetUsage(session_id)", got.SessionID)
 	}
@@ -95,6 +99,7 @@ func TestAskUsageRowIsRetrievableBySessionID(t *testing.T) {
 		TenantID: tenant, Provider: "google", Model: "gemini-4-neon-high",
 		PromptTokens: 1200, CompletionTokens: 300,
 		AdapterKind: "antigravity", SessionID: convID, Billing: db.BillingPlanQuota,
+		ContextTokens: 412_000,
 	})
 	row, err := rec.Record(ctx, mapped)
 	if err != nil {
@@ -126,6 +131,9 @@ func TestAskUsageRowIsRetrievableBySessionID(t *testing.T) {
 	}
 	if got.TotalTokens != 1500 {
 		t.Fatalf("row total_tokens = %d, want 1500", got.TotalTokens)
+	}
+	if got.ContextTokens != 412_000 {
+		t.Fatalf("row context_tokens = %d, want 412000 — the adapter-reported gauge must survive the write and the session read", got.ContextTokens)
 	}
 	if got.CostUSD != 0 {
 		t.Fatalf("row cost_usd = %v, want 0 — a plan-quota turn must never catalog-price", got.CostUSD)

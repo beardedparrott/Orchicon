@@ -27,10 +27,13 @@ export interface AskMetrics {
 /**
  * summarizeAskMetrics folds the usage records into the strip's numbers.
  *
- * Context occupancy is the LATEST record's input side (prompt + cache reads +
- * cache writes): records arrive newest-first, and the SUM across turns is not
+ * Context occupancy is the LATEST record's: the adapter's own report
+ * (contextTokens) when it gave one, else its input side (prompt + cache reads +
+ * cache writes). Records arrive newest-first, and the SUM across turns is not
  * the context size — the newest turn's input is the best available proxy for
- * what is currently in the window.
+ * what is currently in the window. The reported figure wins because an adapter
+ * that runs a whole turn behind one record (agy) stores the turn's CUMULATIVE
+ * spend in the token columns, which can be many times the window.
  *
  * Billing parity with the cost explorer: the strip counts plan-quota records so the cost
  * segment can say "Included in plan" instead of formatting an honest zero as "$0.0000".
@@ -60,8 +63,15 @@ export function summarizeAskMetrics(
     out.recordCount += 1;
     if (r.billing === "plan_quota") out.planQuotaRecords += 1;
     if (i === 0) {
+      // The adapter's OWN occupancy report wins when it gave one (contextTokens > 0). An adapter that
+      // runs a whole turn behind one usage row (agy) stores the turn's CUMULATIVE spend in the token
+      // columns, so deriving occupancy from them rendered "ctx 6.0M/1.0M". Mirrors foldUsageRecords in
+      // internal/tui/models.go — the two must agree.
+      const reported = Number(r.contextTokens ?? 0);
       out.ctxUsed =
-        Number(r.promptTokens ?? 0) + Number(r.cacheReadTokens ?? 0) + Number(r.cacheWriteTokens ?? 0);
+        reported > 0
+          ? reported
+          : Number(r.promptTokens ?? 0) + Number(r.cacheReadTokens ?? 0) + Number(r.cacheWriteTokens ?? 0);
     }
   });
   return out;

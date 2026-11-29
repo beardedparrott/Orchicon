@@ -32,6 +32,12 @@ import (
 // SendTurnMessage implements scheduler.ChatTurnClient: deliver one user turn to the conversation's
 // session, spawning or resuming the child first when it is not live.
 func (b *Bridge) SendTurnMessage(ctx context.Context, conversationID, sessionID, system, modelRef, text string) error {
+	return b.sendTurn(ctx, conversationID, sessionID, system, modelRef, text, nil)
+}
+
+// sendTurn is the ONE turn sender behind both SendTurnMessage and SendTurnMessageWithAttachments:
+// extra carries the attachment blocks (nil for a plain turn), appended after the text block.
+func (b *Bridge) sendTurn(ctx context.Context, conversationID, sessionID, system, modelRef, text string, extra []acp.ContentBlock) error {
 	if strings.TrimSpace(conversationID) == "" {
 		return errors.New("antigravity ask: SendTurnMessage requires a conversation id")
 	}
@@ -78,7 +84,7 @@ func (b *Bridge) SendTurnMessage(ctx context.Context, conversationID, sessionID,
 	if err := s.prepareTurnMode(ctx); err != nil {
 		return err
 	}
-	return s.prompt(ctx, system, text)
+	return s.prompt(ctx, system, text, extra)
 }
 
 // captureScope reads the turn's mode, tenant and conversation project from the SAME stamped context
@@ -464,7 +470,7 @@ func modeOrDefault(mode string) string {
 // So the turn is driven on its OWN goroutine and this function returns once the prompt is on the wire.
 // The goroutine still settles the stream, records the turn and emits the terminal `idle`/`error` the
 // collector closes the turn on — none of that is skipped, it just no longer blocks the send.
-func (s *askSession) prompt(ctx context.Context, system, text string) error {
+func (s *askSession) prompt(ctx context.Context, system, text string, extra []acp.ContentBlock) error {
 	s.mu.Lock()
 	conv := s.conv
 	prompted := s.prompted
@@ -475,7 +481,7 @@ func (s *askSession) prompt(ctx context.Context, system, text string) error {
 		return errors.New("antigravity ask: no live conversation to prompt")
 	}
 
-	blocks := s.composePromptBlocks(system, text, prompted, notices)
+	blocks := append(s.composePromptBlocks(system, text, prompted, notices), extra...)
 	// A TURN RUNS UNDER THE SESSION'S OWN CONTEXT, not the caller's: an HTTP/dispatch context ending must
 	// not cancel a turn the operator is watching. A Stop arrives as AbortConversationSession → session/cancel.
 	turnCtx := ctx

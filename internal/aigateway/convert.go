@@ -75,6 +75,7 @@ func usageRowToProto(r *db.UsageRecordRow) *apiv1.UsageRecord {
 		WorkerName:       r.WorkerName,
 		TaskTitle:        r.TaskTitle,
 		Billing:          r.Billing,
+		ContextTokens:    r.ContextTokens,
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
 	"github.com/beardedparrott/orchicon/internal/tui/modelpick"
 )
 
@@ -301,5 +302,31 @@ func TestMetricsLinePlanQuotaParity(t *testing.T) {
 	}
 	if got := newApp(planQuotaMetrics(0.5, 0, 1)).metricsLine(); !strings.Contains(got, "$0.5000") {
 		t.Errorf("metered metricsLine = %q, want it to contain $0.5000", got)
+	}
+}
+
+// TestFoldUsageRecordsPrefersTheAdapterReportedContext is the TUI half of the web client's
+// "prefers the adapter-reported context" case: agy stores a turn's CUMULATIVE spend in the token columns,
+// so occupancy derived from them rendered "ctx 6.0M/1.0M"; the adapter's own gauge (ContextTokens) wins.
+func TestFoldUsageRecordsPrefersTheAdapterReportedContext(t *testing.T) {
+	got := foldUsageRecords(sessionMetrics{have: true}, []*apiv1.UsageRecord{
+		{PromptTokens: 40_000, CacheReadTokens: 5_900_000, CacheWriteTokens: 100_000, CompletionTokens: 936,
+			TotalTokens: 6_040_936, ContextTokens: 412_000},
+		{PromptTokens: 10, TotalTokens: 10},
+	})
+	if got.ctxUsed != 412_000 {
+		t.Fatalf("ctxUsed = %d, want the reported 412000 (not the 6.0M cumulative spend)", got.ctxUsed)
+	}
+	if got.tokens != 6_040_946 {
+		t.Fatalf("tokens = %d, want the summed spend 6040946", got.tokens)
+	}
+}
+
+func TestFoldUsageRecordsFallsBackToTheInputSide(t *testing.T) {
+	got := foldUsageRecords(sessionMetrics{have: true}, []*apiv1.UsageRecord{
+		{PromptTokens: 500, CacheReadTokens: 400, CacheWriteTokens: 100, TotalTokens: 1000},
+	})
+	if got.ctxUsed != 1000 {
+		t.Fatalf("ctxUsed = %d, want the input side 1000 when no context is reported", got.ctxUsed)
 	}
 }

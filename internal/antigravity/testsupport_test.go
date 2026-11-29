@@ -83,6 +83,17 @@ func defaultTurnUsage() acp.Usage {
 type promptRecord struct {
 	Text  string
 	Index int
+	// Blocks is every content block of the prompt, in wire order, with the fields an attachment test
+	// asserts on (an `image` block's type, mimeType and base64 data).
+	Blocks []promptBlockRecord
+}
+
+// promptBlockRecord is one prompt content block as it appeared on the wire.
+type promptBlockRecord struct {
+	Type     string
+	Text     string
+	MimeType string
+	Data     string
 }
 
 // fakeACP is a Proc speaking ACP.
@@ -353,19 +364,23 @@ func (p *fakeACP) handle(doc c2s) {
 func (p *fakeACP) handlePrompt(doc c2s) {
 	var prm struct {
 		Prompt []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
+			Type     string `json:"type"`
+			Text     string `json:"text"`
+			MimeType string `json:"mimeType"`
+			Data     string `json:"data"`
 		} `json:"prompt"`
 	}
 	_ = json.Unmarshal(doc.Params, &prm)
 	var text strings.Builder
+	var blocks []promptBlockRecord
 	for _, b := range prm.Prompt {
 		text.WriteString(b.Text)
+		blocks = append(blocks, promptBlockRecord{Type: b.Type, Text: b.Text, MimeType: b.MimeType, Data: b.Data})
 	}
 
 	p.mu.Lock()
 	idx := len(p.prompts)
-	p.prompts = append(p.prompts, promptRecord{Text: text.String(), Index: idx})
+	p.prompts = append(p.prompts, promptRecord{Text: text.String(), Index: idx, Blocks: blocks})
 	p.order = append(p.order, "session/prompt")
 	hook := p.script.onPrompt
 	after := p.script.afterUpdates

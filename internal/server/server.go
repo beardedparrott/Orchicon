@@ -502,6 +502,7 @@ func New(cfg config.Config, log *slog.Logger, logWriter *logging.RotatingWriter)
 			TraceID:       in.TraceID,
 			WorkflowRunID: in.WorkflowRunID,
 			Billing:       in.Billing,
+			ContextTokens: in.ContextTokens,
 		})
 		return err
 	})

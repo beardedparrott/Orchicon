@@ -425,6 +425,12 @@ type UsageRecord struct {
 	// Left empty by every adapter that does not know — the default is metered, which is what the
 	// pricing resolver then prices from the catalog.
 	Billing string
+	// ContextTokens is the adapter's OWN report of how full the model's context window is after this
+	// sample, when it reports one (agy's `usage_update.used`). Zero means "not reported" — every
+	// adapter whose per-step usage row already IS the request size leaves it zero and clients fall
+	// back to the row's input side. See db.UsageRecordRow.ContextTokens for why it must not be
+	// inferred from the token counts.
+	ContextTokens int64
 }
 
 // UsageRecorderFunc records a usage sample.

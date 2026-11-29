@@ -375,8 +375,15 @@ func TestBridge_UsageRecordsAllBuckets(t *testing.T) {
 		t.Errorf("TenantID = %q, want tnt_test", rec.TenantID)
 	}
 
-	// THE CONTEXT WINDOW is recorded in the step_finish part: scheduler.UsageRecord has no window field, and
-	// inventing a DB column is not this adapter's call.
+	// THE CONTEXT OCCUPANCY rides the usage row itself: the token fields above are the turn's CUMULATIVE
+	// spend (37578 across every model request inside the turn), so a client deriving "how full is the window"
+	// from them reads a number that has nothing to do with the window. agy's own gauge (the LAST
+	// usage_update, 9664) is the fill level.
+	if rec.ContextTokens != 9664 {
+		t.Errorf("ContextTokens = %d, want 9664 (agy's last usage_update.used, not the turn's cumulative spend)", rec.ContextTokens)
+	}
+
+	// The window SIZE is recorded in the step_finish part (it is the model's property, not the sample's).
 	finishes := h.partsOfKind(db.SessionPartStepFinish)
 	if len(finishes) != 1 {
 		t.Fatalf("step_finish parts = %d, want 1", len(finishes))

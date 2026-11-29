@@ -334,12 +334,18 @@ type promptParams struct {
 	Prompt    []ContentBlock `json:"prompt"`
 }
 
-// ContentBlock is one entry of a prompt. agy accepts plain text and, because it advertises
-// promptCapabilities.embeddedContext, embedded context (ACP's "resource" content).
+// ContentBlock is one entry of a prompt. agy accepts plain text, because it advertises
+// promptCapabilities.embeddedContext embedded context (ACP's "resource" content), and, because it
+// advertises promptCapabilities.image (recorded in testdata/acp/*.jsonl's initialize result), ACP
+// "image" content: base64 bytes in Data with the media type in MimeType.
 type ContentBlock struct {
 	Type     string            `json:"type"`
 	Text     string            `json:"text,omitempty"`
 	Resource *EmbeddedResource `json:"resource,omitempty"`
+	// Data and MimeType carry an `image` block (standard ACP: {"type":"image","data":<raw base64>,
+	// "mimeType":"image/png"}). Data is RAW base64, never a data: URL.
+	Data     string `json:"data,omitempty"`
+	MimeType string `json:"mimeType,omitempty"`
 }
 
 // EmbeddedResource is ACP's embeddedContext resource: a URI plus its text.
@@ -352,6 +358,13 @@ type EmbeddedResource struct {
 // TextBlock is a plain text prompt block.
 func TextBlock(s string) ContentBlock {
 	return ContentBlock{Type: "text", Text: s}
+}
+
+// ImageBlock is an ACP image prompt block. data is the RAW base64 of the bytes (no data: URL prefix) and
+// mime the image media type (image/png, image/jpeg, ...). agy advertises promptCapabilities.image on
+// initialize; the block shape is the standard ACP one.
+func ImageBlock(mime, base64Data string) ContentBlock {
+	return ContentBlock{Type: "image", Data: base64Data, MimeType: mime}
 }
 
 // EmbeddedContextBlock wraps a file or snippet as ACP embedded context. The shape is standard
