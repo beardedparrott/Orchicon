@@ -937,6 +937,8 @@ func (s *Service) startConversationTurnOpts(ctx context.Context, tenantID, convI
 		}
 		return "", nil, nil, connect.NewError(connect.CodeInternal, err)
 	}
+	// Warm the in-memory fullsend cache from the loaded conversation row at turn start.
+	s.fullsend.Set(conv.ID, conv.Fullsend)
 
 	// THE MODE RIDES THE TURN'S CONTEXT, from here to the tool boundary.
 	ctx = withAskMode(ctx, conv.Mode)

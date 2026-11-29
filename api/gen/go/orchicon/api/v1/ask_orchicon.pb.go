@@ -170,9 +170,10 @@ type Conversation struct {
 	// guard shim a bash subprocess runs under — so "everything is allowed" is true of
 	// what actually runs, not only of what the model was told.
 	//
-	// Computed at READ time from the plane's in-memory store and never persisted: a
-	// permission bypass that survives a restart is one the operator has forgotten is
-	// on. Off is always the state a new conversation and a new plane start in.
+	// Persisted per conversation in Postgres (ask_orchicon_conversations.fullsend) so
+	// an armed FULLSEND mode survives plane restarts while still obeying deny entries and
+	// the never-allow binary class. Off (false) is always the default for a new
+	// conversation.
 	Fullsend bool `protobuf:"varint,16,opt,name=fullsend,proto3" json:"fullsend,omitempty"`
 	// skill_files are absolute paths (files OR directories) to SKILL artifacts
 	// selected for THIS CONVERSATION. Rendered into the Ask system prompt by
