@@ -68,15 +68,33 @@ func Roots(home string) []string {
 	// contains everything, so it belongs at the head of the list for a reader.
 	add(string(filepath.Separator))
 	add(home)
-	if strings.TrimSpace(home) != "" {
-		data := strings.TrimSpace(os.Getenv("XDG_DATA_HOME"))
-		if data == "" {
-			data = filepath.Join(home, ".local", "share")
-		}
-		add(filepath.Join(data, "orchicon"))
-		add(filepath.Join(home, ".orchicon"))
+	for _, r := range StateRoots(home) {
+		add(r)
 	}
 	return out
+}
+
+// StateRoots returns the plane's own state directories (`$XDG_DATA_HOME/orchicon` or
+// `~/.local/share/orchicon`, and `~/.orchicon`). It never includes `/` or `$HOME`, so read
+// containment checks against StateRoots do not block normal projects under `$HOME` or repo-local
+// `<project>/.orchicon` state. Returns nil when home cannot be resolved.
+func StateRoots(home string) []string {
+	if strings.TrimSpace(home) == "" {
+		if h, err := os.UserHomeDir(); err == nil {
+			home = h
+		}
+	}
+	if strings.TrimSpace(home) == "" {
+		return nil
+	}
+	data := strings.TrimSpace(os.Getenv("XDG_DATA_HOME"))
+	if data == "" {
+		data = filepath.Join(home, ".local", "share")
+	}
+	return []string{
+		filepath.Clean(filepath.Join(data, "orchicon")),
+		filepath.Clean(filepath.Join(home, ".orchicon")),
+	}
 }
 
 // ScopeRoots returns the WORK SCOPE: the project the session operates in and each session-granted
@@ -144,6 +162,42 @@ func DestroyedBy(target string, machineRoots, scopeRoots []string) string {
 		}
 		// CONTAINS ONLY: `t == r` is the scope itself and is left to the consent chain.
 		if strings.HasPrefix(r, prefix) {
+			return r
+		}
+	}
+	return ""
+}
+
+// WithinAny reports the first root in roots that target equals or is a descendant of, and ""
+// otherwise. This is the READ-side relation (target is a root or inside one), NOT DestroyedBy —
+// DestroyedBy is the DELETE-side relation (target equals or CONTAINS a root) and returns "" for a
+// file inside ~/.orchicon.
+func WithinAny(target string, roots []string) string {
+	t := strings.TrimSpace(target)
+	if t == "" {
+		return ""
+	}
+	t = filepath.Clean(t)
+	if t == "" || t == "." || t == ".." {
+		return ""
+	}
+	for _, r := range roots {
+		r = strings.TrimSpace(r)
+		if r == "" {
+			continue
+		}
+		r = filepath.Clean(r)
+		if r == "" || r == "." {
+			continue
+		}
+		if t == r {
+			return r
+		}
+		prefix := r + string(filepath.Separator)
+		if r == string(filepath.Separator) {
+			prefix = string(filepath.Separator)
+		}
+		if strings.HasPrefix(t, prefix) {
 			return r
 		}
 	}

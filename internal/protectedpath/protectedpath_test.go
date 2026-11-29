@@ -132,3 +132,64 @@ func TestRefusalNamesBothPathsAndTheNonWaivability(t *testing.T) {
 		}
 	}
 }
+
+func TestStateRootsExcludeMachineRoots(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", "")
+	got := StateRoots("/home/u")
+	if len(got) != 2 || got[0] != "/home/u/.local/share/orchicon" || got[1] != "/home/u/.orchicon" {
+		t.Fatalf("StateRoots(\"/home/u\") = %v, want [/home/u/.local/share/orchicon /home/u/.orchicon]", got)
+	}
+	for _, r := range got {
+		if r == "/" || r == "/home/u" {
+			t.Errorf("StateRoots must not include machine root %q", r)
+		}
+	}
+}
+
+func TestStateRootsHonourXDGDataHome(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", "/x/data")
+	got := StateRoots("/home/u")
+	if len(got) != 2 || got[0] != "/x/data/orchicon" || got[1] != "/home/u/.orchicon" {
+		t.Fatalf("StateRoots(\"/home/u\") with XDG_DATA_HOME = %v", got)
+	}
+}
+
+func TestWithinAnyContainsDescendantsOnly(t *testing.T) {
+	roots := []string{"/home/u/.local/share/orchicon", "/home/u/.orchicon"}
+	tests := []struct {
+		target string
+		roots  []string
+		want   string
+	}{
+		{"/home/u/.orchicon", roots, "/home/u/.orchicon"},
+		{"/home/u/.orchicon/a/b", roots, "/home/u/.orchicon"},
+		{"/home/u/.local/share/orchicon/backups/x.sql", roots, "/home/u/.local/share/orchicon"},
+		{"/home/u/.orchicon2/x", roots, ""},
+		{"/home/u/projects/p/.orchicon/verify", roots, ""},
+		{"", roots, ""},
+		{"/home/u/.orchicon/a", nil, ""},
+	}
+	for _, tt := range tests {
+		if got := WithinAny(tt.target, tt.roots); got != tt.want {
+			t.Errorf("WithinAny(%q, %v) = %q, want %q", tt.target, tt.roots, got, tt.want)
+		}
+	}
+}
+
+func TestRootsStillIncludesStateRoots(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", "")
+	home := "/home/u"
+	roots := Roots(home)
+	for _, sr := range StateRoots(home) {
+		found := false
+		for _, r := range roots {
+			if r == sr {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("Roots(%q) missing StateRoots entry %q: %v", home, sr, roots)
+		}
+	}
+}
