@@ -6,9 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
-	"time"
 
 	"connectrpc.com/connect"
 )
@@ -343,21 +341,6 @@ func TestReadProjectFileErrors(t *testing.T) {
 		_, err := readProjectFile(root, "subdir")
 		assertCode(t, err, connect.CodeInvalidArgument)
 	})
-	t.Run("fifo_non_blocking", func(t *testing.T) {
-		fifoPath := filepath.Join(root, "pipe.fifo")
-		if err := syscall.Mkfifo(fifoPath, 0o644); err != nil {
-			t.Skipf("mkfifo unsupported: %v", err)
-		}
-		done := make(chan error, 1)
-		go func() {
-			_, err := readProjectFile(root, "pipe.fifo")
-			done <- err
-		}()
-		select {
-		case err := <-done:
-			assertCode(t, err, connect.CodeInvalidArgument)
-		case <-time.After(5 * time.Second):
-			t.Fatal("readProjectFile blocked on FIFO")
-		}
-	})
+	// The FIFO/non-blocking case needs syscall.Mkfifo and therefore lives in
+	// readfile_unix_test.go behind a !windows build tag.
 }
