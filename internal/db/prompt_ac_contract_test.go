@@ -17,7 +17,8 @@ func TestACContractIsProactiveAndKnowsPreExisting(t *testing.T) {
 	prefix := StablePromptPrefix("", "")
 	for _, want := range []string{
 		"PASS / FAIL / NOT VERIFIED / PRE-EXISTING",
-		"A FAIL is your next task, not your verdict",
+		"a FAIL is your next task, not your verdict",
+		"If your role reviews or verifies, a FAIL is your finding",
 		"PRE-EXISTING lines do NOT by themselves make it `failure`",
 		"A PRE-EXISTING line without base evidence is treated as NOT VERIFIED",
 	} {
@@ -27,23 +28,35 @@ func TestACContractIsProactiveAndKnowsPreExisting(t *testing.T) {
 	}
 }
 
-// TestVerdictContractsAgreeOnPreExisting: every canned worker that ends in a success/failure verdict on
-// the gate must say that a base-reproduced failure is reported PRE-EXISTING, not as `failure` — the
-// SSE, the PR Reviewer and the QA Engineer. One worker left on the old wording re-creates the loop.
-func TestVerdictContractsAgreeOnPreExisting(t *testing.T) {
-	want := map[string]bool{"w_se_senior_software_engineer": false, "w_se_pr_reviewer": false, "w_se_qa_engineer": false}
+// TestVerdictContractsSplitFixFromReject pins the division of labour: the SSE FIXES (pre-existing
+// failures in the repository included), and the PR Reviewer and QA Engineer REJECT — a failing check is
+// a `failure`, pre-existing or not, shaped as findings that route the run back to the engineer.
+func TestVerdictContractsSplitFixFromReject(t *testing.T) {
+	want := map[string][]string{
+		"w_se_senior_software_engineer": {"IS the repository: a test that hard-codes a port", "OUTSIDE the repository"},
+		"w_se_pr_reviewer":              {"anything does not pass, pre-existing or not", "routes the run back to the engineer", "FINDINGS:", "FACTS LEARNED:"},
+		"w_se_qa_engineer":              {"anything does not pass, pre-existing or not", "routes the run back to the engineer", "FINDINGS:", "FACTS LEARNED:"},
+	}
+	seen := map[string]bool{}
 	for i := range cannedWorkers {
 		w := &cannedWorkers[i]
-		if _, ok := want[w.ID]; !ok {
+		frags, ok := want[w.ID]
+		if !ok {
 			continue
 		}
-		want[w.ID] = true
-		if !strings.Contains(seedAgentsMD(*w), "`PRE-EXISTING`") {
-			t.Errorf("%s: verdict contract must name `PRE-EXISTING`", w.ID)
+		seen[w.ID] = true
+		agents := seedAgentsMD(*w)
+		for _, f := range frags {
+			if !strings.Contains(agents, f) {
+				t.Errorf("%s: agents_md must carry %q", w.ID, f)
+			}
+		}
+		if w.ID != "w_se_senior_software_engineer" && strings.Contains(agents, "do NOT hold it against this change") {
+			t.Errorf("%s: the old excuse — a pre-existing failure not held against the change — must be gone", w.ID)
 		}
 	}
-	for id, seen := range want {
-		if !seen {
+	for id := range want {
+		if !seen[id] {
 			t.Errorf("canned worker %s not found — the totality this test asserts has changed", id)
 		}
 	}
