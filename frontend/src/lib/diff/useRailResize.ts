@@ -1,6 +1,7 @@
-// useRailResize — the drag/keyboard interaction for the diff rail's trailing
-// edge handle. One hook so both mounts (Ask page, execution page) behave
-// identically and the route components only own the persisted width.
+// useRailResize — the drag/keyboard interaction for a resizable rail's INNER
+// edge handle (trailing for a left rail, leading for a right rail). One hook so
+// every mount (Ask page, execution page, the file rail) behaves identically and
+// the route components only own the persisted width.
 //
 // The width itself is HOST-owned + persisted (usePersistentState, per-page
 // key); this hook only translates pointer/keyboard input into a clamped new
@@ -39,6 +40,16 @@ export interface UseRailResizeOptions {
   width: number;
   /** host setter; called with the clamped width */
   onWidthChange: (w: number) => void;
+  /**
+   * Which edge of the row the rail sits on. A LEFT rail's handle is its
+   * trailing edge (drags right to widen); a RIGHT rail's handle is its leading
+   * edge (drags LEFT to widen), and the chat column is then the rail's
+   * PREVIOUS sibling rather than its next one. Defaults to "left" so the diff
+   * rail's behaviour is unchanged.
+   */
+  side?: "left" | "right";
+  /** accessible name for the handle; defaults to the diff rail's label */
+  label?: string;
 }
 
 export interface UseRailResizeResult {
@@ -57,6 +68,8 @@ export function useRailResize({
   railRef,
   width,
   onWidthChange,
+  side = "left",
+  label = "Resize diff rail",
 }: UseRailResizeOptions): UseRailResizeResult {
   const [containerWidth, setContainerWidth] = useState(0);
   // Width the row must keep for EVERYTHING that is not the rail: the chat
@@ -105,7 +118,10 @@ export function useRailResize({
       const railEl = railNode ?? railRef?.current ?? null;
       if (!railEl || !node.contains(railEl)) return;
       const children = Array.from(node.children);
-      const chatEl = railEl.nextElementSibling;
+      // The chat column is the rail's neighbour on its INNER side: the next
+      // sibling for a left rail, the previous one for a right rail.
+      const chatEl =
+        side === "right" ? railEl.previousElementSibling : railEl.nextElementSibling;
       let sum = 0;
       let fixed = 0;
       for (const c of children) {
@@ -131,7 +147,7 @@ export function useRailResize({
     // or disappears instead of keeping a stale (too-small) reservation.
     for (const c of Array.from(node.children)) ro.observe(c);
     return () => ro.disconnect();
-  }, [node, railNode, railRef]);
+  }, [node, railNode, railRef, side]);
 
   const maxWidth = maxRailWidth(containerWidth, reserved);
   const effectiveWidth = Math.max(
@@ -190,12 +206,17 @@ export function useRailResize({
       if (pointerIdRef.current !== null && e.pointerId !== pointerIdRef.current) return;
       const rect = containerRef.current?.getBoundingClientRect?.();
       const container = rect?.width ?? 0;
-      // The rail is the row's LEFT child, so the pointer's offset from the
-      // container's left edge IS the desired rail width.
-      const desired = (e.clientX ?? 0) - (rect?.left ?? 0);
+      // A LEFT rail is the row's leading child, so the pointer's offset from
+      // the container's left edge IS the desired width. A RIGHT rail is the
+      // trailing child, so its width is the distance from the pointer to the
+      // container's RIGHT edge.
+      const desired =
+        side === "right"
+          ? (rect?.right ?? 0) - (e.clientX ?? 0)
+          : (e.clientX ?? 0) - (rect?.left ?? 0);
       onWidthChangeRef.current(clampRailWidth(desired, container, reserved));
     },
-    [containerRef, reserved],
+    [containerRef, reserved, side],
   );
 
   const onPointerUp = useCallback(
@@ -223,12 +244,16 @@ export function useRailResize({
         e.preventDefault();
         onWidthChangeRef.current(clampRailWidth(next, containerWidth, reserved));
       };
+      // Moving the handle toward the rail's INNER side widens it. The handle
+      // is on the trailing edge for a left rail (so right widens) and on the
+      // leading edge for a right rail (so LEFT widens).
+      const widen: -1 | 1 = side === "right" ? -1 : 1;
       switch (e.key) {
-        case "ArrowLeft": // the handle moves left → rail narrows
-          clampTo(stepRailWidth(current, -1, containerWidth, reserved));
+        case "ArrowLeft": // the handle moves left
+          clampTo(stepRailWidth(current, -widen as -1 | 1, containerWidth, reserved));
           break;
-        case "ArrowRight": // the handle moves right → rail widens
-          clampTo(stepRailWidth(current, 1, containerWidth, reserved));
+        case "ArrowRight": // the handle moves right
+          clampTo(stepRailWidth(current, widen, containerWidth, reserved));
           break;
         case "Home":
           clampTo(RAIL_MIN_WIDTH);
@@ -247,7 +272,7 @@ export function useRailResize({
           break;
       }
     },
-    [containerWidth, reserved, release],
+    [containerWidth, reserved, release, side],
   );
 
   const onDoubleClick = useCallback(() => {
@@ -274,7 +299,7 @@ export function useRailResize({
   const handleProps: React.HTMLAttributes<HTMLDivElement> = {
     role: "separator",
     "aria-orientation": "vertical",
-    "aria-label": "Resize diff rail",
+    "aria-label": label,
     "aria-valuenow": Math.round(effectiveWidth),
     "aria-valuemin": RAIL_MIN_WIDTH,
     "aria-valuemax": Math.round(maxWidth),
