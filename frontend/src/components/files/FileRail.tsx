@@ -1,0 +1,331 @@
+// FileRail — the SINGLE shared file-browser component, mounted by both GUI
+// hosts: the right-side slide-out rail on the Ask and Execution pages, and the
+// full /files page. It serves Web and Desktop (Wails wraps frontend/src/**).
+//
+// WHY ONE COMPONENT WITH A `layout` PROP: the two hosts differ only in chrome.
+// The tree, the containment rule, the file states and the markdown preview are
+// identical, so forking them would guarantee they drift — one host would learn
+// about the next degraded state and the other would not. `layout` is the whole
+// difference: "rail" is a resizable, closable, tabbed panel with a drawer under
+// the breakpoint; "page" is a two-pane view with no close button, no handle and
+// no drawer.
+//
+// IT IS NOT A CONTEXT-FILE PICKER. @/components/FileBrowser is a different
+// component with a different job (checkbox tree persisting context_files); it is
+// neither imported nor modified here.
+//
+// THE RAIL CONTRACT IS COPIED FROM DiffSidebar ON PURPOSE:
+//  - HOST-OWNED state: open, tab, selectedPath, width, containerRef and their
+//    setters are props (the host persists them with usePersistentState). This
+//    component owns only what is genuinely local: which directories are expanded.
+//  - EVERY HOOK RUNS UNCONDITIONALLY, ABOVE `if (!open) return null`. A hook
+//    behind the early return would change hook ORDER the moment the rail closes
+//    and React would tear the subtree down.
+//  - The width is an INLINE style on the measured node, with NO competing fixed
+//    width utility class next to it.
+//  - The resize handle is a REAL control (role="separator"), and it is omitted
+//    entirely in drawer and page modes, where there is nothing to resize.
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { FolderTree, PanelRight, X } from "lucide-react";
+
+import { useListProjectDir, useReadProjectFile } from "@/api/projectFiles";
+import { useRailResize } from "@/lib/diff/useRailResize";
+import { RAIL_DEFAULT_WIDTH } from "@/lib/diff/railResize";
+import { cn } from "@/lib/utils";
+
+import { FileContent } from "./FileContent";
+import { FileTree } from "./FileTree";
+import { classifyDirState, classifyFileState } from "./fileViewState";
+
+// Below this the rail cannot sit inline beside the chat without pushing it out
+// of view, so it becomes an overlay drawer and the chat stays usable underneath.
+// Same breakpoint and same idiom as DiffSidebar (which does not export its copy;
+// extracting it to a shared hook is a later cleanup, not a behaviour change).
+const MOBILE_BREAKPOINT = 768;
+
+function useIsNarrow(): boolean {
+  const [narrow, setNarrow] = useState(
+    () => typeof window !== "undefined" && window.innerWidth < MOBILE_BREAKPOINT,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`);
+    const update = () => setNarrow(mq.matches);
+    update();
+    mq.addEventListener?.("change", update);
+    return () => mq.removeEventListener?.("change", update);
+  }, []);
+  return narrow;
+}
+
+export type FileRailTab = "tree" | "file";
+export type FileRailLayout = "rail" | "page";
+
+export interface FileRailProps {
+  projectId: string;
+  /** Host-owned; the rail renders nothing at all when closed. */
+  open: boolean;
+  onClose: () => void;
+  /** Host-owned, so the host can persist it across mounts/restarts. */
+  tab: FileRailTab;
+  onTabChange: (tab: FileRailTab) => void;
+  /** Host-owned absolute path of the selected file, "" for none. */
+  selectedPath: string;
+  onSelectPath: (path: string) => void;
+  /** "rail" (default) = resizable panel; "page" = full-page two-pane view. */
+  layout?: FileRailLayout;
+  /** Which row edge the rail occupies. Ignored for layout="page". */
+  side?: "left" | "right";
+  /** Host-owned persisted width. */
+  width?: number;
+  onWidthChange?: (width: number) => void;
+  /** The row this rail is a child of, used to clamp its width. */
+  containerRef?: React.RefObject<HTMLElement | null>;
+  /** Header label. */
+  title?: string;
+}
+
+const noop = () => {};
+
+export function FileRail({
+  projectId,
+  open,
+  onClose,
+  tab,
+  onTabChange,
+  selectedPath,
+  onSelectPath,
+  layout = "rail",
+  side = "right",
+  width = RAIL_DEFAULT_WIDTH,
+  onWidthChange,
+  containerRef,
+  title = "Files",
+}: FileRailProps) {
+  // ---- hooks, all of them, unconditionally (see the header note) ----
+  const narrow = useIsNarrow();
+  const railRef = useRef<HTMLDivElement>(null);
+  // A stable stand-in container when the host supplies none, so useRailResize
+  // always receives a ref object rather than a fresh one each render.
+  const detachedRef = useRef<HTMLElement | null>(null);
+
+  const { effectiveWidth, dragging, handleProps } = useRailResize({
+    containerRef: containerRef ?? detachedRef,
+    railRef,
+    width,
+    onWidthChange: onWidthChange ?? noop,
+    side,
+    label: "Resize file rail",
+  });
+
+  // The ROOT listing. useListProjectDir polls (5 s) to keep a live filesystem
+  // view, and it has no enabled flag to switch that off; the tree beneath passes
+  // the same query key, so the rail never adds a second listing of the root.
+  const rootQuery = useListProjectDir(projectId, "");
+  // The BODY, on the other hand, is expensive (up to 2 MiB) and is fetched only
+  // while the rail is actually open and a file is selected.
+  const fileQuery = useReadProjectFile(projectId, selectedPath, open);
+
+  const rootState = classifyDirState({
+    isLoading: rootQuery.isLoading,
+    error: rootQuery.error,
+    entries: rootQuery.data?.entries,
+  });
+  const fileState = classifyFileState({
+    path: selectedPath,
+    isLoading: fileQuery.isLoading,
+    error: fileQuery.error,
+    data: fileQuery.data,
+  });
+
+  const selectFile = useCallback(
+    (path: string) => {
+      onSelectPath(path);
+      onTabChange("file");
+    },
+    [onSelectPath, onTabChange],
+  );
+
+  // ---- below this line the rail may return nothing ----
+  if (!open) return null;
+
+  const noProjectDir = rootState.kind === "no-project-dir";
+
+  // THE ERROR BANNER. It sits ABOVE the tab content, so a failed root listing is
+  // visible whichever tab is showing and can never be read as "the project has
+  // no files" — the tree's own inline state covers the tree pane, this makes the
+  // failure unmissable from the file pane too.
+  const banner =
+    rootState.kind === "error" ? (
+      <div
+        role="alert"
+        data-state="error"
+        className="shrink-0 border-b border-destructive/40 bg-destructive/10 px-3 py-1.5 text-[11px] text-destructive"
+      >
+        Couldn&apos;t load files: {rootState.message}. The tree may be incomplete.
+      </div>
+    ) : null;
+
+  const noProjectDirPane = (
+    <div data-state="no-project-dir" className="m-3 rounded-md border border-border/40 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+      No project directory configured — set one on the project to browse its files.
+    </div>
+  );
+
+  const treePane = noProjectDir ? (
+    noProjectDirPane
+  ) : (
+    <FileTree projectId={projectId} selectedPath={selectedPath} onSelectPath={selectFile} />
+  );
+
+  const filePane = noProjectDir ? (
+    noProjectDirPane
+  ) : (
+    // `key` on the content resets the per-file view state (markdown Preview/
+    // Source) when the operator selects a different file, rather than carrying
+    // "Source" over to a file it was never chosen for.
+    <FileContent key={selectedPath || "none"} state={fileState} />
+  );
+
+  const activePane = tab === "tree" ? treePane : filePane;
+
+  const TabButton = ({ value, label }: { value: FileRailTab; label: string }) => (
+    <button
+      type="button"
+      onClick={() => onTabChange(value)}
+      aria-pressed={tab === value}
+      data-rail-tab={value}
+      className={cn(
+        "rounded px-2 py-0.5 text-xs font-medium transition",
+        tab === value
+          ? "bg-accent text-accent-foreground"
+          : "text-muted-foreground hover:text-foreground",
+      )}
+    >
+      {label}
+    </button>
+  );
+
+  const header = (showTabs: boolean, showClose: boolean) => (
+    <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-2">
+      <FolderTree aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+      <span className="truncate text-xs font-semibold">{title}</span>
+      {showTabs && (
+        <div className="ml-auto flex items-center gap-1" role="group" aria-label="File rail view">
+          <TabButton value="tree" label="Tree" />
+          <TabButton value="file" label="File" />
+        </div>
+      )}
+      {showClose && (
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close file rail"
+          className={cn(
+            "rounded p-1 text-muted-foreground transition hover:bg-accent hover:text-foreground",
+            !showTabs && "ml-auto",
+          )}
+        >
+          <X aria-hidden="true" className="h-3.5 w-3.5" />
+        </button>
+      )}
+    </div>
+  );
+
+  // ---- drawer: narrow viewport, rail layout ----
+  if (narrow && layout === "rail") {
+    return (
+      <div
+        className="fixed inset-0 z-50"
+        role="dialog"
+        aria-modal="true"
+        aria-label="File rail"
+      >
+        {/* The scrim closes the drawer; clicking it must not fall through to the
+            chat, which is why it is a full-bleed absolutely positioned layer. */}
+        <div className="absolute inset-0 bg-black/50" onClick={onClose} aria-hidden="true" />
+        <div
+          ref={railRef}
+          data-layout="drawer"
+          data-side={side}
+          className={cn(
+            "absolute inset-y-0 flex w-[min(480px,88vw)] max-w-full shrink-0 flex-col overflow-hidden bg-background shadow-xl",
+            side === "right" ? "right-0 border-l border-border/60" : "left-0 border-r border-border/60",
+          )}
+        >
+          {header(true, true)}
+          {banner}
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{activePane}</div>
+        </div>
+      </div>
+    );
+  }
+
+  // ---- page: full-page two-pane (below the breakpoint it is single-pane) ----
+  if (layout === "page") {
+    return (
+      <div
+        ref={railRef}
+        data-layout="page"
+        className="flex h-full min-w-0 flex-col overflow-hidden"
+      >
+        {/* No close button: the page IS the host, so there is nothing to close
+            back to. The tabs only appear in the narrow single-pane fallback. */}
+        {header(narrow, false)}
+        {banner}
+        {narrow ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{activePane}</div>
+        ) : (
+          <div className="flex min-h-0 flex-1">
+            <div className="w-72 shrink-0 overflow-auto border-r border-border/60">{treePane}</div>
+            <div className="flex min-w-0 flex-1 flex-col overflow-hidden">{filePane}</div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ---- rail: the wide inline panel ----
+  return (
+    <div
+      ref={railRef}
+      data-layout="rail"
+      data-side={side}
+      data-dragging={dragging || undefined}
+      // INLINE width, and deliberately no `w-[…]` class alongside it — two
+      // competing sources of width is how a rail ends up unable to shrink.
+      style={{ width: effectiveWidth }}
+      className={cn(
+        "relative flex h-full shrink-0 items-stretch overflow-hidden bg-background/60 backdrop-blur",
+        side === "right" ? "border-l border-border/60" : "border-r border-border/60",
+        // Suspend the transition while dragging, so the edge tracks the pointer
+        // instead of animating behind it.
+        !dragging && "transition-[width] duration-300 ease-in-out",
+      )}
+    >
+      <aside className="flex h-full w-full flex-col">
+        {header(true, true)}
+        {banner}
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{activePane}</div>
+      </aside>
+      {/* The handle sits on the rail's INNER edge — leading for a right rail,
+          trailing for a left one — and AFTER </aside> so the rail's own controls
+          keep their tab order. */}
+      <div
+        {...handleProps}
+        data-rail-handle="file"
+        className={cn(
+          "absolute inset-y-0 z-10 w-1.5 cursor-col-resize touch-none select-none bg-transparent transition-colors hover:bg-accent/60 focus-visible:bg-accent focus-visible:outline-none",
+          side === "right" ? "left-0" : "right-0",
+        )}
+      />
+    </div>
+  );
+}
+
+export default FileRail;
+
+// Re-exported so a host that wants the same affordance in its own toolbar does
+// not have to reach into another component's private icons.
+export { PanelRight as FileRailIcon };
