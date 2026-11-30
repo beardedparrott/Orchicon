@@ -369,6 +369,21 @@ func TestAppendACReportCheck(t *testing.T) {
 			want: verify.VerdictUnsubstantiated,
 			why:  "a worker that could not establish a criterion has told the operator the step is not done",
 		},
+		{
+			// Run 01M8PWZSH4D98CRT03FG4S8EFC: every code criterion green, the standing PTY gate red on the
+			// untouched base too. Holding that against the change looped the run to death.
+			name: "PRE-EXISTING with base evidence does not fail the change",
+			output: "AC1: PASS — go test ./a → ok\n" +
+				"AC8: PRE-EXISTING — make tui-pty-gate fails TestPTYMouseGate on base 5ef97f31e and on HEAD, identical",
+			want: verify.VerdictVerified,
+			why:  "a failure reproduced without the change is not this change's failure",
+		},
+		{
+			name:   "PRE-EXISTING without base evidence counts as NOT VERIFIED",
+			output: "AC1: PASS — go test ./a → ok\nAC8: PRE-EXISTING — environment issue, not my change",
+			want:   verify.VerdictUnsubstantiated,
+			why:    "\"pre-existing\" with nothing reproduced on the base is the excuse the verdict replaces",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

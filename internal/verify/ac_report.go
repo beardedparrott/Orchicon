@@ -15,6 +15,10 @@ const (
 	ACPass        ACVerdict = "pass"
 	ACFail        ACVerdict = "fail"
 	ACNotVerified ACVerdict = "not_verified"
+	// ACPreExisting is a criterion that fails identically on the base commit, WITHOUT the change. It is
+	// not held against the change, but only when its evidence names the base it was reproduced on —
+	// otherwise it is indistinguishable from an excuse, and counts as not verified.
+	ACPreExisting ACVerdict = "pre_existing"
 	ACMalformed   ACVerdict = "malformed"
 )
 
@@ -44,7 +48,19 @@ func (r ACReport) Unverified() []ACAnswer {
 		switch {
 		case a.Verdict == ACFail, a.Verdict == ACNotVerified, a.Verdict == ACMalformed:
 			out = append(out, a)
-		case a.Verdict == ACPass && !a.Evidenced:
+		case (a.Verdict == ACPass || a.Verdict == ACPreExisting) && !a.Evidenced:
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// PreExisting returns the evidenced PRE-EXISTING answers: failures the worker reproduced on the base
+// commit, which do not count against the change but must stay visible to the operator.
+func (r ACReport) PreExisting() []ACAnswer {
+	var out []ACAnswer
+	for _, a := range r.Answers {
+		if a.Verdict == ACPreExisting && a.Evidenced {
 			out = append(out, a)
 		}
 	}
@@ -65,12 +81,20 @@ func (r ACReport) Summary() string {
 			}
 		}
 	}
-	return fmt.Sprintf("%d criterion/criteria reported: %d pass (%d with evidence), %d need attention",
+	s := fmt.Sprintf("%d criterion/criteria reported: %d pass (%d with evidence), %d need attention",
 		len(r.Answers), pass, evidenced, len(r.Unverified()))
+	if pre := r.PreExisting(); len(pre) > 0 {
+		nums := make([]string, len(pre))
+		for i, a := range pre {
+			nums[i] = fmt.Sprintf("AC%d", a.Number)
+		}
+		s += fmt.Sprintf(", %d pre-existing on base (%s)", len(pre), strings.Join(nums, ", "))
+	}
+	return s
 }
 
 // acLineRe matches "AC1: PASS — evidence" with either hyphen style and optional leading bullet.
-var acLineRe = regexp.MustCompile(`(?i)^[\s\-*•]*(AC\d+)\s*[:.\-–—]\s*(PASS|FAIL|NOT\s+VERIFIED|UNVERIFIED)\b[\s—:\-–—]*(.*)$`)
+var acLineRe = regexp.MustCompile(`(?i)^[\s\-*•]*(AC\d+)\s*[:.\-–—]\s*(PASS|FAIL|NOT\s+VERIFIED|UNVERIFIED|PRE[\s\-]?EXISTING)\b[\s—:\-–—]*(.*)$`)
 
 // evidenceHintRe recognises the KINDS of support a reviewer can actually re-check: a path, a
 // command, a file:line reference, or an explicit observed value.
@@ -97,6 +121,16 @@ func looksLikeEvidence(s string) bool {
 	return evidenceHintRe.MatchString(s)
 }
 
+// baseRefRe recognises a PRE-EXISTING answer's claim about WHERE it was reproduced: the word "base"
+// (base commit, on base, origin/develop as base) or a commit sha.
+var baseRefRe = regexp.MustCompile(`(?i)\bbase\b|\b[0-9a-f]{7,40}\b`)
+
+// looksLikeBaseEvidence reports whether a PRE-EXISTING answer names checkable evidence AND the base
+// it was reproduced on. Both are required: "pre-existing" alone is the excuse this verdict replaces.
+func looksLikeBaseEvidence(s string) bool {
+	return looksLikeEvidence(s) && baseRefRe.MatchString(s)
+}
+
 // ParseACReport extracts the AC REPORT block from a worker's output.
 func ParseACReport(output string) ACReport {
 	var rep ACReport
@@ -117,14 +151,20 @@ func ParseACReport(output string) ACReport {
 			verdict = ACFail
 		case "NOT VERIFIED", "UNVERIFIED":
 			verdict = ACNotVerified
+		case "PRE-EXISTING", "PREEXISTING", "PRE EXISTING":
+			verdict = ACPreExisting
 		default:
 			verdict = ACMalformed
+		}
+		evidenced := looksLikeEvidence(evidence)
+		if verdict == ACPreExisting {
+			evidenced = looksLikeBaseEvidence(evidence)
 		}
 		rep.Answers = append(rep.Answers, ACAnswer{
 			Number:    num,
 			Verdict:   verdict,
 			Evidence:  evidence,
-			Evidenced: looksLikeEvidence(evidence),
+			Evidenced: evidenced,
 		})
 	}
 	return rep

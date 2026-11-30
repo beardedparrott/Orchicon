@@ -122,6 +122,15 @@ func appendACReportCheck(res verify.Result, output, skipReason string) verify.Re
 			failed++
 			continue
 		}
+		// PRE-EXISTING is not held against the change WHEN it names the base it was reproduced on; the
+		// summary still lists it. Without that evidence it is the excuse the verdict exists to replace,
+		// and it counts exactly like NOT VERIFIED (the worker prompt says so).
+		if a.Verdict == verify.ACPreExisting {
+			if !a.Evidenced {
+				failed++
+			}
+			continue
+		}
 		if a.Verdict == verify.ACMalformed || (a.Verdict == verify.ACPass && !a.Evidenced) {
 			unevidenced++
 		}
