@@ -112,5 +112,12 @@ func adaptTransparentForTerminal(src *Theme) *Theme {
 
 	// Select is deliberately NOT adapted: it is a fill that carries white text, it is gated against
 	// that (TestSelectionFillCarriesWhiteText).
+	//
+	// THE SYNTAX TOKENS NEED NO ADAPTATION HERE because they are derived, not stored: Use()
+	// calls pushSyntaxColors() AFTER adaptTransparentForTerminal, and SyntaxFor() re-derives
+	// the eight foregrounds against the adapted ground (terminalGroundHex) with the same
+	// syntaxTarget floor (see syntax.go). Storing adapted copies on the Theme would freeze a
+	// second source of truth beside the accent/text they derive from — so the audit is: no
+	// new fields, no per-token adaptation, derivation order is the adaptation.
 	return &cp
 }

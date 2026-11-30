@@ -182,6 +182,13 @@ type Model struct {
 	fileLines  []string
 	fileLinesW int
 	fileScroll int
+	// fileRaw is the raw content (plus media type) backing fileLines. SetSize clears the
+	// rendered lines but KEEPS the raw bytes, so the shrink path can re-render at the new
+	// width without a server round-trip. (Before the syntax layer landed, SetSize cleared
+	// fileLines and nothing re-rendered them — the rail showed a stale-width file.)
+	fileRaw      []byte
+	fileMedia    string
+	fileRendered bool // fileLines reflects fileRaw at fileLinesW (false after a theme switch)
 
 	focused  bool
 	closeReq bool
@@ -206,11 +213,40 @@ func (m *Model) SetSize(w, h int) {
 		h = 1
 	}
 	if m.Width != w {
-		// The body width changed, so the render cache is stale.
+		// The body width changed, so the render cache is stale — drop the RENDERED lines
+		// but keep the raw bytes, and re-render lazily via ensureRendered. (Width is
+		// checked rather than BodyWidth: equal outer widths always mean equal bodies.)
 		m.fileLines, m.fileLinesW = nil, 0
+		m.fileRendered = false
 	}
 	m.Width, m.Height = w, h
 	m.clampScroll()
+}
+
+// ensureRendered re-renders the cached file when the rendered lines are stale: after a
+// resize (SetSize cleared them) or a theme switch (the palette changed — syntax colours and
+// the md chip/block colours alike). It is called from bodyLines, so every paint is current
+// without the caller remembering why the cache went stale.
+func (m *Model) ensureRendered() {
+	if m.mode != ModeFile || m.file != FileText {
+		return
+	}
+	if m.fileRendered && m.fileLinesW == m.BodyWidth() {
+		return
+	}
+	m.fileLines = renderFile(m.filePath, m.fileMedia, m.fileRaw, m.BodyWidth())
+	m.fileLinesW = m.BodyWidth()
+	m.fileRendered = true
+	m.clampScroll()
+}
+
+// RefreshTheme re-renders the cached file under the new theme's palette. The App calls it on
+// every theme switch (like the panes it already refreshes): markdown chip colours and syntax
+// token colours both live in md's colour state, so a switch without a re-render would leave
+// the previous theme's colours on screen.
+func (m *Model) RefreshTheme() {
+	m.fileRendered = false
+	m.ensureRendered()
 }
 
 // SetFocused tells the rail whether it holds the keyboard (the header style follows it).
@@ -329,6 +365,8 @@ func (m *Model) SetRoot(projectID, rootName string) tea.Cmd {
 	m.filePath = ""
 	m.file, m.fileErr = FileLoading, ""
 	m.fileLines, m.fileLinesW = nil, 0
+	m.fileRaw, m.fileMedia = nil, ""
+	m.fileRendered = false
 	m.fileScroll = 0
 	m.dragActive = false
 	m.err = ""
@@ -434,6 +472,8 @@ func (m *Model) OpenFile(rel string) tea.Cmd {
 	m.fileErr = ""
 	m.fileSize, m.fileTrun = 0, false
 	m.fileLines, m.fileLinesW = nil, 0
+	m.fileRaw, m.fileMedia = nil, ""
+	m.fileRendered = false
 	m.fileScroll = 0
 	return m.readCmd(rel)
 }
@@ -445,6 +485,8 @@ func (m *Model) backToTree() {
 	m.file = FileLoading
 	m.fileErr = ""
 	m.fileLines, m.fileLinesW = nil, 0
+	m.fileRaw, m.fileMedia = nil, ""
+	m.fileRendered = false
 	m.fileScroll = 0
 }
 

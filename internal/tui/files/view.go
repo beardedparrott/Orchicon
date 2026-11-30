@@ -136,6 +136,7 @@ func (m *Model) bodyLines() []string {
 	if m.mode == ModeFile {
 		switch m.file {
 		case FileText:
+			m.ensureRendered()
 			return m.fileLines
 		case FileTruncated:
 			banner := fmt.Sprintf("showing the first 2 MiB of %s", humanSize(m.fileSize))
