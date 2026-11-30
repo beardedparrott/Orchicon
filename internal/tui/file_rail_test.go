@@ -387,3 +387,23 @@ func TestFileRailFRespectsAScreenKeyClaim(t *testing.T) {
 		t.Errorf("screen claimed keys = %v, want [f F]", cs.keys)
 	}
 }
+
+func TestFileRailEscFromComposerHandsFocusToContentAndF(t *testing.T) {
+	m, _ := newFileRailApp(t, 120, 40)
+	m.closeFileRail()
+	m.SwitchTo(TabAsk)
+	m.setFocus(focusComposer)
+	m.dock.SetValue("")
+
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = nm.(*App)
+	if m.chatFocus != focusContent {
+		t.Fatalf("esc from composer left chatFocus=%v, want focusContent", m.chatFocus)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("f")})
+	m = nm.(*App)
+	m.drainFileRail(t)
+	if !m.fileRailOpen() {
+		t.Fatal("f after esc did not open file rail")
+	}
+}

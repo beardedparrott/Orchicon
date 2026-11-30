@@ -14,12 +14,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/creack/pty"
 
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
 	"github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1/apiv1connect"
@@ -34,7 +36,7 @@ import (
 // expand). The names are distinctive tokens so an assertion on the grid cannot match by accident.
 func fileRailFixtureDir(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "raildemo")
 	write := func(rel, body string) {
 		p := filepath.Join(dir, rel)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -204,20 +206,30 @@ func TestPTYFileRailRealMouseAndKeys(t *testing.T) {
 	for _, size := range [][2]int{{80, 24}, {120, 40}} {
 		cols, rows := size[0], size[1]
 		t.Run(fmt.Sprintf("%dx%d", cols, rows), func(t *testing.T) {
-			s := diffE2ELaunch(t, url, cols, rows)
+			bin := orchBinPath(t)
+			home := t.TempDir()
+			writeOrchConfig(t, home, url)
+			cmd := exec.Command(bin)
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(),
+				"ORCHICON_URL="+url,
+				"ORCHICON_TOKEN=oc_diff_e2e",
+				"TERM=xterm-256color",
+				"HOME="+home,
+				"ORCHICON_CONFIG_DIR="+filepath.Join(home, ".orchicon"),
+			)
+			tty, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
+			if err != nil {
+				t.Fatalf("pty start: %v", err)
+			}
+			s := &ptySession{cmd: cmd, tty: tty}
+			go s.readLoop()
 			defer s.close()
 
 			waitForFrame(t, s, cols, rows, 8*time.Second, "❯")
 			// The capability handshake + first live loads finish inside this window; keys sent earlier are
 			// dropped (the same reason the proven mouse gate sleeps here).
 			time.Sleep(5 * time.Second)
-
-			// Scope the shell to the fixture project so the rail has a project_dir to root at.
-			_, _ = s.tty.WriteString("/project\r")
-			waitForFrame(t, s, cols, rows, 6*time.Second, "All projects")
-			_, _ = s.tty.WriteString("\x1b[B") // down: "All projects" → "raildemo"
-			_, _ = s.tty.WriteString("\r")
-			time.Sleep(1500 * time.Millisecond)
 
 			// THE CHORD FROM COMPOSER FOCUS IS NOT THE RAIL: the shell launched composer-focused, so `f`
 			// here MUST insert the letter. This is the composer-safety half of AC1, proven on real bytes.
@@ -226,12 +238,16 @@ func TestPTYFileRailRealMouseAndKeys(t *testing.T) {
 			if text := screenText(replay(t, s, cols, rows)); strings.Contains(text, "Files · raildemo") {
 				t.Fatalf("`f` opened the rail while the COMPOSER held focus — typing would be broken\n%s", text)
 			}
-			// Clear the composer, then ctrl+g — the documented composer/content toggle — so the next `f`
-			// arrives with CONTENT focus, which is the state AC1 says owns the chord.
+			// Clear the composer, then switch to Execution (F4) and press esc twice (close the tab menu,
+			// then disengage from the tab bar to content focus) so `f` arrives with CONTENT focus.
 			_, _ = s.tty.WriteString("\x15") // ctrl+u: clear the composer line
 			time.Sleep(300 * time.Millisecond)
-			_, _ = s.tty.WriteString("\x07") // ctrl+g: composer → content focus
-			time.Sleep(700 * time.Millisecond)
+			_, _ = s.tty.WriteString("\x1bOS") // F4 → Execution (opens its tab menu)
+			time.Sleep(400 * time.Millisecond)
+			_, _ = s.tty.WriteString("\x1b") // esc: close tab menu
+			time.Sleep(400 * time.Millisecond)
+			_, _ = s.tty.WriteString("\x1b") // esc: tab bar → content focus
+			waitForFrame(t, s, cols, rows, 4*time.Second, "ctrl+g composer")
 
 			_, _ = s.tty.WriteString("f")
 			scr := waitForFrame(t, s, cols, rows, 8*time.Second, "Files · raildemo")
@@ -291,10 +307,7 @@ func TestPTYFileRailRealMouseAndKeys(t *testing.T) {
 				t.Fatalf("the file view did not render the fetched markdown\n%s", screenText(scr))
 			}
 
-			// `f` again closes the rail. The file view currently holds the rail's own keys, so ctrl+g
-			// returns to content focus first (the same disengage chord the shell documents).
-			_, _ = s.tty.WriteString("\x07")
-			time.Sleep(700 * time.Millisecond)
+			// `f` again closes the rail (content focus is still active; `f` is not claimed by the rail).
 			_, _ = s.tty.WriteString("f")
 			time.Sleep(1100 * time.Millisecond)
 			if txt := screenText(replay(t, s, cols, rows)); strings.Contains(txt, "Files · raildemo") {

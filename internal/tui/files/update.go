@@ -38,7 +38,7 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 	case tea.KeyMsg:
 		return m.onKey(msg)
 	case tea.MouseMsg:
-		m.onMouse(msg)
+		return m.onMouse(msg)
 	}
 	return nil
 }
@@ -301,29 +301,30 @@ func (m *Model) back() {
 
 // onMouse handles pane-local mouse. The shell has already claimed the grip column and the scrollbar
 // column, so those never arrive here.
-func (m *Model) onMouse(mo tea.MouseMsg) {
+func (m *Model) onMouse(mo tea.MouseMsg) tea.Cmd {
 	switch mo.Action {
 	case tea.MouseActionPress:
 		if mo.Button == tea.MouseButtonWheelUp {
 			m.Scroll(-3)
-			return
+			return nil
 		}
 		if mo.Button == tea.MouseButtonWheelDown {
 			m.Scroll(3)
-			return
+			return nil
 		}
 		if mo.Button != tea.MouseButtonLeft {
-			return
+			return nil
 		}
 		if mo.Y == PaneTopRow {
 			m.headerClick(mo.X)
-			return
+			return nil
 		}
 		if mo.Y < PaneBodyRow {
-			return
+			return nil
 		}
-		m.bodyClick(mo.Y - PaneBodyRow)
+		return m.bodyClick(mo.Y - PaneBodyRow)
 	}
+	return nil
 }
 
 // headerClick handles the rail's header row: the ✕ (the row's last cell) closes, and in file mode the
@@ -343,31 +344,29 @@ func (m *Model) headerClick(localX int) {
 }
 
 // bodyClick selects the row under the pointer and activates it.
-func (m *Model) bodyClick(row int) {
+func (m *Model) bodyClick(row int) tea.Cmd {
 	if row < 0 {
-		return
+		return nil
 	}
 	// The retry affordance: a failed listing or a failed read both offer it on their own row.
 	if m.mode == ModeFile {
 		if m.file == FileError {
-			_ = m.Retry()
+			return m.Retry()
 		}
-		return
+		return nil
 	}
 	switch m.state {
 	case StateError, StateNoProjectDir:
-		_ = m.Retry()
-		return
+		return m.Retry()
 	}
 	idx := m.treeScroll + row
 	if idx < 0 || idx >= len(m.rows) {
-		return
+		return nil
 	}
 	n := m.rows[idx]
 	if n.err != "" {
-		_ = m.Retry()
-		return
+		return m.Retry()
 	}
 	m.cursor = idx
-	_ = m.activate()
+	return m.activate()
 }
