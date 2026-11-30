@@ -22,6 +22,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/tui/client"
 	"github.com/beardedparrott/orchicon/internal/tui/config"
 	"github.com/beardedparrott/orchicon/internal/tui/diffs"
+	"github.com/beardedparrott/orchicon/internal/tui/files"
 	"github.com/beardedparrott/orchicon/internal/chatlimits"
 	"github.com/beardedparrott/orchicon/internal/tui/dock"
 	"github.com/beardedparrott/orchicon/internal/tui/screens/ask"
@@ -267,6 +268,28 @@ type App struct {
 	// It is the ONLY extra input to diffPaneWidth, so every consumer of the width — contentWidth,
 	// refreshLayout, both SetSize calls, the mouse hit-tests, the selection-region guard.
 	diffPaneW int
+	// Right FILE rail (filerail.go) — the right-side sibling of the diff rail. fileOpen says the
+	// operator asked for it; fileRailOpen() additionally requires the terminal to be wide enough.
+	fileOpen bool
+	// filePane is the rail's content model (tree + file viewport), in internal/tui/files.
+	fileRail *files.Model
+	// filePaneW is the operator's width OVERRIDE in cells (0 = auto/proportional). Like diffPaneW it is
+	// the ONLY extra input to filePaneWidth.
+	filePaneW int
+	// fileFocus is whether the rail holds the keyboard — its keys are claimed only then, so the
+	// composer's typing is never stolen by a rail that is merely on screen.
+	fileFocus bool
+	// fileOwner is the project id the rail is currently ROOTED at, so re-focusing does not re-root (and
+	// collapse) the tree the operator expanded.
+	fileOwner string
+	// fileResizing/fileResizeMoved/fileResizePrev are the DIVIDER gesture: live from a press on the
+	// rail's left edge until its release, with the "did it actually move?" flag that distinguishes a drag
+	// from a click.
+	fileResizing    bool
+	fileResizeMoved bool
+	fileResizePrev  int
+	// fileScrollDragging is a LIVE scrollbar drag on the file rail, the sibling of diffScrollDragging.
+	fileScrollDragging bool
 	// listSharePct is the operator's master-detail split preference for the screens (0 = the default
 	// even split).
 	listSharePct int
@@ -1172,11 +1195,16 @@ func (m *App) contentHeight() int {
 	return h
 }
 
-// contentWidth is the main content area width.
+// contentWidth is the main content area width. It subtracts BOTH rails and the conversations rail, so
+// with the diff rail and the file rail open at once the content column is
+// `total - diffWidth - fileWidth - conversationsRail` and the panes cannot overlap.
 func (m *App) contentWidth() int {
 	w := m.width
 	if m.diffOpen {
 		w -= m.diffPaneWidth()
+	}
+	if m.fileRailOpen() {
+		w -= m.filePaneWidth()
 	}
 	if m.railVisible() {
 		w -= ConversationsRailWidth
@@ -1325,6 +1353,11 @@ func (m *App) refreshLayout() {
 	}
 	if m.diffPane != nil {
 		m.diffPane.SetSize(m.diffPaneWidth(), m.screenRows()+m.dock.Lines()+m.panelRows())
+	}
+	// THE FILE RAIL IS SIZED HERE TOO, so its body width (and therefore its wrapping) tracks every
+	// contentWidth change: a rail toggle, a terminal resize, a diff-rail toggle.
+	if m.fileRail != nil {
+		m.fileRail.SetSize(m.filePaneWidth(), m.screenRows()+m.dock.Lines()+m.panelRows())
 	}
 	// THE ASK TRANSCRIPT IS RE-MEASURED HERE, for the same reason the dock's width is set first: its
 	// SIZE depends on the dock's height, and the dock's height depends on its own content.
@@ -2248,6 +2281,13 @@ func (m App) baseView(w, h int) string {
 	if m.diffOpen && m.diffPane != nil {
 		pane := strings.Join(normalizeBlock(m.diffPane.View(), m.diffPaneWidth(), screenRows+dockRows), "\n")
 		body = lipgloss.JoinHorizontal(lipgloss.Top, pane, body)
+	}
+	// The FILE RAIL sits inside the content area, immediately LEFT of the conversations rail — so both
+	// can be open at once and the three-way column routing (transcript / file rail / conversations rail)
+	// has no overlap.
+	if m.fileRailOpen() {
+		file := strings.Join(normalizeBlock(m.fileRailView(), m.filePaneWidth(), screenRows+dockRows), "\n")
+		body = lipgloss.JoinHorizontal(lipgloss.Top, body, file)
 	}
 	if m.railVisible() {
 		rail := strings.Join(normalizeBlock(m.rightRailView(), ConversationsRailWidth, screenRows+dockRows), "\n")

@@ -246,6 +246,26 @@ func buildSlashRegistry(m *App) *slashRegistry {
 		},
 	})
 	add(SlashCommand{
+		// THE FILE RAIL FROM THE COMPOSER: `/files` is how the operator opens it while they are typing,
+		// where a printable `f` cannot be a chord. `f`/`shift+f` from CONTENT FOCUS is the other half.
+		Name: "/files", Usage: "/files",
+		Desc: "toggle the right file rail for the active project",
+		Run: func(m *App, _ []string) tea.Cmd {
+			if m.fileOpen {
+				m.closeFileRail()
+				m.dock.SetNotice("file rail closed (f from the content or /files toggles)")
+				return nil
+			}
+			if m.fileRailProjectID() == "" {
+				m.dock.SetNotice("no project here — scope a project (/project) or open a conversation with one")
+				return nil
+			}
+			cmd := m.openFileRail()
+			m.dock.SetNotice("file rail open (f from the content or /files toggles; ctrl+shift+arrows resize)")
+			return cmd
+		},
+	})
+	add(SlashCommand{
 		Name: "/reconnect", Usage: "/reconnect",
 		Desc: "redial every live stream",
 		Run: func(m *App, _ []string) tea.Cmd {
