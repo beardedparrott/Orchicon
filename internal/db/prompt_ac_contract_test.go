@@ -61,3 +61,38 @@ func TestVerdictContractsSplitFixFromReject(t *testing.T) {
 		}
 	}
 }
+
+// TestMergeGateSeparatesUnavailableFromFailed pins the CI-UNAVAILABLE rule on EVERY worker that merges.
+// PR #1062: the macOS job was cancelled twice without ever acquiring a runner. Under the old gate a
+// merging worker could only "fix the cause" of a check that never ran, and then report failure.
+func TestMergeGateSeparatesUnavailableFromFailed(t *testing.T) {
+	frags := []string{
+		"A check that FAILED is not a check that was UNAVAILABLE",
+		"0 steps run",
+		"not acquired by Runner",
+		"never** a reason to report `failure`",
+		"gh run rerun <run-id> --job <job-id>",
+		"at most **twice**",
+		"every other check passed",
+		"gh pr comment <PR>",
+		"CI-UNAVAILABLE: <job name> run <run-id> sha <merged sha>",
+		"memory_write",
+		"UNAVAILABLE never excuses a FAILED check",
+	}
+	merging := 0
+	for i := range cannedWorkers {
+		agents := seedAgentsMD(cannedWorkers[i])
+		if !strings.Contains(agents, mergeGateMarker) {
+			continue
+		}
+		merging++
+		for _, f := range frags {
+			if !strings.Contains(agents, f) {
+				t.Errorf("%s: merge gate must carry %q", cannedWorkers[i].ID, f)
+			}
+		}
+	}
+	if merging < 2 {
+		t.Fatalf("expected the DevOps and Quick SE workers to carry the merge gate, found %d", merging)
+	}
+}

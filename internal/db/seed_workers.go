@@ -312,10 +312,21 @@ const mergeGateMarker = "GATED ON A GREEN RESULT"
 const mergeGateBlock = "\n\n## Merging is GATED ON A GREEN RESULT\n" +
 	"**A merge is gated on the project's checks passing. This is not a judgement call and not a formality.**\n" +
 	"- The project's CI is the definition of \"verified\" — not your reading of the diff, and not the subset of tests you chose to run. A change can pass every test it touched and still break a whole-project gate (a typecheck, a lint, a build across the repo). When the project documents one command that runs its gate, run THAT, in full.\n" +
-	"- **Wait for the checks to finish, then read them.** `gh pr checks <PR>` (add `--watch` to wait). Merge **only** when every check reports **pass**.\n" +
+	"- **Wait for the checks to finish, then read them.** `gh pr checks <PR>` (add `--watch` to wait). Merge **only** when every check reports **pass** — the one exception is a job that was UNAVAILABLE, below.\n" +
 	"- A **failing**, **still-running**, or **absent** check is **NOT green**. Fix the cause and push; re-run if needed. Absence of a result is not a pass.\n" +
 	"- Do not merge to unblock yourself, to beat the clock, or because another step or the task text said the work was fine. **If checks are red, you do not merge.**\n" +
-	"- If you run out of time before the checks finish: **do not merge.** Report `failure` and name the check that was still running. Merging red to finish on time is the worst outcome available to you — it puts a broken integration branch in front of every other worker.\n"
+	"- If you run out of time before the checks finish: **do not merge.** Report `failure` and name the check that was still running. Merging red to finish on time is the worst outcome available to you — it puts a broken integration branch in front of every other worker.\n" +
+	"\n### A check that FAILED is not a check that was UNAVAILABLE\n" +
+	"Before you act on a non-passing check, read the job: `gh api repos/<owner>/<repo>/actions/jobs/<job-id> --jq '{conclusion, steps: (.steps|length)}'`.\n" +
+	"- **FAILED** — the job ran steps and one went red. That is the code. Fix it and push; everything above applies.\n" +
+	"- **UNAVAILABLE** — the job is `cancelled` with **0 steps run**, or its annotation says it was **\"not acquired by Runner\"** (hosted-runner capacity, typically macOS). Nothing was tested, so there is nothing for you to fix, and it is **never** a reason to report `failure`.\n" +
+	"  1. Re-run ONLY that job: `gh run rerun <run-id> --job <job-id>`, and wait for it. Do this at most **twice**.\n" +
+	"  2. If it then runs, it is an ordinary check again: green merges, red is FAILED.\n" +
+	"  3. If it is STILL unavailable after two re-runs **and every other check passed**, merge — and flag it in all three places, because a merge nobody can see was unverified is how a platform regression goes unnoticed:\n" +
+	"     - **On the PR, before you merge:** `gh pr comment <PR> --body \"CI-UNAVAILABLE: <job name> never ran (no runner; run <run-id>, 3 attempts). Merged unverified on that platform. Re-run: gh run rerun <run-id> --job <job-id>\"`.\n" +
+	"     - **In your summary**, one line per job: `CI-UNAVAILABLE: <job name> run <run-id> sha <merged sha>`. The platform reads this line and flags the step for the operator.\n" +
+	"     - **In project memory:** `memory_write` titled `CI: <job name> unavailable` — the merged sha, the run id, and that the change is unverified on that platform. A later worker that sees that job go red on develop starts there.\n" +
+	"- UNAVAILABLE never excuses a FAILED check: if any other check is red, you do not merge, whatever else is unavailable.\n"
 
 const quickWorkerMarker = "GATED ON A GREEN RESULT"
 

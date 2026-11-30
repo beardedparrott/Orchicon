@@ -89,7 +89,24 @@ func (r *TaskReconciler) verdictForOutcome(ctx context.Context, exec db.Executio
 	// AC REPORT — the semantic half, explicitly NOT a pass/fail gate.
 	res = appendACReportCheck(res, output, skipReasonForNoDeliverable(declares, skipReason))
 
+	// CI-UNAVAILABLE — a CI job that never ran, merged past under the merge gate's rule.
+	res = appendCIUnavailableCheck(res, output)
+
 	return res, true
+}
+
+// appendCIUnavailableCheck flags a step whose worker merged with a CI job UNAVAILABLE (no hosted runner
+// was ever acquired). It ABSTAINS rather than fails: nothing was tested, so nothing contradicts the
+// claim — but the step is unverified on that platform, and the operator must see that, not find it in
+// prose. Like every verdict here it is a record; it cannot turn the step into a failure.
+func appendCIUnavailableCheck(res verify.Result, output string) verify.Result {
+	jobs := verify.ParseCIUnavailable(output)
+	if len(jobs) == 0 {
+		return res
+	}
+	res.Add("ci_unavailable", verify.CheckAbstain,
+		"merged with CI job(s) that never ran (no runner): "+strings.Join(jobs, "; "))
+	return res.Conclude()
 }
 
 // skipReasonForNoDeliverable converts the deliverable exemption into an AC-report skip reason.

@@ -814,3 +814,32 @@ func TestTheReviewSaysTheSectionIsAdvisory(t *testing.T) {
 		t.Errorf("the confirmed count must not include an unsupported step:\n%s", got)
 	}
 }
+
+// A merge past an UNAVAILABLE CI job is FLAGGED, never failed: the step stays a success, the verdict
+// abstains, and the reason names the job so the operator sees it on the step.
+func TestCIUnavailableFlagsButNeverFails(t *testing.T) {
+	ok := verify.Result{}
+	ok.Add("work_present", verify.CheckPass, "1 commit(s)")
+	ok = ok.Conclude()
+
+	clean := appendCIUnavailableCheck(ok, "ORCHICON WORKER SUMMARY: success")
+	if clean.Verdict != verify.VerdictVerified || len(clean.Checks) != 1 {
+		t.Fatalf("no CI-UNAVAILABLE line must add no check: verdict %q, %d checks", clean.Verdict, len(clean.Checks))
+	}
+
+	got := appendCIUnavailableCheck(ok, "ORCHICON WORKER SUMMARY: success\n"+
+		"CI-UNAVAILABLE: platform tests (macos-latest) run 46519821535 sha 0b37ee67d")
+	if got.Verdict != verify.VerdictUnverified {
+		t.Fatalf("verdict = %q, want unverified (flagged, not contradicted)", got.Verdict)
+	}
+	if !strings.Contains(got.Reason, "platform tests (macos-latest) run 46519821535") {
+		t.Errorf("the reason must name the job the operator has to re-run: %q", got.Reason)
+	}
+	succeeded, notice := applyVerdict(true, got)
+	if !succeeded {
+		t.Fatal("a merge past an unavailable CI job must never turn the step into a failure")
+	}
+	if !strings.Contains(notice, "never ran") {
+		t.Errorf("the step's notice must carry the flag, got %q", notice)
+	}
+}

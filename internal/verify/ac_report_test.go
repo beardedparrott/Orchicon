@@ -146,3 +146,24 @@ func TestPreExistingNeedsBaseEvidence(t *testing.T) {
 		t.Errorf("summary must name the pre-existing criterion and not count it as needing attention: %q", got)
 	}
 }
+
+// CI-UNAVAILABLE: a merging worker reports a CI job that never acquired a runner (PR #1062, macOS).
+func TestParseCIUnavailable(t *testing.T) {
+	out := "ORCHICON WORKER SUMMARY: success — merged #1062\n" +
+		"CI-UNAVAILABLE: platform tests (macos-latest) run 46519821535 sha 0b37ee67d\n" +
+		"- `CI-UNAVAILABLE: platform tests (macos-latest) run 46519821535 sha 0b37ee67d`\n" + // duplicate, bulleted
+		"ci unavailable: windows-installer run 1 sha abc1234\n" +
+		"CI-UNAVAILABLE: <job name> run <run-id> sha <merged sha>\n" + // the prompt's template, echoed
+		"the merge note mentions CI-UNAVAILABLE: inline, which is not a line of its own\n"
+	got := ParseCIUnavailable(out)
+	want := []string{
+		"platform tests (macos-latest) run 46519821535 sha 0b37ee67d",
+		"windows-installer run 1 sha abc1234",
+	}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("ParseCIUnavailable = %q, want %q", got, want)
+	}
+	if n := len(ParseCIUnavailable("ORCHICON WORKER SUMMARY: success\nAC1: PASS — go test ./a → ok")); n != 0 {
+		t.Errorf("no CI-UNAVAILABLE line must parse to nothing, got %d", n)
+	}
+}

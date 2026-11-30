@@ -131,6 +131,31 @@ func looksLikeBaseEvidence(s string) bool {
 	return looksLikeEvidence(s) && baseRefRe.MatchString(s)
 }
 
+// ciUnavailableRe matches a merging worker's "CI-UNAVAILABLE: <job> run <id> sha <sha>" line: a CI
+// job that never ran (no hosted runner), after which the worker merged on every other check passing.
+var ciUnavailableRe = regexp.MustCompile(`(?i)^[\s\-*•` + "`" + `]*CI[\s\-_]?UNAVAILABLE\s*:\s*(.+?)[\s` + "`" + `]*$`)
+
+// ParseCIUnavailable returns the detail of every CI-UNAVAILABLE line in a worker's output, deduplicated
+// in order. Each is a CI job the change was merged WITHOUT — unverified on that platform, not failed.
+func ParseCIUnavailable(output string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, line := range strings.Split(output, "\n") {
+		m := ciUnavailableRe.FindStringSubmatch(strings.TrimRight(line, "\r"))
+		if m == nil {
+			continue
+		}
+		d := strings.TrimSpace(m[1])
+		// The prompt's own template is not a report.
+		if d == "" || strings.Contains(d, "<job name>") || seen[d] {
+			continue
+		}
+		seen[d] = true
+		out = append(out, d)
+	}
+	return out
+}
+
 // ParseACReport extracts the AC REPORT block from a worker's output.
 func ParseACReport(output string) ACReport {
 	var rep ACReport
