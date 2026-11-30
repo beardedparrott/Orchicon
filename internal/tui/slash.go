@@ -233,7 +233,7 @@ func buildSlashRegistry(m *App) *slashRegistry {
 		Run: func(m *App, _ []string) tea.Cmd {
 			if m.diffOpen {
 				m.closeDiffPane()
-				m.dock.SetNotice("diff rail closed (d or /diff toggles)")
+				m.dock.SetNotice("diff rail closed (ctrl+d or /diff toggles)")
 				return nil
 			}
 			if kind, id := m.diffOwner(); kind == diffs.NoneOwner || id == diffs.NoneOwner {
@@ -241,7 +241,7 @@ func buildSlashRegistry(m *App) *slashRegistry {
 				return nil
 			}
 			cmd := m.openDiffPane()
-			m.dock.SetNotice("diff rail open (d or /diff toggles; ctrl+d is never bound)")
+			m.dock.SetNotice("diff rail open (ctrl+d or /diff toggles; j/k scroll, esc closes)")
 			return cmd
 		},
 	})
@@ -261,7 +261,7 @@ func buildSlashRegistry(m *App) *slashRegistry {
 				return nil
 			}
 			cmd := m.openFileRail()
-			m.dock.SetNotice("file rail open (f from the content or /files toggles; ctrl+shift+arrows resize)")
+			m.dock.SetNotice("file rail open (f from the content toggles; ctrl+shift+left/right step, ctrl+shift+down resets)")
 			return cmd
 		},
 	})
