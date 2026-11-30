@@ -1311,6 +1311,11 @@ func (m *App) applyThemeAndRefresh(name string) bool {
 	// The composer captures textarea/cursor styles at construction, so a switch must re-pin them
 	// (otherwise the box keeps the old palette). dock.Model is a value, so there is no nil case.
 	m.dock.ApplyTheme()
+	// The file rail renders markdown + syntax colours at read time, so a switch must re-render
+	// the cached file under the new palette (syntax token colours and md chip colours alike).
+	if m.fileRail != nil {
+		m.fileRail.RefreshTheme()
+	}
 	return true
 }
 

@@ -130,6 +130,8 @@ func (m *Model) onRead(msg ReadDoneMsg) tea.Cmd {
 		m.file = FileError
 		m.fileErr = errText(msg.Err)
 		m.fileLines, m.fileLinesW = nil, 0
+		m.fileRaw, m.fileMedia = nil, ""
+		m.fileRendered = false
 		m.fileScroll = 0
 		return nil
 	}
@@ -146,8 +148,11 @@ func (m *Model) onRead(msg ReadDoneMsg) tea.Cmd {
 	default:
 		m.file = FileText
 	}
+	m.fileRaw = resp.GetContent()
+	m.fileMedia = resp.GetMediaType()
 	m.fileLines = renderFile(m.filePath, resp.GetMediaType(), resp.GetContent(), m.BodyWidth())
 	m.fileLinesW = m.BodyWidth()
+	m.fileRendered = true
 	m.fileScroll = 0
 	m.clampScroll()
 	return nil

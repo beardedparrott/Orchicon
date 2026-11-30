@@ -9,6 +9,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/beardedparrott/orchicon/internal/tui/md"
+	"github.com/beardedparrott/orchicon/internal/tui/syntax"
+	"github.com/beardedparrott/orchicon/internal/tui/theme"
 )
 
 // sanitize makes file BYTES safe to paint: file content is untrusted input and must never reach the
@@ -74,11 +76,28 @@ func isMarkdown(rel, mediaType string) bool {
 	return false
 }
 
-// renderFile turns a ReadProjectFile response into the lines the body shows. `rel` decides whether the
-// markdown renderer applies; `width` is the body column width.
+// renderFile turns a ReadProjectFile response into the lines the body shows. `rel` decides
+// whether the markdown renderer or the syntax highlighter applies; `width` is the body
+// column width. Code files are SANITIZED first (through the plain path) so control bytes
+// and invalid UTF-8 never reach the terminal raw; the highlighter's own plain output is
+// ASCII/UTF-8 text with SGR spans, never raw control bytes.
 func renderFile(rel, mediaType string, content []byte, width int) []string {
 	if isMarkdown(rel, mediaType) {
 		return md.Render(string(content), width)
+	}
+	if lang, ok := syntax.LanguageFor(path.Ext(rel)); ok {
+		// Sanitized content through the SAME pipeline as plain text (sanitize + CRLF + tabs),
+		// then highlighted. A file the highlighter cannot colour (empty palette, unusable
+		// surface) returns the plain lines — the user sees text either way.
+		lines := plainLines(content, 1<<20)
+		if len(lines) == 0 {
+			return lines
+		}
+		joined := strings.Join(lines, "\n")
+		if width < 1 {
+			width = 1
+		}
+		return md.RenderCode(lang, joined, width, md.SurfaceTokens(theme.Text, theme.PanelBg))
 	}
 	return plainLines(content, width)
 }
