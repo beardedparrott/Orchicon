@@ -218,6 +218,24 @@ func TestUpdateSettingsRoundTripsContextEditing(t *testing.T) {
 	// 4. Zero is an explicit operator value, not "unset".
 	save("zero", &apiv1.TenantSettings{MaxToolOutputBytes: i64(0), ContextEditingKeepToolCalls: i32(0)})
 	check("zero", load("zero"), 0, 0)
+
+	// 5. Wiping max_tool_output_bytes blank in the full form sends clear_fields and resets it to NULL
+	// (built-in 131072 default) while leaving context_editing_keep_tool_calls untouched.
+	save("re-set", &apiv1.TenantSettings{MaxToolOutputBytes: i64(256000), ContextEditingKeepToolCalls: i32(20)})
+	check("re-set", load("re-set"), 256000, 20)
+	if _, err := svc.UpdateSettings(tctx, connect.NewRequest(&apiv1.UpdateSettingsRequest{
+		Settings:    &apiv1.TenantSettings{ContextEditingKeepToolCalls: i32(20)},
+		ClearFields: []string{"max_tool_output_bytes"},
+	})); err != nil {
+		t.Fatalf("clear max_tool_output_bytes: %v", err)
+	}
+	cleared := load("cleared")
+	if cleared.MaxToolOutputBytes != nil {
+		t.Errorf("after clear_fields=[max_tool_output_bytes]: got %v, want nil (NULL -> 131072 default)", *cleared.MaxToolOutputBytes)
+	}
+	if cleared.ContextEditingKeepToolCalls == nil || *cleared.ContextEditingKeepToolCalls != 20 {
+		t.Errorf("context_editing_keep_tool_calls = %v, want 20 preserved", cleared.ContextEditingKeepToolCalls)
+	}
 }
 
 // TestFreshTenantReceivesUpdatedColumnDefaults verifies migration

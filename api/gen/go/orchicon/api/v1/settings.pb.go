@@ -86,7 +86,7 @@ type TenantSettings struct {
 	// The per-tool-result cap in BYTES: how much of one tool's output stays in model context. The single
 	// largest lever on per-turn cost, since every byte kept is re-sent on every later turn. Oversized output
 	// is truncated head+tail and the full payload offloaded to .orchicon/outputs/<execution>/.
-	// Blank/NULL = fall back to ORCHICON_MAX_TOOL_OUTPUT_BYTES, then 256000.
+	// Blank/NULL = fall back to ORCHICON_MAX_TOOL_OUTPUT_BYTES, then 131072.
 	MaxToolOutputBytes *int64 `protobuf:"varint,43,opt,name=max_tool_output_bytes,json=maxToolOutputBytes,proto3,oneof" json:"max_tool_output_bytes,omitempty"`
 	// How long an execution must have been running before it becomes
 	// eligible for reaping (skips the fresh-dispatch race). Seconds.

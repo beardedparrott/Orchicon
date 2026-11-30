@@ -1137,7 +1137,7 @@ func toInt64(v any) int64 {
 
 // maxToolOutputBytes caps a single tool's output before it is persisted to the session transcript /
 // re-enters the model context.
-const maxToolOutputBytesDefault = 256000 // 256 KB ≈ ~60k tokens
+const maxToolOutputBytesDefault = 128 * 1024 // 128 KiB ≈ ~30k tokens
 
 // toolOutputOffloadRatio is the head+tail split of the cap: each side keeps
 // (cap - marker) * ratio / (ratio+1) bytes.

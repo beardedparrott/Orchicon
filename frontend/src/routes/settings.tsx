@@ -842,10 +842,10 @@ function DefaultsTab() {
               />
               <StallField
                 label="Tool output cap (bytes)"
-                description="How much of a single tool's output stays in context. Every byte kept here is re-sent on every later turn, so this is the biggest lever on per-turn cost. Oversized output is truncated head+tail and the full payload is written to .orchicon/outputs/<execution>/ so the worker can read the rest instead of re-running. Empty = 256000 (256 KB)."
+                description="How much of a single tool's output stays in context. Every byte kept here is re-sent on every later turn, so this is the biggest lever on per-turn cost. Oversized output is truncated head+tail and the full payload is written to .orchicon/outputs/<execution>/ so the worker can read the rest instead of re-running. Empty = 131072 (128 KiB)."
                 value={draftMaxToolOutputBytes}
                 onChange={setDraftMaxToolOutputBytes}
-                placeholder="256000"
+                placeholder="131072"
               />
             </div>
 

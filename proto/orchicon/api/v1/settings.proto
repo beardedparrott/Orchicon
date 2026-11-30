@@ -101,7 +101,7 @@ message TenantSettings {
   // The per-tool-result cap in BYTES: how much of one tool's output stays in model context. The single
   // largest lever on per-turn cost, since every byte kept is re-sent on every later turn. Oversized output
   // is truncated head+tail and the full payload offloaded to .orchicon/outputs/<execution>/.
-  // Blank/NULL = fall back to ORCHICON_MAX_TOOL_OUTPUT_BYTES, then 256000.
+  // Blank/NULL = fall back to ORCHICON_MAX_TOOL_OUTPUT_BYTES, then 131072.
   optional int64 max_tool_output_bytes = 43;
 
   // --- Execution liveness reaper ---

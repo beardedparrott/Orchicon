@@ -1502,7 +1502,7 @@ func (m *Model) settingsForm() *kit2.Form {
 		kit2.FieldSpec{Name: "budget_wall_clock_seconds", Label: "Budget - wall clock (s, blank = none)", Kind: kit2.KNumber, Initial: bi("budget_wall_clock_seconds", ""), Placeholder: "max runtime before the run is aborted"},
 		kit2.FieldSpec{Name: "budget_tool_call_count", Label: "Budget - tool calls (blank = no limit)", Kind: kit2.KNumber, Initial: bi("budget_tool_call_count", ""), Placeholder: "how many tool calls before abort"},
 		kit2.FieldSpec{Name: "budget_compact_max_turns", Label: "Budget - compact at turns (blank = never)", Kind: kit2.KNumber, Initial: bi("budget_compact_max_turns", ""), Placeholder: "turns before a context compaction is forced"},
-		kit2.FieldSpec{Name: "budget_max_tool_output_bytes", Label: "Budget - tool output cap (bytes)", Kind: kit2.KNumber, Initial: bi("budget_max_tool_output_bytes", ""), Placeholder: "blank = 256000 (256 KB); every byte kept is re-sent every later turn"},
+		kit2.FieldSpec{Name: "budget_max_tool_output_bytes", Label: "Budget - tool output cap (bytes)", Kind: kit2.KNumber, Initial: bi("budget_max_tool_output_bytes", ""), Placeholder: "blank = 131072 (128 KiB); every byte kept is re-sent every later turn"},
 		// The LADDER: each dimension goes warn, escalate, final and then ABORTS.
 		// A fraction is OF THE GATE ABOVE (0.5 = half of it).
 		kit2.FieldSpec{Name: "warn_frac_tokens", Label: "Ladder - tokens: warn,escalate,final", Kind: kit2.KText, Initial: bi("warn_frac_tokens", ""), Placeholder: "0.5,0.75,0.9", Validate: validFractionTriple},
@@ -1535,7 +1535,7 @@ func (m *Model) settingsForm() *kit2.Form {
 		// Both are typed columns, like every other setting on this screen: a JSON-only key has nothing to
 		// rehydrate it on read, so a saved value came back blank.
 		kit2.FieldSpec{Name: "context_editing_keep_tool_calls", Label: "Context editing - keep last N tool results", Kind: kit2.KNumber, Initial: dimInitial32(s.ContextEditingKeepToolCalls), Placeholder: "20 by default for new tenants; 0 or blank = off"},
-		kit2.FieldSpec{Name: "max_tool_output_bytes", Label: "Tool output cap (bytes)", Kind: kit2.KNumber, Initial: stallDimInitial(s.MaxToolOutputBytes), Placeholder: "blank = 256000 (256 KB); head+tail kept, full output on disk"},
+		kit2.FieldSpec{Name: "max_tool_output_bytes", Label: "Tool output cap (bytes)", Kind: kit2.KNumber, Initial: stallDimInitial(s.MaxToolOutputBytes), Placeholder: "blank = 131072 (128 KiB); head+tail kept, full output on disk"},
 		kit2.FieldSpec{Name: "memory_enabled", Label: "Memory enabled", Kind: kit2.KCheckbox, Initial: bi("memory_enabled", "")},
 		kit2.FieldSpec{Name: "memory_digest_entries", Label: "Memory digest entries", Kind: kit2.KNumber, Initial: bi("memory_digest_entries", ""), Placeholder: "how many digest entries are carried"},
 		// --- Antigravity (agy) ---

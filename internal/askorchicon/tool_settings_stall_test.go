@@ -43,8 +43,8 @@ func TestUpdateSettingsToolSchemaDocumentsTrueStallSemantics(t *testing.T) {
 	if strings.Contains(hang, "negative = disabled") || strings.Contains(hang, "0 = leave unchanged") {
 		t.Errorf("stall_tool_hang_seconds description still has stale semantics: %q", hang)
 	}
-	if capDesc := found.Properties["max_tool_output_bytes"].Description; !strings.Contains(capDesc, "256000") {
-		t.Errorf("max_tool_output_bytes description = %q, want 256000 default", capDesc)
+	if capDesc := found.Properties["max_tool_output_bytes"].Description; !strings.Contains(capDesc, "131072") {
+		t.Errorf("max_tool_output_bytes description = %q, want 131072 default", capDesc)
 	}
 	if _, ok := found.Properties["clear_fields"]; !ok {
 		t.Error("update_settings schema missing clear_fields property")

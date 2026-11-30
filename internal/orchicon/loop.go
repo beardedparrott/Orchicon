@@ -29,7 +29,7 @@ const (
 	textStreamingChunkDelay = 60 * time.Millisecond
 	// maxToolOutputBytes caps one tool result before it re-enters history
 	// (parity with the opencode adapter's context-amplifier guard).
-	maxToolOutputBytesDefault = 256000 // 256 KB ≈ ~60k tokens
+	maxToolOutputBytesDefault = 128 * 1024 // 128 KiB ≈ ~30k tokens
 	// toolOutputTruncatedMarker marks a capped tool result.
 	toolOutputTruncatedMarker = "\n…[output truncated by Orchicon — use a targeted read/grep on the host or project disk for the full tail]\n"
 	// toolResultGrace is the bounded grace for finishing an in-flight tool
