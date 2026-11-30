@@ -36,8 +36,26 @@ const LazyHighlightedCode = lazy(() => import("./HighlightedCode"));
 
 export type MarkdownView = "preview" | "source";
 
+/**
+ * FileView selects WHICH half of the contract this pane renders, so the /files
+ * page can show the source and the preview SIDE BY SIDE instead of behind a
+ * toggle.
+ *
+ * - "auto" (default): today's behaviour — the markdown Preview/Source toggle
+ *   lives in the header. The rails keep the default, so their rendering is
+ *   unchanged.
+ * - "source": always the highlighted source, never the toggle.
+ * - "preview": the rendered markdown for a markdown text state; every other
+ *   state renders ONE muted no-preview note (role="status", never alert) so a
+ *   binary/error/truncated state is announced once — in the code pane — and not
+ *   repeated beside it.
+ */
+export type FileView = "auto" | "source" | "preview";
+
 export interface FileContentProps {
   state: FileState;
+  /** "auto" (default) keeps the markdown toggle; "source"/"preview" pin a pane. */
+  view?: FileView;
   /**
    * Override the code view. Production leaves this undefined and gets the lazy
    * highlight.js chunk; the node test harness injects the eagerly-imported
@@ -98,7 +116,66 @@ function PlainCode({ code, language }: { code: string; language: string | null }
   );
 }
 
-export function FileContent({ state, codeView, className }: FileContentProps) {
+/**
+ * PreviewPane is the "preview" half of the pinned-pane contract.
+ *
+ * It renders the rendered markdown for a markdown text state, and ONE muted
+ * note for everything else. The note is deliberately role="status" and not
+ * role="alert": "there is nothing to preview here" is not a failure, and the
+ * pane beside this one already carries whichever alert is real. That is also why
+ * the truncated notice is NOT repeated here — the code pane owns it.
+ */
+function PreviewPane({
+  state,
+  memoText,
+  className,
+}: {
+  state: FileState;
+  memoText: string;
+  className?: string;
+}) {
+  if (state.kind === "text" && state.markdown && memoText !== "") {
+    return (
+      <div data-state="text" data-file-view="preview" className={cn(BASES, className)}>
+        <div className="flex shrink-0 items-center gap-2 border-b border-border/40 px-3 py-1.5">
+          <span className="truncate font-mono text-[11px] font-medium" title={state.name}>
+            {state.name}
+          </span>
+          <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">Preview</span>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto">
+          <div data-md-render="preview" className="p-4">
+            <Markdown>{memoText}</Markdown>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const note =
+    state.kind === "idle"
+      ? "Select a Markdown file to preview it."
+      : state.kind === "text"
+        ? "No rendered preview for this file type — its source is shown alongside."
+        : "Nothing to preview.";
+
+  return (
+    <div
+      role="status"
+      data-state="no-preview"
+      data-preview-of={state.kind}
+      className={cn(
+        BASES,
+        "items-center justify-center p-6 text-center text-xs text-muted-foreground",
+        className,
+      )}
+    >
+      {note}
+    </div>
+  );
+}
+
+export function FileContent({ state, codeView, className, view = "auto" }: FileContentProps) {
   // Preview/Source is a per-view preference, not persisted app state: it lives
   // with the mounted pane. Hooks run unconditionally, above every return.
   const [mdView, setMdView] = useState<MarkdownView>("preview");
@@ -106,6 +183,13 @@ export function FileContent({ state, codeView, className }: FileContentProps) {
 
   const text = state.kind === "text" ? state.text : "";
   const memoText = useMemo(() => text, [text]);
+
+  if (view === "preview") {
+    // BEFORE the state ladder: a pinned preview pane answers every state with
+    // either rendered markdown or a single note, so a binary/error state is
+    // rendered exactly once (in the code pane) rather than three times.
+    return <PreviewPane state={state} memoText={memoText} className={className} />;
+  }
 
   if (state.kind === "idle") {
     return (
@@ -197,10 +281,11 @@ export function FileContent({ state, codeView, className }: FileContentProps) {
   }
 
   const isMarkdown = state.markdown;
-  const showSource = !isMarkdown || mdView === "source";
+  const showToggle = isMarkdown && view === "auto";
+  const showSource = view === "source" || !isMarkdown || mdView === "source";
 
   return (
-    <div data-state="text" className={cn(BASES, className)}>
+    <div data-state="text" data-file-view={view} className={cn(BASES, className)}>
       <div className="flex shrink-0 items-center gap-2 border-b border-border/40 px-3 py-1.5">
         <span className="truncate font-mono text-[11px] font-medium" title={state.name}>
           {state.name}
@@ -209,7 +294,7 @@ export function FileContent({ state, codeView, className }: FileContentProps) {
           {formatBytes(state.size)}
           {state.language ? ` · ${state.language}` : ""}
         </span>
-        {isMarkdown && (
+        {showToggle && (
           <div className="ml-auto flex shrink-0 items-center gap-1" role="group" aria-label="Markdown view">
             {(["preview", "source"] as const).map((v) => (
               <button

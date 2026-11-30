@@ -87,3 +87,49 @@ describe("no consumer can bypass the gate", () => {
     expect(src).toContain("getBreadcrumbs(path, isDesktop())");
   });
 });
+
+// /files — the full-page file browser. It must exist in BOTH clients (Wails
+// desktop AND the browser Web build), which is what `desktopOnly` being UNSET
+// means. A `desktopOnly: true` here would silently remove the page from the web
+// build, which is the one regression this block exists to catch.
+describe("/files is a Work entry in both clients", () => {
+  const filesItems = NAV_GROUPS.flatMap((g) =>
+    g.items.filter((it) => it.to === "/files").map((it) => ({ group: g.label, item: it })),
+  );
+
+  it("is enumerated exactly once, in Work, with desktopOnly unset", () => {
+    expect(filesItems).toHaveLength(1);
+    expect(filesItems[0].group).toBe("Work");
+    expect(filesItems[0].item.label).toBe("Files");
+    // UNSET, not `false`: `desktopOnly: false` would read as a deliberate
+    // web-only decision rather than "no restriction".
+    expect(filesItems[0].item.desktopOnly).toBeUndefined();
+  });
+
+  it("resolves in the browser and in the desktop shell alike", () => {
+    for (const desktop of [false, true]) {
+      const work = visibleNavGroups(desktop).find((g) => g.label === "Work");
+      expect(work, `Work group must exist (desktop=${desktop})`).toBeTruthy();
+      expect(work?.items.some((it) => it.to === "/files")).toBe(true);
+      expect(getActiveItem("/files", desktop)?.label).toBe("Files");
+      expect(getActiveItem("/files", desktop)?.to).toBe("/files");
+      expect(getActiveDomain("/files", desktop)?.label).toBe("Work");
+      expect(getBreadcrumbs("/files", desktop)).toEqual([
+        { label: "Work" },
+        { label: "Files", to: "/files" },
+      ]);
+    }
+  });
+
+  it("does not steal the Projects entry's active state", () => {
+    // /files and /projects are siblings; a prefix match on the wrong one would
+    // highlight Projects while the operator is on the file browser.
+    expect(getActiveItem("/files", false)?.to).toBe("/files");
+    expect(getActiveItem("/projects", false)?.to).toBe("/projects");
+    // ...and resolving /projects is unaffected by the new sibling.
+    expect(getBreadcrumbs("/projects", false)).toEqual([
+      { label: "Work" },
+      { label: "Projects", to: "/projects" },
+    ]);
+  });
+});
