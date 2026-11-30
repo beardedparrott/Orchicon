@@ -17,6 +17,14 @@ import (
 // is ever created by an operator or by these tests.
 const planeGateInstance = "ptygate"
 
+// planeGateVerbInstance is the instance the VERB gate drives. It must be one this build KNOWS:
+// planebind refuses an unknown instance before the mechanism runs ("unknown instance "ptygate" …
+// refusing to guess"), so with planeGateInstance /plane-stop never reached the fake `orchicon` and the
+// gate failed on every host. It is still hermetic — HOME is a temp dir (so the PID file planecontrol
+// consults is the test's own, and absent), and PATH puts the fake `orchicon` first (so `serve --stop`
+// is the shim, which exits 0, so the kill-an-unrecorded-plane branch is never taken).
+const planeGateVerbInstance = "test"
+
 // pinnedPtyEnv returns the inherited environment with every key in pins REPLACED, never shadowed.
 //
 // os/exec keeps the LAST value of a duplicated key, so `append(pins, os.Environ()...)` lets the host
@@ -120,7 +128,7 @@ func startOrchPtyPlaneGatePath(t *testing.T, bin, planeURL, home, shimDir string
 	env := pinnedPtyEnv(
 		"ORCHICON_URL="+planeURL,
 		"ORCHICON_TOKEN=oc_pty_seed",
-		"ORCHICON_INSTANCE="+planeGateInstance,
+		"ORCHICON_INSTANCE="+planeGateVerbInstance,
 		"HOME="+home,
 		"PATH="+shimDir+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"TERM=xterm-256color",
