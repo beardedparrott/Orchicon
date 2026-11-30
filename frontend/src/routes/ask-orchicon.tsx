@@ -147,6 +147,13 @@ import { SessionGrants } from "@/components/ask/SessionGrants";
 import { ConversationScopeDisclosure } from "@/components/ask/ConversationScopeDisclosure";
 import { CreateCategoryDialog } from "@/components/CreateCategoryDialog";
 import { DiffSidebar, type DiffTab } from "@/components/diffs/DiffSidebar";
+import {
+  FILE_RAIL_ARIA_KEYSHORTCUTS,
+  FILE_RAIL_CHORD_HINT,
+  FileRail,
+  isFileRailChord,
+  type FileRailTab,
+} from "@/components/files";
 import { answeredTurnToAttach } from "@/lib/ask-reply-attach";
 import { usePersistentState } from "@/lib/diff/usePersistentState";
 import { RAIL_DEFAULT_WIDTH } from "@/lib/diff/railResize";
@@ -518,6 +525,17 @@ function AskOrchiconPage() {
   const toggleDiffSidebar = useCallback(() => {
     setDiffOpen((prev) => !prev);
   }, [setDiffOpen]);
+
+  // File rail — the right-side file browser, under its OWN keys so it and the
+  // diff rail never overwrite each other's open/tab/path/width. Same host-owned
+  // persistence discipline as the diff rail above (the rail owns none of it).
+  const [fileOpen, setFileOpen] = usePersistentState("ask-orchicon:fileOpen", false);
+  const [fileTab, setFileTab] = usePersistentState<FileRailTab>("ask-orchicon:fileTab", "tree");
+  const [filePath, setFilePath] = usePersistentState("ask-orchicon:fileSelectedPath", "");
+  const [fileRailWidth, setFileRailWidth] = usePersistentState<number>(
+    "ask-orchicon:fileRailWidth",
+    RAIL_DEFAULT_WIDTH,
+  );
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const mobileTriggerRef = useRef<HTMLButtonElement | null>(null);
   const lastMobileTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -2294,6 +2312,32 @@ function AskOrchiconPage() {
     projects,
   });
 
+  // THE FILE RAIL MOUNTS ONLY WHILE IT IS ACTUALLY SHOWABLE. FileRail's root
+  // listing polls every 5 s and has no enabled flag, so mounting it while closed
+  // would poll a closed rail forever; and without a project there is nothing to
+  // browse. `fileOpen` itself is deliberately NOT cleared when the project goes
+  // away, so the rail reappears once the conversation is bound again.
+  const fileVisible = fileOpen && !!effectiveProjectId;
+  const toggleFileRail = useCallback(() => {
+    if (!effectiveProjectId) return;
+    setFileOpen((prev) => !prev);
+  }, [effectiveProjectId, setFileOpen]);
+
+  // MOD+SHIFT+E TOGGLES THE FILE RAIL. NOT Mod+F (that is transcript search, the
+  // effect above), NOT Escape (that denies a pending ask below), and never a bare
+  // printable key — `isFileRailChord` owns those rules and their collision audit
+  // (`components/files/fileRailChord.ts`). `preventDefault` runs only on a match
+  // so the chord cannot eat a keystroke another handler needed.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || !isFileRailChord(e)) return;
+      e.preventDefault();
+      toggleFileRail();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [toggleFileRail]);
+
   // The option list for the composer pill: the same choices the rail's move control offers, minus
   // "All projects" (a way to LOOK at the list, not a place to put a conversation).
   const composerProjectOptions = useMemo(
@@ -2540,6 +2584,10 @@ function AskOrchiconPage() {
         containerRef={diffRowRef}
         width={railWidth}
         onWidthChange={setRailWidth}
+        // The file rail's stored width whenever it is OPEN INLINE beside this
+        // rail — the shared two-rail clamp needs both widths to keep the chat
+        // column between them at MIN_CHAT_WIDTH.
+        pairedWidth={fileVisible ? fileRailWidth : null}
       />
       {/* Main chat area — centered column */}
       <div className="flex flex-1 flex-col min-h-0 min-w-0">
@@ -2652,6 +2700,32 @@ function AskOrchiconPage() {
                     <PanelLeftClose aria-hidden="true" className="h-5 w-5" />
                   ) : (
                     <PanelLeft aria-hidden="true" className="h-5 w-5" />
+                  )}
+                </button>
+                {/* The FILE rail's toggle, immediately beside the diff rail's so the
+                    two rails read as one pair of controls. Disabled (never hidden)
+                    when the conversation has no project: an affordance that
+                    disappears is a feature nobody can discover, while a disabled
+                    one with a title says exactly what is missing. */}
+                <button
+                  type="button"
+                  onClick={toggleFileRail}
+                  disabled={!effectiveProjectId}
+                  aria-label="Toggle file rail"
+                  aria-expanded={fileVisible}
+                  aria-keyshortcuts={FILE_RAIL_ARIA_KEYSHORTCUTS}
+                  title={
+                    effectiveProjectId
+                      ? `Files (${FILE_RAIL_CHORD_HINT})`
+                      : "No project bound to this conversation"
+                  }
+                  data-testid="ask-file-rail-trigger"
+                  className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl glass-panel border border-black/10 dark:border-white/10 text-muted-foreground hover:text-foreground shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {fileVisible ? (
+                    <PanelRightClose aria-hidden="true" className="h-5 w-5" />
+                  ) : (
+                    <PanelRight aria-hidden="true" className="h-5 w-5" />
                   )}
                 </button>
                 <h2 className="text-sm font-medium truncate">
@@ -3096,6 +3170,29 @@ function AskOrchiconPage() {
           </div>
         )}
       </div>
+
+      {/* Right file rail — the chat column's NEXT sibling (so its
+          previousElementSibling is the chat) and PRECEDING the fixed
+          conversations panel, which is what makes the row
+          [diff rail | chat | file rail | 288px aside]. It shares `diffRowRef`
+          with the diff rail and each passes the other's width, so the shared
+          two-rail clamp keeps the chat column at MIN_CHAT_WIDTH. */}
+      {fileVisible && (
+        <FileRail
+          projectId={effectiveProjectId}
+          open={fileVisible}
+          onClose={() => setFileOpen(false)}
+          tab={fileTab}
+          onTabChange={setFileTab}
+          selectedPath={filePath}
+          onSelectPath={setFilePath}
+          side="right"
+          containerRef={diffRowRef}
+          width={fileRailWidth}
+          onWidthChange={setFileRailWidth}
+          pairedWidth={diffOpen ? railWidth : null}
+        />
+      )}
 
       {/* Right sidebar — conversations panel (w-72 glass-panel, route-local per ADR-0.1) */}
       {!panelCollapsed ? (

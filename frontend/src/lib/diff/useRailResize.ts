@@ -8,6 +8,14 @@
 // width and reports whether a drag is in flight (so the host of the slide
 // transition can suspend it — an animating edge would lag behind the pointer).
 //
+// TWO RAILS ON ONE ROW. The Ask and Execution rows can now hold the left diff
+// rail AND a right file rail around the chat column. Each rail therefore has to
+// know about the OTHER: a `pairedWidth` option carries the other rail's stored
+// width, and the geometry comes from `clampTwoRails` (lib/diff/railResize) —
+// evaluated with identical inputs by both rails, so the two always agree about
+// how much room is left and the chat keeps its MIN_CHAT_WIDTH. Clamping
+// independently would reserve the chat's width twice and squeeze it out.
+//
 // Contract with the sibling "wrap / measured-width / unified" item: the host
 // puts `effectiveWidth` as an INLINE width on the rail's outer node — the same
 // node that item's useRailWidth observes — so its measured-width decision
@@ -17,10 +25,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 
 import {
   clampRailWidth,
-  maxRailWidth,
+  clampTwoRails,
   MIN_CHAT_WIDTH,
   RAIL_DEFAULT_WIDTH,
-  RAIL_MIN_WIDTH,
   stepRailWidth,
 } from "@/lib/diff/railResize";
 
@@ -32,7 +39,7 @@ export interface UseRailResizeOptions {
    * Used to reserve the row's OTHER fixed siblings (the Ask page's 288px
    * conversations panel) and the flex gaps, so widening the rail can never
    * push them out and squeeze the chat. Optional: without it (or when the rail
-   * is a detached drawer, not a descendant of the row) only MIN_CHAT_WIDTH is
+   * is a detached drawer, not a direct child of the row) only MIN_CHAT_WIDTH is
    * reserved.
    */
   railRef?: React.RefObject<HTMLElement | null>;
@@ -48,6 +55,14 @@ export interface UseRailResizeOptions {
    * rail's behaviour is unchanged.
    */
   side?: "left" | "right";
+  /**
+   * The OTHER rail's host-stored width while it is open INLINE in the same
+   * row; null/undefined when it is closed. Both rails pass each other's stored
+   * width so both evaluate `clampTwoRails` with identical inputs — that paired
+   * evaluation is what stops two rails each reserving MIN_CHAT_WIDTH out of the
+   * same row and squeezing the chat column below it (or off the screen).
+   */
+  pairedWidth?: number | null;
   /** accessible name for the handle; defaults to the diff rail's label */
   label?: string;
 }
@@ -69,13 +84,18 @@ export function useRailResize({
   width,
   onWidthChange,
   side = "left",
+  pairedWidth = null,
   label = "Resize diff rail",
 }: UseRailResizeOptions): UseRailResizeResult {
   const [containerWidth, setContainerWidth] = useState(0);
-  // Width the row must keep for EVERYTHING that is not the rail: the chat
-  // column (MIN_CHAT_WIDTH) plus the row's fixed siblings + flex gaps. Starts
-  // at the bare [rail | chat] reservation; measured from the real row below.
-  const [reserved, setReserved] = useState(MIN_CHAT_WIDTH);
+  // Width the row must keep for everything that is NEITHER rail: the row's
+  // fixed siblings + flex gaps. The chat's own MIN_CHAT_WIDTH is added on top
+  // (see `reserved` below), because it is the constant every clamp protects.
+  // Starts at 0 so an unmeasured row reserves only the chat; measured below.
+  const [fixed, setFixed] = useState(0);
+  // Kept as a derived name because every clamp below (and the source pins in
+  // useRailResize.test.ts) speaks in terms of the reservation.
+  const reserved = MIN_CHAT_WIDTH + fixed;
   const [dragging, setDragging] = useState(false);
 
   // The setter is stable on both mounts (usePersistentState memoises it), but
@@ -109,30 +129,41 @@ export function useRailResize({
       if (!Number.isFinite(w) || w <= 0) return;
       setContainerWidth((prev) => (Math.abs(prev - w) < 0.5 ? prev : w));
 
-      // Reserve the row's fixed siblings + flex gaps. The rail is the row's
-      // FIRST child and the chat column (flex-1 min-w-0) is its next sibling,
-      // so every OTHER rendered child (the w-72 conversations panel, a <dialog>
-      // overlay) plus the inter-child gaps is width the rail must never take.
-      // Only measured while the rail is genuinely inside THIS row — a detached
-      // drawer is not, and then MIN_CHAT_WIDTH alone is the reservation.
+      // Reserve the row's fixed siblings + flex gaps. The rail is a DIRECT child
+      // of the row and the chat column (flex-1 min-w-0) is its neighbour on the
+      // inner side, so every OTHER direct child (the w-72 conversations panel, a
+      // <dialog> overlay) plus the inter-child gaps is width the rail must never
+      // take. Only measured while the rail is genuinely a CHILD of this row: a
+      // drawer is rendered inside the row as a `fixed inset-0` overlay, so
+      // `node.contains(railEl)` would be TRUE for it and its full-screen wrapper
+      // would be counted as a fixed sibling (reserving the whole viewport and
+      // flooring the write-back at RAIL_MIN_WIDTH). `parentElement` is exact.
       const railEl = railNode ?? railRef?.current ?? null;
-      if (!railEl || !node.contains(railEl)) return;
+      if (!railEl || railEl.parentElement !== node) {
+        setFixed((prev) => (prev === 0 ? prev : 0));
+        return;
+      }
       const children = Array.from(node.children);
       // The chat column is the rail's neighbour on its INNER side: the next
       // sibling for a left rail, the previous one for a right rail.
       const chatEl =
         side === "right" ? railEl.previousElementSibling : railEl.nextElementSibling;
       let sum = 0;
-      let fixed = 0;
+      let fixedTotal = 0;
       for (const c of children) {
         const cw = c.getBoundingClientRect().width;
         sum += cw;
         if (c === railEl || c === chatEl) continue;
-        fixed += cw;
+        // NEITHER rail counts as fixed: this rail is excluded by identity above,
+        // and the PAIRED rail is accounted for by `pairedWidth` (its host-stored
+        // width) — counting its measured DOM width too would double-book it and
+        // make each rail's reservation depend on the other's live drag.
+        if ((c as HTMLElement).hasAttribute?.("data-resizable-rail")) continue;
+        fixedTotal += cw;
       }
       const gaps = Math.max(0, w - sum);
-      const next = MIN_CHAT_WIDTH + fixed + gaps;
-      setReserved((prev) => (Math.abs(prev - next) < 0.5 ? prev : next));
+      const next = fixedTotal + gaps;
+      setFixed((prev) => (Math.abs(prev - next) < 0.5 ? prev : next));
     };
     measure();
 
@@ -149,18 +180,43 @@ export function useRailResize({
     return () => ro.disconnect();
   }, [node, railNode, railRef, side]);
 
-  const maxWidth = maxRailWidth(containerWidth, reserved);
-  const effectiveWidth = Math.max(
-    RAIL_MIN_WIDTH,
-    Math.min(maxWidth, Number.isFinite(width) ? width : RAIL_DEFAULT_WIDTH),
-  );
+  // THE SHARED TWO-RAIL GEOMETRY. Both rails evaluate the same `clampTwoRails`
+  // over the same row and each reads its OWN side out, so they cannot disagree:
+  // the ceiling one rail drags to is exactly what the other already reserved.
+  const other = pairedWidth != null && Number.isFinite(pairedWidth) ? pairedWidth : null;
+  const layout = clampTwoRails({
+    containerWidth,
+    fixed,
+    left: side === "left" ? width : other,
+    right: side === "right" ? width : other,
+  });
+  const effectiveWidth = (side === "left" ? layout.left : layout.right) ?? RAIL_DEFAULT_WIDTH;
+  const maxWidth = side === "left" ? layout.leftMax : layout.rightMax;
+  const minWidth = layout.min;
 
   // Re-clamp on shrink: a width stored on a wide window must be persisted back
-  // clamped when the container narrows, so the chat column cannot be pushed
-  // out by a stale value. Converges in one pass (the write makes them equal).
+  // clamped when the container narrows, so the chat column cannot be pushed out
+  // by a stale value. Converges in one pass (the write makes them equal).
+  //
+  // NOTE `storedWidth`, not `effectiveWidth`: the paired squeeze is DISPLAY-ONLY.
+  // Persisting it would make opening one rail permanently shrink the other's
+  // stored width, so closing it again would not restore it.
+  const storedWidth = clampRailWidth(width, containerWidth, reserved);
   useEffect(() => {
-    if (effectiveWidth !== width) onWidthChangeRef.current(effectiveWidth);
-  }, [effectiveWidth, width]);
+    if (storedWidth !== width) onWidthChangeRef.current(storedWidth);
+  }, [storedWidth, width]);
+
+  // The width actually ON SCREEN, for the handlers below: a keyboard step must
+  // start from what the operator can see (a squeezed rail), not from a stored
+  // width the paired clamp is currently hiding.
+  const effectiveRef = useRef(effectiveWidth);
+  effectiveRef.current = effectiveWidth;
+
+  /** clamp any candidate width into THIS layout's [min, max] range */
+  const clampToLayout = useCallback(
+    (w: number) => Math.max(minWidth, Math.min(maxWidth, Number.isFinite(w) ? w : RAIL_DEFAULT_WIDTH)),
+    [minWidth, maxWidth],
+  );
 
   // Drag bookkeeping. `startWidthRef` is the width at pointerdown so an Escape
   // mid-drag can restore it; `pointerIdRef` lets us ignore foreign pointers.
@@ -204,19 +260,23 @@ export function useRailResize({
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (!draggingRef.current) return;
       if (pointerIdRef.current !== null && e.pointerId !== pointerIdRef.current) return;
-      const rect = containerRef.current?.getBoundingClientRect?.();
-      const container = rect?.width ?? 0;
-      // A LEFT rail is the row's leading child, so the pointer's offset from
-      // the container's left edge IS the desired width. A RIGHT rail is the
-      // trailing child, so its width is the distance from the pointer to the
-      // container's RIGHT edge.
+      const containerRect = containerRef.current?.getBoundingClientRect?.();
+      // A LEFT rail is the row's leading child, so the pointer's offset from the
+      // container's left edge IS the desired width. A RIGHT rail measures from its
+      // OWN right edge, NOT the container's: on the Ask page the row also holds the
+      // 288px conversations panel to the right of the file rail, so the container's
+      // right edge is 288px away and the rail would jump that much wider on the
+      // first pointermove.
+      const rect = side === "right"
+        ? (railNode ?? railRef?.current)?.getBoundingClientRect?.() ?? containerRect
+        : containerRect;
       const desired =
         side === "right"
           ? (rect?.right ?? 0) - (e.clientX ?? 0)
           : (e.clientX ?? 0) - (rect?.left ?? 0);
-      onWidthChangeRef.current(clampRailWidth(desired, container, reserved));
+      onWidthChangeRef.current(clampToLayout(desired));
     },
-    [containerRef, reserved, side],
+    [containerRef, railNode, railRef, side, clampToLayout],
   );
 
   const onPointerUp = useCallback(
@@ -239,10 +299,13 @@ export function useRailResize({
 
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
-      const current = widthRef.current;
+      // Step from the width ON SCREEN: while a paired rail is open this can be
+      // narrower than the stored width, and stepping the stored value would make
+      // the first keypress jump instead of nudge.
+      const current = effectiveRef.current;
       const clampTo = (next: number) => {
         e.preventDefault();
-        onWidthChangeRef.current(clampRailWidth(next, containerWidth, reserved));
+        onWidthChangeRef.current(clampToLayout(next));
       };
       // Moving the handle toward the rail's INNER side widens it. The handle
       // is on the trailing edge for a left rail (so right widens) and on the
@@ -256,14 +319,16 @@ export function useRailResize({
           clampTo(stepRailWidth(current, widen, containerWidth, reserved));
           break;
         case "Home":
-          clampTo(RAIL_MIN_WIDTH);
+          clampTo(minWidth);
           break;
         case "End":
-          clampTo(maxRailWidth(containerWidth, reserved));
+          clampTo(maxWidth);
           break;
         case "Escape":
           if (draggingRef.current) {
             e.preventDefault();
+            // Escape restores the STORED width (the pre-drag value), not the
+            // squeezed display width the drag started from.
             onWidthChangeRef.current(startWidthRef.current);
             release(e.currentTarget, pointerIdRef.current);
           }
@@ -272,12 +337,12 @@ export function useRailResize({
           break;
       }
     },
-    [containerWidth, reserved, release, side],
+    [containerWidth, reserved, release, side, minWidth, maxWidth, clampToLayout],
   );
 
   const onDoubleClick = useCallback(() => {
-    onWidthChangeRef.current(clampRailWidth(RAIL_DEFAULT_WIDTH, containerWidth, reserved));
-  }, [containerWidth, reserved]);
+    onWidthChangeRef.current(clampToLayout(RAIL_DEFAULT_WIDTH));
+  }, [clampToLayout]);
 
   // Drag cursor + selection are owned by the body: the pointer is captured by
   // the handle but visually sweeps across the chat column, so both must apply
@@ -301,7 +366,7 @@ export function useRailResize({
     "aria-orientation": "vertical",
     "aria-label": label,
     "aria-valuenow": Math.round(effectiveWidth),
-    "aria-valuemin": RAIL_MIN_WIDTH,
+    "aria-valuemin": Math.round(minWidth),
     "aria-valuemax": Math.round(maxWidth),
     tabIndex: 0,
     onPointerDown,

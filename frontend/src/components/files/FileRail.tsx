@@ -82,6 +82,13 @@ export interface FileRailProps {
   onWidthChange?: (width: number) => void;
   /** The row this rail is a child of, used to clamp its width. */
   containerRef?: React.RefObject<HTMLElement | null>;
+  /**
+   * The OTHER rail's host-stored width while it is open inline in the SAME row
+   * (the diff rail on the left); null/undefined when closed. Both rails pass
+   * each other's stored width so each evaluates the shared two-rail clamp with
+   * identical inputs, keeping the chat column between them at MIN_CHAT_WIDTH.
+   */
+  pairedWidth?: number | null;
   /** Header label. */
   title?: string;
 }
@@ -101,6 +108,7 @@ export function FileRail({
   width = RAIL_DEFAULT_WIDTH,
   onWidthChange,
   containerRef,
+  pairedWidth,
   title = "Files",
 }: FileRailProps) {
   // ---- hooks, all of them, unconditionally (see the header note) ----
@@ -116,6 +124,7 @@ export function FileRail({
     width,
     onWidthChange: onWidthChange ?? noop,
     side,
+    pairedWidth: pairedWidth ?? null,
     label: "Resize file rail",
   });
 
@@ -293,6 +302,10 @@ export function FileRail({
       data-layout="rail"
       data-side={side}
       data-dragging={dragging || undefined}
+      // Marks this node as a RESIZABLE RAIL rather than a fixed sibling: the
+      // diff rail's clamp measures this row's children, and counting this rail's
+      // width as "fixed" would double-book it against `pairedWidth`.
+      data-resizable-rail="file"
       // INLINE width, and deliberately no `w-[…]` class alongside it — two
       // competing sources of width is how a rail ends up unable to shrink.
       style={{ width: effectiveWidth }}

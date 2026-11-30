@@ -12,7 +12,7 @@
 // and the context sidebar the secondary reference.
 import { createRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Pause, Play, Square, Trash2, ArrowLeft, PanelLeft, PanelLeftClose } from "lucide-react";
+import { Pause, Play, Square, Trash2, ArrowLeft, PanelLeft, PanelLeftClose, PanelRight, PanelRightClose } from "lucide-react";
 
 import {
   useGetExecution,
@@ -37,6 +37,13 @@ import { SessionChatPane } from "@/components/executions/SessionChatPane";
 import { WorkerSummaryCard } from "@/components/executions/WorkerSummaryCard";
 import { ExecutionContextSidebar } from "@/components/executions/ExecutionContextSidebar";
 import { DiffSidebar, type DiffTab } from "@/components/diffs/DiffSidebar";
+import {
+  FILE_RAIL_ARIA_KEYSHORTCUTS,
+  FILE_RAIL_CHORD_HINT,
+  FileRail,
+  isFileRailChord,
+  type FileRailTab,
+} from "@/components/files";
 import { usePersistentState } from "@/lib/diff/usePersistentState";
 import { RAIL_DEFAULT_WIDTH } from "@/lib/diff/railResize";
 import { PrLinkChip } from "@/components/work-items/work-item-card";
@@ -103,6 +110,43 @@ function ExecutionDetailPage() {
   const toggleDiffSidebar = useCallback(() => {
     setDiffOpen((prev) => !prev);
   }, [setDiffOpen]);
+
+  // File rail — the right-side file browser, under the SAME per-execution
+  // namespacing as the diff rail but its own keys, so two execution pages (and
+  // the Ask page) can never overwrite each other's open/tab/path/width.
+  const [fileOpen, setFileOpen] = usePersistentState(`execution:${id}:fileOpen`, false);
+  const [fileTab, setFileTab] = usePersistentState<FileRailTab>(`execution:${id}:fileTab`, "tree");
+  const [filePath, setFilePath] = usePersistentState(`execution:${id}:fileSelectedPath`, "");
+  const [fileRailWidth, setFileRailWidth] = usePersistentState<number>(
+    `execution:${id}:fileRailWidth`,
+    RAIL_DEFAULT_WIDTH,
+  );
+  // THE EXECUTION'S OWN PROJECT (`WorkerExecution.project_id`). "" while the
+  // detail query is still loading and for a run whose project is unset — the
+  // graceful fallback: the toggle is disabled, the chord is a no-op, and the
+  // persisted `fileOpen` is held so the rail appears once a project resolves.
+  const fileProjectId = exec?.projectId ?? "";
+  // FileRail's root listing polls every 5 s with no enabled flag, so it is
+  // mounted only while it can actually be shown (not merely "open").
+  const fileVisible = fileOpen && !!fileProjectId;
+  const toggleFileRail = useCallback(() => {
+    if (!fileProjectId) return;
+    setFileOpen((prev) => !prev);
+  }, [fileProjectId, setFileOpen]);
+
+  // MOD+SHIFT+E TOGGLES THE FILE RAIL — the same chord and the same predicate as
+  // the Ask page (see `components/files/fileRailChord.ts` for the collision
+  // audit: not Mod+F, not Escape, never a bare printable key). This effect sits
+  // ABOVE the page's loading/error early returns so the hook order is stable.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || !isFileRailChord(e)) return;
+      e.preventDefault();
+      toggleFileRail();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [toggleFileRail]);
 
   // Live event stream (docs/10 §4). Subscribes to
   // StreamExecutionEvents filtered to this execution. onEvent
@@ -212,6 +256,32 @@ function ExecutionDetailPage() {
             )}
             <span className="ml-1 hidden sm:inline">Diff</span>
           </Button>
+          {/* The file rail's toggle, beside the diff rail's. Disabled rather than
+              hidden when the execution has no project, so the affordance stays
+              discoverable and its title says what is missing. */}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={toggleFileRail}
+            disabled={!fileProjectId}
+            className="shrink-0"
+            aria-expanded={fileVisible}
+            aria-label="Toggle file rail"
+            aria-keyshortcuts={FILE_RAIL_ARIA_KEYSHORTCUTS}
+            title={
+              fileProjectId
+                ? `Files (${FILE_RAIL_CHORD_HINT})`
+                : "No project for this execution"
+            }
+            data-testid="execution-file-rail-trigger"
+          >
+            {fileVisible ? (
+              <PanelRightClose aria-hidden="true" className="h-4 w-4" />
+            ) : (
+              <PanelRight aria-hidden="true" className="h-4 w-4" />
+            )}
+            <span className="ml-1 hidden sm:inline">Files</span>
+          </Button>
           <h1 className="text-base font-semibold tracking-tight sm:text-lg">
             Execution
           </h1>
@@ -289,6 +359,10 @@ function ExecutionDetailPage() {
               containerRef={diffRowRef}
               width={railWidth}
               onWidthChange={setRailWidth}
+              // The file rail's stored width whenever it is open inline beside
+              // this rail: the shared two-rail clamp needs both widths to keep
+              // the chat column between them at MIN_CHAT_WIDTH.
+              pairedWidth={fileVisible ? fileRailWidth : null}
             />
             <div className="flex flex-1 min-w-0 flex-col space-y-4">
           {/* Failure card: pulled out of the sidebar so the operator
@@ -356,6 +430,26 @@ function ExecutionDetailPage() {
               since that data doesn't fit naturally in the sidebar. */}
           <ExecutionContextFooter exec={exec} />
             </div>
+            {/* Right file rail — the chat column's NEXT sibling (so its
+                previousElementSibling is the chat), sharing `diffRowRef` with the
+                diff rail. Each rail passes the other's width, so the shared
+                two-rail clamp keeps the chat column at MIN_CHAT_WIDTH. */}
+            {fileVisible && (
+              <FileRail
+                projectId={fileProjectId}
+                open={fileVisible}
+                onClose={() => setFileOpen(false)}
+                tab={fileTab}
+                onTabChange={setFileTab}
+                selectedPath={filePath}
+                onSelectPath={setFilePath}
+                side="right"
+                containerRef={diffRowRef}
+                width={fileRailWidth}
+                onWidthChange={setFileRailWidth}
+                pairedWidth={diffOpen ? railWidth : null}
+              />
+            )}
           </div>
         </div>
 
