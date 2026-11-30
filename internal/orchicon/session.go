@@ -172,6 +172,11 @@ type Session struct {
 	// stallCh carries fatal stall reasons from the monitor to the loop's select (the loop unwinds; the
 	// verdict was already delivered by the monitor handler — fireTerminalOnce.
 	stallCh chan string
+	// toolCancelMu guards the active tool-round context cancel func so handleStallSignal can abort a
+	// hung tool call (tool_hang) or unblock executeTools on a fatal stall.
+	toolCancelMu      sync.Mutex
+	toolCancel        context.CancelFunc
+	toolHangCancelled bool
 	// doneCh is closed when Run unwinds; the nudge reply watchdog listens
 	// so it never outlives the session.
 	doneCh chan struct{}
@@ -288,6 +293,7 @@ func NewSession(cfg SessionConfig) (*Session, error) {
 		dir:          filepath.Join(projectDir, ".orchicon", "sessions"),
 		log:          cfg.Log,
 		output:       &strings.Builder{},
+		inj:          &injected{},
 		projectDir:   projectDir,
 		execDir:      execDir,
 		worktreePath: worktreePath,

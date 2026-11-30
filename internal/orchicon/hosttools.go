@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -658,6 +659,7 @@ func (h *HostTools) execBash(ctx context.Context, argsJSON string) (string, erro
 		return msg, nil
 	}
 	cmd := procwin.CommandContext(cctx, "bash", "-c", a.Command)
+	configureBashProcessGroup(cmd)
 	cmd.Dir = h.base.Worktree
 	// ALWAYS SET, and always through the scrub: an unwired factory must not fall back to the plane's
 	// own environment either (a worker inheriting ORCHICON_DATA_DIR is the bug this closes).
@@ -666,8 +668,19 @@ func (h *HostTools) execBash(ctx context.Context, argsJSON string) (string, erro
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		if ctxErr := cctx.Err(); ctxErr == context.DeadlineExceeded {
+		if errors.Is(cctx.Err(), context.DeadlineExceeded) {
 			return "", fmt.Errorf("bash: timed out after %s", to)
+		}
+		if errors.Is(cctx.Err(), context.Canceled) {
+			return "", fmt.Errorf("bash: cancelled: %w", cctx.Err())
+		}
+		if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 0 {
+			// The bash command itself exited 0, but a detached descendant (e.g. setsid) kept
+			// stdout/stderr open past WaitDelay. Return the captured output cleanly.
+			if stderr.Len() > 0 {
+				return string(out) + "\n" + stderr.String(), nil
+			}
+			return string(out), nil
 		}
 		// Non-zero exit is a RESULT, not an error: the model needs stdout +
 		// stderr to course-correct. Only infrastructure failures error.
