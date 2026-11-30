@@ -24,22 +24,23 @@ func (m *Model) headerLeft() string {
 	return "Files · " + name
 }
 
-// headerLine renders the rail's header row: the label, then the ✕ at the right edge.
+// headerLine renders the rail's header row: [grip][pad][label … ✕]. The grip column runs the rail's
+// full height so the shell's divider hit-test can grab it on the header too, and the row is exactly
+// Width cells so the rail cannot push its neighbour off the frame.
 func (m *Model) headerLine() string {
 	style := theme.HintText
 	if m.focused {
 		style = theme.DetailKey
 	}
-	left := ansi.Truncate(m.headerLeft(), m.BodyWidth()+1, "…")
 	inner := m.BodyWidth() + 1 // the pad column joins the header so the ✕ sits one cell in from the bar
-	leftW := ansi.StringWidth(left)
 	closeGlyph := "✕"
-	pad := inner - leftW - ansi.StringWidth(closeGlyph)
+	left := ansi.Truncate(m.headerLeft(), inner-ansi.StringWidth(closeGlyph)-1, "…")
+	pad := inner - ansi.StringWidth(left) - ansi.StringWidth(closeGlyph)
 	if pad < 0 {
 		pad = 0
 	}
 	body := left + strings.Repeat(" ", pad) + closeGlyph
-	return fitToWidth(style.Render(body), inner)
+	return theme.DiffResizeHandle.Render(GripGlyph) + " " + fitToWidth(style.Render(body), inner)
 }
 
 // stateLines renders the RAIL-level state when the tree has nothing to show.

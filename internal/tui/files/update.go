@@ -326,10 +326,10 @@ func (m *Model) onMouse(mo tea.MouseMsg) {
 	}
 }
 
-// headerClick handles the rail's header row: the ✕ closes, the ‹ (file mode) goes back to the tree.
+// headerClick handles the rail's header row: the ✕ (the row's last cell) closes, and in file mode the
+// leading "‹ tree" crumb goes back to the tree.
 func (m *Model) headerClick(localX int) {
-	if localX == m.Width-3 || localX == m.Width-2 || localX == m.Width-4 {
-		// The ✕ sits at the header's right edge, just inside the scrollbar column.
+	if localX >= m.Width-1 {
 		if m.mode == ModeFile {
 			m.backToTree()
 			return
@@ -337,7 +337,7 @@ func (m *Model) headerClick(localX int) {
 		m.RequestClose()
 		return
 	}
-	if m.mode == ModeFile && localX <= 3 {
+	if m.mode == ModeFile && localX >= 2 && localX <= 9 {
 		m.backToTree()
 	}
 }
