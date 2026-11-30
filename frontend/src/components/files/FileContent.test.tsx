@@ -137,6 +137,15 @@ describe("FileContent — degraded states (AC3d)", () => {
     expect(html).toContain("limited to this project&#x27;s directory");
   });
 
+  it("a zero-byte file is a visible empty state, not a blank pane", () => {
+    const html = render(textState({ text: "", size: 0, returned: 0 }));
+    expect(html).toContain('data-state="empty-file"');
+    expect(html).toContain("This file is empty.");
+    // ...and it is NOT confused with the truncation or error states.
+    expect(html).not.toContain('data-state="truncated"');
+    expect(html).not.toContain('role="alert"');
+  });
+
   it("idle and loading are announced as states, not as content", () => {
     expect(render({ kind: "idle" })).toContain('data-state="idle"');
     expect(render({ kind: "loading" })).toContain('data-state="loading"');
