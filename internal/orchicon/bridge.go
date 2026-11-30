@@ -16,6 +16,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/db"
 	"github.com/beardedparrott/orchicon/internal/mcpclient"
 	"github.com/beardedparrott/orchicon/internal/opencode"
+	"github.com/beardedparrott/orchicon/internal/permpolicy"
 	"github.com/beardedparrott/orchicon/internal/runtime"
 	"github.com/beardedparrott/orchicon/internal/scheduler"
 )
@@ -219,6 +220,10 @@ func (b *NativeBridge) buildSession(ctx context.Context, exec db.ExecutionRow, m
 			})
 		tools = host
 	}
+	// Parity with claude, opencode and antigravity: every worker execution consults the operator's
+	// persistent permission policy (Settings → Permissions, ORCHICON_PERMISSION_POLICY) before any
+	// host tool runs.
+	host.SetPathPolicy(permpolicy.NewStore(permpolicy.DefaultPath()).HostSuiteGuard())
 	var cleanups []func()
 	// THE EXECUTION'S SANDBOX SCRATCH ENDS WITH THE EXECUTION. Its bash had XDG_DATA_HOME redirected into a
 	// private directory under /tmp/orchicon/sessions, and anything a worker built there (a podman image store
