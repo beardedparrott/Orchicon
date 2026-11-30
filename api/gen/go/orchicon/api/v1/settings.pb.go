@@ -40,12 +40,12 @@ type TenantSettings struct {
 	// future conversational assistant).
 	DefaultAskOrchiconModel string `protobuf:"bytes,2,opt,name=default_ask_orchicon_model,json=defaultAskOrchiconModel,proto3" json:"default_ask_orchicon_model,omitempty"`
 	// No step_finish or new tokens within this window triggers stalled.
-	// Seconds. Blank = default 300 (5 min); 0 disables.
+	// Seconds. Blank = default 600 (10 min); 0 disables.
 	StallNoProgressWindowSeconds *int64 `protobuf:"varint,10,opt,name=stall_no_progress_window_seconds,json=stallNoProgressWindowSeconds,proto3,oneof" json:"stall_no_progress_window_seconds,omitempty"`
 	// No file modifications within this window raises an ADVISORY stalled
 	// notice (it never kills the worker; a reviewer that legitimately writes no
 	// files must not be reaped mid-flight).
-	// Seconds. Blank = default 900 (15 min); 0 disables.
+	// Seconds. Blank = default 1500 (25 min); 0 disables.
 	StallNoFileDiffWindowSeconds *int64 `protobuf:"varint,11,opt,name=stall_no_file_diff_window_seconds,json=stallNoFileDiffWindowSeconds,proto3,oneof" json:"stall_no_file_diff_window_seconds,omitempty"`
 	// No meaningful action (tool call, file diff, step finish) within this
 	// window triggers text-loop stall.
@@ -53,13 +53,13 @@ type TenantSettings struct {
 	StallTextLoopWindowSeconds *int64 `protobuf:"varint,12,opt,name=stall_text_loop_window_seconds,json=stallTextLoopWindowSeconds,proto3,oneof" json:"stall_text_loop_window_seconds,omitempty"`
 	// Same tool-call signature repeated this many times within the
 	// repetition window triggers repeated-call stall.
-	// Blank = default 5; 0 disables.
+	// Blank = default 15; 0 disables.
 	StallRepetitionCount *int32 `protobuf:"varint,13,opt,name=stall_repetition_count,json=stallRepetitionCount,proto3,oneof" json:"stall_repetition_count,omitempty"`
 	// Window for repetition detection. Seconds. Blank = default 300 (5 min);
 	// 0 disables. Only meaningful alongside stall_repetition_count.
 	StallRepetitionWindowSeconds *int64 `protobuf:"varint,14,opt,name=stall_repetition_window_seconds,json=stallRepetitionWindowSeconds,proto3,oneof" json:"stall_repetition_window_seconds,omitempty"`
 	// Max nudges sent to a live session before an advisory stall escalates to
-	// a fatal kill + recovery. Blank = default 2; 0 disables.
+	// a fatal kill + recovery. Blank = default 4; 0 disables.
 	StallNudgeMax *int32 `protobuf:"varint,31,opt,name=stall_nudge_max,json=stallNudgeMax,proto3,oneof" json:"stall_nudge_max,omitempty"`
 	// How long a nudge waits for the worker to break the pattern before the
 	// next trip escalates. Seconds. Blank = default 300 (5 min); 0 disables.
@@ -73,7 +73,7 @@ type TenantSettings struct {
 	// injected as the next user turn (session and cache prefix fully
 	// preserved). Latched once per session; an unheeded hang escalates to the
 	// stall/liveness layer (probe → fatal).
-	// Blank = default 180s; 0 disables. Negative is the OLD spelling of
+	// Blank = default 900s; 0 disables. Negative is the OLD spelling of
 	// "disabled" and is now rejected — see the section comment above.
 	StallToolHangSeconds *int64 `protobuf:"varint,34,opt,name=stall_tool_hang_seconds,json=stallToolHangSeconds,proto3,oneof" json:"stall_tool_hang_seconds,omitempty"`
 	// --- Context hygiene: how many tool results stay verbatim ---
@@ -81,7 +81,7 @@ type TenantSettings struct {
 	// tool and its arguments, so the agent still knows the call happened without paying for its output on
 	// every later turn. A tool-call count rather than a share of the window, because cost is driven by the
 	// ABSOLUTE tokens re-sent per turn.
-	// Blank/NULL = disabled. A positive value enables it (e.g. 20).
+	// New tenants default to 20; set 0 or clear (NULL) to disable.
 	ContextEditingKeepToolCalls *int32 `protobuf:"varint,44,opt,name=context_editing_keep_tool_calls,json=contextEditingKeepToolCalls,proto3,oneof" json:"context_editing_keep_tool_calls,omitempty"`
 	// The per-tool-result cap in BYTES: how much of one tool's output stays in model context. The single
 	// largest lever on per-turn cost, since every byte kept is re-sent on every later turn. Oversized output
@@ -103,7 +103,7 @@ type TenantSettings struct {
 	// tokens), wall_clock_seconds, tool_call_count, compact_max_turns, an
 	// optional `compact_tiers` array [warn, escalate, final] that gates which
 	// budget-ladder tier ALSO triggers a context compaction (default
-	// [false, true, true] — the earliest tier never compacts, because the lossy
+	// [false, false, true] — only the final warning compacts, because the lossy
 	// collapse interrupts the worker mid-flight), and an optional `warnings`
 	// block:
 	//
@@ -161,7 +161,7 @@ type TenantSettings struct {
 	// Zero = leave unchanged on update. Default is 86400 (24 hours).
 	// Range: [300, 31536000].
 	SessionRefreshTokenTtlSeconds int64 `protobuf:"varint,30,opt,name=session_refresh_token_ttl_seconds,json=sessionRefreshTokenTtlSeconds,proto3" json:"session_refresh_token_ttl_seconds,omitempty"`
-	// Whether the scheduled retention pass prunes at all. Default false.
+	// Whether the scheduled retention pass prunes at all. Default true for new tenants.
 	ExecutionRetentionEnabled bool `protobuf:"varint,35,opt,name=execution_retention_enabled,json=executionRetentionEnabled,proto3" json:"execution_retention_enabled,omitempty"`
 	// How many of the newest executions survive a pass; everything older and terminal is removed.
 	// Optional so that 0 remains a REAL setting ("discard all terminal history") distinct from

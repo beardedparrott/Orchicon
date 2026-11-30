@@ -522,13 +522,6 @@ func (m *Mapper) handleToolCall(ctx context.Context, info acp.ToolCallInfo) {
 	}
 	m.mu.Unlock()
 
-	// THE POST-HOC BOUNDARY BACKSTOP. agy's DEFAULT mode can auto-approve an edit without ever sending a
-	// permission request (docs §3.3 does not promise it will ask), so a call the policy never saw can
-	// still reach the filesystem. We cannot prevent it from here — but we can refuse to let the run
-	// continue as if nothing happened. This is a DETECTOR, and the limitation is documented in
-	// docs/adapters/antigravity-acp.md §11.
-	m.checkBoundary(info, input)
-
 	m.cbs.OnToolCall(ctx, m.execID, canonical, marshalToolInput(input), nil)
 	m.recordToolUse(ctx, canonical, info.Name, input, "running", "", "")
 }
@@ -572,6 +565,21 @@ func (m *Mapper) handleToolUpdate(ctx context.Context, info acp.ToolCallInfo) {
 		m.mu.Lock()
 		delete(m.tools, info.ToolCallID)
 		m.mu.Unlock()
+
+		// THE POST-HOC BOUNDARY BACKSTOP. agy announces EVERY tool call with `tool_call` BEFORE
+		// sending `session/request_permission` (recorded: tool_permission_reject.jsonl:18-23). Running
+		// this check on `tool_call` aborted the entire execution before PolicyHandler even got to
+		// answer `deny` and let the model recover. Checking here — only when the call actually
+		// reached StatusCompleted — catches genuine permission escapes without breaking normal denials.
+		checkInfo := info
+		if checkInfo.Name == "" && ok {
+			checkInfo.Name = state.agyName
+		}
+		if checkInfo.Kind == "" {
+			checkInfo.Kind = kind
+		}
+		m.checkBoundary(checkInfo, input)
+
 		if canonical == "todowrite" {
 			m.saveTodoSnapshot(input)
 		}

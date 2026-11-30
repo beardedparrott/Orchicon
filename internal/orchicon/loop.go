@@ -389,10 +389,15 @@ func (s *Session) Run(ctx context.Context, callbacks scheduler.ExecutionCallback
 				s.noteMu.Unlock()
 				// Execute pending tool calls (parallel where independent),
 				// append results to history, drain injection queue, loop.
+				// Register the per-round cancel BEFORE observeToolStart so an immediate tool_hang
+				// or fatal-stall signal can always interrupt the in-flight tool call.
+				toolCtx, toolCancel := context.WithCancel(ctx)
+				s.setToolCancel(toolCancel)
 				for _, tc := range toolCalls {
 					s.pm.observeToolStart(tc.Name)
 				}
-				results := s.executeTools(ctx, callbacks, toolCalls)
+				results := s.executeToolsWithCtx(ctx, toolCtx, callbacks, toolCalls)
+				s.clearToolCancel(toolCancel)
 				// Monitor feed (opencode parity): every executed call is observed with its result status; a
 				// file-writing call is file progress (resets the advisory windows + repetition history).
 				for _, r := range results {
@@ -509,27 +514,70 @@ func (s *Session) Run(ctx context.Context, callbacks scheduler.ExecutionCallback
 // checkNoProgress was REMOVED (opencode parity): the time-based progressMonitor (progress.go) owns
 // repetition/no-progress detection with windowed history, reset-on-progress.
 
+func (s *Session) setToolCancel(fn context.CancelFunc) {
+	s.toolCancelMu.Lock()
+	s.toolCancel = fn
+	s.toolHangCancelled = false
+	s.toolCancelMu.Unlock()
+}
+
+func (s *Session) clearToolCancel(fn context.CancelFunc) {
+	if fn != nil {
+		fn()
+	}
+	s.toolCancelMu.Lock()
+	s.toolCancel = nil
+	s.toolHangCancelled = false
+	s.toolCancelMu.Unlock()
+}
+
+func (s *Session) cancelInFlightTools(fromToolHang bool) bool {
+	s.toolCancelMu.Lock()
+	fn := s.toolCancel
+	if fromToolHang && fn != nil {
+		s.toolHangCancelled = true
+	}
+	s.toolCancelMu.Unlock()
+	if fn != nil {
+		fn()
+		return true
+	}
+	return false
+}
+
+func (s *Session) wasToolHangCancelled() bool {
+	s.toolCancelMu.Lock()
+	v := s.toolHangCancelled
+	s.toolCancelMu.Unlock()
+	return v
+}
+
 // handleStallSignal is the monitor's onStall callback (opencode parity, nudge-first routing): a
-// FATAL stall (no_progress) surfaces the stall, fires the terminal OnResult(false.
+// FATAL stall (no_progress) surfaces the stall, cancels any in-flight tool, and fires the terminal
+// OnResult(false). A tool_hang advisory cancels the hung tool call's context immediately so
+// executeTools unblocks and the session receives the cancelled tool result + redirect nudge.
 func (s *Session) handleStallSignal(callbacks scheduler.ExecutionCallbacks, execID, reason string) {
 	if isFatalStall(reason) {
 		callbacks.OnStall(context.Background(), execID, reason, true)
 		// Terminal verdict (opencode finish(false, reason) parity): the reconciler's OnStall already
-		// flipped the execution unhealthy.
+		// flipped the execution unhealthy. Enqueue stallCh BEFORE cancelling in-flight tools so the
+		// turn loop immediately observes <-s.stallCh the instant executeTools unblocks.
 		if s.fireTerminalOnce(callbacks, execID, false, reason) {
 			select {
 			case s.stallCh <- reason:
 			default:
 			}
 		}
+		s.cancelInFlightTools(false)
 		return
 	}
+	toolName, isToolHang := strings.CutPrefix(reason, "stalled:tool_hang:")
 	// Advisory: surface the notice, then nudge-first.
 	callbacks.OnStall(context.Background(), execID, reason, false)
 	now := time.Now()
 	s.noteMu.Lock()
 	budgetSpent := s.nudgesSent >= s.nudgeMaxVal
-	inCooldown := now.Sub(s.lastNudgeAt) < s.nudgeCooldownVal
+	inCooldown := !isToolHang && now.Sub(s.lastNudgeAt) < s.nudgeCooldownVal
 	s.noteMu.Unlock()
 	if budgetSpent || inCooldown {
 		if budgetSpent {
@@ -545,6 +593,7 @@ func (s *Session) handleStallSignal(callbacks scheduler.ExecutionCallbacks, exec
 				default:
 				}
 			}
+			s.cancelInFlightTools(false)
 		}
 		return
 	}
@@ -557,13 +606,23 @@ func (s *Session) handleStallSignal(callbacks scheduler.ExecutionCallbacks, exec
 		idx = len(stallNudgeMessages) - 1
 	}
 	msg := stallNudgeMessages[idx]
+	source := "nudge"
+	if isToolHang {
+		msg = toolHangRedirectMessage(toolName, s.pm.w.toolHang)
+		source = "tool_hang_redirect"
+	}
 	s.log.Info("native session: advisory stall — nudging live session",
 		"execution", execID, "reason", reason, "nudge", s.nudgesSent, "max", s.nudgeMaxVal)
 	s.queueInjected(msg)
 	s.noteMu.Lock()
 	s.nudgePending = true
 	s.noteMu.Unlock()
-	_ = s.transcript.Append(TransUserMessage, map[string]any{"text": msg, "source": "nudge"})
+	_ = s.transcript.Append(TransUserMessage, map[string]any{"text": msg, "source": source})
+	if isToolHang {
+		// Interrupt the hung tool call AFTER queueing the redirect so the turn loop sees the
+		// redirect deterministically on drainInjectedAll the moment executeTools returns.
+		s.cancelInFlightTools(true)
+	}
 	// Nudge reply-window enforcement (opencode parity — the probe deadline): a nudged session must
 	// ANSWER within the window.
 	if s.nudgeReplyWindowVal <= 0 {
@@ -586,6 +645,7 @@ func (s *Session) handleStallSignal(callbacks scheduler.ExecutionCallbacks, exec
 				if pending {
 					s.log.Warn("native session: nudge reply window elapsed with no response — escalating fatal",
 						"execution", execID, "window", window)
+					s.cancelInFlightTools(false)
 					esc := "stalled:no_file_progress:liveness_probe_no_response"
 					callbacks.OnStall(context.Background(), execID, esc, true)
 					if s.fireTerminalOnce(callbacks, execID, false, esc) {
@@ -805,6 +865,12 @@ func (s *Session) stashMutableToolCall(calls []ToolCall) {
 // executeTools runs the turn's tool calls (parallel where independent — same-turn calls are
 // independent by construction) with a bounded worker pool.
 func (s *Session) executeTools(ctx context.Context, callbacks scheduler.ExecutionCallbacks, calls []ToolCall) []toolResult {
+	return s.executeToolsWithCtx(ctx, ctx, callbacks, calls)
+}
+
+// executeToolsWithCtx runs the turn's tool calls with a separate per-round toolCtx so the
+// tool_hang watchdog can cancel a hung tool call without cancelling the session ctx.
+func (s *Session) executeToolsWithCtx(ctx, toolCtx context.Context, callbacks scheduler.ExecutionCallbacks, calls []ToolCall) []toolResult {
 	results := make([]toolResult, len(calls))
 	// Mutable-zone state capture: the latest todowrite payload and memory notes are
 	// folded into the session BEFORE the calls execute.
@@ -815,7 +881,7 @@ func (s *Session) executeTools(ctx context.Context, callbacks scheduler.Executio
 			var out string
 			var execErr error
 			if isMemoryTool(c.Name) {
-				out, execErr = s.execMemoryTool(ctx, c.Name, c.ArgsJSON)
+				out, execErr = s.execMemoryTool(toolCtx, c.Name, c.ArgsJSON)
 			}
 			if execErr != nil {
 				results[i] = toolResult{ToolCall: c, Err: execErr.Error()}
@@ -855,9 +921,14 @@ func (s *Session) executeTools(ctx context.Context, callbacks scheduler.Executio
 					results[i] = toolResult{ToolCall: c, Err: fmt.Sprintf("tool %q panicked: %v", c.Name, r)}
 				}
 			}()
-			out, err := s.tools.Execute(ctx, c.Name, c.ArgsJSON)
+			out, err := s.tools.Execute(toolCtx, c.Name, c.ArgsJSON)
 			if err != nil {
-				results[i] = toolResult{ToolCall: c, Err: err.Error()}
+				errText := err.Error()
+				if toolCtx.Err() != nil && ctx.Err() == nil && s.wasToolHangCancelled() {
+					errText = fmt.Sprintf("cancelled: tool %q exceeded tool-hang window — aborting this tool call and continuing the session", c.Name)
+					callbacks.OnToolCall(ctx, s.id, c.Name, []byte(c.ArgsJSON), []byte(errText))
+				}
+				results[i] = toolResult{ToolCall: c, Err: errText}
 				return
 			}
 			// Diff-pipeline ledger hook (native-loop file-edit gap): fired once per COMPLETED registry result

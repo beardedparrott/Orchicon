@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/beardedparrott/orchicon/internal/antigravity/acp"
+	"github.com/beardedparrott/orchicon/internal/db"
 )
 
 // run spawns the child and drives the session to a terminal turn.
@@ -258,6 +259,24 @@ func (s *session) run(ctx context.Context) error {
 // override it.
 var maxSummaryContinuations = 2
 
+// maxDenialSteerings bounds how many times Orchicon injects a policy-denial guidance turn when
+// PolicyHandler rejected a tool call over ACP (which carries no refusal reason to the model).
+var maxDenialSteerings = 6
+
+// formatDenialSteeringPrompt turns one or more PolicyHandler refusal reasons into a constructive
+// follow-up turn so the worker understands WHY its tool call was denied and adapts immediately.
+func formatDenialSteeringPrompt(denials []string) string {
+	var b strings.Builder
+	b.WriteString("Your previous tool call was denied by Orchicon's worker boundary policy (ACP only reports a bare failure without the reason):\n")
+	for _, d := range denials {
+		b.WriteString("- ")
+		b.WriteString(d)
+		b.WriteString("\n")
+	}
+	b.WriteString("\nDo not repeat the blocked command or target — improvise a permitted alternative inside the worktree/project (or /tmp/orchicon) and continue completing your task.")
+	return b.String()
+}
+
 // workerSummaryMarker is the platform's verdict marker (case-insensitive).
 const workerSummaryMarker = "ORCHICON WORKER SUMMARY:"
 
@@ -273,7 +292,8 @@ const antigravityWorkerAddendum = `## Antigravity worker run rules (Orchicon —
 - Orchicon ACP worker runs do NOT auto-wake after end_turn. Ending your turn terminates this execution immediately and kills every background process.
 - NEVER end your turn while run_command background tasks are still running. Wait for and check them with manage_task until they have finished.
 - Do not end your turn until tests have completed, your changes are committed, the project's git strategy (PR/merge or local commit) has been executed, and you have emitted "AC REPORT:" and "ORCHICON WORKER SUMMARY: success" or "ORCHICON WORKER SUMMARY: failure".
-- Keep your live plan visible with the MCP todowrite / todoread tools (the orchicon-todos server; agy shows them as mcp_orchicon-todos_todowrite / mcp_orchicon-todos_todoread). todowrite replaces the FULL list each call.`
+- Keep your live plan visible with the MCP todowrite / todoread tools (the orchicon-todos server; agy shows them as mcp_orchicon-todos_todowrite / mcp_orchicon-todos_todoread). todowrite replaces the FULL list each call.
+- If a command or file operation is denied by Orchicon's worker boundary (for example deleting under ~/$HOME or outside the worktree and /tmp/orchicon), do not repeat the blocked call — adapt your approach inside the worktree or /tmp/orchicon and keep moving.`
 
 // systemPrompt is the text sent as systemPrompt.append: the manifest's prompt plus, for a primary worker
 // execution, the Antigravity worker addendum.
@@ -291,6 +311,7 @@ func (s *session) systemPrompt() string {
 func (s *session) driveTurns(ctx context.Context, conv *acp.Session, first queuedTurn) error {
 	turn := first
 	continuations := 0
+	denialSteerings := 0
 	for {
 		// AN ABORTED SESSION DOES NOT RUN ANOTHER TURN: the queue's contents were queued for a run that a
 		// human has since stopped.
@@ -368,6 +389,21 @@ func (s *session) driveTurns(ctx context.Context, conv *acp.Session, first queue
 			}
 			if s.isFinished() {
 				return nil
+			}
+			// If PolicyHandler rejected one or more tool calls during this turn and the worker ended
+			// without concluding, tell it WHY the call was denied (ACP has no reason field on
+			// request_permission responses) so it can improvise and continue instead of guessing blind.
+			if denials := s.drainPendingDenials(); len(denials) > 0 && !s.followUp &&
+				res != nil && res.StopReason == acp.StopReasonEndTurn &&
+				denialSteerings < maxDenialSteerings &&
+				!strings.Contains(strings.ToUpper(s.mapper.Output()), workerSummaryMarker) {
+				denialSteerings++
+				steering := formatDenialSteeringPrompt(denials)
+				s.b.log.Info("antigravity: steering worker after policy denial",
+					"execution", s.execID, "denials", len(denials), "steering", denialSteerings, "max", maxDenialSteerings)
+				s.recordPart(ctx, db.SessionPartUserMessage, map[string]any{"text": steering, "source": "policy_denial_guidance"})
+				turn = queuedTurn{text: steering, kind: "policy_denial_guidance"}
+				continue
 			}
 			// A PRIMARY WORKER THAT ENDED ITS TURN WITHOUT A VERDICT IS RE-PROMPTED ON THE SAME LIVE
 			// SESSION (so backgrounded run_command processes survive and their notifications land in the

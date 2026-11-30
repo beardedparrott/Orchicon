@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -16,7 +17,10 @@ import (
 	"github.com/bmatcuk/doublestar/v4"
 
 	"github.com/beardedparrott/orchicon/internal/gitenv"
+	"github.com/beardedparrott/orchicon/internal/guard"
 	"github.com/beardedparrott/orchicon/internal/procwin"
+	"github.com/beardedparrott/orchicon/internal/protectedpath"
+	"github.com/beardedparrott/orchicon/internal/workerrestrict"
 )
 
 // hosttools.go: the native session engine's HOST tool suite.
@@ -630,6 +634,9 @@ func (h *HostTools) execBash(ctx context.Context, argsJSON string) (string, erro
 	if strings.TrimSpace(a.Command) == "" {
 		return "", fmt.Errorf("bash: command is required")
 	}
+	if err := h.checkWorkerBashCommand(a.Command); err != nil {
+		return "", err
+	}
 	to := bashTimeoutDefault
 	if a.TimeoutSeconds > 0 {
 		to = time.Duration(a.TimeoutSeconds) * time.Second
@@ -658,6 +665,7 @@ func (h *HostTools) execBash(ctx context.Context, argsJSON string) (string, erro
 		return msg, nil
 	}
 	cmd := procwin.CommandContext(cctx, "bash", "-c", a.Command)
+	configureBashProcessGroup(cmd)
 	cmd.Dir = h.base.Worktree
 	// ALWAYS SET, and always through the scrub: an unwired factory must not fall back to the plane's
 	// own environment either (a worker inheriting ORCHICON_DATA_DIR is the bug this closes).
@@ -666,8 +674,19 @@ func (h *HostTools) execBash(ctx context.Context, argsJSON string) (string, erro
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		if ctxErr := cctx.Err(); ctxErr == context.DeadlineExceeded {
+		if errors.Is(cctx.Err(), context.DeadlineExceeded) {
 			return "", fmt.Errorf("bash: timed out after %s", to)
+		}
+		if errors.Is(cctx.Err(), context.Canceled) {
+			return "", fmt.Errorf("bash: cancelled: %w", cctx.Err())
+		}
+		if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 0 {
+			// The bash command itself exited 0, but a detached descendant (e.g. setsid) kept
+			// stdout/stderr open past WaitDelay. Return the captured output cleanly.
+			if stderr.Len() > 0 {
+				return string(out) + "\n" + stderr.String(), nil
+			}
+			return string(out), nil
 		}
 		// Non-zero exit is a RESULT, not an error: the model needs stdout +
 		// stderr to course-correct. Only infrastructure failures error.
@@ -687,6 +706,71 @@ func (h *HostTools) execBash(ctx context.Context, argsJSON string) (string, erro
 		return string(out) + "\n" + stderr.String(), nil
 	}
 	return string(out), nil
+}
+
+// checkWorkerBashCommand enforces the shared worker bash deny list (workerrestrict.MatchCommand)
+// and protected-path roots (protectedpath.DestroyedBy) for worker executions — parity with
+// internal/opencode, internal/claude and internal/antigravity. Skipped for the interactive Ask
+// suite (AllowAnyPath=true), which uses its own interactive consent/guard path.
+func (h *HostTools) checkWorkerBashCommand(command string) error {
+	if h.base.AllowAnyPath {
+		return nil
+	}
+	if rule, denied := workerrestrict.MatchCommand(command); denied {
+		return fmt.Errorf("bash: %s", workerrestrict.CommandRefusalReason(rule))
+	}
+	if isWorkerScopedBinary(workerCommandBinary(command)) {
+		projectDir := h.base.ProjectRoot
+		if strings.TrimSpace(projectDir) == "" {
+			projectDir = h.base.Worktree
+		}
+		machine, scope := workerrestrict.ProtectedRoots(projectDir, nil)
+		for _, target := range workerBashTargets(command) {
+			if root := protectedpath.DestroyedBy(target, machine, scope); root != "" {
+				return fmt.Errorf("bash: %s Adapt your approach to operate only inside the worktree/project or %s and continue your task.",
+					protectedpath.Refusal(target, root), workerrestrict.ScratchDir)
+			}
+		}
+	}
+	return nil
+}
+
+func workerCommandBinary(cmd string) string {
+	for _, f := range strings.Fields(cmd) {
+		if strings.Contains(f, "=") && !strings.HasPrefix(f, "/") && !strings.HasPrefix(f, "!") {
+			continue
+		}
+		return filepath.Base(strings.Trim(f, `"'`))
+	}
+	return ""
+}
+
+func isWorkerScopedBinary(name string) bool {
+	for _, n := range guard.ScopedBinaryNames() {
+		if name == n {
+			return true
+		}
+	}
+	return false
+}
+
+func workerBashTargets(cmd string) []string {
+	var out []string
+	for _, f := range strings.Fields(cmd) {
+		t := strings.Trim(f, `"';|&()`)
+		if t == "" || strings.HasPrefix(t, "-") {
+			continue
+		}
+		if strings.Contains(t, "=") && !strings.HasPrefix(t, "/") {
+			continue
+		}
+		if strings.HasPrefix(t, "/") ||
+			t == "~" || strings.HasPrefix(t, "~/") ||
+			strings.HasPrefix(t, "$HOME") || strings.HasPrefix(t, "${HOME}") {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // resolveDir resolves a path for the directory-listing tools (list/glob) through the SAME resolver

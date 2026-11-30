@@ -38,7 +38,7 @@ export class TenantSettings extends Message<TenantSettings> {
 
   /**
    * No step_finish or new tokens within this window triggers stalled.
-   * Seconds. Blank = default 300 (5 min); 0 disables.
+   * Seconds. Blank = default 600 (10 min); 0 disables.
    *
    * @generated from field: optional int64 stall_no_progress_window_seconds = 10;
    */
@@ -48,7 +48,7 @@ export class TenantSettings extends Message<TenantSettings> {
    * No file modifications within this window raises an ADVISORY stalled
    * notice (it never kills the worker; a reviewer that legitimately writes no
    * files must not be reaped mid-flight).
-   * Seconds. Blank = default 900 (15 min); 0 disables.
+   * Seconds. Blank = default 1500 (25 min); 0 disables.
    *
    * @generated from field: optional int64 stall_no_file_diff_window_seconds = 11;
    */
@@ -66,7 +66,7 @@ export class TenantSettings extends Message<TenantSettings> {
   /**
    * Same tool-call signature repeated this many times within the
    * repetition window triggers repeated-call stall.
-   * Blank = default 5; 0 disables.
+   * Blank = default 15; 0 disables.
    *
    * @generated from field: optional int32 stall_repetition_count = 13;
    */
@@ -82,7 +82,7 @@ export class TenantSettings extends Message<TenantSettings> {
 
   /**
    * Max nudges sent to a live session before an advisory stall escalates to
-   * a fatal kill + recovery. Blank = default 2; 0 disables.
+   * a fatal kill + recovery. Blank = default 4; 0 disables.
    *
    * @generated from field: optional int32 stall_nudge_max = 31;
    */
@@ -111,7 +111,7 @@ export class TenantSettings extends Message<TenantSettings> {
    * injected as the next user turn (session and cache prefix fully
    * preserved). Latched once per session; an unheeded hang escalates to the
    * stall/liveness layer (probe → fatal).
-   * Blank = default 180s; 0 disables. Negative is the OLD spelling of
+   * Blank = default 900s; 0 disables. Negative is the OLD spelling of
    * "disabled" and is now rejected — see the section comment above.
    *
    * @generated from field: optional int64 stall_tool_hang_seconds = 34;
@@ -124,7 +124,7 @@ export class TenantSettings extends Message<TenantSettings> {
    * tool and its arguments, so the agent still knows the call happened without paying for its output on
    * every later turn. A tool-call count rather than a share of the window, because cost is driven by the
    * ABSOLUTE tokens re-sent per turn.
-   * Blank/NULL = disabled. A positive value enables it (e.g. 20).
+   * New tenants default to 20; set 0 or clear (NULL) to disable.
    *
    * @generated from field: optional int32 context_editing_keep_tool_calls = 44;
    */
@@ -166,7 +166,7 @@ export class TenantSettings extends Message<TenantSettings> {
    * tokens), wall_clock_seconds, tool_call_count, compact_max_turns, an
    * optional `compact_tiers` array [warn, escalate, final] that gates which
    * budget-ladder tier ALSO triggers a context compaction (default
-   * [false, true, true] — the earliest tier never compacts, because the lossy
+   * [false, false, true] — only the final warning compacts, because the lossy
    * collapse interrupts the worker mid-flight), and an optional `warnings`
    * block:
    *   warnings.fractions.<dim> = [warn, escalate, final] as fractions of the
@@ -282,7 +282,7 @@ export class TenantSettings extends Message<TenantSettings> {
   sessionRefreshTokenTtlSeconds = protoInt64.zero;
 
   /**
-   * Whether the scheduled retention pass prunes at all. Default false.
+   * Whether the scheduled retention pass prunes at all. Default true for new tenants.
    *
    * @generated from field: bool execution_retention_enabled = 35;
    */

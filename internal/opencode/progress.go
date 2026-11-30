@@ -32,10 +32,10 @@ type stallWindows struct {
 
 func defaultStallWindows() stallWindows {
 	return stallWindows{
-		noProgress:  envDuration("ORCHICON_STALL_NO_PROGRESS_WINDOW", 300*time.Second),
-		noFileDiff:  envDuration("ORCHICON_STALL_NO_FILE_DIFF_WINDOW", 15*time.Minute),
-		textLoop:    envDuration("ORCHICON_STALL_TEXT_LOOP_WINDOW", 10*time.Minute),
-		repetitionN: envInt("ORCHICON_STALL_REPETITION_COUNT", 5),
+		noProgress:  envDuration("ORCHICON_STALL_NO_PROGRESS_WINDOW", 600*time.Second),
+		noFileDiff:  envDuration("ORCHICON_STALL_NO_FILE_DIFF_WINDOW", 1500*time.Second),
+		textLoop:    envDuration("ORCHICON_STALL_TEXT_LOOP_WINDOW", 600*time.Second),
+		repetitionN: envInt("ORCHICON_STALL_REPETITION_COUNT", 15),
 		repetitionW: envDuration("ORCHICON_STALL_REPETITION_WINDOW", 300*time.Second),
 		toolHang:    toolHangDefaultWindow(),
 	}
@@ -54,8 +54,8 @@ func toolHangDefaultWindow() time.Duration {
 			return d
 		}
 	}
-	// RAISED FROM 180s: A LEGITIMATE COLD BUILD OUTLASTS IT.
-	return 600 * time.Second
+	// RAISED FROM 180s → 600s → 900s: A LEGITIMATE COLD BUILD OR HEAVY TEST SUITE OUTLASTS SHORTER WINDOWS.
+	return 900 * time.Second
 }
 
 // stallWindowsFromManifest builds stallWindows from ExecutionManifest settings, with env-var

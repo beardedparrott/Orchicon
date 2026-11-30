@@ -26,10 +26,10 @@ type stallWindows struct {
 
 func defaultStallWindows() stallWindows {
 	return stallWindows{
-		noProgress:  envDuration("ORCHICON_STALL_NO_PROGRESS_WINDOW", 300*time.Second),
-		noFileDiff:  envDuration("ORCHICON_STALL_NO_FILE_DIFF_WINDOW", 15*time.Minute),
-		textLoop:    envDuration("ORCHICON_STALL_TEXT_LOOP_WINDOW", 10*time.Minute),
-		repetitionN: envInt("ORCHICON_STALL_REPETITION_COUNT", 5),
+		noProgress:  envDuration("ORCHICON_STALL_NO_PROGRESS_WINDOW", 600*time.Second),
+		noFileDiff:  envDuration("ORCHICON_STALL_NO_FILE_DIFF_WINDOW", 1500*time.Second),
+		textLoop:    envDuration("ORCHICON_STALL_TEXT_LOOP_WINDOW", 600*time.Second),
+		repetitionN: envInt("ORCHICON_STALL_REPETITION_COUNT", 15),
 		repetitionW: envDuration("ORCHICON_STALL_REPETITION_WINDOW", 300*time.Second),
 		toolHang:    toolHangDefaultWindow(),
 	}
@@ -47,8 +47,8 @@ func toolHangDefaultWindow() time.Duration {
 			return d
 		}
 	}
-	// RAISED FROM 180s: A LEGITIMATE COLD BUILD OUTLASTS IT.
-	return 600 * time.Second
+	// RAISED FROM 180s → 600s → 900s: A LEGITIMATE COLD BUILD OR HEAVY TEST SUITE OUTLASTS SHORTER WINDOWS.
+	return 900 * time.Second
 }
 
 // stallWindowsFromManifest builds stallWindows from ExecutionManifest settings (tenant settings),
@@ -161,8 +161,10 @@ func (m *progressMonitor) observeToolCall(name, argsJSON string, isError bool) {
 	// in flight" rule useless: it only moves the abort one tick later. The loop is about to send a
 	// fresh provider request, so the model is owed a full window from here.
 	m.lastStepFinish = now
-	// The in-flight slot is disarmed — the call resolved within the turn.
+	// The in-flight slot is disarmed — the call resolved within the turn. Also clear toolHangFired
+	// so a later tool call in a subsequent turn remains protected by the tool_hang watchdog.
 	m.toolInFlight = false
+	m.toolHangFired = false
 	sig := toolCallSignature(name, argsJSON, isError)
 	cutoff := now.Add(-m.w.repetitionW)
 	if isError {
@@ -197,6 +199,9 @@ func (m *progressMonitor) observeFileDiff() {
 	m.sigsAll = make(map[string][]time.Time)
 }
 
+// progressPollFloor bounds the minimum tick cadence of progressMonitor.run (overridable in tests).
+var progressPollFloor = 5 * time.Second
+
 // run starts the background stall checker (opencode parity): ticks every poll interval and calls
 // onStall with the first tripped reason.
 func (m *progressMonitor) run(onStall func(execID, reason string), onRecovered func(execID, recovered string)) {
@@ -218,8 +223,8 @@ func (m *progressMonitor) run(onStall func(execID, reason string), onRecovered f
 	if poll > 30*time.Second {
 		poll = 30 * time.Second
 	}
-	if poll < 5*time.Second {
-		poll = 5 * time.Second
+	if poll < progressPollFloor {
+		poll = progressPollFloor
 	}
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
@@ -468,10 +473,19 @@ var stallNudgeMessages = []string{
 	"This is the final check: break the pattern now. Complete the deliverable with the fewest possible remaining tool calls.",
 }
 
+// toolHangRedirectMessage builds the recovery message injected after the native session cancels an
+// in-flight tool call that exceeded the tool-hang window (opencode parity).
+func toolHangRedirectMessage(tool string, window time.Duration) string {
+	return "Your tool call " + tool + " exceeded the " + window.String() +
+		" tool-hang window with no events and was cancelled (cancelled: tool exceeded tool-hang window). " +
+		"Re-harness it: kill or supersede the stuck call and retry with a timeout, " +
+		"background-and-poll, or a bounded retry — then move on. Do not repeat the identical hung call."
+}
+
 // Nudge tuning (opencode parity): manifest (tenant settings) value first,
 // env fallback, built-in defaults last.
 const (
-	defaultMaxNudges        = 2
+	defaultMaxNudges        = 4
 	defaultNudgeReplyWindow = 300 * time.Second
 	defaultNudgeCooldown    = 60 * time.Second
 )

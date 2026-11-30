@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/beardedparrott/orchicon/internal/antigravity/authmethod"
@@ -254,22 +255,25 @@ func toolGetSettings(ctx context.Context, pool *db.Pool, args json.RawMessage) (
 
 func toolUpdateSettings(ctx context.Context, pool *db.Pool, args json.RawMessage) (json.RawMessage, error) {
 	var params struct {
-		DefaultWorkerModel               string  `json:"default_worker_model"`
-		DefaultAskOrchiconModel          string  `json:"default_ask_orchicon_model"`
-		StallNoProgressWindowSeconds     *int64  `json:"stall_no_progress_window_seconds"`
-		StallNoFileDiffWindowSeconds     *int64  `json:"stall_no_file_diff_window_seconds"`
-		StallTextLoopWindowSeconds       *int64  `json:"stall_text_loop_window_seconds"`
-		StallRepetitionCount             *int32  `json:"stall_repetition_count"`
-		StallRepetitionWindowSeconds     *int64  `json:"stall_repetition_window_seconds"`
-		StallNudgeMax                    *int32  `json:"stall_nudge_max"`
-		StallNudgeReplyWindowSeconds     *int64  `json:"stall_nudge_reply_window_seconds"`
-		StallNudgeCooldownSeconds        *int64  `json:"stall_nudge_cooldown_seconds"`
-		StallToolHangSeconds             *int64  `json:"stall_tool_hang_seconds"`
-		DefaultBudgetOverrides           *string `json:"default_budget_overrides"`
-		ExecutionReapGraceSeconds        int64   `json:"execution_reap_grace_seconds"`
-		ExecutionReapConsecutiveFailures int32   `json:"execution_reap_consecutive_failures"`
-		SessionAccessTokenTtlSeconds     int64   `json:"session_access_token_ttl_seconds"`
-		SessionRefreshTokenTtlSeconds    int64   `json:"session_refresh_token_ttl_seconds"`
+		DefaultWorkerModel               string   `json:"default_worker_model"`
+		DefaultAskOrchiconModel          string   `json:"default_ask_orchicon_model"`
+		StallNoProgressWindowSeconds     *int64   `json:"stall_no_progress_window_seconds"`
+		StallNoFileDiffWindowSeconds     *int64   `json:"stall_no_file_diff_window_seconds"`
+		StallTextLoopWindowSeconds       *int64   `json:"stall_text_loop_window_seconds"`
+		StallRepetitionCount             *int32   `json:"stall_repetition_count"`
+		StallRepetitionWindowSeconds     *int64   `json:"stall_repetition_window_seconds"`
+		StallNudgeMax                    *int32   `json:"stall_nudge_max"`
+		StallNudgeReplyWindowSeconds     *int64   `json:"stall_nudge_reply_window_seconds"`
+		StallNudgeCooldownSeconds        *int64   `json:"stall_nudge_cooldown_seconds"`
+		StallToolHangSeconds             *int64   `json:"stall_tool_hang_seconds"`
+		MaxToolOutputBytes               *int64   `json:"max_tool_output_bytes"`
+		ContextEditingKeepToolCalls      *int32   `json:"context_editing_keep_tool_calls"`
+		ClearFields                      []string `json:"clear_fields"`
+		DefaultBudgetOverrides           *string  `json:"default_budget_overrides"`
+		ExecutionReapGraceSeconds        int64    `json:"execution_reap_grace_seconds"`
+		ExecutionReapConsecutiveFailures int32    `json:"execution_reap_consecutive_failures"`
+		SessionAccessTokenTtlSeconds     int64    `json:"session_access_token_ttl_seconds"`
+		SessionRefreshTokenTtlSeconds    int64    `json:"session_refresh_token_ttl_seconds"`
 		// Pointer, not value: "the key was absent" and "the operator sent false" are different
 		// answers, and the telemetry column is written unconditionally.
 		AntigravityAuthMethod     *string `json:"antigravity_auth_method"`
@@ -277,6 +281,37 @@ func toolUpdateSettings(ctx context.Context, pool *db.Pool, args json.RawMessage
 	}
 	if err := json.Unmarshal(args, &params); err != nil {
 		return nil, fmt.Errorf("invalid args: %w", err)
+	}
+	// Parity with SettingsService.validateStallSettings: reject negative stall/cap values before
+	// touching the DB (0 disables; clear_fields resets to NULL / built-in default).
+	for _, f := range []struct {
+		name string
+		v    *int64
+	}{
+		{"stall_no_progress_window_seconds", params.StallNoProgressWindowSeconds},
+		{"stall_no_file_diff_window_seconds", params.StallNoFileDiffWindowSeconds},
+		{"stall_text_loop_window_seconds", params.StallTextLoopWindowSeconds},
+		{"stall_repetition_window_seconds", params.StallRepetitionWindowSeconds},
+		{"stall_nudge_reply_window_seconds", params.StallNudgeReplyWindowSeconds},
+		{"stall_nudge_cooldown_seconds", params.StallNudgeCooldownSeconds},
+		{"stall_tool_hang_seconds", params.StallToolHangSeconds},
+		{"max_tool_output_bytes", params.MaxToolOutputBytes},
+	} {
+		if f.v != nil && *f.v < 0 {
+			return nil, fmt.Errorf("%s: must be blank (built-in default) or >= 0 (0 disables), got %d", f.name, *f.v)
+		}
+	}
+	for _, f := range []struct {
+		name string
+		v    *int32
+	}{
+		{"stall_repetition_count", params.StallRepetitionCount},
+		{"stall_nudge_max", params.StallNudgeMax},
+		{"context_editing_keep_tool_calls", params.ContextEditingKeepToolCalls},
+	} {
+		if f.v != nil && *f.v < 0 {
+			return nil, fmt.Errorf("%s: must be blank (built-in default) or >= 0 (0 disables), got %d", f.name, *f.v)
+		}
 	}
 	// Validate the default model refs against the shared adapter/provider/model grammar BEFORE touching
 	// the DB (parity with the SettingsService RPC).
@@ -322,11 +357,19 @@ func toolUpdateSettings(ctx context.Context, pool *db.Pool, args json.RawMessage
 		StallNudgeReplyWindowSeconds:     params.StallNudgeReplyWindowSeconds,
 		StallNudgeCooldownSeconds:        params.StallNudgeCooldownSeconds,
 		StallToolHangSeconds:             params.StallToolHangSeconds,
+		MaxToolOutputBytes:               params.MaxToolOutputBytes,
+		ContextEditingKeepToolCalls:      params.ContextEditingKeepToolCalls,
 		DefaultBudgetOverrides:           budget,
 		ExecutionReapGraceSeconds:        params.ExecutionReapGraceSeconds,
 		ExecutionReapConsecutiveFailures: params.ExecutionReapConsecutiveFailures,
 		SessionAccessTokenTtlSeconds:     params.SessionAccessTokenTtlSeconds,
 		SessionRefreshTokenTtlSeconds:    params.SessionRefreshTokenTtlSeconds,
+		// Preserve columns written unconditionally by UpdateTenantSettings that this tool does not edit.
+		ExecutionRetentionEnabled:        cur.ExecutionRetentionEnabled,
+		ExecutionRetentionKeep:           cur.ExecutionRetentionKeep,
+		ExecutionRetentionVacuum:         cur.ExecutionRetentionVacuum,
+		ExecutionRetentionTimeoutSeconds: cur.ExecutionRetentionTimeoutSeconds,
+		OutboxRetentionDays:              cur.OutboxRetentionDays,
 	}
 	// Both Antigravity columns are written unconditionally on upsert, so start from the stored
 	// values and overlay only what the caller actually sent.
@@ -346,33 +389,48 @@ func toolUpdateSettings(ctx context.Context, pool *db.Pool, args json.RawMessage
 	inRow.ContextRecentTurns = cur.ContextRecentTurns
 	inRow.MemoryEnabled = cur.MemoryEnabled
 	inRow.MemoryDigestEntries = cur.MemoryDigestEntries
-	// STALL THRESHOLDS ARE DIFFERENT, and this is the one place the difference can bite.
-	if params.StallNoProgressWindowSeconds == nil {
+	clearSet := make(map[string]bool, len(params.ClearFields))
+	for _, f := range params.ClearFields {
+		if k := strings.TrimSpace(f); k != "" {
+			clearSet[k] = true
+		}
+	}
+	// STALL THRESHOLDS AND NULLABLE CAPS ARE DIFFERENT, and this is the one place the difference can bite.
+	if params.StallNoProgressWindowSeconds == nil && !clearSet["stall_no_progress_window_seconds"] {
 		inRow.StallNoProgressWindowSeconds = cur.StallNoProgressWindowSeconds
 	}
-	if params.StallNoFileDiffWindowSeconds == nil {
+	if params.StallNoFileDiffWindowSeconds == nil && !clearSet["stall_no_file_diff_window_seconds"] {
 		inRow.StallNoFileDiffWindowSeconds = cur.StallNoFileDiffWindowSeconds
 	}
-	if params.StallTextLoopWindowSeconds == nil {
+	if params.StallTextLoopWindowSeconds == nil && !clearSet["stall_text_loop_window_seconds"] {
 		inRow.StallTextLoopWindowSeconds = cur.StallTextLoopWindowSeconds
 	}
-	if params.StallRepetitionCount == nil {
+	if params.StallRepetitionCount == nil && !clearSet["stall_repetition_count"] {
 		inRow.StallRepetitionCount = cur.StallRepetitionCount
 	}
-	if params.StallRepetitionWindowSeconds == nil {
+	if params.StallRepetitionWindowSeconds == nil && !clearSet["stall_repetition_window_seconds"] {
 		inRow.StallRepetitionWindowSeconds = cur.StallRepetitionWindowSeconds
 	}
-	if params.StallNudgeMax == nil {
+	if params.StallNudgeMax == nil && !clearSet["stall_nudge_max"] {
 		inRow.StallNudgeMax = cur.StallNudgeMax
 	}
-	if params.StallNudgeReplyWindowSeconds == nil {
+	if params.StallNudgeReplyWindowSeconds == nil && !clearSet["stall_nudge_reply_window_seconds"] {
 		inRow.StallNudgeReplyWindowSeconds = cur.StallNudgeReplyWindowSeconds
 	}
-	if params.StallNudgeCooldownSeconds == nil {
+	if params.StallNudgeCooldownSeconds == nil && !clearSet["stall_nudge_cooldown_seconds"] {
 		inRow.StallNudgeCooldownSeconds = cur.StallNudgeCooldownSeconds
 	}
-	if params.StallToolHangSeconds == nil {
+	if params.StallToolHangSeconds == nil && !clearSet["stall_tool_hang_seconds"] {
 		inRow.StallToolHangSeconds = cur.StallToolHangSeconds
+	}
+	if params.MaxToolOutputBytes == nil && !clearSet["max_tool_output_bytes"] {
+		inRow.MaxToolOutputBytes = cur.MaxToolOutputBytes
+	}
+	if params.ContextEditingKeepToolCalls == nil && !clearSet["context_editing_keep_tool_calls"] {
+		inRow.ContextEditingKeepToolCalls = cur.ContextEditingKeepToolCalls
+	}
+	if clearSet["execution_retention_keep"] {
+		inRow.ExecutionRetentionKeep = nil
 	}
 	if err := inRow.ApplyBudgetJSON(budget); err != nil {
 		return nil, fmt.Errorf("invalid default_budget_overrides: %w", err)
