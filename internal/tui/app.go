@@ -17,14 +17,14 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
+	"github.com/beardedparrott/orchicon/internal/chatlimits"
 	"github.com/beardedparrott/orchicon/internal/toolclass"
 	"github.com/beardedparrott/orchicon/internal/tui/chat"
 	"github.com/beardedparrott/orchicon/internal/tui/client"
 	"github.com/beardedparrott/orchicon/internal/tui/config"
 	"github.com/beardedparrott/orchicon/internal/tui/diffs"
-	"github.com/beardedparrott/orchicon/internal/tui/files"
-	"github.com/beardedparrott/orchicon/internal/chatlimits"
 	"github.com/beardedparrott/orchicon/internal/tui/dock"
+	"github.com/beardedparrott/orchicon/internal/tui/files"
 	"github.com/beardedparrott/orchicon/internal/tui/screens/ask"
 	"github.com/beardedparrott/orchicon/internal/tui/screens/automation"
 	"github.com/beardedparrott/orchicon/internal/tui/screens/control"
@@ -290,6 +290,8 @@ type App struct {
 	fileResizePrev  int
 	// fileScrollDragging is a LIVE scrollbar drag on the file rail, the sibling of diffScrollDragging.
 	fileScrollDragging bool
+	// pendingFileCmd carries a rail command (the root listing) to the shell's command funnel.
+	pendingFileCmd tea.Cmd
 	// listSharePct is the operator's master-detail split preference for the screens (0 = the default
 	// even split).
 	listSharePct int
@@ -862,6 +864,10 @@ func (m *App) drainStaged() tea.Cmd {
 	if m.pendingDiffCmd != nil {
 		cmds = append(cmds, m.pendingDiffCmd)
 		m.pendingDiffCmd = nil
+	}
+	if m.pendingFileCmd != nil {
+		cmds = append(cmds, m.pendingFileCmd)
+		m.pendingFileCmd = nil
 	}
 	if m.pendingRailCmd != nil {
 		cmds = append(cmds, m.pendingRailCmd)

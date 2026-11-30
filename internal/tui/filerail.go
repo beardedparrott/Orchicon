@@ -221,7 +221,10 @@ func (m *App) openFileRail() tea.Cmd {
 	// Opening the rail takes the keyboard off the composer: the rail is what the operator just asked for.
 	m.setFocus(focusContent)
 	m.refreshLayout()
-	return m.rootFileRail()
+	// The root listing is STAGED rather than returned, so every entry point — the f chord's route, the
+	// /files slash command, a mouse click — reaches the rail's RPC through the shell's one command funnel.
+	m.pendingFileCmd = m.rootFileRail()
+	return nil
 }
 
 // closeFileRail hides the rail and drops any live gesture, so a drag cannot continue against a rail that
@@ -253,8 +256,13 @@ func (m *App) rootFileRail() tea.Cmd {
 
 // fileRailProjectID is the project the rail is rooted at: the active project scope, else the open
 // conversation's project. Empty means "no project resolved" and the rail says so.
+//
+// projectScopeAll and unassignedScope are SCOPE values, not project ids: projectScope DEFAULTS to
+// "__all__" on a fresh shell, so treating every non-empty scope as an id rooted the rail at a project
+// named "__all__" — an RPC refused for an unknown project, on the default launch path. They fall
+// through to the conversation's project, which is the only real id available there.
 func (m *App) fileRailProjectID() string {
-	if m.projectScope != "" {
+	if m.projectScope != "" && m.projectScope != projectScopeAll && m.projectScope != unassignedScope {
 		return m.projectScope
 	}
 	if m.active == TabAsk && m.chatConvID != "" {
@@ -341,8 +349,8 @@ func (m *App) fileRailMouse(mo tea.MouseMsg) (bool, tea.Cmd) {
 	if mo.Action == tea.MouseActionPress && mo.Button == tea.MouseButtonLeft &&
 		!m.menuHit(mo.X, mo.Y) && m.fileRailDividerHit(mo.X, mo.Y) {
 		m.fileResizing = true
-		m.fileResizeMoved = false      // a press is not yet a drag — see the release below
-		m.fileResizePrev = m.filePaneW // the override to restore if it never becomes one
+		m.fileResizeMoved = false                  // a press is not yet a drag — see the release below
+		m.fileResizePrev = m.filePaneW             // the override to restore if it never becomes one
 		m.setFilePaneW(m.fileResizeWidthFor(mo.X)) // seed the override from the column the operator grabbed
 		return true, nil
 	}

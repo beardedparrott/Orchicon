@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
 	"connectrpc.com/connect"
+	tea "github.com/charmbracelet/bubbletea"
 
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
 	"github.com/beardedparrott/orchicon/internal/tui/client"
@@ -183,7 +183,7 @@ type Model struct {
 	fileLinesW int
 	fileScroll int
 
-	focused bool
+	focused  bool
 	closeReq bool
 
 	dragActive bool
@@ -237,6 +237,14 @@ func (m *Model) ViewHeight() int {
 	}
 	return h
 }
+
+// Gen is the current root generation: a Done msg carrying a different value belongs to a root the
+// operator has already left and must be dropped. Exported so the shell and tests can build a message
+// the rail will actually accept.
+func (m *Model) Gen() int { return m.gen }
+
+// Cursor is the tree cursor row index (tree mode only; file mode scrolls instead).
+func (m *Model) Cursor() int { return m.cursor }
 
 // Mode reports the active view.
 func (m *Model) Mode() Mode { return m.mode }

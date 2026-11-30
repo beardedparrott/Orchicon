@@ -168,13 +168,13 @@ func GlobalKeyRoutes(tabs []Tab) []KeyRoute {
 			Name: "toggle file rail", Keys: "f", Scope: "global",
 			Match: func(msg tea.Msg) bool {
 				k, ok := msg.(tea.KeyMsg)
-				return ok && (k.String() == "f" || k.String() == "F")
+				return ok && (k.String() == "f" || k.String() == "F" || k.String() == "shift+f")
 			},
 			Handle: func(m *App, _ tea.Msg) bool {
 				if m.chatFocus == focusComposer {
 					return false // `f` is TEXT while composing — the composer already has it
 				}
-				m.pendingDiffCmd = m.toggleFileRail()
+				_ = m.toggleFileRail()
 				return true
 			},
 		},

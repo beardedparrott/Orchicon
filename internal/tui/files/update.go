@@ -5,8 +5,8 @@ package files
 import (
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
 	"connectrpc.com/connect"
+	tea "github.com/charmbracelet/bubbletea"
 
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
 )
@@ -20,7 +20,7 @@ var railKeys = map[string]bool{
 	"g": true, "G": true,
 	"enter": true, "l": true, "right": true,
 	"h": true, "left": true, "backspace": true,
-	"r": true,
+	"r":   true,
 	"esc": true,
 }
 
