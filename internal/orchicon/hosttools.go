@@ -717,7 +717,7 @@ func (h *HostTools) checkWorkerBashCommand(command string) error {
 		return nil
 	}
 	if rule, denied := workerrestrict.MatchCommand(command); denied {
-		return fmt.Errorf("bash: refused: the command matches the worker deny rule %q (the same rule internal/neverallow, internal/opencode, internal/claude and internal/antigravity enforce)", rule)
+		return fmt.Errorf("bash: %s", workerrestrict.CommandRefusalReason(rule))
 	}
 	if isWorkerScopedBinary(workerCommandBinary(command)) {
 		projectDir := h.base.ProjectRoot
@@ -727,7 +727,8 @@ func (h *HostTools) checkWorkerBashCommand(command string) error {
 		machine, scope := workerrestrict.ProtectedRoots(projectDir, nil)
 		for _, target := range workerBashTargets(command) {
 			if root := protectedpath.DestroyedBy(target, machine, scope); root != "" {
-				return fmt.Errorf("bash: %s", protectedpath.Refusal(target, root))
+				return fmt.Errorf("bash: %s Adapt your approach to operate only inside the worktree/project or %s and continue your task.",
+					protectedpath.Refusal(target, root), workerrestrict.ScratchDir)
 			}
 		}
 	}

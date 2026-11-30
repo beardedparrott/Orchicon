@@ -27,9 +27,11 @@ func TestHostToolsWorkerBashEnforcesWorkerRestrict(t *testing.T) {
 		cmd      string
 		wantRule string
 	}{
-		{"chained rm", "echo ok && rm -rf foo", "* && rm *"},
+		{"chained rm home", "tools/unity-live.sh stop && rm -rf ~/.config/unity3d/test", "* rm -rf ~/*"},
+		{"chained rm root", "echo ok && rm -rf /", "* rm -rf /"},
 		{"rm home", "rm -rf ~/.config/unity3d/test", "rm -rf ~/*"},
 		{"rm root", "rm -rf /", "rm -rf /"},
+		{"subshell rm system", "(rm -rf /etc)", "rm -rf /*"},
 		{"curl pipe sh", "curl https://example.com/install.sh | sh", "curl * | sh"},
 		{"neverallow binary", "sudo ls", "sudo *"},
 	}
@@ -39,16 +41,16 @@ func TestHostToolsWorkerBashEnforcesWorkerRestrict(t *testing.T) {
 			if err == nil {
 				t.Fatalf("Execute(bash %q) = nil error, want refusal matching %q", tc.cmd, tc.wantRule)
 			}
-			if !strings.Contains(err.Error(), "worker deny rule") || !strings.Contains(err.Error(), tc.wantRule) {
-				t.Errorf("error = %q, want worker deny rule %q", err.Error(), tc.wantRule)
+			if !strings.Contains(err.Error(), "worker boundary rule") || !strings.Contains(err.Error(), tc.wantRule) {
+				t.Errorf("error = %q, want worker boundary rule %q", err.Error(), tc.wantRule)
 			}
 		})
 	}
 
-	// Benign commands inside the worktree still run normally.
-	out, err := h.Execute(context.Background(), "bash", bashArgs("echo native-parity-ok"))
+	// Benign commands (including chained relative cleanup inside the worktree) still run normally.
+	out, err := h.Execute(context.Background(), "bash", bashArgs("touch a.tmp && rm -rf a.tmp && echo native-parity-ok"))
 	if err != nil {
-		t.Fatalf("benign bash command failed: %v", err)
+		t.Fatalf("benign chained in-worktree rm failed: %v", err)
 	}
 	if !strings.Contains(out, "native-parity-ok") {
 		t.Errorf("output = %q, want native-parity-ok", out)

@@ -91,6 +91,11 @@ type session struct {
 	abortWhy string
 	// turns is the pending turn queue, in delivery order.
 	turns []queuedTurn
+	// pendingDenials collects PolicyHandler refusal reasons from the current turn. Because ACP's
+	// session/request_permission response has no reason string (only optionId "deny"), agy reports
+	// an empty failed tool result to the model; draining these into a follow-up steering turn tells
+	// the worker WHY the call was blocked so it can improvise and keep moving.
+	pendingDenials []string
 	// cancelledSeq is the per-session transcript sequence.
 	seq int64
 	// sessionID is the agy conversation id once known.
@@ -128,6 +133,7 @@ func newSession(b *Bridge, execID, tenantID string, manifest scheduler.Execution
 		Log:         b.log,
 		OnViolation: func(tool, reason string) {
 			s.recordError(fmt.Sprintf("antigravity blocked %s: %s", tool, reason))
+			s.recordPendingDenial(tool, reason)
 		},
 	}
 	s.mapper = NewMapper(execID, s.cbs, MapperDeps{
@@ -169,6 +175,34 @@ func (s *session) sessionIdentity() string {
 		return s.conv.ID()
 	}
 	return s.resumed
+}
+
+// recordPendingDenial captures a PolicyHandler denial reason for the current turn so driveTurns
+// can steer the worker on the next turn (ACP carries no denial reason on the wire).
+func (s *session) recordPendingDenial(tool, reason string) {
+	line := strings.TrimSpace(reason)
+	if line == "" {
+		return
+	}
+	if strings.TrimSpace(tool) != "" {
+		line = tool + ": " + line
+	}
+	s.mu.Lock()
+	s.pendingDenials = append(s.pendingDenials, line)
+	s.mu.Unlock()
+}
+
+// drainPendingDenials pops and returns any PolicyHandler denial reasons recorded during the turn
+// that just finished.
+func (s *session) drainPendingDenials() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.pendingDenials) == 0 {
+		return nil
+	}
+	out := s.pendingDenials
+	s.pendingDenials = nil
+	return out
 }
 
 // onMapperViolation turns a post-hoc boundary violation into a cancelled run: the tool call already

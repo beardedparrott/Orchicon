@@ -26,7 +26,7 @@ func TestMapper_BoundaryDoesNotAbortBeforePermissionRejection(t *testing.T) {
 		Log: quiet(),
 	})
 
-	cmd := `git status && rm -rf ProjectSettings/Packages/`
+	cmd := `tools/unity-live.sh stop && rm -rf ~/.config/unity3d/test`
 	rawIn, _ := json.Marshal(map[string]any{"CommandLine": cmd})
 	info := acp.ToolCallInfo{
 		ToolCallID: "call-1",
@@ -71,7 +71,7 @@ func TestMapper_BoundaryStillCatchesCompletedPolicyEscape(t *testing.T) {
 		Log: quiet(),
 	})
 
-	cmd := `git status && rm -rf ProjectSettings/Packages/`
+	cmd := `tools/unity-live.sh stop && rm -rf ~/.config/unity3d/test`
 	rawIn, _ := json.Marshal(map[string]any{"CommandLine": cmd})
 	info := acp.ToolCallInfo{
 		ToolCallID: "call-escape-1",
@@ -95,7 +95,46 @@ func TestMapper_BoundaryStillCatchesCompletedPolicyEscape(t *testing.T) {
 	if n != 1 || len(violations) != 1 {
 		t.Fatalf("completed denied command recorded %d violations (%v), want 1", n, violations)
 	}
-	if !strings.Contains(why, "* && rm *") {
+	if !strings.Contains(why, "* rm -rf ~/*") {
 		t.Errorf("violation reason = %q, want matched worker deny rule", why)
+	}
+}
+
+// TestSession_PendingDenialsSteerWorkerOnNextTurn verifies that PolicyHandler denials are captured
+// and formatted into a constructive steering prompt so Antigravity workers learn WHY a command was
+// denied (ACP carries no refusal reason on the wire) and can improvise instead of guessing blind.
+func TestSession_PendingDenialsSteerWorkerOnNextTurn(t *testing.T) {
+	projectDir, worktreeDir := newPolicyDir(t)
+	s := newSession(&Bridge{log: quiet()}, "exec_steer", "tnt_dev", scheduler.ExecutionManifest{
+		ProjectDir:   projectDir,
+		WorktreePath: worktreeDir,
+	}, &followUpCallbacks{log: quiet(), execID: "exec_steer"})
+
+	dec, err := s.policy.RequestPermission(context.Background(), acp.PermissionRequest{
+		ToolCall: call("run_command", "execute", map[string]any{
+			"CommandLine": "tools/unity-live.sh stop && rm -rf ~/.config/unity3d/test",
+		}),
+		Options: []acp.PermissionOption{
+			{OptionID: "allow", Kind: acp.OptionKindAllowOnce},
+			{OptionID: "deny", Kind: acp.OptionKindRejectOnce},
+		},
+	})
+	if err != nil {
+		t.Fatalf("RequestPermission: %v", err)
+	}
+	if dec.OptionID != "deny" {
+		t.Fatalf("decision = %+v, want deny", dec)
+	}
+	denials := s.drainPendingDenials()
+	if len(denials) != 1 {
+		t.Fatalf("pending denials = %v, want 1", denials)
+	}
+	prompt := formatDenialSteeringPrompt(denials)
+	if !strings.Contains(prompt, "* rm -rf ~/*") || !strings.Contains(prompt, "improvise") {
+		t.Errorf("steering prompt lacks rule or improvisation guidance: %q", prompt)
+	}
+	// Draining a second time is empty (each denial steers once).
+	if again := s.drainPendingDenials(); len(again) != 0 {
+		t.Errorf("second drain = %v, want empty", again)
 	}
 }
