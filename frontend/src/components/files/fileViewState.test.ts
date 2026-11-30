@@ -25,9 +25,22 @@ function entry(name: string, isDir = false, size = 0): FileTreeEntry {
   });
 }
 
-function resp(init: Partial<{ text: string; size: number; truncated: boolean; isBinary: boolean; mediaType: string; content: Uint8Array }>) {
+type Bytes = Uint8Array<ArrayBuffer>;
+
+function resp(init: Partial<{
+  text: string;
+  size: number;
+  truncated: boolean;
+  isBinary: boolean;
+  mediaType: string;
+  content: Bytes;
+}>) {
+  // TextEncoder types as Uint8Array<ArrayBufferLike>; the generated message
+  // field is Uint8Array<ArrayBuffer> (protobuf owns a plain ArrayBuffer), so the
+  // whole expression is narrowed once here rather than at every call site.
+  const content = (init.content ?? new TextEncoder().encode(init.text ?? "")) as Bytes;
   return new ReadProjectFileResponse({
-    content: init.content ?? new TextEncoder().encode(init.text ?? ""),
+    content,
     size: BigInt(init.size ?? 0),
     truncated: init.truncated ?? false,
     isBinary: init.isBinary ?? false,

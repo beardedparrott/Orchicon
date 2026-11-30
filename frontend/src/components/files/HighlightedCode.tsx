@@ -9,8 +9,8 @@
 //
 // BUNDLE: this module imports `highlight.js/lib/core` plus ~16 language
 // modules — NOT the package root, which carries all ~190 languages. It is
-// reached only through `React.lazy` (see FileContent.tsx), so it lands in its
-// own async chunk and the main entry bundle is untouched.
+// reached only through a dynamic import (see FileContent.tsx), so it lands in
+// its own async chunk and the main entry bundle is untouched.
 //
 // THEME: hljs emits plain `hljs-*` class spans, so colour comes from
 // ./highlight.css keyed on the `data-hl-mode` attribute set from
@@ -18,7 +18,7 @@
 //
 // SAFETY: hljs HTML-escapes its input, so its output is safe to inject. Raw
 // file content is NEVER injected — the no-language/unknown-language path goes
-// through our own escapeHtml.
+// through escapeHtml in ./highlight.
 
 import { useMemo } from "react";
 import hljs from "highlight.js/lib/core";
@@ -41,6 +41,7 @@ import yaml from "highlight.js/lib/languages/yaml";
 
 import { useThemeStore } from "@/lib/theme-store";
 
+import { highlightToHtml } from "./highlight";
 import "./highlight.css";
 
 // Registered once, at module scope: registration is idempotent and this module
@@ -64,44 +65,6 @@ const REGISTERED: Array<[string, Parameters<typeof hljs.registerLanguage>[1]]> =
   ["yaml", yaml],
 ];
 for (const [name, def] of REGISTERED) hljs.registerLanguage(name, def);
-
-const ESCAPES: Readonly<Record<string, string>> = {
-  "&": "&amp;",
-  "<": "&lt;",
-  ">": "&gt;",
-  "\"": "&quot;",
-  "'": "&#39;",
-};
-
-/** escapeHtml makes raw text safe to inject as markup. */
-export function escapeHtml(text: string): string {
-  return text.replace(/[&<>"']/g, (c) => ESCAPES[c]);
-}
-
-export interface HighlightResultLike {
-  html: string;
-  highlighted: boolean;
-}
-
-/**
- * highlightToHtml highlights `code`, falling back to escaped plain text.
- *
- * It NEVER throws: an unregistered/unknown language, a null language, or an
- * internal hljs error all degrade to plain text rather than a broken pane.
- */
-export function highlightToHtml(code: string, language: string | null): HighlightResultLike {
-  if (!language || !hljs.getLanguage(language)) {
-    return { html: escapeHtml(code), highlighted: false };
-  }
-  try {
-    return {
-      html: hljs.highlight(code, { language, ignoreIllegals: true }).value,
-      highlighted: true,
-    };
-  } catch {
-    return { html: escapeHtml(code), highlighted: false };
-  }
-}
 
 export interface HighlightedCodeProps {
   code: string;

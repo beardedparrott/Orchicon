@@ -11,7 +11,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 // FIRST: the theme store touches `document` at module init (see the shim).
 import "@/test/theme-test-dom";
 
-import { HighlightedCode, escapeHtml, highlightToHtml } from "./HighlightedCode";
+import { HighlightedCode } from "./HighlightedCode";
+import { escapeHtml, highlightToHtml } from "./highlight";
 
 function render(code: string, language: string | null): string {
   return renderToStaticMarkup(createElement(HighlightedCode, { code, language }));

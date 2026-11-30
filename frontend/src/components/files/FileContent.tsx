@@ -177,6 +177,25 @@ export function FileContent({ state, codeView, className }: FileContentProps) {
   }
 
   // ---- text ----
+  // A zero-byte file is a REAL, successful read — distinct from loading, from a
+  // truncated read, and above all from an error. It must not render as a blank
+  // pane that a reader would take for a failure.
+  if (state.returned === 0 && state.text === "") {
+    return (
+      <div data-state="empty-file" className={cn(BASES, className)}>
+        <div className="flex shrink-0 items-center gap-2 border-b border-border/40 px-3 py-1.5">
+          <span className="truncate font-mono text-[11px] font-medium" title={state.name}>
+            {state.name}
+          </span>
+          <span className="shrink-0 text-[10px] text-muted-foreground">0 B</span>
+        </div>
+        <div className="m-3 rounded-md border border-border/40 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+          This file is empty.
+        </div>
+      </div>
+    );
+  }
+
   const isMarkdown = state.markdown;
   const showSource = !isMarkdown || mdView === "source";
 
