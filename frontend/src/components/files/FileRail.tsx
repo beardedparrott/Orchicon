@@ -7,8 +7,9 @@
 // identical, so forking them would guarantee they drift — one host would learn
 // about the next degraded state and the other would not. `layout` is the whole
 // difference: "rail" is a resizable, closable, tabbed panel with a drawer under
-// the breakpoint; "page" is a two-pane view with no close button, no handle and
-// no drawer.
+// the breakpoint; "page" is the full-page three-tier view (single tabbed pane
+// under 768px, tree | code at 768–1279px, tree | code | preview at 1280px and
+// up) with no close button, no handle and no drawer.
 //
 // IT IS NOT A CONTEXT-FILE PICKER. @/components/FileBrowser is a different
 // component with a different job (checkbox tree persisting context_files); it is
@@ -44,6 +45,12 @@ import { classifyDirState, classifyFileState } from "./fileViewState";
 // extracting it to a shared hook is a later cleanup, not a behaviour change).
 const MOBILE_BREAKPOINT = 768;
 
+// At and above this the PAGE host has room for a third pane: tree | code |
+// preview side by side instead of a Preview/Source toggle over one pane. It
+// only affects layout="page"; the rail is a fixed-width column and never has
+// the room, so its two tiers (inline / drawer) are unchanged.
+const WIDE_BREAKPOINT = 1280;
+
 function useIsNarrow(): boolean {
   const [narrow, setNarrow] = useState(
     () => typeof window !== "undefined" && window.innerWidth < MOBILE_BREAKPOINT,
@@ -57,6 +64,28 @@ function useIsNarrow(): boolean {
     return () => mq.removeEventListener?.("change", update);
   }, []);
   return narrow;
+}
+
+/**
+ * useIsWide reports whether the viewport can hold the three-pane page tier.
+ *
+ * Same idiom as useIsNarrow, including the SSR guard: `renderToStaticMarkup`
+ * has no window, and a `false` there is the safe answer (the widest tier needs
+ * the most room, so it must never be assumed).
+ */
+function useIsWide(): boolean {
+  const [wide, setWide] = useState(
+    () => typeof window !== "undefined" && window.innerWidth >= WIDE_BREAKPOINT,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia(`(min-width: ${WIDE_BREAKPOINT}px)`);
+    const update = () => setWide(mq.matches);
+    update();
+    mq.addEventListener?.("change", update);
+    return () => mq.removeEventListener?.("change", update);
+  }, []);
+  return wide;
 }
 
 export type FileRailTab = "tree" | "file";
@@ -73,7 +102,7 @@ export interface FileRailProps {
   /** Host-owned absolute path of the selected file, "" for none. */
   selectedPath: string;
   onSelectPath: (path: string) => void;
-  /** "rail" (default) = resizable panel; "page" = full-page two-pane view. */
+  /** "rail" (default) = resizable panel; "page" = full-page 1/2/3-pane view. */
   layout?: FileRailLayout;
   /** Which row edge the rail occupies. Ignored for layout="page". */
   side?: "left" | "right";
@@ -113,6 +142,7 @@ export function FileRail({
 }: FileRailProps) {
   // ---- hooks, all of them, unconditionally (see the header note) ----
   const narrow = useIsNarrow();
+  const wide = useIsWide();
   const railRef = useRef<HTMLDivElement>(null);
   // A stable stand-in container when the host supplies none, so useRailResize
   // always receives a ref object rather than a fresh one each render.
@@ -199,6 +229,17 @@ export function FileRail({
 
   const activePane = tab === "tree" ? treePane : filePane;
 
+  // THE PAGE'S THIRD PANE COMES FROM THE SAME CONTRACT. `view` pins ONE half of
+  // FileContent (source or rendered markdown) and both panes are fed the SAME
+  // `fileState`, so there is exactly one fileQuery behind the two of them — the
+  // code and preview panes can never disagree about what was read.
+  const codePane = (
+    <FileContent key={(selectedPath || "none") + ":source"} state={fileState} view="source" />
+  );
+  const previewPane = (
+    <FileContent key={(selectedPath || "none") + ":preview"} state={fileState} view="preview" />
+  );
+
   const TabButton = ({ value, label }: { value: FileRailTab; label: string }) => (
     <button
       type="button"
@@ -271,7 +312,7 @@ export function FileRail({
     );
   }
 
-  // ---- page: full-page two-pane (below the breakpoint it is single-pane) ----
+  // ---- page: tree | code | preview, degrading by viewport width ----
   if (layout === "page") {
     return (
       <div
@@ -283,12 +324,40 @@ export function FileRail({
             back to. The tabs only appear in the narrow single-pane fallback. */}
         {header(narrow, false)}
         {banner}
-        {narrow ? (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{activePane}</div>
+        {noProjectDir ? (
+          // One pane, not three: the remedy is identical whichever pane the eye
+          // lands on, and repeating it 2–3 times reads as three separate
+          // problems.
+          <div data-page-panes="0" className="flex min-h-0 flex-1 flex-col">
+            {noProjectDirPane}
+          </div>
+        ) : narrow ? (
+          <div data-page-panes="1" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {activePane}
+          </div>
+        ) : wide ? (
+          <div data-page-panes="3" className="flex min-h-0 flex-1">
+            <div data-pane="tree" className="w-72 shrink-0 overflow-auto border-r border-border/60">
+              {treePane}
+            </div>
+            <div
+              data-pane="code"
+              className="flex min-w-0 flex-1 flex-col overflow-hidden border-r border-border/60"
+            >
+              {codePane}
+            </div>
+            <div data-pane="preview" className="flex min-w-0 flex-1 flex-col overflow-hidden">
+              {previewPane}
+            </div>
+          </div>
         ) : (
-          <div className="flex min-h-0 flex-1">
-            <div className="w-72 shrink-0 overflow-auto border-r border-border/60">{treePane}</div>
-            <div className="flex min-w-0 flex-1 flex-col overflow-hidden">{filePane}</div>
+          <div data-page-panes="2" className="flex min-h-0 flex-1">
+            <div data-pane="tree" className="w-72 shrink-0 overflow-auto border-r border-border/60">
+              {treePane}
+            </div>
+            <div data-pane="file" className="flex min-w-0 flex-1 flex-col overflow-hidden">
+              {filePane}
+            </div>
           </div>
         )}
       </div>

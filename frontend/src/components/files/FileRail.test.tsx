@@ -163,7 +163,7 @@ describe("FileRail — narrow-viewport drawer (source assertions)", () => {
 });
 
 describe("FileRail — page mode", () => {
-  it("renders as a two-pane page with no close button, no handle and no drawer", () => {
+  it("renders as a page with no close button, no handle and no drawer", () => {
     const html = render({ layout: "page" });
     expect(html).toContain('data-layout="page"');
     expect(html).not.toContain('aria-label="Close file rail"');
@@ -171,6 +171,55 @@ describe("FileRail — page mode", () => {
     expect(html).not.toContain('role="dialog"');
     // Both panes are present at once, unlike the tabbed rail.
     expect(html).toContain('data-component="file-tree"');
+  });
+
+  it("falls back to the two-pane tier under SSR, where there is no window", () => {
+    // renderToStaticMarkup has no window, so useIsWide() must answer false —
+    // the WIDEST tier is the one thing that must never be assumed, because it
+    // is the layout that needs the most room.
+    const html = render({ layout: "page" });
+    expect(html).toContain('data-page-panes="2"');
+    expect(html).toContain('data-pane="tree"');
+    expect(html).toContain('data-pane="file"');
+    expect(html).not.toContain('data-page-panes="3"');
+    expect(html).not.toContain('data-pane="preview"');
+  });
+
+  it("has a three-pane WIDE tier at 1280px, with code and preview as real panes", () => {
+    expect(SRC).toContain("const WIDE_BREAKPOINT = 1280;");
+    expect(SRC).toContain("function useIsWide(): boolean");
+    expect(SRC).toContain("(min-width: ${WIDE_BREAKPOINT}px)");
+    // The tier itself: three panes, the third driven by the SAME FileContent
+    // contract with `view` pinned, so there is still one fileQuery behind it.
+    expect(SRC).toContain('data-page-panes="3"');
+    expect(SRC).toContain('data-pane="code"');
+    expect(SRC).toContain('data-pane="preview"');
+    expect(SRC).toContain('view="source"');
+    expect(SRC).toContain('view="preview"');
+    expect(SRC).toContain('data-page-panes="1"');
+    // The no-project_dir state collapses the panes instead of repeating itself
+    // in each of them.
+    expect(SRC).toContain('data-page-panes="0"');
+  });
+
+  it("runs useIsWide unconditionally, above the closed-rail early return", () => {
+    // A hook behind `if (!open) return null` would change hook ORDER the moment
+    // the rail closes and React would tear the subtree down.
+    const wideAt = CODE.indexOf("const wide = useIsWide();");
+    const narrowAt = CODE.indexOf("const narrow = useIsNarrow();");
+    const earlyReturnAt = CODE.indexOf("if (!open) return null;");
+    expect(wideAt).toBeGreaterThan(-1);
+    expect(narrowAt).toBeGreaterThan(-1);
+    expect(earlyReturnAt).toBeGreaterThan(-1);
+    expect(wideAt).toBeGreaterThan(narrowAt);
+    expect(wideAt).toBeLessThan(earlyReturnAt);
+  });
+
+  it("does not fork the file pane: the page reuses FileContent, it does not re-implement it", () => {
+    // One import of FileContent, used by rail/file/code/preview alike.
+    expect(CODE.match(/<FileContent\s/g)?.length ?? 0).toBe(3); // filePane, codePane, previewPane
+    expect(CODE).not.toContain("hljs.");
+    expect(CODE).not.toContain("<Markdown");
   });
 });
 

@@ -21,4 +21,5 @@ export type { ChordEvent } from "./fileRailChord";
 // Re-exported for hosts that render their own preview chrome around the pane
 // (the /files page does) without re-implementing the state contract.
 export { FileContent } from "./FileContent";
+export type { FileView, MarkdownView } from "./FileContent";
 export { FileTree } from "./FileTree";
