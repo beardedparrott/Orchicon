@@ -2,13 +2,17 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/beardedparrott/orchicon/internal/config"
+	"github.com/beardedparrott/orchicon/internal/localtls"
 )
 
 // extraBindRetryInterval is how long serveExtra waits before re-attempting the bridge bind after a
@@ -68,14 +72,20 @@ func listenRetryingEphemeral(addr string) (net.Listener, error) {
 	return nil, err
 }
 
-// startListeners binds the primary listener (fatal on failure) and starts the optional bridge
-// listener (best-effort, non-fatal).
+// startListeners binds the primary listener (fatal on failure), wraps it with
+// TLS+HTTP/2 according to cfg.TLS.Mode, and starts the optional bridge listener
+// (best-effort, non-fatal).
 func (s *Server) startListeners(ctx context.Context) (net.Listener, error) {
 	primary, err := s.bindPrimary()
 	if err != nil {
 		return nil, err
 	}
-	s.log.Info("listener bind set", "addrs", listenerAddrs(s.cfg))
+	primary, err = s.wrapPrimaryTLS(primary)
+	if err != nil {
+		_ = primary.Close()
+		return nil, err
+	}
+	s.log.Info("listener bind set", "addrs", listenerAddrs(s.cfg), "tls_mode", s.effectiveTLSMode())
 	if s.cfg.ExtraBind != "" {
 		if bindSetCollides(s.cfg.HTTPAddr, s.cfg.ExtraBind) {
 			// A wildcard primary already owns the extra bind's address, so serveExtra's net.Listen can NEVER
@@ -87,6 +97,79 @@ func (s *Server) startListeners(ctx context.Context) (net.Listener, error) {
 		}
 	}
 	return primary, nil
+}
+
+func (s *Server) effectiveTLSMode() string {
+	mode := strings.ToLower(strings.TrimSpace(s.cfg.TLS.Mode))
+	if mode == "" {
+		return "off"
+	}
+	return mode
+}
+
+// wrapPrimaryTLS applies TLS + HTTP/2 (ALPN "h2") to the primary listener.
+//   - "off" / "": plain TCP (HTTP/1.1 + h2c).
+//   - "on": strict TLS-only listener; errors are fatal.
+//   - "auto": single-port MuxListener serving both HTTPS/HTTP2 and plain HTTP/h2c;
+//     falls back to plain HTTP with a warning if the cert dir is unwritable.
+func (s *Server) wrapPrimaryTLS(primary net.Listener) (net.Listener, error) {
+	mode := s.effectiveTLSMode()
+	if mode == "off" {
+		return primary, nil
+	}
+
+	tlsCfg, certPath, caPath, err := s.resolveServerTLSConfig()
+	if err != nil {
+		if mode == "on" {
+			return nil, fmt.Errorf("server: tls mode=on failed to load/provision certificate: %w", err)
+		}
+		s.log.Warn("local TLS unavailable — continuing over plain HTTP/h2c", "error", err)
+		return primary, nil
+	}
+
+	if mode == "on" {
+		s.log.Info("TLS+HTTP/2 enabled (strict HTTPS)", "cert", certPath, "ca", caPath)
+		return tls.NewListener(primary, tlsCfg), nil
+	}
+
+	if s.cfg.TLS.RedirectHTTP {
+		s.redirectHTTP.Store(true)
+	}
+	s.log.Info("TLS+HTTP/2 enabled (auto dual-protocol on primary port)",
+		"cert", certPath, "ca", caPath, "redirect_browser_http", s.cfg.TLS.RedirectHTTP)
+	return localtls.NewMuxListener(primary, tlsCfg), nil
+}
+
+func (s *Server) resolveServerTLSConfig() (*tls.Config, string, string, error) {
+	if s.cfg.TLS.CertFile != "" && s.cfg.TLS.KeyFile != "" {
+		cfg, err := localtls.ServerTLSConfig(s.cfg.TLS.CertFile, s.cfg.TLS.KeyFile)
+		if err != nil {
+			return nil, "", "", err
+		}
+		return cfg, s.cfg.TLS.CertFile, "", nil
+	}
+
+	extraHosts := append([]string(nil), s.cfg.TLS.ExtraHosts...)
+	if s.cfg.ExtraBind != "" {
+		extraHosts = append(extraHosts, s.cfg.ExtraBind)
+	}
+	dir := s.cfg.TLS.Dir
+	bundle, err := localtls.Ensure(dir, extraHosts)
+	if err != nil && s.cfg.DataDir != "" {
+		// Fall back to DataDir/tls when the default user home dir is read-only.
+		fallbackDir := filepath.Join(s.cfg.DataDir, "tls")
+		if fallbackDir != dir {
+			bundle, err = localtls.Ensure(fallbackDir, extraHosts)
+		}
+	}
+	if err != nil {
+		return nil, "", "", err
+	}
+	cfg, err := localtls.ServerTLSConfig(bundle.CertPath, bundle.KeyPath)
+	if err != nil {
+		return nil, "", "", err
+	}
+	return cfg, bundle.CertPath, bundle.CAPath, nil
 }
 
 // bindSetCollides reports whether binding primary makes extra unbindable: a wildcard primary (empty

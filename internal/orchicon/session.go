@@ -88,6 +88,9 @@ type Session struct {
 	// completionProbeDeferrals bounds the consecutive unanswered-probe deferrals (runCompletionProbe):
 	// an EMPTY provider turn for a probe (zero deltas → immediate StopStop) clears nothing.
 	completionProbeDeferrals int
+	// consecutiveWorkingReplies bounds back-to-back WORKING probe answers that make no tool calls,
+	// reset to 0 whenever a real tool call executes.
+	consecutiveWorkingReplies int
 	// probeWorkStarted is the probe-startup guard (2026-09-09, transcript 01M23C2MTF1ZYYHE8ACK17PMKV):
 	// set true the first time the session executes a tool call.
 	probeWorkStarted bool
@@ -122,6 +125,15 @@ type Session struct {
 	cp CompactPolicy
 	// cs is the guarded-compaction latch + shared budget state (D1).
 	cs compactState
+	// maxToolOutputVal is the operator's per-tool-result cap (manifest → tenant settings), or 0 when unset
+	// (then the env var / built-in default apply). Resolved once at construction.
+	maxToolOutputVal int
+	// cep is the context-editing (tool-result clearing) policy, parsed from the merged settings JSON.
+	// Clearing is SEPARATE from compaction: it reclaims BYTES deterministically and never rewrites the
+	// model's decisions, so it is safe to run routinely while compaction stays the last resort.
+	cep contextEditPolicy
+	// ces is the clearing latch (reclaimed totals + the pressure band last cleared at).
+	ces contextEditState
 	// startedAt anchors the wall-clock dimension of the budget ladder.
 	startedAt time.Time
 	// toolUses counts emitted tool calls (live, for the budget ladder's tool_call_count dimension —
@@ -144,6 +156,12 @@ type Session struct {
 	// execDir is the execution's working directory (manifest.WorktreePath when provisioned, else the
 	// project dir) — the observer-fallback root for the file-edit ledger hook (opencode executionDir.
 	execDir string
+	// worktreePath is the run's OWN worktree (manifest.WorktreePath), EMPTY when the run has none.
+	//
+	// The distinction matters on a failure: execDir falls back to the project dir, and checking out or
+	// committing into the operator's own checkout is never ours to do. Only a run that owns a branch
+	// may be checkpointed.
+	worktreePath string
 	// fileEdits is the diff-pipeline ledger hook, fired once per completed registry tool result in
 	// executeTools (the single funnel every native-loop provider shares).
 	fileEdits opencode.FileEditHookFunc
@@ -261,18 +279,20 @@ func NewSession(cfg SessionConfig) (*Session, error) {
 	if execDir == "" {
 		execDir = projectDir
 	}
+	worktreePath := cfg.Manifest.WorktreePath
 	s := &Session{
-		id:         cfg.ExecRow.ID,
-		identity:   ident,
-		provider:   prov,
-		tools:      cfg.Tools,
-		dir:        filepath.Join(projectDir, ".orchicon", "sessions"),
-		log:        cfg.Log,
-		output:     &strings.Builder{},
-		projectDir: projectDir,
-		execDir:    execDir,
-		memStore:   cfg.MemoryStore,
-		startedAt:  time.Now(),
+		id:           cfg.ExecRow.ID,
+		identity:     ident,
+		provider:     prov,
+		tools:        cfg.Tools,
+		dir:          filepath.Join(projectDir, ".orchicon", "sessions"),
+		log:          cfg.Log,
+		output:       &strings.Builder{},
+		projectDir:   projectDir,
+		execDir:      execDir,
+		worktreePath: worktreePath,
+		memStore:     cfg.MemoryStore,
+		startedAt:    time.Now(),
 	}
 	s.mp = DefaultMemoryPolicy()
 	s.cp = DefaultCompactPolicy()
@@ -280,6 +300,16 @@ func NewSession(cfg SessionConfig) (*Session, error) {
 	// the existing budget transport — D4).
 	if len(cfg.Manifest.Budgets) > 0 {
 		s.cp, s.mp = policyFromSettings(cfg.Manifest.Budgets)
+		// Prefer the operator's typed setting (manifest <- tenant column). Fall back to the budget document
+		// only for a worker-level override, which is the one place a JSON value legitimately beats the tenant
+		// default.
+		s.cep = contextEditPolicyFromSettings(cfg.Manifest.Budgets)
+		if m := cfg.Manifest.ContextEditingKeepToolCalls; m != nil && *m > 0 {
+			s.cep.KeepToolCalls = int(*m)
+		}
+		if m := cfg.Manifest.MaxToolOutputBytes; m != nil && *m > 0 {
+			s.maxToolOutputVal = int(*m)
+		}
 		s.cs.budget = opencode.ParseBudgetLadder(cfg.Manifest.Budgets)
 		s.cs.spend = opencode.NewBudgetSpend()
 	}

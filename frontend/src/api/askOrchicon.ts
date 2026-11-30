@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { askOrchiconClient } from "@/api/clients";
 import type { Conversation } from "@/api/gen/orchicon/api/v1/ask_orchicon_pb";
 import type { ChatMessage } from "@/api/gen/orchicon/api/v1/ask_orchicon_pb";
@@ -89,6 +89,35 @@ export function useGetConversation(id: string) {
   });
 }
 
+/**
+ * seedConversationCache writes a server-confirmed Conversation (or partial fullsend patch) into both
+ * the detail cache (`askKeys.conversation(id)`) and any cached list entry (`askKeys.conversations`) so
+ * transitions and mutations never flash stale state while invalidation refetches.
+ */
+export function seedConversationCache(
+  qc: QueryClient,
+  id: string,
+  conv: Conversation | undefined,
+  patch?: { fullsend?: boolean },
+): void {
+  if (conv) {
+    qc.setQueryData(askKeys.conversation(id), conv);
+    qc.setQueryData<Conversation[] | undefined>(askKeys.conversations, (prev) =>
+      prev?.map((c) => (c.id === id ? conv : c)),
+    );
+    return;
+  }
+  if (patch?.fullsend !== undefined) {
+    const enabled = patch.fullsend;
+    qc.setQueryData<Conversation | undefined>(askKeys.conversation(id), (prev) =>
+      prev ? ({ ...prev, fullsend: enabled } as Conversation) : prev,
+    );
+    qc.setQueryData<Conversation[] | undefined>(askKeys.conversations, (prev) =>
+      prev?.map((c) => (c.id === id ? ({ ...c, fullsend: enabled } as Conversation) : c)),
+    );
+  }
+}
+
 export function useCreateConversation() {
   const qc = useQueryClient();
   return useMutation({
@@ -110,7 +139,10 @@ export function useCreateConversation() {
       });
       return res.conversation as Conversation | undefined;
     },
-    onSuccess: () => {
+    onSuccess: (conv) => {
+      if (conv?.id) {
+        qc.setQueryData(askKeys.conversation(conv.id), conv);
+      }
       qc.invalidateQueries({ queryKey: askKeys.conversations });
     },
   });
@@ -131,7 +163,8 @@ export function useSetConversationProject() {
       });
       return res.conversation as Conversation | undefined;
     },
-    onSuccess: (_data, variables) => {
+    onSuccess: (conv, variables) => {
+      seedConversationCache(qc, variables.id, conv);
       qc.invalidateQueries({ queryKey: askKeys.conversations });
       qc.invalidateQueries({ queryKey: askKeys.conversation(variables.id) });
     },
@@ -390,9 +423,10 @@ export function useSetConversationFullsend() {
       });
       return res.conversation as Conversation | undefined;
     },
-    onSuccess: (_data, variables) => {
-      // Both keys: the composer reads the control's state off the conversation row, and the
-      // sidebar/rail list carries the same field.
+    onSuccess: (conv, variables) => {
+      // Seed the detail cache (and list entry) immediately so activeConv cannot linger with a
+      // stale fullsend flag while invalidation refetches.
+      seedConversationCache(qc, variables.id, conv, { fullsend: variables.enabled });
       qc.invalidateQueries({ queryKey: askKeys.conversations });
       qc.invalidateQueries({ queryKey: askKeys.conversation(variables.id) });
     },

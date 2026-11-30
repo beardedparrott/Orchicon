@@ -66,6 +66,10 @@ func main() {
 			os.Exit(runClaudeHook(os.Stdin, os.Stdout))
 		case "run-context":
 			os.Exit(runRunContext(os.Args[2:], log))
+		case "secret":
+			// `orchicon secret get <NAME>` — the worker's fetch-on-demand credential door. See secret.go
+			// for why this is a command and not an environment variable.
+			os.Exit(runSecret(os.Args[2:], os.Stdout, os.Stderr))
 		case "runtime-daemon":
 			os.Exit(exitOnErr(runRuntimeDaemon(os.Args[2:], log)))
 		case "runtime-supervisor":
@@ -101,6 +105,8 @@ func main() {
 			os.Exit(exitOnErr(runLogs(os.Args[2:])))
 		case "notices":
 			os.Exit(runNotices(os.Args[2:]))
+		case "tls":
+			os.Exit(exitOnErr(runTLS(os.Args[2:], os.Stdout)))
 		case "e2e":
 			// AN INTERRUPT IS NOT A FAILURE. Ctrl-C cancels the run's context so its cleanup can fire,
 			// which surfaces as context.Canceled — reporting that as an error buries the fact that the
@@ -336,14 +342,17 @@ func printHelp() {
 		{cmd: bin + " status [instance]", desc: []string{
 			"Report whether the instance is up: the plane, the services, where the logs are",
 			"and where the web UI is. Also names the start and stop commands."}},
+		{cmd: bin + " tls <install|uninstall|status|path>", desc: []string{
+			"Manage the per-user local Root CA, localhost leaf certificate, and OS/browser",
+			"trust store registration so local browsers use HTTP/2 over HTTPS cleanly."}},
 		{cmd: bin + " logs [instance]", desc: []string{
 			"Print the plane's recent log lines and then follow it, the way `tail -f` does.",
 			"The path is also printed by `status` and by `start`."}},
 		{cmd: bin + " e2e [flags]", desc: []string{
-			"Exercise Ask in both modes across every adapter, build a six-task epic pinned to",
-			"Quick Work, dispatch it (with -dispatch) and report. Uses your `orch` profile for the",
-			"plane and credential, so an INSTALLED copy needs no Makefile or Go toolchain.",
-			"-local-only skips runtime-mode tasks (no container engine); -keep skips cleanup."}},
+			"Exercise Ask in both modes across every adapter, build an eight-task epic pinned to",
+			"Quick Work (local + runtime across up to 4 adapters), launch it (with -launch) and report.",
+			"Uses your `orch` profile for the plane and credential, so an INSTALLED copy needs no Makefile or Go toolchain.",
+			"-local-only skips runtime-mode tasks (no container engine); -cleanup removes created artifacts."}},
 		{cmd: bin + " restart", desc: []string{
 			"Restart the instance so its components re-read their environment.",
 			"Use this after installing an adapter CLI or changing PATH: a plane inherits its",
@@ -381,6 +390,7 @@ func printHelp() {
 		{cmd: bin + " backfill-pr", desc: []string{"Backfill real PR URLs for completed git-backed runs"}},
 		{cmd: bin + " prune-executions", desc: []string{"Report (or with --apply, delete) executions older than the newest N"}},
 		{cmd: bin + " run-context", desc: []string{"Print a run's .orchicon archive (steps/summary) for context-by-reference"}},
+		{cmd: bin + " secret get", desc: []string{"Print a tenant secret granted to THIS execution (audited; for workers, not humans)"}},
 
 		{section: "Integration helpers (invoked by the runtime, not usually by hand):"},
 		{cmd: bin + " mcp", desc: []string{"Run the MCP stdio server (for opencode tool integration)"}},
@@ -454,7 +464,13 @@ func runMCP(ctx context.Context, args []string, log *slog.Logger) int {
 		}
 		// The run-state dir is where the todo snapshot the PLANE reads is written.
 		runState := worktree.RunStateDir(pr, os.Getenv("ORCHICON_MCP_WORKFLOW_RUN_ID"))
-		mcpSrv := mcp.New(log, nil, mcp.NewWorktreeRegistry(wd, pr, runState))
+		reg := mcp.NewWorktreeRegistry(wd, pr, runState)
+		// ORCHICON_MCP_TODOS_ONLY=1: the agent has its own file tools (agy), so expose ONLY
+		// todowrite/todoread rather than duplicating read/write/edit.
+		if os.Getenv("ORCHICON_MCP_TODOS_ONLY") == "1" {
+			reg = mcp.NewTodosOnlyRegistry(wd, pr, runState)
+		}
+		mcpSrv := mcp.New(log, nil, reg)
 		log.Info("mcp server started (worktree tools, stdio transport)",
 			"worktree", wd, "project", pr, "run_state", runState)
 		if err := mcpSrv.Run(ctx); err != nil {

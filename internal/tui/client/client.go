@@ -4,7 +4,6 @@ package client
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,6 +14,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1/apiv1connect"
+	"github.com/beardedparrott/orchicon/internal/localtls"
 )
 
 // VersionzResponse is the JSON body of GET /versionz (public endpoint,
@@ -156,7 +156,8 @@ func (c *Clients) sessionHolder() *tokenHolder {
 func New(opts Options) *Clients {
 	httpClient := &http.Client{
 		Transport: &http.Transport{
-			TLSClientConfig:     &tls.Config{InsecureSkipVerify: opts.InsecureSkipVerify},
+			TLSClientConfig:     localtls.ClientTLSConfig("", opts.InsecureSkipVerify),
+			ForceAttemptHTTP2:   true,
 			TLSHandshakeTimeout: 10 * time.Second,
 			DialContext: (&net.Dialer{
 				Timeout:   15 * time.Second,
@@ -245,7 +246,10 @@ func scCurrent(sc *SessionClient) func() string {
 func Ping(ctx context.Context, baseURL string, insecure bool) (*VersionzResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	tr := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: insecure}}
+	tr := &http.Transport{
+		TLSClientConfig:   localtls.ClientTLSConfig("", insecure),
+		ForceAttemptHTTP2: true,
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(baseURL, "/")+"/versionz", nil)
 	if err != nil {
 		return nil, fmt.Errorf("versionz request: %w", err)
@@ -289,7 +293,10 @@ func Login(ctx context.Context, baseURL string, insecure bool, username, passwor
 	if err != nil {
 		return nil, err
 	}
-	tr := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: insecure}}
+	tr := &http.Transport{
+		TLSClientConfig:   localtls.ClientTLSConfig("", insecure),
+		ForceAttemptHTTP2: true,
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/auth/local-login", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("login request: %w", err)

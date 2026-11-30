@@ -100,7 +100,10 @@ export function DiffSidebar({
   width = RAIL_DEFAULT_WIDTH,
   onWidthChange,
 }: DiffSidebarProps) {
-  const { edits, loading, error } = useSessionFileEdits(ownerKind, ownerId, isLive);
+  // Only fetch the ledger and subscribe to live edits when the sidebar is actually open.
+  // Keeping this disabled while closed prevents hidden DiffSidebars on Ask and Execution
+  // pages from spending HTTP sockets and RPCs nobody is viewing.
+  const { edits, loading, error } = useSessionFileEdits(ownerKind, ownerId, open && isLive, open);
   const narrow = useIsNarrow();
   // The rail reads its OWN measured width (host-set inline width OR the 480px
   // default) and collapses to one column below MIN_SIDE_BY_SIDE_PX. Hooks are

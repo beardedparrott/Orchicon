@@ -486,6 +486,10 @@ function DefaultsTab() {
   const [draftBudgetWallClock, setDraftBudgetWallClock] = useState("");
   const [draftBudgetToolCalls, setDraftBudgetToolCalls] = useState("");
   const [draftCompactMaxTurns, setDraftCompactMaxTurns] = useState("");
+  // Context hygiene: typed tenant settings (not budget-JSON keys), same as every other field here.
+  // Context editing drops BYTES (free, deterministic) where compaction rewrites MEANING (a model call).
+  const [draftKeepToolCalls, setDraftKeepToolCalls] = useState("");
+  const [draftMaxToolOutputBytes, setDraftMaxToolOutputBytes] = useState("");
   const [draftCompactTiers, setDraftCompactTiers] = useState<CompactTiers>(defaultCompactTiers);
   const [draftWarn, setDraftWarn] = useState<BudgetWarnings>(emptyWarnings);
   const [draftReapGrace, setDraftReapGrace] = useState("");
@@ -501,6 +505,11 @@ function DefaultsTab() {
   const [draftRetentionVacuum, setDraftRetentionVacuum] = useState(true);
   const [draftRetentionTimeout, setDraftRetentionTimeout] = useState("");
   const [draftOutboxRetentionDays, setDraftOutboxRetentionDays] = useState("");
+  // Antigravity (agy): which Google credential agy authenticates with, and whether it may send
+  // usage telemetry. Both are sent on EVERY save — the telemetry column is written
+  // unconditionally server-side, so a client that omitted it would silently turn it off.
+  const [draftAntigravityAuthMethod, setDraftAntigravityAuthMethod] = useState("oauth-personal");
+  const [draftAntigravityShareTelemetry, setDraftAntigravityShareTelemetry] = useState(false);
   const [saving, setSaving] = useState(false);
   // Save errors MUST surface (QA round 3: try/finally with no catch
   // swallowed them — a rejected save looked identical to a successful one,
@@ -526,6 +535,8 @@ function DefaultsTab() {
       setDraftBudgetWallClock(budget.wallClockSeconds);
       setDraftBudgetToolCalls(budget.toolCallCount);
       setDraftCompactMaxTurns(budget.compactMaxTurns);
+      setDraftKeepToolCalls(String(settings.contextEditingKeepToolCalls ?? ""));
+      setDraftMaxToolOutputBytes(String(settings.maxToolOutputBytes ?? ""));
       setDraftCompactTiers(budget.compactTiers);
       setDraftWarn(budget.warnings);
       setDraftReapGrace(String(settings.executionReapGraceSeconds ?? ""));
@@ -549,6 +560,8 @@ function DefaultsTab() {
       setDraftOutboxRetentionDays(
         settings.outboxRetentionDays ? String(settings.outboxRetentionDays) : "",
       );
+      setDraftAntigravityAuthMethod(settings.antigravityAuthMethod || "oauth-personal");
+      setDraftAntigravityShareTelemetry(settings.antigravityShareTelemetry ?? false);
     }
   }, [settings]);
 
@@ -574,8 +587,14 @@ function DefaultsTab() {
           draftBudgetWallClock,
           draftBudgetToolCalls,
           draftCompactMaxTurns,
+          "", // maxToolOutputBytes is a typed tenant setting now, not a budget-document key
           draftCompactTiers,
           draftWarn,
+          // The document this form was seeded from, so blocks it does not render survive a Save instead
+          // of being silently deleted by the rebuild. `settings` is optional at this point in the render
+          // (the form only exists once it has loaded), so this is guarded rather than non-null asserted:
+          // an unseeded form has nothing to preserve and must not crash the save.
+          settings?.defaultBudgetOverrides,
         ),
         executionReapGraceSeconds: BigInt(parseInt(draftReapGrace) || 0),
         executionReapConsecutiveFailures: parseInt(draftReapFailures) || 0,
@@ -591,8 +610,18 @@ function DefaultsTab() {
         executionRetentionKeep:
           draftRetentionKeep.trim() === "" ? undefined : BigInt(parseInt(draftRetentionKeep) || 0),
         executionRetentionVacuum: draftRetentionVacuum,
+        // Typed tenant settings, carried like executionRetentionKeep: blank = undefined = "leave as
+        // stored" (NULL means the env/built-in default); a typed number, 0 included, is the value.
+        maxToolOutputBytes:
+          draftMaxToolOutputBytes.trim() === ""
+            ? undefined
+            : BigInt(parseInt(draftMaxToolOutputBytes) || 0),
+        contextEditingKeepToolCalls:
+          draftKeepToolCalls.trim() === "" ? undefined : parseInt(draftKeepToolCalls) || 0,
         executionRetentionTimeoutSeconds: parseInt(draftRetentionTimeout) || 0,
         outboxRetentionDays: parseInt(draftOutboxRetentionDays) || 0,
+        antigravityAuthMethod: draftAntigravityAuthMethod,
+        antigravityShareTelemetry: draftAntigravityShareTelemetry,
       });
     } catch (e) {
       // Surface the rejection (validation errors included) — never swallow.
@@ -773,7 +802,22 @@ function DefaultsTab() {
                 onChange={setDraftCompactMaxTurns}
                 placeholder="never"
               />
+              <StallField
+                label="Tool output cap (bytes)"
+                description="How much of a single tool's output stays in context. Every byte kept here is re-sent on every later turn, so this is the biggest lever on per-turn cost. Oversized output is truncated head+tail and the full payload is written to .orchicon/outputs/<execution>/ so the worker can read the rest instead of re-running. Empty = 131072 (128 KiB)."
+                value={draftMaxToolOutputBytes}
+                onChange={setDraftMaxToolOutputBytes}
+                placeholder="131072"
+              />
             </div>
+
+            <StallField
+              label="Keep last N tool results"
+              description="Context editing: only the newest N tool results stay verbatim; older ones are replaced by a stub naming the tool and its arguments, so the agent still knows the call happened without paying for its output every turn. This is a tool-call count rather than a share of the window on purpose — cost is driven by the absolute number of tokens re-sent per turn, so a percentage-of-window trigger never fires on a large-window model. Errors are never stubbed. Empty = off."
+              value={draftKeepToolCalls}
+              onChange={setDraftKeepToolCalls}
+              placeholder="off (e.g. 20)"
+            />
 
             <BudgetWarningsEditor
               value={draftWarn}
@@ -843,6 +887,60 @@ function DefaultsTab() {
               onChange={setDraftMaxConcurrentRuns}
               placeholder="0"
             />
+          </CardContent>
+        </Card>
+      )}
+
+      {!isLoading && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Antigravity (Google agy)</CardTitle>
+            <CardDescription>
+              How Orchicon's Antigravity adapter signs in to Google's own <code>agy</code> binary, and
+              whether agy may send usage telemetry. Orchicon runs agy; it never reads or stores your
+              Google credentials.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-4">
+            <label className="grid gap-2">
+              <span className="font-medium">Auth method</span>
+              <select
+                className="h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm"
+                value={draftAntigravityAuthMethod}
+                onChange={(e) => setDraftAntigravityAuthMethod(e.target.value)}
+              >
+                <option value="oauth-personal">Personal Google sign-in (oauth-personal)</option>
+                <option value="oauth-business">Google Workspace (oauth-business)</option>
+                <option value="gemini-api-key">Gemini API key (gemini-api-key)</option>
+                <option value="agent-platform">Agent platform (agent-platform)</option>
+              </select>
+              <span className="text-xs text-muted-foreground">
+                Personal sign-in reuses the CLI&apos;s cached login. It cannot be used inside a
+                runtime container — a container run needs the Gemini API key, read from the tenant
+                secret <code>GEMINI_API_KEY</code>.
+              </span>
+            </label>
+
+            {draftAntigravityAuthMethod === "oauth-personal" && settings?.antigravityTosNotice ? (
+              <p className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200">
+                {settings.antigravityTosNotice}
+              </p>
+            ) : null}
+
+            <label className="flex items-start gap-3">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={draftAntigravityShareTelemetry}
+                onChange={(e) => setDraftAntigravityShareTelemetry(e.target.checked)}
+              />
+              <span>
+                <span className="font-medium">Share agy usage telemetry with Google</span>
+                <span className="block text-xs text-muted-foreground">
+                  Off by default: agy is launched with <code>--disable-telemetry</code> unless you opt in.
+                </span>
+              </span>
+            </label>
           </CardContent>
         </Card>
       )}
