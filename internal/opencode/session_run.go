@@ -154,18 +154,10 @@ func completionProbeGrace() time.Duration {
 
 // initNudgeTuning resolves the session's nudge knobs: manifest (tenant settings) value first,
 // env-var fallback, then code default.
+// toolHangWindow delegates to toolHangDefaultWindow (progress.go — 600s) so the actuator and the
+// progress monitor never drift on the built-in default.
 func toolHangWindow() time.Duration {
-	if v := os.Getenv("ORCHICON_STALL_TOOL_HANG_WINDOW"); v != "" {
-		if d, err := time.ParseDuration(v); err == nil {
-			return d
-		}
-	}
-	if v := os.Getenv("ORCHICON_TOOL_HANG_WINDOW"); v != "" {
-		if d, err := time.ParseDuration(v); err == nil {
-			return d
-		}
-	}
-	return 180 * time.Second
+	return toolHangDefaultWindow()
 }
 
 func (r *sessionRun) initNudgeTuning() {
@@ -187,7 +179,7 @@ func (r *sessionRun) initNudgeTuning() {
 	if m := r.manifest.StallNudgeCooldownSeconds; m != nil && os.Getenv("ORCHICON_STALL_NUDGE_COOLDOWN") == "" {
 		r.nudgeCooldownVal = time.Duration(*m) * time.Second
 	}
-	// Tool-hang watchdog: nil keeps the env/code default (180s); an explicit 0
+	// Tool-hang watchdog: nil keeps the env/code default (600s); an explicit 0
 	// resolves to a zero duration, which the watchdog gates on — disabled.
 	if m := r.manifest.StallToolHangSeconds; m != nil && os.Getenv("ORCHICON_STALL_TOOL_HANG_WINDOW") == "" && os.Getenv("ORCHICON_TOOL_HANG_WINDOW") == "" {
 		r.toolHangWindowVal = time.Duration(*m) * time.Second

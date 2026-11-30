@@ -111,7 +111,7 @@ export class TenantSettings extends Message<TenantSettings> {
    * injected as the next user turn (session and cache prefix fully
    * preserved). Latched once per session; an unheeded hang escalates to the
    * stall/liveness layer (probe → fatal).
-   * Blank = default 180s; 0 disables. Negative is the OLD spelling of
+   * Blank = default 600s; 0 disables. Negative is the OLD spelling of
    * "disabled" and is now rejected — see the section comment above.
    *
    * @generated from field: optional int64 stall_tool_hang_seconds = 34;

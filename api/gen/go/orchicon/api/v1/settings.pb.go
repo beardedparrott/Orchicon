@@ -73,7 +73,7 @@ type TenantSettings struct {
 	// injected as the next user turn (session and cache prefix fully
 	// preserved). Latched once per session; an unheeded hang escalates to the
 	// stall/liveness layer (probe → fatal).
-	// Blank = default 180s; 0 disables. Negative is the OLD spelling of
+	// Blank = default 600s; 0 disables. Negative is the OLD spelling of
 	// "disabled" and is now rejected — see the section comment above.
 	StallToolHangSeconds *int64 `protobuf:"varint,34,opt,name=stall_tool_hang_seconds,json=stallToolHangSeconds,proto3,oneof" json:"stall_tool_hang_seconds,omitempty"`
 	// --- Context hygiene: how many tool results stay verbatim ---

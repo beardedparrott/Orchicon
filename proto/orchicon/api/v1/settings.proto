@@ -65,8 +65,8 @@ message TenantSettings {
   // These tune the nudge-first routing: an advisory stall (text_loop /
   // repetition / no_file_progress) nudges the live session first, and only
   // escalates to a fatal kill + recovery after the nudge budget is spent.
-  // Each field has an env-var counterpart (ORCHICON_STALL_NUDGE_*). Zero
-  // means "use the env var or code default".
+  // Each field has an env-var counterpart (ORCHICON_STALL_NUDGE_*). Blank =
+  // built-in default (or env var); 0 = disabled.
 
   // Max nudges sent to a live session before an advisory stall escalates to
   // a fatal kill + recovery. Blank = default 2; 0 disables.
@@ -86,7 +86,7 @@ message TenantSettings {
   // injected as the next user turn (session and cache prefix fully
   // preserved). Latched once per session; an unheeded hang escalates to the
   // stall/liveness layer (probe → fatal).
-  // Blank = default 180s; 0 disables. Negative is the OLD spelling of
+  // Blank = default 600s; 0 disables. Negative is the OLD spelling of
   // "disabled" and is now rejected — see the section comment above.
   optional int64 stall_tool_hang_seconds = 34;
 

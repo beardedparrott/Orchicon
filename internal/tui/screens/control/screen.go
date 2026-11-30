@@ -117,7 +117,7 @@ type Model struct {
 	rpcCreateWebhook               func(ctx context.Context, r *apiv1.CreateSubscriptionRequest) error
 	rpcUpdateWebhook               func(ctx context.Context, r *apiv1.UpdateSubscriptionRequest) error
 	rpcDeleteWebhook               func(ctx context.Context, id string) error
-	rpcUpdateSettings              func(ctx context.Context, s *apiv1.TenantSettings) error
+	rpcUpdateSettings              func(ctx context.Context, s *apiv1.TenantSettings, clearFields []string) error
 	rpcAddPermissionPolicyEntry    func(ctx context.Context, r *apiv1.AddPermissionPolicyEntryRequest) error
 	rpcRemovePermissionPolicyEntry func(ctx context.Context, r *apiv1.RemovePermissionPolicyEntryRequest) error
 	rpcCreateProvider              func(ctx context.Context, r *apiv1.ProviderCreateCustomRequest) error
@@ -271,11 +271,14 @@ func New(cl *client.Clients, reg *subs.Registry, opts ...Option) *Model {
 		_, err := m.cl.Webhooks.DeleteSubscription(ctx, connect.NewRequest(&apiv1.DeleteSubscriptionRequest{Id: id}))
 		return err
 	}
-	m.rpcUpdateSettings = func(ctx context.Context, s *apiv1.TenantSettings) error {
+	m.rpcUpdateSettings = func(ctx context.Context, s *apiv1.TenantSettings, clearFields []string) error {
 		if m.cl == nil || m.cl.Settings == nil {
 			return errNoClient("settings")
 		}
-		_, err := m.cl.Settings.UpdateSettings(ctx, connect.NewRequest(&apiv1.UpdateSettingsRequest{Settings: s}))
+		_, err := m.cl.Settings.UpdateSettings(ctx, connect.NewRequest(&apiv1.UpdateSettingsRequest{
+			Settings:    s,
+			ClearFields: clearFields,
+		}))
 		return err
 	}
 	m.rpcAddPermissionPolicyEntry = func(ctx context.Context, r *apiv1.AddPermissionPolicyEntryRequest) error {
@@ -995,7 +998,9 @@ func (m *Model) detail(ctx context.Context, src, id string) (string, []kit2.Fiel
 			{Key: "stall repetition count", Value: fmtStallCount(s.StallRepetitionCount, 5)},
 			{Key: "stall repetition window", Value: fmtStallDim(s.StallRepetitionWindowSeconds, 300)},
 			{Key: "stall nudge max", Value: fmtStallCount(s.StallNudgeMax, 2)},
-			{Key: "stall tool-hang", Value: fmtStallDim(s.StallToolHangSeconds, 180)},
+			{Key: "stall nudge reply window", Value: fmtStallDim(s.StallNudgeReplyWindowSeconds, 300)},
+			{Key: "stall nudge cooldown", Value: fmtStallDim(s.StallNudgeCooldownSeconds, 60)},
+			{Key: "stall tool-hang", Value: fmtStallDim(s.StallToolHangSeconds, 600)},
 			{Key: "exec reap grace", Value: screenkit.FmtInt64(s.GetExecutionReapGraceSeconds()) + "s"},
 			{Key: "exec reap failures", Value: screenkit.FmtInt(int(s.GetExecutionReapConsecutiveFailures()))},
 			{Key: "default budget overrides", Value: s.GetDefaultBudgetOverrides()},
@@ -1582,6 +1587,27 @@ func (m *Model) settingsForm() *kit2.Form {
 		out.StallToolHangSeconds = optI64(v["stall_tool_hang_seconds"])
 		out.MaxToolOutputBytes = optI64(v["max_tool_output_bytes"])
 		out.ContextEditingKeepToolCalls = optI32(v["context_editing_keep_tool_calls"])
+		// Full-form save: every nullable field left blank is named in clearFields so the server
+		// resets a previously stored value (including 0 = disabled) back to NULL (built-in default).
+		var clearFields []string
+		for _, name := range []string{
+			"stall_no_progress_window_seconds",
+			"stall_no_file_diff_window_seconds",
+			"stall_text_loop_window_seconds",
+			"stall_repetition_count",
+			"stall_repetition_window_seconds",
+			"stall_nudge_max",
+			"stall_nudge_reply_window_seconds",
+			"stall_nudge_cooldown_seconds",
+			"stall_tool_hang_seconds",
+			"max_tool_output_bytes",
+			"context_editing_keep_tool_calls",
+			"execution_retention_keep",
+		} {
+			if strings.TrimSpace(v[name]) == "" {
+				clearFields = append(clearFields, name)
+			}
+		}
 		out.ExecutionReapGraceSeconds = i64Of0(v["execution_reap_grace_seconds"])
 		out.ExecutionReapConsecutiveFailures = int32(i64Of0(v["execution_reap_consecutive_failures"]))
 		// The individual fields are composed back into the transport JSON the server merges into its typed
@@ -1614,7 +1640,7 @@ func (m *Model) settingsForm() *kit2.Form {
 		out.SessionRefreshTokenTtlSeconds = i64Of0(v["session_refresh_token_ttl_seconds"])
 		return m.Mutate(mutate.Request{
 			Name: "save settings", Source: "settings",
-			Do: func(ctx context.Context) error { return m.rpcUpdateSettings(ctx, out) },
+			Do: func(ctx context.Context) error { return m.rpcUpdateSettings(ctx, out, clearFields) },
 		}), nil
 	}
 	return f

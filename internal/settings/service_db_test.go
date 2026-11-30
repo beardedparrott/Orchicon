@@ -117,6 +117,26 @@ func TestUpdateSettingsPartialSaveKeepsStallWindows(t *testing.T) {
 	if after.StallNoProgressWindowSeconds == nil || *after.StallNoProgressWindowSeconds != 0 {
 		t.Fatalf("an explicit 0 (DISABLED) did not take effect (got %v) — the merge must not swallow a value the client sent", after.StallNoProgressWindowSeconds)
 	}
+
+	// AND A FULL-FORM CLEAR (clear_fields) RESETS A STORED 0 BACK TO NULL (BUILT-IN DEFAULT).
+	if _, err := svc.UpdateSettings(tctx, connect.NewRequest(&apiv1.UpdateSettingsRequest{
+		Settings:    &apiv1.TenantSettings{},
+		ClearFields: []string{"stall_no_progress_window_seconds"},
+	})); err != nil {
+		t.Fatalf("clear_fields save: %v", err)
+	}
+	read3, err := pool.BeginTenantTx(ctx, probeTenant)
+	if err != nil {
+		t.Fatalf("begin read3: %v", err)
+	}
+	defer read3.Rollback(ctx)
+	cleared, err := db.GetTenantSettings(ctx, read3.Tx, probeTenant)
+	if err != nil {
+		t.Fatalf("read settings after clear: %v", err)
+	}
+	if cleared.StallNoProgressWindowSeconds != nil {
+		t.Fatalf("clear_fields did not reset stall_no_progress_window_seconds to NULL (got %d)", *cleared.StallNoProgressWindowSeconds)
+	}
 }
 
 // TestUpdateSettingsRoundTripsContextEditing is the reported bug, end to end, through the real Service:

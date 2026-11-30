@@ -568,60 +568,98 @@ function DefaultsTab() {
   async function handleSave() {
     setSaving(true);
     setSaveError(null);
+    // Nullable optional fields have THREE distinct states:
+    //   blank -> undefined + named in clearFields (server stores NULL -> built-in default)
+    //   "0"   -> explicit 0 (disables the stall check / "keep nothing" for retention)
+    //   ">0"  -> explicit override
+    // Never coerce blank with `parseInt(v) || 0`: that silently turned every untouched stall field
+    // into explicit 0 (DISABLED) on every Save.
+    const optBigInt = (raw: string): bigint | undefined => {
+      const s = raw.trim();
+      if (s === "") return undefined;
+      const n = Number.parseInt(s, 10);
+      return Number.isNaN(n) ? undefined : BigInt(n);
+    };
+    const optInt = (raw: string): number | undefined => {
+      const s = raw.trim();
+      if (s === "") return undefined;
+      const n = Number.parseInt(s, 10);
+      return Number.isNaN(n) ? undefined : n;
+    };
+    const clearFields: string[] = [];
+    const markClear = (name: string, raw: string) => {
+      if (raw.trim() === "") clearFields.push(name);
+    };
+    markClear("stall_no_progress_window_seconds", draftNoProgress);
+    markClear("stall_no_file_diff_window_seconds", draftNoFileDiff);
+    markClear("stall_text_loop_window_seconds", draftTextLoop);
+    markClear("stall_repetition_count", draftRepetitionCount);
+    markClear("stall_repetition_window_seconds", draftRepetitionWindow);
+    markClear("stall_nudge_max", draftNudgeMax);
+    markClear("stall_nudge_reply_window_seconds", draftNudgeReplyWindow);
+    markClear("stall_nudge_cooldown_seconds", draftNudgeCooldown);
+    markClear("stall_tool_hang_seconds", draftToolHang);
+    markClear("max_tool_output_bytes", draftMaxToolOutputBytes);
+    markClear("context_editing_keep_tool_calls", draftKeepToolCalls);
+    markClear("execution_retention_keep", draftRetentionKeep);
+
     try {
       await updateSettings.mutateAsync({
-        defaultWorkerModel: draftWorkerModel,
-        defaultAskOrchiconModel: draftAskOrchiconModel,
-        stallNoProgressWindowSeconds: BigInt(parseInt(draftNoProgress) || 0),
-        stallNoFileDiffWindowSeconds: BigInt(parseInt(draftNoFileDiff) || 0),
-        stallTextLoopWindowSeconds: BigInt(parseInt(draftTextLoop) || 0),
-        stallRepetitionCount: parseInt(draftRepetitionCount) || 0,
-        stallRepetitionWindowSeconds: BigInt(parseInt(draftRepetitionWindow) || 0),
-        stallNudgeMax: parseInt(draftNudgeMax) || 0,
-        stallNudgeReplyWindowSeconds: BigInt(parseInt(draftNudgeReplyWindow) || 0),
-        stallNudgeCooldownSeconds: BigInt(parseInt(draftNudgeCooldown) || 0),
-        stallToolHangSeconds: BigInt(parseInt(draftToolHang) || 0),
-        defaultBudgetOverrides: buildBudgetDefaults(
-          draftBudgetTokens,
-          draftBudgetCost,
-          draftBudgetWallClock,
-          draftBudgetToolCalls,
-          draftCompactMaxTurns,
-          "", // maxToolOutputBytes is a typed tenant setting now, not a budget-document key
-          draftCompactTiers,
-          draftWarn,
-          // The document this form was seeded from, so blocks it does not render survive a Save instead
-          // of being silently deleted by the rebuild. `settings` is optional at this point in the render
-          // (the form only exists once it has loaded), so this is guarded rather than non-null asserted:
-          // an unseeded form has nothing to preserve and must not crash the save.
-          settings?.defaultBudgetOverrides,
-        ),
-        executionReapGraceSeconds: BigInt(parseInt(draftReapGrace) || 0),
-        executionReapConsecutiveFailures: parseInt(draftReapFailures) || 0,
-        logDirectory: draftLogDirectory,
-        logMaxSizeMb: BigInt(parseInt(draftLogMaxSize) || 0),
-        logRollIntervalHours: BigInt(parseInt(draftLogRollInterval) || 0),
-        logRetentionDays: parseInt(draftLogRetention) || 0,
-        logMaxFiles: parseInt(draftLogMaxFiles) || 0,
-        maxConcurrentRuns: parseInt(draftMaxConcurrentRuns) || 0,
-        executionRetentionEnabled: draftRetentionEnabled,
-        // An EMPTY field must reach the wire as undefined so the DB stores NULL and the
-        // built-in default (150) applies. Sending 0 would mean "keep nothing".
-        executionRetentionKeep:
-          draftRetentionKeep.trim() === "" ? undefined : BigInt(parseInt(draftRetentionKeep) || 0),
-        executionRetentionVacuum: draftRetentionVacuum,
-        // Typed tenant settings, carried like executionRetentionKeep: blank = undefined = "leave as
-        // stored" (NULL means the env/built-in default); a typed number, 0 included, is the value.
-        maxToolOutputBytes:
-          draftMaxToolOutputBytes.trim() === ""
-            ? undefined
-            : BigInt(parseInt(draftMaxToolOutputBytes) || 0),
-        contextEditingKeepToolCalls:
-          draftKeepToolCalls.trim() === "" ? undefined : parseInt(draftKeepToolCalls) || 0,
-        executionRetentionTimeoutSeconds: parseInt(draftRetentionTimeout) || 0,
-        outboxRetentionDays: parseInt(draftOutboxRetentionDays) || 0,
-        antigravityAuthMethod: draftAntigravityAuthMethod,
-        antigravityShareTelemetry: draftAntigravityShareTelemetry,
+        settings: {
+          defaultWorkerModel: draftWorkerModel,
+          defaultAskOrchiconModel: draftAskOrchiconModel,
+          stallNoProgressWindowSeconds: optBigInt(draftNoProgress),
+          stallNoFileDiffWindowSeconds: optBigInt(draftNoFileDiff),
+          stallTextLoopWindowSeconds: optBigInt(draftTextLoop),
+          stallRepetitionCount: optInt(draftRepetitionCount),
+          stallRepetitionWindowSeconds: optBigInt(draftRepetitionWindow),
+          stallNudgeMax: optInt(draftNudgeMax),
+          stallNudgeReplyWindowSeconds: optBigInt(draftNudgeReplyWindow),
+          stallNudgeCooldownSeconds: optBigInt(draftNudgeCooldown),
+          stallToolHangSeconds: optBigInt(draftToolHang),
+          defaultBudgetOverrides: buildBudgetDefaults(
+            draftBudgetTokens,
+            draftBudgetCost,
+            draftBudgetWallClock,
+            draftBudgetToolCalls,
+            draftCompactMaxTurns,
+            "", // maxToolOutputBytes is a typed tenant setting now, not a budget-document key
+            draftCompactTiers,
+            draftWarn,
+            // The document this form was seeded from, so blocks it does not render survive a Save instead
+            // of being silently deleted by the rebuild. `settings` is optional at this point in the render
+            // (the form only exists once it has loaded), so this is guarded rather than non-null asserted:
+            // an unseeded form has nothing to preserve and must not crash the save.
+            settings?.defaultBudgetOverrides,
+          ),
+          executionReapGraceSeconds: BigInt(parseInt(draftReapGrace) || 0),
+          executionReapConsecutiveFailures: parseInt(draftReapFailures) || 0,
+          logDirectory: draftLogDirectory,
+          logMaxSizeMb: BigInt(parseInt(draftLogMaxSize) || 0),
+          logRollIntervalHours: BigInt(parseInt(draftLogRollInterval) || 0),
+          logRetentionDays: parseInt(draftLogRetention) || 0,
+          logMaxFiles: parseInt(draftLogMaxFiles) || 0,
+          maxConcurrentRuns: parseInt(draftMaxConcurrentRuns) || 0,
+          executionRetentionEnabled: draftRetentionEnabled,
+          // An EMPTY field must reach the wire as undefined (+ clearFields) so the DB stores NULL
+          // and the built-in default (150) applies. Sending 0 would mean "keep nothing".
+          executionRetentionKeep:
+            draftRetentionKeep.trim() === "" ? undefined : BigInt(parseInt(draftRetentionKeep) || 0),
+          executionRetentionVacuum: draftRetentionVacuum,
+          // Typed tenant settings, carried like executionRetentionKeep: blank = undefined +
+          // clearFields (NULL means the env/built-in default); a typed number, 0 included, is the value.
+          maxToolOutputBytes:
+            draftMaxToolOutputBytes.trim() === ""
+              ? undefined
+              : BigInt(parseInt(draftMaxToolOutputBytes) || 0),
+          contextEditingKeepToolCalls:
+            draftKeepToolCalls.trim() === "" ? undefined : parseInt(draftKeepToolCalls) || 0,
+          executionRetentionTimeoutSeconds: parseInt(draftRetentionTimeout) || 0,
+          outboxRetentionDays: parseInt(draftOutboxRetentionDays) || 0,
+          antigravityAuthMethod: draftAntigravityAuthMethod,
+          antigravityShareTelemetry: draftAntigravityShareTelemetry,
+        },
+        clearFields,
       });
     } catch (e) {
       // Surface the rejection (validation errors included) — never swallow.
@@ -679,75 +717,75 @@ function DefaultsTab() {
           <CardHeader>
             <CardTitle>Recovery stall parameters</CardTitle>
             <CardDescription>
-              Per-execution stall detection thresholds. Zero means "use the env-var
-              default or sensible built-in default". These are read at dispatch time
-              with env-var fallback for dev/debugging overrides.
+              Per-execution stall detection thresholds. Leave a field blank to use
+              its env-var override or built-in default; set 0 to disable that check.
+              Negative values are rejected.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
               <StallField
                 label="No progress window (seconds)"
-                description="No step_finish or new tokens within this window"
+                description="No step_finish or new tokens within this window. Blank = default (300); 0 = disabled."
                 value={draftNoProgress}
                 onChange={setDraftNoProgress}
                 placeholder="300"
               />
               <StallField
                 label="No file diff window (seconds)"
-                description="No file modifications within this window. Empty/0 = built-in default (900) — a fresh tenant keeps real stall detection. Set a negative value (e.g. -1) to disable this check."
+                description="No file modifications within this window (advisory). Blank = default (900); 0 = disabled."
                 value={draftNoFileDiff}
                 onChange={setDraftNoFileDiff}
                 placeholder="900"
               />
               <StallField
                 label="Text loop window (seconds)"
-                description="No meaningful action within this window. Empty/0 = built-in default (600) — a fresh tenant keeps real stall detection. Set a negative value (e.g. -1) to disable this check."
+                description="No meaningful action within this window. Blank = default (600); 0 = disabled."
                 value={draftTextLoop}
                 onChange={setDraftTextLoop}
                 placeholder="600"
               />
               <StallField
                 label="Repetition count"
-                description="Same tool-call signature repeated this many times"
+                description="Same tool-call signature repeated this many times. Blank = default (5); 0 = disabled."
                 value={draftRepetitionCount}
                 onChange={setDraftRepetitionCount}
                 placeholder="5"
               />
               <StallField
                 label="Repetition window (seconds)"
-                description="Window for repetition detection"
+                description="Window for repetition detection. Blank = default (300); 0 = disabled."
                 value={draftRepetitionWindow}
                 onChange={setDraftRepetitionWindow}
                 placeholder="300"
               />
               <StallField
                 label="Nudge max"
-                description="Max nudges to a live session before an advisory stall escalates to a kill + recovery"
+                description="Max nudges to a live session before an advisory stall escalates to a kill + recovery. Blank = default (2); 0 = disabled."
                 value={draftNudgeMax}
                 onChange={setDraftNudgeMax}
                 placeholder="2"
               />
               <StallField
                 label="Nudge reply window (seconds)"
-                description="How long a nudge waits for the worker to break the pattern before the next trip escalates"
+                description="How long a nudge waits for the worker to break the pattern before the next trip escalates. Blank = default (300); 0 = disabled."
                 value={draftNudgeReplyWindow}
                 onChange={setDraftNudgeReplyWindow}
                 placeholder="300"
               />
               <StallField
                 label="Nudge cooldown (seconds)"
-                description="Minimum gap between nudges"
+                description="Minimum gap between nudges. Blank = default (60); 0 = disabled."
                 value={draftNudgeCooldown}
                 onChange={setDraftNudgeCooldown}
                 placeholder="60"
               />
               <StallField
                 label="Tool hang (seconds)"
-                description="A tool call with no events for longer than this has its in-flight turn aborted (session kept) and a course-correcting redirect injected. 0 = default 180s; negative = disabled."
+                description="A tool call with no events for longer than this triggers tool-hang handling. Blank = default (600); 0 = disabled."
                 value={draftToolHang}
                 onChange={setDraftToolHang}
-                placeholder="180"
+                placeholder="600"
               />
             </div>
           </CardContent>
