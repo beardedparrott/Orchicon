@@ -26,10 +26,16 @@ describe("useRailResize — side support", () => {
     expect(src).toContain('label = "Resize diff rail"');
   });
 
-  it("measures a right rail's drag from the container's right edge", () => {
-    expect(src).toMatch(/side === "right"[\s\S]{0,120}rect\?\.right/);
-    // ...and keeps the left formula for a left rail.
+  it("measures a right rail's drag from the RAIL's right edge, not the container's", () => {
+    // On the Ask page the row is [diff rail | chat | file rail | 288px aside], so
+    // the container's right edge is 288px past the file rail's own — measuring
+    // from it would make the rail jump that much wider on the first pointermove.
+    expect(src).toMatch(/side === "right"\s*\? \(railNode \?\? railRef\?\.current\)/);
+    expect(src).toContain("rect?.right");
+    // ...and keeps the container-based formula for a left rail, whose leading
+    // edge IS the container's leading edge.
     expect(src).toMatch(/rect\?\.left/);
+    expect(src).toContain("containerRect");
   });
 
   it("mirrors the keyboard direction for a right rail", () => {
