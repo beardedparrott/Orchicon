@@ -106,7 +106,7 @@ func TestSettingsSubmitCarriesTheNudgeTimers(t *testing.T) {
 	}
 }
 
-func TestSettingsDetailShows600sToolHangDefaultAndNudgeTimers(t *testing.T) {
+func TestSettingsDetailShowsUpdatedStallDefaultsAndNudgeTimers(t *testing.T) {
 	m := &Model{settings: &apiv1.TenantSettings{}}
 	_, fields, _, err := m.detail(context.Background(), "settings", "settings")
 	if err != nil {
@@ -116,13 +116,20 @@ func TestSettingsDetailShows600sToolHangDefaultAndNudgeTimers(t *testing.T) {
 	for _, f := range fields {
 		byKey[f.Key] = f.Value
 	}
-	if got := byKey["stall tool-hang"]; got != "Default (600s)" {
-		t.Errorf("stall tool-hang = %q, want %q", got, "Default (600s)")
+	wants := map[string]string{
+		"stall no-progress window": "Default (600s)",
+		"stall no-diff window":     "Default (1500s)",
+		"stall text-loop window":   "Default (600s)",
+		"stall repetition count":   "Default (15)",
+		"stall repetition window":  "Default (300s)",
+		"stall nudge max":          "Default (4)",
+		"stall nudge reply window": "Default (300s)",
+		"stall nudge cooldown":     "Default (60s)",
+		"stall tool-hang":          "Default (900s)",
 	}
-	if got := byKey["stall nudge reply window"]; got != "Default (300s)" {
-		t.Errorf("stall nudge reply window = %q, want %q", got, "Default (300s)")
-	}
-	if got := byKey["stall nudge cooldown"]; got != "Default (60s)" {
-		t.Errorf("stall nudge cooldown = %q, want %q", got, "Default (60s)")
+	for k, want := range wants {
+		if got := byKey[k]; got != want {
+			t.Errorf("%s = %q, want %q", k, got, want)
+		}
 	}
 }

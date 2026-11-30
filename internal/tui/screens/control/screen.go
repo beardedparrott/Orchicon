@@ -992,15 +992,15 @@ func (m *Model) detail(ctx context.Context, src, id string) (string, []kit2.Fiel
 			{Key: "max concurrent runs", Value: screenkit.FmtInt(int(s.GetMaxConcurrentRuns()))},
 			// Stall thresholds: blank = built-in default, 0 = disabled. The
 			// parentheses carry the default so "blank" is not a mystery.
-			{Key: "stall no-progress window", Value: fmtStallDim(s.StallNoProgressWindowSeconds, 300)},
-			{Key: "stall no-diff window", Value: fmtStallDim(s.StallNoFileDiffWindowSeconds, 900)},
+			{Key: "stall no-progress window", Value: fmtStallDim(s.StallNoProgressWindowSeconds, 600)},
+			{Key: "stall no-diff window", Value: fmtStallDim(s.StallNoFileDiffWindowSeconds, 1500)},
 			{Key: "stall text-loop window", Value: fmtStallDim(s.StallTextLoopWindowSeconds, 600)},
-			{Key: "stall repetition count", Value: fmtStallCount(s.StallRepetitionCount, 5)},
+			{Key: "stall repetition count", Value: fmtStallCount(s.StallRepetitionCount, 15)},
 			{Key: "stall repetition window", Value: fmtStallDim(s.StallRepetitionWindowSeconds, 300)},
-			{Key: "stall nudge max", Value: fmtStallCount(s.StallNudgeMax, 2)},
+			{Key: "stall nudge max", Value: fmtStallCount(s.StallNudgeMax, 4)},
 			{Key: "stall nudge reply window", Value: fmtStallDim(s.StallNudgeReplyWindowSeconds, 300)},
 			{Key: "stall nudge cooldown", Value: fmtStallDim(s.StallNudgeCooldownSeconds, 60)},
-			{Key: "stall tool-hang", Value: fmtStallDim(s.StallToolHangSeconds, 600)},
+			{Key: "stall tool-hang", Value: fmtStallDim(s.StallToolHangSeconds, 900)},
 			{Key: "exec reap grace", Value: screenkit.FmtInt64(s.GetExecutionReapGraceSeconds()) + "s"},
 			{Key: "exec reap failures", Value: screenkit.FmtInt(int(s.GetExecutionReapConsecutiveFailures()))},
 			{Key: "default budget overrides", Value: s.GetDefaultBudgetOverrides()},
@@ -1502,13 +1502,13 @@ func (m *Model) settingsForm() *kit2.Form {
 		kit2.FieldSpec{Name: "budget_wall_clock_seconds", Label: "Budget - wall clock (s, blank = none)", Kind: kit2.KNumber, Initial: bi("budget_wall_clock_seconds", ""), Placeholder: "max runtime before the run is aborted"},
 		kit2.FieldSpec{Name: "budget_tool_call_count", Label: "Budget - tool calls (blank = no limit)", Kind: kit2.KNumber, Initial: bi("budget_tool_call_count", ""), Placeholder: "how many tool calls before abort"},
 		kit2.FieldSpec{Name: "budget_compact_max_turns", Label: "Budget - compact at turns (blank = never)", Kind: kit2.KNumber, Initial: bi("budget_compact_max_turns", ""), Placeholder: "turns before a context compaction is forced"},
-		kit2.FieldSpec{Name: "budget_max_tool_output_bytes", Label: "Budget - tool output cap (bytes)", Kind: kit2.KNumber, Initial: bi("budget_max_tool_output_bytes", ""), Placeholder: "blank = 131072 (128 KiB); every byte kept is re-sent every later turn"},
+		kit2.FieldSpec{Name: "budget_max_tool_output_bytes", Label: "Budget - tool output cap (bytes)", Kind: kit2.KNumber, Initial: bi("budget_max_tool_output_bytes", ""), Placeholder: "blank = 256000 (256 KB); every byte kept is re-sent every later turn"},
 		// The LADDER: each dimension goes warn, escalate, final and then ABORTS.
 		// A fraction is OF THE GATE ABOVE (0.5 = half of it).
-		kit2.FieldSpec{Name: "warn_frac_tokens", Label: "Ladder - tokens: warn,escalate,final", Kind: kit2.KText, Initial: bi("warn_frac_tokens", ""), Placeholder: "0.25,0.5,0.75", Validate: validFractionTriple},
-		kit2.FieldSpec{Name: "warn_frac_cost", Label: "Ladder - cost: warn,escalate,final", Kind: kit2.KText, Initial: bi("warn_frac_cost", ""), Placeholder: "0.25,0.5,0.75", Validate: validFractionTriple},
-		kit2.FieldSpec{Name: "warn_frac_tools", Label: "Ladder - tool calls: warn,escalate,final", Kind: kit2.KText, Initial: bi("warn_frac_tools", ""), Placeholder: "0.25,0.5,0.75", Validate: validFractionTriple},
-		kit2.FieldSpec{Name: "warn_frac_time", Label: "Ladder - wall clock: warn,escalate,final", Kind: kit2.KText, Initial: bi("warn_frac_time", ""), Placeholder: "0.25,0.5,0.75", Validate: validFractionTriple},
+		kit2.FieldSpec{Name: "warn_frac_tokens", Label: "Ladder - tokens: warn,escalate,final", Kind: kit2.KText, Initial: bi("warn_frac_tokens", ""), Placeholder: "0.5,0.75,0.9", Validate: validFractionTriple},
+		kit2.FieldSpec{Name: "warn_frac_cost", Label: "Ladder - cost: warn,escalate,final", Kind: kit2.KText, Initial: bi("warn_frac_cost", ""), Placeholder: "0.5,0.75,0.9", Validate: validFractionTriple},
+		kit2.FieldSpec{Name: "warn_frac_tools", Label: "Ladder - tool calls: warn,escalate,final", Kind: kit2.KText, Initial: bi("warn_frac_tools", ""), Placeholder: "0.5,0.75,0.9", Validate: validFractionTriple},
+		kit2.FieldSpec{Name: "warn_frac_time", Label: "Ladder - wall clock: warn,escalate,final", Kind: kit2.KText, Initial: bi("warn_frac_time", ""), Placeholder: "0.5,0.75,0.9", Validate: validFractionTriple},
 		// --- The warning TEXT (the ladder's other half) ---
 		kit2.FieldSpec{Name: "warn_msg_tokens", Label: "Warning text - tokens: WARN", Kind: kit2.KTextArea, Initial: bi("warn_msg_tokens", ""), Placeholder: "sent at the first threshold; {pct} = % of the token limit used"},
 		kit2.FieldSpec{Name: "esc_msg_tokens", Label: "Warning text - tokens: ESCALATE", Kind: kit2.KTextArea, Initial: bi("esc_msg_tokens", ""), Placeholder: "a firmer restatement; the worker has not corrected course"},
@@ -1534,8 +1534,8 @@ func (m *Model) settingsForm() *kit2.Form {
 		// --- Context hygiene ---
 		// Both are typed columns, like every other setting on this screen: a JSON-only key has nothing to
 		// rehydrate it on read, so a saved value came back blank.
-		kit2.FieldSpec{Name: "context_editing_keep_tool_calls", Label: "Context editing - keep last N tool results", Kind: kit2.KNumber, Initial: dimInitial32(s.ContextEditingKeepToolCalls), Placeholder: "blank = off; 20 = keep the newest 20, stub the rest"},
-		kit2.FieldSpec{Name: "max_tool_output_bytes", Label: "Tool output cap (bytes)", Kind: kit2.KNumber, Initial: stallDimInitial(s.MaxToolOutputBytes), Placeholder: "blank = 131072 (128 KiB); head+tail kept, full output on disk"},
+		kit2.FieldSpec{Name: "context_editing_keep_tool_calls", Label: "Context editing - keep last N tool results", Kind: kit2.KNumber, Initial: dimInitial32(s.ContextEditingKeepToolCalls), Placeholder: "20 by default for new tenants; 0 or blank = off"},
+		kit2.FieldSpec{Name: "max_tool_output_bytes", Label: "Tool output cap (bytes)", Kind: kit2.KNumber, Initial: stallDimInitial(s.MaxToolOutputBytes), Placeholder: "blank = 256000 (256 KB); head+tail kept, full output on disk"},
 		kit2.FieldSpec{Name: "memory_enabled", Label: "Memory enabled", Kind: kit2.KCheckbox, Initial: bi("memory_enabled", "")},
 		kit2.FieldSpec{Name: "memory_digest_entries", Label: "Memory digest entries", Kind: kit2.KNumber, Initial: bi("memory_digest_entries", ""), Placeholder: "how many digest entries are carried"},
 		// --- Antigravity (agy) ---
@@ -2190,9 +2190,9 @@ func budgetInitials(blob string) map[string]string {
 		out[d.final] = msgFor(d.key, 2)
 	}
 
-	// The tier toggles default OFF/ON/ON when absent — the built-in policy, whose WARN tier is off
-	// because a lossy collapse at the first warning interrupts the worker mid-flight.
-	warn, escal, final := false, true, true
+	// The tier toggles default OFF/OFF/ON when absent — the built-in policy, where warn and
+	// escalate inject warnings without a lossy collapse and only final compacts.
+	warn, escal, final := false, false, true
 	if len(raw.CompactTiers) == 3 {
 		warn, escal, final = raw.CompactTiers[0], raw.CompactTiers[1], raw.CompactTiers[2]
 	}

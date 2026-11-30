@@ -40,10 +40,10 @@ export const emptyWarnings: BudgetWarnings = {
 
 // Per-tier compaction policy [warn, escalate, final]: whether a budget-ladder
 // tier ALSO triggers a context compact (or only injects its warning message).
-// Mirrors the backend default — warn does NOT compact (the lossy collapse
-// interrupts the worker mid-flight), escalate + final do.
+// Mirrors the backend default — warn and escalate warn without compacting;
+// only final compacts right before the hard abort.
 export type CompactTiers = [boolean, boolean, boolean];
-export const defaultCompactTiers: CompactTiers = [false, true, true];
+export const defaultCompactTiers: CompactTiers = [false, false, true];
 
 export interface BudgetDefaultsForm {
   tokens: string;

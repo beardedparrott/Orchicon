@@ -726,17 +726,17 @@ function DefaultsTab() {
             <div className="grid gap-4 sm:grid-cols-2">
               <StallField
                 label="No progress window (seconds)"
-                description="No step_finish or new tokens within this window. Blank = default (300); 0 = disabled."
+                description="No step_finish or new tokens within this window. Blank = default (600); 0 = disabled."
                 value={draftNoProgress}
                 onChange={setDraftNoProgress}
-                placeholder="300"
+                placeholder="600"
               />
               <StallField
                 label="No file diff window (seconds)"
-                description="No file modifications within this window (advisory). Blank = default (900); 0 = disabled."
+                description="No file modifications within this window (advisory). Blank = default (1500); 0 = disabled."
                 value={draftNoFileDiff}
                 onChange={setDraftNoFileDiff}
-                placeholder="900"
+                placeholder="1500"
               />
               <StallField
                 label="Text loop window (seconds)"
@@ -747,10 +747,10 @@ function DefaultsTab() {
               />
               <StallField
                 label="Repetition count"
-                description="Same tool-call signature repeated this many times. Blank = default (5); 0 = disabled."
+                description="Same tool-call signature repeated this many times. Blank = default (15); 0 = disabled."
                 value={draftRepetitionCount}
                 onChange={setDraftRepetitionCount}
-                placeholder="5"
+                placeholder="15"
               />
               <StallField
                 label="Repetition window (seconds)"
@@ -761,10 +761,10 @@ function DefaultsTab() {
               />
               <StallField
                 label="Nudge max"
-                description="Max nudges to a live session before an advisory stall escalates to a kill + recovery. Blank = default (2); 0 = disabled."
+                description="Max nudges to a live session before an advisory stall escalates to a kill + recovery. Blank = default (4); 0 = disabled."
                 value={draftNudgeMax}
                 onChange={setDraftNudgeMax}
-                placeholder="2"
+                placeholder="4"
               />
               <StallField
                 label="Nudge reply window (seconds)"
@@ -782,10 +782,10 @@ function DefaultsTab() {
               />
               <StallField
                 label="Tool hang (seconds)"
-                description="A tool call with no events for longer than this triggers tool-hang handling. Blank = default (600); 0 = disabled."
+                description="A tool call with no events for longer than this triggers tool-hang handling. Blank = default (900); 0 = disabled."
                 value={draftToolHang}
                 onChange={setDraftToolHang}
-                placeholder="600"
+                placeholder="900"
               />
             </div>
           </CardContent>
@@ -842,19 +842,19 @@ function DefaultsTab() {
               />
               <StallField
                 label="Tool output cap (bytes)"
-                description="How much of a single tool's output stays in context. Every byte kept here is re-sent on every later turn, so this is the biggest lever on per-turn cost. Oversized output is truncated head+tail and the full payload is written to .orchicon/outputs/<execution>/ so the worker can read the rest instead of re-running. Empty = 131072 (128 KiB)."
+                description="How much of a single tool's output stays in context. Every byte kept here is re-sent on every later turn, so this is the biggest lever on per-turn cost. Oversized output is truncated head+tail and the full payload is written to .orchicon/outputs/<execution>/ so the worker can read the rest instead of re-running. Empty = 256000 (256 KB)."
                 value={draftMaxToolOutputBytes}
                 onChange={setDraftMaxToolOutputBytes}
-                placeholder="131072"
+                placeholder="256000"
               />
             </div>
 
             <StallField
               label="Keep last N tool results"
-              description="Context editing: only the newest N tool results stay verbatim; older ones are replaced by a stub naming the tool and its arguments, so the agent still knows the call happened without paying for its output every turn. This is a tool-call count rather than a share of the window on purpose — cost is driven by the absolute number of tokens re-sent per turn, so a percentage-of-window trigger never fires on a large-window model. Errors are never stubbed. Empty = off."
+              description="Context editing: only the newest N tool results stay verbatim; older ones are replaced by a stub naming the tool and its arguments, so the agent still knows the call happened without paying for its output every turn. This is a tool-call count rather than a share of the window on purpose — cost is driven by the absolute number of tokens re-sent per turn, so a percentage-of-window trigger never fires on a large-window model. Errors are never stubbed. New tenants default to 20; 0 or empty = off."
               value={draftKeepToolCalls}
               onChange={setDraftKeepToolCalls}
-              placeholder="off (e.g. 20)"
+              placeholder="20 (0 or empty = off)"
             />
 
             <BudgetWarningsEditor
@@ -1004,7 +1004,7 @@ function DefaultsTab() {
                 <span>
                   <span className="font-medium">Prune old execution history automatically</span>
                   <span className="block text-xs text-muted-foreground">
-                    Off by default. While off, nothing is deleted and history grows without bound.
+                    On by default for new tenants (keeps newest 150 executions). Turn off to retain history indefinitely.
                   </span>
                 </span>
               </label>
@@ -1319,7 +1319,7 @@ function BudgetWarningsEditor({
                   max="1"
                   value={value[dim].fracs[idx]}
                   onChange={(e) => setFrac(dim, idx, e.target.value)}
-                  placeholder={["0.25", "0.5", "0.75"][idx]}
+                  placeholder={["0.5", "0.75", "0.9"][idx]}
                 />
               </div>
             ))}
@@ -1366,17 +1366,17 @@ function CompactTiersEditor({
     [
       "warn",
       "Warn",
-      "Compact the session when the worker first crosses a warning tier (~25% of a limit). Off by default — the earliest stage is the most disruptive to interrupt, and the worker can still correct course without a destructive collapse.",
+      "Compact the session when the worker first crosses a warning tier (~50% of a limit). Off by default — the earliest stage is the most disruptive to interrupt, and the worker can still correct course without a destructive collapse.",
     ],
     [
       "escalate",
       "Escalate",
-      "Compact when the worker is deeply into budget (~50% of a limit). On by default — shrinking the re-sent working set before the hard abort.",
+      "Compact when the worker reaches the escalate tier (~75% of a limit). Off by default — warns the worker to tighten up without interrupting in-flight work.",
     ],
     [
       "final",
       "Final",
-      "Compact at the final warning (~75% of a limit), just before the hard abort. On by default so re-sent context is as small as possible right before the stop.",
+      "Compact at the final warning (~90% of a limit), just before the hard abort. On by default so re-sent context is as small as possible right before the stop.",
     ],
   ];
   return (

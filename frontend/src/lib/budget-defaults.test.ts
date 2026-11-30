@@ -139,7 +139,7 @@ describe("buildBudgetDefaults", () => {
 
   it("always emits compact_tiers (policy has no 'unset' — it is a stable choice)", () => {
     const out = JSON.parse(buildBudgetDefaults("", "", "", "", "", "", defaultCompactTiers, emptyWarnings));
-    expect(out.compact_tiers).toEqual([false, true, true]);
+    expect(out.compact_tiers).toEqual([false, false, true]);
     // The warnings block is still omitted when all thresholds/messages are blank.
     expect(out.warnings).toBeUndefined();
   });

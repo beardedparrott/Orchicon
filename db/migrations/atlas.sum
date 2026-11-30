@@ -1,4 +1,4 @@
-h1:ILl2CcLV/TZ/n8ZB2q2VTueKFuJHrDJrPVue66fchs4=
+h1:tTV9bm7zZhsxSkxFnwNDEH4cEchj0mjRqj1sHyLUuzE=
 20260712192105_initial_schema.sql h1:Nmt8ON+bI6fpWFAB1ofgseoxZ2Yr19rlBSuSpWYESJU=
 20260712192105_initial_schema_down.sql h1:RDSZVdJtR8DJx9HvT6WrBdEOEoJpM/46JutUdlPs5wU=
 20260712223028_add_outbox.sql h1:+idZYfVIjOHjGIluT5JM5M0dMF6L1+VmeHeGy66DLEI=
@@ -204,3 +204,4 @@ h1:ILl2CcLV/TZ/n8ZB2q2VTueKFuJHrDJrPVue66fchs4=
 20261130000000_conversation_fullsend_down.sql h1:d7o5Wfv5yz1Kbv4L8RFYHtB1eOaZ1axxegB9ZMYZ/ho=
 20261130000001_usage_context_tokens.sql h1:tpxH7DHVoUI+USjzREPhXUQ6PVHLsYnRc5kU6e65Heo=
 20261130000001_usage_context_tokens_down.sql h1:jsTduKSWG7ZrRTELTBtTYljrQaeOkBJ4to9AeUsOXqM=
+20261130000002_update_tenant_settings_defaults.sql h1:rj8yyLkIyFsD1knzFv+J6XeJBJbCXUuBW5EHerxgN1E=

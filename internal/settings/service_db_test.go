@@ -15,6 +15,7 @@ package settings
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"os"
 	"testing"
@@ -217,4 +218,78 @@ func TestUpdateSettingsRoundTripsContextEditing(t *testing.T) {
 	// 4. Zero is an explicit operator value, not "unset".
 	save("zero", &apiv1.TenantSettings{MaxToolOutputBytes: i64(0), ContextEditingKeepToolCalls: i32(0)})
 	check("zero", load("zero"), 0, 0)
+}
+
+// TestFreshTenantReceivesUpdatedColumnDefaults verifies migration
+// 20261130000002_update_tenant_settings_defaults.sql: a brand-new tenant_settings row created on
+// first GetSettings carries the updated budget/retention/context-editing column defaults while
+// keeping stall columns NULL (blank = built-in default).
+func TestFreshTenantReceivesUpdatedColumnDefaults(t *testing.T) {
+	dsn := os.Getenv("ORCHICON_TEST_DSN")
+	if dsn == "" {
+		t.Skip("ORCHICON_TEST_DSN not set; skipping fresh-tenant DB defaults test")
+	}
+	ctx := context.Background()
+	pool, err := db.Open(ctx, dsn)
+	if err != nil {
+		t.Fatalf("open test pool: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	if err := migrate.Run(ctx, pool, assets.MigrationsFS, assets.MigrationsDir); err != nil {
+		t.Fatalf("apply migrations: %v", err)
+	}
+
+	const probeTenant = "tnt_probe_fresh_defaults"
+	cleanup := func() {
+		tx, err := pool.BeginTenantTx(ctx, probeTenant)
+		if err != nil {
+			return
+		}
+		_, _ = tx.Exec(ctx, `DELETE FROM tenant_settings WHERE tenant_id = $1`, probeTenant)
+		_ = tx.Commit(ctx)
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+
+	svc := New(pool, slog.Default(), dsn)
+	resp, err := svc.GetSettings(tenant.WithID(ctx, probeTenant), connect.NewRequest(&apiv1.GetSettingsRequest{}))
+	if err != nil {
+		t.Fatalf("GetSettings: %v", err)
+	}
+	got := resp.Msg.Settings
+	if !got.ExecutionRetentionEnabled {
+		t.Errorf("execution_retention_enabled = false, want true")
+	}
+	if got.ContextEditingKeepToolCalls == nil || *got.ContextEditingKeepToolCalls != 20 {
+		t.Errorf("context_editing_keep_tool_calls = %v, want 20", got.ContextEditingKeepToolCalls)
+	}
+	if got.StallToolHangSeconds != nil || got.StallNoProgressWindowSeconds != nil {
+		t.Errorf("stall columns must stay NULL on a fresh tenant so built-in defaults apply")
+	}
+	var budget struct {
+		ToolCallCount *float64 `json:"tool_call_count"`
+		WallClockSecs *float64 `json:"wall_clock_seconds"`
+		CompactTiers  []bool   `json:"compact_tiers"`
+		Warnings      struct {
+			Fractions map[string][]float64 `json:"fractions"`
+		} `json:"warnings"`
+	}
+	if err := json.Unmarshal([]byte(got.DefaultBudgetOverrides), &budget); err != nil {
+		t.Fatalf("parse default_budget_overrides: %v", err)
+	}
+	if budget.ToolCallCount == nil || *budget.ToolCallCount != 300 {
+		t.Errorf("tool_call_count = %v, want 300", budget.ToolCallCount)
+	}
+	if budget.WallClockSecs == nil || *budget.WallClockSecs != 7200 {
+		t.Errorf("wall_clock_seconds = %v, want 7200", budget.WallClockSecs)
+	}
+	if len(budget.CompactTiers) != 3 || budget.CompactTiers[0] || budget.CompactTiers[1] || !budget.CompactTiers[2] {
+		t.Errorf("compact_tiers = %v, want [false false true]", budget.CompactTiers)
+	}
+	for _, dim := range []string{"tokens", "cost_usd", "tool_call_count", "wall_clock_seconds"} {
+		f := budget.Warnings.Fractions[dim]
+		if len(f) != 3 || f[0] != 0.5 || f[1] != 0.75 || f[2] != 0.9 {
+			t.Errorf("warnings.fractions.%s = %v, want [0.5 0.75 0.9]", dim, f)
+		}
+	}
 }

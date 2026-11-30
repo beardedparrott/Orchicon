@@ -40,8 +40,8 @@ type TenantSettingsRow struct {
 	LogMaxSizeMB                     int64        // max log file size before rotation (MB); 0 = default
 	LogRollIntervalHours             int64        // time-based roll interval (hours); 0 = default
 	LogRetentionDays                 int32        // days rotated logs are kept; 0 = default
-	// Execution-history retention (scheduled prune + vacuum). Ships OFF: a background
-	// destructive job must not be how an operator discovers a feature exists.
+	// Execution-history retention (scheduled prune + vacuum). Default enabled for new tenants
+	// (keeps the newest 150 executions + plain VACUUM).
 	ExecutionRetentionEnabled        bool   // true = a scheduled pass prunes old executions
 	ExecutionRetentionKeep           *int64 // newest N to keep; nil = built-in default (150)
 	ExecutionRetentionVacuum         bool   // run VACUUM after a prune that removed rows

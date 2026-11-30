@@ -50,8 +50,11 @@ describe("Defaults tab stall settings semantics and save payload", () => {
     }
   });
 
-  it("documents 600s tool-hang default and blank=default / 0=disabled semantics (never 180s or negative=disabled)", () => {
-    expect(stallCard).toContain('placeholder="600"');
+  it("documents updated defaults (900s tool-hang, 1500s no-diff, 15 rep, 4 nudges) and blank=default / 0=disabled semantics", () => {
+    expect(stallCard).toContain('placeholder="900"');
+    expect(stallCard).toContain('placeholder="1500"');
+    expect(stallCard).toContain('placeholder="15"');
+    expect(stallCard).toContain('placeholder="4"');
     expect(stallCard).not.toContain("180");
     expect(stallCard).not.toContain("negative = disabled");
     expect(stallCard).not.toContain("negative value (e.g. -1) to disable");

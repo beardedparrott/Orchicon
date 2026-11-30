@@ -21,7 +21,7 @@ type BudgetLadder struct {
 	CompactFinalTier bool `json:"-"`
 
 	// Thresholds (fractions of the limit). Columns are NOT NULL DEFAULT, so
-	// these are always populated (0.25 / 0.5 / 0.75 by default).
+	// these are always populated (0.5 / 0.75 / 0.9 by default).
 	WarnFracTokens   float64
 	EscFracTokens    float64
 	FinalFracTokens  float64

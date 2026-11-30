@@ -112,7 +112,7 @@ type sessionRun struct {
 // Nudge tuning (env-overridable; default matches the advisory no-file
 // window being a real probe opportunity rather than a silent notice).
 const (
-	defaultMaxNudges        = 2
+	defaultMaxNudges        = 4
 	defaultNudgeReplyWindow = 300 * time.Second
 	defaultNudgeCooldown    = 60 * time.Second
 	defaultSettleAfterIdle  = 1 * time.Second
@@ -154,7 +154,7 @@ func completionProbeGrace() time.Duration {
 
 // initNudgeTuning resolves the session's nudge knobs: manifest (tenant settings) value first,
 // env-var fallback, then code default.
-// toolHangWindow delegates to toolHangDefaultWindow (progress.go — 600s) so the actuator and the
+// toolHangWindow delegates to toolHangDefaultWindow (progress.go — 900s) so the actuator and the
 // progress monitor never drift on the built-in default.
 func toolHangWindow() time.Duration {
 	return toolHangDefaultWindow()
