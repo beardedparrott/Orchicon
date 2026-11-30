@@ -1,0 +1,110 @@
+/* Syntax-highlighting token colours for the file rail's code view.
+ *
+ * WHY NOT AN hljs THEME STYLESHEET: every published hljs theme hard-codes ONE
+ * palette. We support light AND dark simultaneously (the operator can switch
+ * while a file is open), so the palette has to be selected per-render — which
+ * is what the `data-hl-mode` attribute on the <pre> is for. Both palettes live
+ * here, scoped under `.file-code`, so nothing leaks into other hljs users (and
+ * there are none — this is the only highlighter in the app).
+ *
+ * The values are the GitHub light / GitHub dark token ramps: they are built for
+ * exactly this (long-form source reading on both backgrounds) and they hold
+ * contrast against our own --background tokens in both modes.
+ */
+
+.file-code {
+  color: hsl(var(--foreground));
+  background: transparent;
+}
+
+.file-code code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+/* ---- light ---- */
+.file-code[data-hl-mode="light"] .hljs-comment,
+.file-code[data-hl-mode="light"] .hljs-quote {
+  color: #6e7781;
+}
+.file-code[data-hl-mode="light"] .hljs-keyword,
+.file-code[data-hl-mode="light"] .hljs-selector-tag,
+.file-code[data-hl-mode="light"] .hljs-literal,
+.file-code[data-hl-mode="light"] .hljs-type,
+.file-code[data-hl-mode="light"] .hljs-built_in {
+  color: #cf222e;
+}
+.file-code[data-hl-mode="light"] .hljs-string,
+.file-code[data-hl-mode="light"] .hljs-regexp,
+.file-code[data-hl-mode="light"] .hljs-addition {
+  color: #0a3069;
+}
+.file-code[data-hl-mode="light"] .hljs-number,
+.file-code[data-hl-mode="light"] .hljs-symbol,
+.file-code[data-hl-mode="light"] .hljs-variable,
+.file-code[data-hl-mode="light"] .hljs-template-variable,
+.file-code[data-hl-mode="light"] .hljs-attr,
+.file-code[data-hl-mode="light"] .hljs-attribute {
+  color: #0550ae;
+}
+.file-code[data-hl-mode="light"] .hljs-title,
+.file-code[data-hl-mode="light"] .hljs-section,
+.file-code[data-hl-mode="light"] .hljs-function .hljs-title {
+  color: #8250df;
+}
+.file-code[data-hl-mode="light"] .hljs-name,
+.file-code[data-hl-mode="light"] .hljs-tag,
+.file-code[data-hl-mode="light"] .hljs-selector-id,
+.file-code[data-hl-mode="light"] .hljs-selector-class {
+  color: #116329;
+}
+.file-code[data-hl-mode="light"] .hljs-meta {
+  color: #953800;
+}
+
+/* ---- dark ---- */
+.file-code[data-hl-mode="dark"] .hljs-comment,
+.file-code[data-hl-mode="dark"] .hljs-quote {
+  color: #8b949e;
+}
+.file-code[data-hl-mode="dark"] .hljs-keyword,
+.file-code[data-hl-mode="dark"] .hljs-selector-tag,
+.file-code[data-hl-mode="dark"] .hljs-literal,
+.file-code[data-hl-mode="dark"] .hljs-type,
+.file-code[data-hl-mode="dark"] .hljs-built_in {
+  color: #ff7b72;
+}
+.file-code[data-hl-mode="dark"] .hljs-string,
+.file-code[data-hl-mode="dark"] .hljs-regexp,
+.file-code[data-hl-mode="dark"] .hljs-addition {
+  color: #a5d6ff;
+}
+.file-code[data-hl-mode="dark"] .hljs-number,
+.file-code[data-hl-mode="dark"] .hljs-symbol,
+.file-code[data-hl-mode="dark"] .hljs-variable,
+.file-code[data-hl-mode="dark"] .hljs-template-variable,
+.file-code[data-hl-mode="dark"] .hljs-attr,
+.file-code[data-hl-mode="dark"] .hljs-attribute {
+  color: #79c0ff;
+}
+.file-code[data-hl-mode="dark"] .hljs-title,
+.file-code[data-hl-mode="dark"] .hljs-section,
+.file-code[data-hl-mode="dark"] .hljs-function .hljs-title {
+  color: #d2a8ff;
+}
+.file-code[data-hl-mode="dark"] .hljs-name,
+.file-code[data-hl-mode="dark"] .hljs-tag,
+.file-code[data-hl-mode="dark"] .hljs-selector-id,
+.file-code[data-hl-mode="dark"] .hljs-selector-class {
+  color: #7ee787;
+}
+.file-code[data-hl-mode="dark"] .hljs-meta {
+  color: #ffa657;
+}
+
+/* Shared emphasis rules (both modes). */
+.file-code .hljs-emphasis {
+  font-style: italic;
+}
+.file-code .hljs-strong {
+  font-weight: 600;
+}
