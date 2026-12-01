@@ -298,7 +298,8 @@ func listDirectory(rootDir string, relPath string) (string, string, []*apiv1.Fil
 	if subpath != "" {
 		fullPath, err = contextfiles.ResolveWithin(absRoot, subpath)
 		if err != nil {
-			return "", "", nil, err
+			// ResolveWithin embeds the target + root paths in its error; never forward it.
+			return "", "", nil, errOutsideRoot
 		}
 		rel, rerr := filepath.Rel(absRoot, fullPath)
 		if rerr != nil {
@@ -321,12 +322,41 @@ func listDirectory(rootDir string, relPath string) (string, string, []*apiv1.Fil
 	if err != nil {
 		return "", "", nil, fmt.Errorf("read dir %q: %w", fullPath, err)
 	}
+	// evalRoot is the symlink-resolved root: an entry whose resolved target escapes it is listed
+	// from Lstat only (no Stat, no sniff), so outside bytes never reach the client.
+	evalRoot, evalErr := filepath.EvalSymlinks(absRoot)
+	if evalErr != nil {
+		evalRoot = absRoot
+	}
 	var out []*apiv1.FileTreeEntry
 	for _, e := range osEntries {
 		if len(out) >= maxDirEntries {
 			break
 		}
 		abs := filepath.Join(fullPath, e.Name())
+		if e.Type()&os.ModeSymlink != 0 {
+			resolved, rerr := filepath.EvalSymlinks(abs)
+			outside := rerr != nil
+			if !outside {
+				if rel, relErr := filepath.Rel(evalRoot, resolved); relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+					outside = true
+				}
+			}
+			if outside {
+				// An outside-resolving symlink: fixed neutral metadata from Lstat only.
+				lstat, lerr := os.Lstat(abs)
+				if lerr != nil {
+					continue
+				}
+				out = append(out, &apiv1.FileTreeEntry{
+					Name:       e.Name(),
+					Path:       abs,
+					IsDir:      false,
+					ModifiedAt: timestamppb.New(lstat.ModTime()),
+				})
+				continue
+			}
+		}
 		childInfo, err := os.Stat(abs)
 		if err != nil {
 			continue

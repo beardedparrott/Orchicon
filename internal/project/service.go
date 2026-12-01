@@ -639,7 +639,10 @@ func (s *Service) ListProjectFiles(ctx context.Context, req *connect.Request[api
 
 	parentPath, dirName, entries, err := listDirectory(rootDir, req.Msg.Subpath)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("list directory: %w", err))
+		if errors.Is(err, errOutsideRoot) {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("path is outside the project directory"))
+		}
+		return nil, connect.NewError(connect.CodeInternal, errors.New("list directory failed"))
 	}
 	return connect.NewResponse(&apiv1.ListProjectFilesResponse{
 		ParentPath: parentPath,
