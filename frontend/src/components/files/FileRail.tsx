@@ -26,6 +26,20 @@
 //    width utility class next to it.
 //  - The resize handle is a REAL control (role="separator"), and it is omitted
 //    entirely in drawer and page modes, where there is nothing to resize.
+//  - HEIGHT: the root's height is `var(--file-rail-height, 100%)`.
+//    The DEFAULT is `100%`, which is exactly what `h-full` meant before: on a
+//    DEFINITE parent (/files' `h-[calc(100dvh-11rem)]` panel, Ask's row under
+//    `h-dvh`) it resolves to the parent's height and nothing changes. On an
+//    AUTO-height parent (the execution row, which has no height of its own) a
+//    percentage computes to auto, the rail's hypothetical height becomes its
+//    full expanded tree, and the rail — not the tree — defines the row, so the
+//    inner `flex-1 min-h-0 overflow-auto` chain has nothing to overflow and the
+//    page grows instead of the tree scrolling. Such a host supplies a DEFINITE
+//    height through the custom property; percentages below the root then have a
+//    containing block and the tree scrolls. It must be a height and not a
+//    max-height: a cap clamps the root's USED height while leaving `height:auto`,
+//    so the `h-full` aside still resolves its percentage against an indefinite
+//    parent, sizes to content, and is merely clipped by `overflow-hidden`.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FolderTree, PanelRight, X } from "lucide-react";
@@ -380,8 +394,13 @@ export function FileRail({
       // INLINE width, and deliberately no `w-[…]` class alongside it — two
       // competing sources of width is how a rail ends up unable to shrink.
       style={{ width: effectiveWidth }}
+      // HEIGHT BOUND: a host may be auto-height (the execution row), where a
+      // percentage height computes to auto and the rail would size the row to
+      // its full tree. Such a host supplies a definite height through
+      // --file-rail-height; the 100% default is inert on every definite host
+      // (/files, Ask), where it is precisely what `h-full` used to be.
       className={cn(
-        "relative flex h-full shrink-0 items-stretch overflow-hidden bg-background/60 backdrop-blur",
+        "relative flex h-[var(--file-rail-height,100%)] shrink-0 items-stretch overflow-hidden bg-background/60 backdrop-blur",
         side === "right" ? "border-l border-border/60" : "border-r border-border/60",
         // Suspend the transition while dragging, so the edge tracks the pointer
         // instead of animating behind it.
