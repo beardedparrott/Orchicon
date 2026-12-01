@@ -11,6 +11,7 @@
 // stored in workflow_versions.steps.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Code, ConnectError } from "@connectrpc/connect";
 
 import { workflowClient } from "@/api/clients";
 import type { Workflow } from "@/api/gen/orchicon/api/v1/workflow_pb";
@@ -20,6 +21,7 @@ import type { WorkflowStepRun } from "@/api/gen/orchicon/api/v1/workflow_pb";
 import type { WorkflowStatus } from "@/api/gen/orchicon/api/v1/workflow_pb";
 import type { WorkflowRunStatus } from "@/api/gen/orchicon/api/v1/workflow_pb";
 import type { CreateWorkflowRequest, CreateWorkflowVersionRequest,
+  OpsSnapshot,
   RunDiagnosis,
 } from "@/api/gen/orchicon/api/v1/workflow_service_pb";
 import type { UpdateWorkflowRequest, UpdateWorkflowVersionRequest } from "@/api/gen/orchicon/api/v1/workflow_service_pb";
@@ -47,6 +49,13 @@ export const workflowKeys = {
   run: (id: string) => [...workflowKeys.all, "run", id] as const,
   runDiagnosis: (runId: string) => [...workflowKeys.all, "run-diagnosis", runId] as const,
   stepRuns: (runId: string) => [...workflowKeys.all, "step-runs", runId] as const,
+  // The Ops Deck snapshot (feature: Ops Deck, child 2). `opsSnapshotAll` is the
+  // PREFIX key: stream-driven invalidation invalidates every project/look-ahead
+  // combination at once, and the guard test asserts exactly ONE active query sits
+  // under it on the page.
+  opsSnapshotAll: () => [...workflowKeys.all, "ops-snapshot"] as const,
+  opsSnapshot: (projectId: string, lookaheadSeconds: number) =>
+    [...workflowKeys.all, "ops-snapshot", projectId, lookaheadSeconds] as const,
 };
 
 // useListWorkflows fetches a page of workflows, optionally scoped to a
@@ -67,6 +76,38 @@ export function useListWorkflows(opts?: { projectId?: string; status?: WorkflowS
       return res.workflows as Workflow[];
     },
     refetchInterval: 5_000,
+  });
+}
+
+// useGetOpsSnapshot fetches the tenant-wide live-operations snapshot for the
+// Ops Deck page (feature: Ops Deck, child 2).
+//
+// THIS IS THE PAGE'S ONLY POLL. Liveness for the whole Ops Deck lives here and in
+// one page-level workflow-event stream — the presentational lane/rail/queue/vitals
+// components never poll (see components/ops-deck/opsDeckStatic.test.ts, which is the
+// guard for that rule). 5 s matches the polling convention in this file.
+//
+// React Query v5 keeps the last successful `data` when a refetch errors, which is
+// exactly the "stale snapshot" the page shows beside a stale-since chip rather than
+// blanking a view of live operations on one transient failure.
+//
+// PermissionDenied is NOT retried: retrying a missing permission just burns the
+// operator's request budget and delays the "you need workflow:read" state.
+export function useGetOpsSnapshot(opts: { projectId: string; lookaheadSeconds: number }) {
+  const { projectId, lookaheadSeconds } = opts;
+  return useQuery({
+    queryKey: workflowKeys.opsSnapshot(projectId, lookaheadSeconds),
+    queryFn: async () => {
+      const res = await workflowClient.getOpsSnapshot({
+        projectId,
+        lookaheadSeconds: BigInt(lookaheadSeconds),
+      });
+      return res.snapshot as OpsSnapshot;
+    },
+    refetchInterval: 5_000,
+    retry: (failureCount, err) =>
+      !(err instanceof ConnectError && err.code === Code.PermissionDenied) && failureCount < 2,
+    retryDelay: 500,
   });
 }
 
@@ -382,6 +423,7 @@ export function usePauseWorkflowRun() {
       qc.invalidateQueries({ queryKey: workflowKeys.runs(run.workflowId) });
       qc.invalidateQueries({ queryKey: workflowKeys.stepRuns(run.id) });
       qc.invalidateQueries({ queryKey: [...workflowKeys.all, "runs-list"] });
+      qc.invalidateQueries({ queryKey: workflowKeys.opsSnapshotAll() });
     },
   });
 }
@@ -400,6 +442,7 @@ export function useResumeWorkflowRun() {
       qc.invalidateQueries({ queryKey: workflowKeys.runs(run.workflowId) });
       qc.invalidateQueries({ queryKey: workflowKeys.stepRuns(run.id) });
       qc.invalidateQueries({ queryKey: [...workflowKeys.all, "runs-list"] });
+      qc.invalidateQueries({ queryKey: workflowKeys.opsSnapshotAll() });
     },
   });
 }

@@ -133,3 +133,40 @@ describe("/files is a Work entry in both clients", () => {
     ]);
   });
 });
+
+// Ops Deck sits under Overview, right after Dashboard (feature: Ops Deck, child 2).
+// The page's header breadcrumb reads "Overview › Ops Deck" — derived automatically by
+// getBreadcrumbs, which is why the nav entry is the only file that needed to know.
+describe("Overview › Ops Deck", () => {
+  it("is the second entry of NAV_GROUPS[0], right after Dashboard", () => {
+    const overview = NAV_GROUPS[0];
+    expect(overview.label).toBe("Overview");
+    expect(overview.items[0].label).toBe("Dashboard");
+    expect(overview.items[1].label).toBe("Ops Deck");
+    expect(overview.items[1].to).toBe("/ops-deck");
+    expect(overview.items[1].badge).toBe("NEW");
+  });
+
+  it("resolves the breadcrumb Overview › Ops Deck in browser and desktop alike", () => {
+    for (const desktop of [false, true]) {
+      expect(getActiveDomain("/ops-deck", desktop)?.label).toBe("Overview");
+      expect(getActiveItem("/ops-deck", desktop)?.label).toBe("Ops Deck");
+      expect(getBreadcrumbs("/ops-deck", desktop)).toEqual([
+        { label: "Overview" },
+        { label: "Ops Deck", to: "/ops-deck" },
+      ]);
+    }
+  });
+
+  it("does not steal Dashboard's active state and is not stolen by it", () => {
+    expect(getActiveItem("/dashboard", false)?.to).toBe("/dashboard");
+    expect(getActiveItem("/ops-deck", false)?.to).toBe("/ops-deck");
+  });
+
+  it("is reachable through the only nav enumerator", () => {
+    for (const desktop of [false, true]) {
+      const overview = visibleNavGroups(desktop).find((g) => g.label === "Overview");
+      expect(overview?.items.some((it) => it.to === "/ops-deck")).toBe(true);
+    }
+  });
+});

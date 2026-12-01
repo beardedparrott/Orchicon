@@ -1,0 +1,195 @@
+// @vitest-environment jsdom
+// opsDeckLane.test.tsx — the lane, the incoming rail and the needs-you queue,
+// rendered from a FIXTURE SNAPSHOT (acceptance criteria 2 and 3).
+//
+// These render the presentational components directly rather than the page: the
+// point of each criterion is what the operator sees and what the vitals/lanes show
+// given a known snapshot, and mounting the whole page would drag its network and
+// timers into an assertion about breadcrumbs.
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, screen, within } from "@testing-library/react";
+
+import { RunLane } from "./RunLane";
+import { IncomingRail } from "./IncomingRail";
+import { VitalsStrip } from "./VitalsStrip";
+import { renderWithProviders, renderWithQuery } from "./testUtils";
+import { NOW, incomingRow, laneFixture, minutesFromNow } from "./fixtures";
+import { AHEAD_SECONDS } from "./opsDeck";
+
+function renderLane(
+  overrides: Parameters<typeof laneFixture>[0] = {},
+  opts: { expanded?: boolean; messageDisabledReason?: string | null } = {},
+) {
+  const { expanded = false, messageDisabledReason = null } = opts;
+  const lane = laneFixture(overrides);
+  const onToggleExpand = vi.fn();
+  const utils = renderWithProviders(
+    <RunLane
+      lane={lane}
+      focused={false}
+      changed={false}
+      reducedMotion={false}
+      expanded={expanded}
+      onFocus={() => {}}
+      onToggleExpand={onToggleExpand}
+      onMessage={() => {}}
+      onPauseResume={() => {}}
+      messageDisabledReason={messageDisabledReason}
+    />,
+  );
+  return { ...utils, lane, onToggleExpand };
+}
+
+describe("RunLane renders a lane from a fixture snapshot", () => {
+  it("shows the breadcrumb Orchicon › <feature> › <task> as links to /projects/<id> and /work-items/<id>", () => {
+    renderLane();
+    const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
+    const links = within(nav).getAllByRole("link");
+    expect(links.map((l) => l.textContent)).toEqual([
+      "Orchicon",
+      "Ops Deck — live operations view",
+      "GUI: /ops-deck page",
+    ]);
+    // The project crumb routes to the project page; the two below it are work items.
+    expect(links[0].getAttribute("href")).toBe("/projects/proj-1");
+    expect(links[1].getAttribute("href")).toBe("/work-items/feat-1");
+    expect(links[2].getAttribute("href")).toBe("/work-items/task-1");
+  });
+
+  it("renders the bead chain in queue_index order with the running bead marked", () => {
+    // Deliberately unsorted arrival order — the lane must sort by queue index.
+    const lane = laneFixture({ stepStatuses: [4, 4, 3, 1] });
+    lane.steps = [lane.steps[3], lane.steps[0], lane.steps[2], lane.steps[1]];
+    renderWithProviders(
+      <RunLane
+        lane={lane}
+        focused={false}
+        changed={false}
+        reducedMotion={false}
+        expanded={false}
+        onFocus={() => {}}
+        onToggleExpand={() => {}}
+        onMessage={() => {}}
+        onPauseResume={() => {}}
+        messageDisabledReason={null}
+      />,
+    );
+    const beads = within(screen.getByRole("list", { name: "Step beads" })).getAllByRole("listitem");
+    expect(beads.map((b) => b.textContent)).toEqual(["●", "●", "◉", "○"]);
+    // step 1 done, 2 done, 3 running, 4 upcoming — queue order, not arrival order.
+    expect(within(beads[2]).getByLabelText("Open running step verify")).toBeTruthy();
+    expect(within(beads[3]).getByLabelText("ship: upcoming")).toBeTruthy();
+  });
+
+  it("shows the active worker chip as `name vN` with the execution status badge", () => {
+    renderLane();
+    const chip = screen.getByTestId("ops-worker-chip");
+    expect(chip.textContent).toContain("engineer v3");
+  });
+
+  it("shows the doing-now line, cost/tokens and a blockage pill only when blocked", () => {
+    const { unmount } = renderLane();
+    expect(screen.getByTestId("ops-doing-now").textContent).toContain("editing frontend/src/components");
+    expect(screen.queryByTestId("ops-blockage-pill")).toBeNull();
+    unmount();
+
+    renderLane({ blockageKind: "step_failed", blockageDetail: "verify failed twice" });
+    expect(screen.getByTestId("ops-blockage-pill").textContent).toContain("step failed");
+    expect(screen.getByTestId("ops-blockage-pill").textContent).toContain("verify failed twice");
+  });
+
+  it("disables Message with a reason when the run has no active execution", () => {
+    const { onToggleExpand } = renderLane(
+      { active: [] },
+      { messageDisabledReason: "No active execution to message on this run." },
+    );
+    const message = screen.getByTestId("ops-lane-message") as HTMLButtonElement;
+    expect(message.disabled).toBe(true);
+    expect(message.getAttribute("title")).toBe("No active execution to message on this run.");
+    // Expand stays available: a queued lane still has steps to look at.
+    fireEvent.click(screen.getByTestId("ops-lane-expand"));
+    expect(onToggleExpand).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("IncomingRail renders soonest-first with relative times", () => {
+  function renderRail(ahead: "6h" | "24h" | "7d" = "24h") {
+    const onAheadChange = vi.fn();
+    const utils = renderWithProviders(
+      <IncomingRail
+        incoming={[
+          incomingRow({ kind: "scheduled", at: minutesFromNow(120), workflowName: "Later workflow" }),
+          incomingRow({ kind: "queued", at: minutesFromNow(0), workflowName: "Now workflow", waitReason: "waiting for a free worker" }),
+          incomingRow({ kind: "recurring", at: minutesFromNow(15), workflowName: "Soon workflow" }),
+        ]}
+        ahead={ahead}
+        onAheadChange={onAheadChange}
+        now={NOW}
+      />,
+    );
+    return { ...utils, onAheadChange };
+  }
+
+  it("orders rows soonest-first and renders now / +15m / +2h", () => {
+    renderRail();
+    const rows = screen.getAllByTestId("ops-incoming-row");
+    expect(rows.map((r) => r.getAttribute("data-kind"))).toEqual(["queued", "recurring", "scheduled"]);
+    expect(rows.map((r) => within(r).getByTestId("ops-incoming-when").textContent)).toEqual([
+      "now",
+      "+15m",
+      "+2h",
+    ]);
+    // The wait reason is only meaningful for a queued row.
+    expect(rows[0].textContent).toContain("waiting for a free worker");
+  });
+
+  it("marks the active look-ahead and reports a change", () => {
+    const { onAheadChange } = renderRail("24h");
+    expect(screen.getByTestId("ops-ahead-24h").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByTestId("ops-ahead-7d").getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(screen.getByTestId("ops-ahead-7d"));
+    expect(onAheadChange).toHaveBeenCalledWith("7d");
+  });
+
+  it("maps 7d to the 604800-second look-ahead", () => {
+    expect(AHEAD_SECONDS["7d"]).toBe(604_800);
+  });
+});
+
+describe("VitalsStrip", () => {
+  it("renders the five counts with mono numerals and the token sparkline", () => {
+    const onFilter = vi.fn();
+    renderWithQuery(
+      <VitalsStrip
+        vitals={{
+          liveRuns: 7,
+          executingWorkers: 5,
+          queued: 2,
+          needsAttention: 1,
+          spendUsdLastHour: 3.5,
+          tokensLastHour: BigInt(1),
+          tokensPerBucket: [BigInt(1), BigInt(2)],
+        } as never}
+        tokenBuckets={[1, 2]}
+        filter="all"
+        onFilter={onFilter}
+        reducedMotion={false}
+      />,
+    );
+    expect(screen.getByTestId("vital-live-runs").textContent).toContain("7");
+    expect(screen.getByTestId("vital-workers").textContent).toContain("5");
+    expect(screen.getByTestId("vital-queued").textContent).toContain("2");
+    expect(screen.getByTestId("vital-needs-you").textContent).toContain("1");
+    expect(screen.getByTestId("vital-cost").textContent).toContain("$3.50");
+    expect(screen.getByTestId("vital-token-sparkline").querySelector("polyline")).toBeTruthy();
+  });
+
+  it("filters the lanes when a count is clicked", () => {
+    const onFilter = vi.fn();
+    renderWithQuery(
+      <VitalsStrip vitals={undefined} tokenBuckets={[]} filter="all" onFilter={onFilter} reducedMotion={false} />,
+    );
+    fireEvent.click(screen.getByTestId("vital-live-runs"));
+    expect(onFilter).toHaveBeenCalledWith("working");
+  });
+});
