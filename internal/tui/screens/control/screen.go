@@ -2099,14 +2099,14 @@ func validURL(v string) error {
 func budgetInitials(blob string) map[string]string {
 	out := map[string]string{}
 	var raw struct {
-		Tokens            *float64 `json:"tokens"`
-		CostUSD           *float64 `json:"cost_usd"`
-		WallClockSecs     *float64 `json:"wall_clock_seconds"`
-		ToolCallCount     *float64 `json:"tool_call_count"`
-		CompactMaxTurns   *float64 `json:"compact_max_turns"`
+		Tokens             *float64 `json:"tokens"`
+		CostUSD            *float64 `json:"cost_usd"`
+		WallClockSecs      *float64 `json:"wall_clock_seconds"`
+		ToolCallCount      *float64 `json:"tool_call_count"`
+		CompactMaxTurns    *float64 `json:"compact_max_turns"`
 		MaxToolOutputBytes *float64 `json:"max_tool_output_bytes"`
-		CompactTiers      []bool   `json:"compact_tiers"`
-		ContextCompaction *struct {
+		CompactTiers       []bool   `json:"compact_tiers"`
+		ContextCompaction  *struct {
 			Enabled      *bool    `json:"enabled"`
 			PressureFrac *float64 `json:"pressure_frac"`
 			RecentTurns  *int     `json:"recent_turns"`
@@ -2127,7 +2127,6 @@ func budgetInitials(blob string) map[string]string {
 		_ = json.Unmarshal([]byte(blob), &raw)
 	}
 	// Context editing (modeled): seed the controls so the block round-trips through a Save.
-
 
 	// PRESERVE THE BLOCKS THIS FORM DOES NOT MODEL, verbatim, so buildBudgetJSON can carry them back.
 	// Read from a generic map rather than the typed struct because the point is to keep keys this form
@@ -2221,6 +2220,7 @@ func budgetInitials(blob string) map[string]string {
 	}
 	return out
 }
+
 // unmodeledBudgetKeys are top-level budget-document keys this form does NOT render but must PRESERVE.
 //
 // THE BUG THIS PREVENTS. buildBudgetJSON rebuilds the whole document from its own fields, so any key it
@@ -2359,7 +2359,6 @@ func contextEditingJSON(v map[string]string) map[string]any {
 	}
 	return map[string]any{"keep_tool_calls": n}
 }
-
 
 // parseFractionTriple reads "a,b,c" into the [warn, escalate, final] triple an adapter expects.
 func parseFractionTriple(raw string) ([3]float64, bool) {

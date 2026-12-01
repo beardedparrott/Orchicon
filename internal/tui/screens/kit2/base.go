@@ -369,6 +369,19 @@ func (b *Base) Frame(content string) string {
 	return FitLines(content, b.width, b.height)
 }
 
+// ListPaneWidth is the width the LIST pane is actually rendered at on a hub screen.
+// Use this — not SourceWidth — to lay rows out: SourceWidth reports the multi-source split
+// (regionWidths divides the window by len(sources)+1), while SinglePane renders ONE focused list
+// beside the detail at twoPaneWidths(b.width). A source that sizes its rows by SourceWidth therefore
+// believes it has a third of the room it really has, and truncates far too early.
+func (b *Base) ListPaneWidth() int {
+	if b.HideSources {
+		return b.width
+	}
+	lw, _ := b.twoPaneWidths(b.width)
+	return lw
+}
+
 // PaneSize returns the first pane's dimensions.
 func (b *Base) PaneSize() (int, int) {
 	if len(b.sources) == 0 {
@@ -1651,7 +1664,18 @@ func (b *Base) ownsSource(name string) bool {
 	return false
 }
 
-// SourceItem returns the named source's item by ID.
+// SourceWidth is the drawn width of a source's list (0 when unknown) — a screen that lays out its own
+// row text (Ops Deck) budgets against it so it can elide rather than be clipped.
+func (b *Base) SourceWidth(name string) int {
+	for _, s := range b.sources {
+		if s.name == name {
+			return s.table.Width
+		}
+	}
+	return 0
+}
+
+// SourceItems returns the named source's rows as items (list contents for tests and the shell).
 func (b *Base) SourceItems(name string) []Item {
 	for _, s := range b.sources {
 		if s.name != name {

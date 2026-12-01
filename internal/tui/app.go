@@ -1697,6 +1697,38 @@ func (m *App) selectScreenItem(tab TabID, src, id string) {
 	}
 }
 
+// JumpToRun is the cross-tab "take me to this workflow run" gesture (Overview › Ops Deck `enter`).
+// It switches to the Execution tab, focuses its Workflow Runs source, and CLAIMS that pane for the run
+// (ShowEntity) so the selection survives the runs list landing — the same race the Schedules lens's `g`
+// jump and the step→execution jump already handle.
+func (m *App) JumpToRun(runID string) tea.Cmd {
+	if runID == "" {
+		return nil
+	}
+	if m.active != TabExecution {
+		m.SwitchTo(TabExecution)
+	}
+	m.setFocus(focusContent)
+	m.selectScreenSource(TabExecution, "runs")
+	s := m.screens[TabExecution]
+	if s == nil {
+		return nil
+	}
+	// ShowEntity, not SelectWhenLoaded: this is a JUMP, so it CLAIMS the runs pane and the selection
+	// survives the list landing (execution/schedules.go:404 does exactly this for its `g`).
+	if se, ok := s.(interface{ ShowEntity(string, string) }); ok {
+		se.ShowEntity("runs", runID)
+	}
+	var cmds []tea.Cmd
+	if r, ok := s.(interface{ Refresh(string) tea.Cmd }); ok {
+		cmds = append(cmds, r.Refresh("runs"))
+	}
+	if rd, ok := s.(interface{ RequestDetail(string, string) tea.Cmd }); ok {
+		cmds = append(cmds, rd.RequestDetail("runs", runID))
+	}
+	return tea.Batch(cmds...)
+}
+
 // OpenAskConversation makes the conversation the active chat target and loads its durable
 // transcript (the ask screen's onDetail hook; live chunks then stream into the open pane).
 func (m *App) OpenAskConversation(id string) tea.Cmd {

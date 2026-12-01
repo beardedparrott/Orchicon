@@ -26,11 +26,23 @@ import (
 // Model is the Overview screen.
 type Model struct {
 	kit2.Base
-	cl          *client.Clients
-	reg         *subs.Registry
-	tenantID    string // "" lets the plane resolve it from the credential
-	sub         *stream.Sub[*apiv1.StreamTelemetryResponse]
+	cl       *client.Clients
+	reg      *subs.Registry
+	tenantID string // "" lets the plane resolve it from the credential
+	sub      *stream.Sub[*apiv1.StreamTelemetryResponse]
+	// wfSub is the tenant-wide workflow-event stream: the Ops Deck's live feed (D3 — one stream for the
+	// whole board, never a per-row stream).
+	wfSub       *stream.Sub[*apiv1.StreamWorkflowEventsResponse]
 	reconnected bool
+
+	// ops is the Ops Deck source's own state (snapshot, filters, thunks).
+	ops opsState
+	// w is the last window width; rows are laid out against it (narrow terminals elide sooner).
+	w int
+	// opsPendingJump/opsPendingCmd carry a Cmd produced by a callback that had no way to return one
+	// (OnActivate, OnEditDone); Update drains them.
+	opsPendingJump tea.Cmd
+	opsPendingCmd  tea.Cmd
 }
 
 // New builds the screen.
@@ -38,18 +50,34 @@ func New(cl *client.Clients, reg *subs.Registry, tenantID string) *Model {
 	m := &Model{cl: cl, reg: reg, tenantID: tenantID}
 	m.NameStr = "overview"
 	m.AddSource("dashboard", "Dashboard", m.fetchDashboard)
+	// Ops Deck sits SECOND (after Dashboard, so existing muscle memory still lands on Dashboard); nav
+	// and the /ops-deck slash command are generated from Sources(), so nothing else needs touching.
+	m.AddSource("ops-deck", "Ops Deck", m.fetchOpsDeck)
 	m.AddSource("telemetry", "Telemetry", m.fetchTelemetry)
 	m.AddSource("cost-explorer", "Cost Explorer", m.fetchCost)
 	m.AddSource("usage", "Usage Records", m.fetchUsage)
 	m.SetDetail(m.detail)
 	// Empty states name WHY the pane is empty (never a bare "nothing here").
 	m.Base.SetSourceEmpty("dashboard", "no plane data to aggregate — the plane returned no executions, work items, workers, or runtime images")
+	m.Base.SetSourceEmpty("ops-deck", opsEmptyText("6h"))
 	m.Base.SetSourceEmpty("telemetry", "no traces in the window — the telemetry backend returned no spans (it may not be configured/reachable)")
 	m.Base.SetSourceEmpty("cost-explorer", "no usage records — the AI gateway recorded no LLM usage/cost in this window")
 	m.Base.SetSourceEmpty("usage", "no usage records — the AI gateway recorded no LLM calls in this window")
 	m.Base.SetStatuses([]kit2.StatusMsg{
 		{Name: "telemetry", Status: "idle"},
+		{Name: "workflow-events", Status: "idle"},
 	})
+	bindOpsThunks(m)
+	m.OnActivate = func() (bool, tea.Cmd) {
+		it, ok := m.Base.ActiveItem()
+		if !ok || !m.opsActiveKey() {
+			return false, nil
+		}
+		if !m.opsActivate(it.ID) {
+			return false, nil
+		}
+		return true, m.drainOpsPending()
+	}
 	return m
 }
 
@@ -61,18 +89,45 @@ func (m *Model) EnsureSubscriptions() {
 	if m.sub == nil {
 		m.sub = m.reg.Telemetry(m.cl, m.tenantID)
 	}
+	if m.wfSub == nil {
+		// The same tenant-wide stream the Execution screen opens; a different subscription NAME, so the
+		// shared registry keeps them apart.
+		m.wfSub = m.reg.WorkflowEvents(m.cl, m.tenantID)
+	}
 }
 
 // Close unsubscribes (tab switch = unsubscribe).
 func (m *Model) Close() {
 	m.reg.CloseAll()
-	m.sub = nil
+	m.sub, m.wfSub = nil, nil
+	// Cancel an outstanding fallback tick: its generation no longer matches, so it is dropped.
+	m.ops.tickGen++
+	m.ops.tickArmed = false
 }
 
-func (m *Model) SetSize(w, h int) { m.Base.SetSize(w, h) }
+func (m *Model) SetSize(w, h int) {
+	m.Base.SetSize(w, h)
+	prevW := m.w
+	m.w = w
+	// Rows are laid out against the width, so a resize re-seeds them from the held snapshot (the
+	// selection survives: Table.SetItems restores the previous cursor item).
+	if prevW != w && m.opsHeld() {
+		m.Base.LoadItems(srcOpsDeck, m.opsItems(m.Base.ListPaneWidth()), "")
+	}
+}
 
 func (m *Model) Init() tea.Cmd {
-	return tea.Batch(m.Load(), m.reg.WaitStatus("telemetry"), m.reg.WaitEventPoke("telemetry"))
+	cmds := []tea.Cmd{
+		m.Load(),
+		m.reg.WaitStatus("telemetry"), m.reg.WaitEventPoke("telemetry"),
+		m.reg.WaitStatus("workflow-events"), m.reg.WaitEventPoke("workflow-events"),
+	}
+	if m.Base.ActiveSourceName() == srcOpsDeck {
+		if c := m.armOpsTick(); c != nil {
+			cmds = append(cmds, c)
+		}
+	}
+	return tea.Batch(cmds...)
 }
 
 func (m *Model) Update(msg tea.Msg) (screenkit.Screen, tea.Cmd) {
@@ -82,25 +137,35 @@ func (m *Model) Update(msg tea.Msg) (screenkit.Screen, tea.Cmd) {
 		return m, nil
 
 	case subs.EventPokeMsg:
-		// A live telemetry event landed: refresh the panes that consume usage/trace data so the view stays
-		// current (the pokes are overflow-dropping, so a burst collapses to one refresh).
-		cmd := m.reg.WaitEventPoke("telemetry")
-		if msg.Name != "telemetry" {
-			return m, cmd
-		}
-		cmds := []tea.Cmd{cmd}
-		for _, src := range []string{"telemetry", "cost-explorer", "usage"} {
-			if c := m.Base.Refresh(src); c != nil {
-				cmds = append(cmds, c)
+		// Pokes are overflow-dropping per subscription name (cap-1), so a burst of N events collapses to
+		// ONE refetch. Re-arm the waiter for the stream that poked — never for a fixed name, or a second
+		// stream would spawn a duplicate waiter for the first.
+		switch msg.Name {
+		case "telemetry":
+			// A live telemetry event landed: refresh the panes that consume usage/trace data.
+			cmds := []tea.Cmd{m.reg.WaitEventPoke("telemetry")}
+			for _, src := range []string{"telemetry", "cost-explorer", "usage"} {
+				if c := m.Base.Refresh(src); c != nil {
+					cmds = append(cmds, c)
+				}
 			}
+			return m, tea.Batch(cmds...)
+		case "workflow-events":
+			// A workflow event landed: the Ops Deck's lanes/steps/vitals may all have moved.
+			cmd := m.reg.WaitEventPoke("workflow-events")
+			if c := m.Base.Refresh(srcOpsDeck); c != nil {
+				return m, tea.Batch(cmd, c)
+			}
+			return m, cmd
+		default:
+			return m, nil
 		}
-		return m, tea.Batch(cmds...)
 
 	case subs.StatusMsg:
 		m.Base.SetStatus(msg.Name, string(msg.Status))
-		cmd := m.reg.WaitStatus("telemetry")
+		cmd := m.reg.WaitStatus(msg.Name)
 		if msg.Status == "open" && m.reconnected {
-			// reconnect gap: refetch (invalidate-on-reconnect)
+			// reconnect gap: refetch everything (invalidate-on-reconnect) — covers the Ops Deck too.
 			return m, tea.Batch(cmd, m.Load())
 		}
 		if msg.Status != "open" {
@@ -108,14 +173,64 @@ func (m *Model) Update(msg tea.Msg) (screenkit.Screen, tea.Cmd) {
 		}
 		return m, cmd
 
+	case opsTickMsg:
+		// The 5s fallback. A stale generation or an unfocused source means the tick was cancelled —
+		// dropping it here (rather than trying to stop a timer) is the cancellation.
+		if msg.gen != m.ops.tickGen || m.Base.ActiveSourceName() != srcOpsDeck {
+			return m, nil
+		}
+		m.ops.tickArmed = false
+		cmds := []tea.Cmd{}
+		if c := m.armOpsTick(); c != nil {
+			cmds = append(cmds, c)
+		}
+		if c := m.Base.Refresh(srcOpsDeck); c != nil {
+			cmds = append(cmds, c)
+		}
+		return m, tea.Batch(cmds...)
+
+	case opsActionDoneMsg:
+		if msg.err != nil {
+			m.ops.notice = msg.label + " failed: " + msg.err.Error()
+		} else {
+			m.ops.notice = msg.label + " ✓"
+		}
+		if c := m.Base.Refresh(srcOpsDeck); c != nil {
+			return m, c
+		}
+		return m, nil
+
 	case tea.KeyMsg:
 		if msg.String() == "r" {
 			return m, m.Load()
 		}
+		if m.opsActiveKey() {
+			if handled, cmd := m.opsKey(msg); handled {
+				return m, tea.Batch(cmd, m.drainOpsPending())
+			}
+		}
 	}
 
+	before := m.Base.ActiveSourceName()
 	if handled, cmd := m.Base.Update(msg); handled {
-		return m, cmd
+		// Base may have closed a form/dialog whose callback produced a Cmd (drained here, because the
+		// callback has no way to return one).
+		cmds := []tea.Cmd{}
+		if cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+		if c := m.drainOpsPending(); c != nil {
+			cmds = append(cmds, c)
+		}
+		if after := m.Base.ActiveSourceName(); after == srcOpsDeck && before != srcOpsDeck {
+			if c := m.armOpsTick(); c != nil {
+				cmds = append(cmds, c)
+			}
+		}
+		return m, tea.Batch(cmds...)
+	}
+	if after := m.Base.ActiveSourceName(); after == srcOpsDeck && before != srcOpsDeck {
+		return m, m.armOpsTick()
 	}
 	return m, nil
 }
@@ -124,7 +239,20 @@ func (m *Model) View() string {
 	var b strings.Builder
 	b.WriteString(m.Base.View())
 	b.WriteString("\n")
-	b.WriteString(theme.HintText.Render("enter: detail focus · ←/→ or h/l: pane · r: refresh · live telemetry stream feeds cost/usage"))
+	hint := "enter: detail focus · ←/→ or h/l: pane · r: refresh · live telemetry stream feeds cost/usage"
+	if m.Base.ActiveSourceName() == srcOpsDeck {
+		proj := "All"
+		if m.ops.projectIdx > 0 && m.ops.projectIdx <= len(m.ops.projects) {
+			proj = m.ops.projects[m.ops.projectIdx-1].Name
+		}
+		hint = "enter: open run · a/x: approve/reject · p: pause/resume · m: message · R: release · " +
+			"f: project (" + proj + ") · w: window (" + m.opsLookLabel() + ") · r: refresh"
+	}
+	// Pad to the window width: the hint must never be the line that overflows a narrow terminal.
+	if m.w > 0 {
+		hint = kit2.Pad(hint, m.w)
+	}
+	b.WriteString(theme.HintText.Render(hint))
 	return m.Base.Frame(b.String())
 }
 
@@ -696,6 +824,8 @@ func (m *Model) detail(ctx context.Context, src, id string) (string, []kit2.Fiel
 		return m.costDetail(ctx, id)
 	case "usage":
 		return m.usageDetail(ctx, id)
+	case srcOpsDeck:
+		return m.opsDetail(id)
 	}
 	return "", nil, "", nil
 }
