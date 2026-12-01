@@ -306,6 +306,38 @@ func TestPTYFileRailRealMouseAndKeys(t *testing.T) {
 			if !strings.Contains(screenText(scr), "RailWitness") {
 				t.Fatalf("the file view did not render the fetched markdown\n%s", screenText(scr))
 			}
+			dumpFrame(t, fmt.Sprintf("filerail-%dx%d-markdown", cols, rows), scr)
+
+			// BACK to the tree, then open the CODE file: main.go must paint its text through the
+			// syntax layer (AC1 at the PTY level). The fixture's distinctive string literal is the
+			// cell-level witness; grid cells carry no SGR, so the colour-span assertion lives in
+			// the unit layer (files.TestGoFileRendersSyntaxColours) — here we prove the highlighted
+			// file opens and its text paints inside a real terminal frame.
+			_, _ = s.tty.WriteString("\x1b") // esc: file view → tree
+			scr = waitForFrame(t, s, cols, rows, 6*time.Second, "main.go")
+			if !strings.Contains(screenText(scr), "main.go") {
+				t.Fatalf("esc from the file view did not return to the tree\n%s", screenText(scr))
+			}
+			mainRow := -1
+			for r := bodyTop; r <= bodyBottom && r < rows; r++ {
+				if strings.Contains(scr.row(r), "main.go") {
+					mainRow = r
+					break
+				}
+			}
+			if mainRow < 0 {
+				t.Fatalf("could not locate the main.go row to click\n%s", screenText(scr))
+			}
+			s.sendMouse(0, railX, mainRow+1, false) // SGR rows are 1-based
+			s.sendMouse(0, railX, mainRow+1, true)
+			scr = waitForFrame(t, s, cols, rows, 6*time.Second, "railcode")
+			if !strings.Contains(screenText(scr), "railcode") {
+				t.Fatalf("the code file did not paint its contents through the syntax layer\n%s", screenText(scr))
+			}
+			if !strings.Contains(screenText(scr), "package main") {
+				t.Fatalf("the code file lost its keyword line in the real frame\n%s", screenText(scr))
+			}
+			dumpFrame(t, fmt.Sprintf("filerail-%dx%d-go", cols, rows), scr)
 
 			// `f` again closes the rail (content focus is still active; `f` is not claimed by the rail).
 			_, _ = s.tty.WriteString("f")
