@@ -145,7 +145,7 @@ func TestSortIncomingAsc(t *testing.T) {
 		{Kind: "queued", At: timestamppb.New(now.Add(15 * time.Minute))},
 		{Kind: "queued", At: timestamppb.New(now.Add(40 * time.Second))},
 	}
-	sortIncomingAsc(rows, now)
+	rows = sortIncomingAsc(rows, now) // returns a sorted COPY, so the result must be taken
 	got := []time.Duration{incomingAt(rows[0]).Sub(now), incomingAt(rows[1]).Sub(now), incomingAt(rows[2]).Sub(now)}
 	t.Logf("sorted incoming offsets: %v", got)
 	if got[0] > got[1] || got[1] > got[2] {

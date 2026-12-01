@@ -151,11 +151,20 @@ func (m *Model) Update(msg tea.Msg) (screenkit.Screen, tea.Cmd) {
 			}
 			return m, tea.Batch(cmds...)
 		case "workflow-events":
-			// A workflow event landed: the Ops Deck's lanes/steps/vitals may all have moved.
-			cmd := m.reg.WaitEventPoke("workflow-events")
+			// A workflow event landed: the Ops Deck's lanes/steps/vitals may all have moved. Re-arm the
+			// waiter ALWAYS (the stream keeps flowing) but refetch only when no fetch is already in
+			// flight, so a burst of N pokes costs one snapshot RPC rather than N (D3).
+			cmd := m.pokeWait("workflow-events")
+			if !m.opsRefreshCoalesced() {
+				return m, cmd
+			}
 			if c := m.Base.Refresh(srcOpsDeck); c != nil {
 				return m, tea.Batch(cmd, c)
 			}
+			// No ops-deck source to refresh: release the flag so a later poke is not swallowed.
+			m.ops.mu.Lock()
+			m.ops.refreshArmed = false
+			m.ops.mu.Unlock()
 			return m, cmd
 		default:
 			return m, nil

@@ -41,6 +41,31 @@ const (
 	grpIncoming = "ops-incoming"
 )
 
+// crumbFloor is the narrowest breadcrumb worth drawing before a row's secondary fields (elapsed time,
+// activity tail) are dropped instead. Below it the breadcrumb is elided to whatever is left.
+const crumbFloor = 12
+
+// pokeWait arms the next poke waiter for a stream, honouring the test seam when one is installed.
+func (m *Model) pokeWait(name string) tea.Cmd {
+	if m.ops.pokeFn != nil {
+		return m.ops.pokeFn(name)
+	}
+	return m.reg.WaitEventPoke(name)
+}
+
+// opsRefreshCoalesced reports whether a poke should start a fetch, arming the coalescer. It is the
+// single gate between the workflow-events stream and the snapshot RPC: a burst of pokes collapses to
+// ONE fetch because only the first finds the flag clear, and the flag clears when that fetch returns.
+func (m *Model) opsRefreshCoalesced() bool {
+	m.ops.mu.Lock()
+	defer m.ops.mu.Unlock()
+	if m.ops.refreshArmed {
+		return false
+	}
+	m.ops.refreshArmed = true
+	return true
+}
+
 // opsProject is the project-filter entry (the `f` key cycles these).
 type opsProject struct {
 	ID   string
@@ -59,9 +84,17 @@ type opsState struct {
 
 	tickGen   int  // bumped to cancel an outstanding 5s tick
 	tickArmed bool // a tick is already in flight
+	// refreshArmed coalesces a BURST of workflow-event pokes into one snapshot RPC: set when a poke
+	// starts a fetch, cleared when that fetch returns. The registry's cap-1 channel already drops
+	// pokes at the stream, but several can still arrive between two Updates.
+	refreshArmed bool
 	// tickFn arms the fallback tick. Injected so a test never blocks for the real 5s (a synchronous
 	// drive() would sleep through it); nil disables the fallback entirely.
 	tickFn func(gen int) tea.Cmd
+	// pokeFn arms the next workflow-event poke waiter. Injected for the same reason as tickFn: the
+	// real waiter blocks on the registry channel, and a synchronous drive() in a test would park on it
+	// forever. nil (production) means "use the registry".
+	pokeFn func(name string) tea.Cmd
 
 	notice string // one-line feedback (action result / refusal)
 
@@ -193,13 +226,16 @@ func (m *Model) fetchOpsDeck(ctx context.Context, _ string) ([]kit2.Item, string
 		ProjectId:        m.opsProjectID(),
 		LookaheadSeconds: m.opsLookahead(),
 	})
+	// The fetch is done either way, so the next poke may start another one.
+	m.ops.mu.Lock()
+	m.ops.refreshArmed = false
 	if err != nil {
+		m.ops.mu.Unlock()
 		if connect.CodeOf(err) == connect.CodePermissionDenied {
 			return nil, "", errors.New("Ops Deck needs workflow:read")
 		}
 		return nil, "", err
 	}
-	m.ops.mu.Lock()
 	m.ops.snap = snap
 	m.ops.fetchedAt = m.ops.now()
 	m.ops.mu.Unlock()
@@ -382,16 +418,17 @@ func attentionRow(a *apiv1.OpsAttention, w int) string {
 // elided (D-G).
 func laneLines(l *apiv1.OpsLane, accent lipgloss.Color, w int, now time.Time) (string, string) {
 	cw := w - 4 // depth-1 indent + marker
-	wide := w >= 100
 
 	bar := lipgloss.NewStyle().Foreground(accent).Render("┃")
-	el := ""
-	if wide {
-		el = elapsed(l.GetRun().GetStartedAt(), now)
-	}
+	el := elapsed(l.GetRun().GetStartedAt(), now)
 	budget := cw - fitWidth("┃ ") - fitWidth(el) - 1
-	if budget < 8 {
-		budget = cw - 2
+	if budget < crumbFloor {
+		// The elapsed time is the secondary field: drop it rather than crush the breadcrumb, which is
+		// the one thing that says WHERE this run belongs.
+		el, budget = "", cw-fitWidth("┃ ")
+	}
+	if budget < 0 {
+		budget = 0
 	}
 	line1 := bar + " " + elideCrumbs(l.GetBreadcrumb(), budget)
 	if el != "" {
@@ -412,12 +449,10 @@ func laneLines(l *apiv1.OpsLane, accent lipgloss.Color, w int, now time.Time) (s
 		}
 	}
 	line2 := "  " + chain + "  " + worker
-	if wide {
-		if la := lastActivity(l); la != "" {
-			room := cw - fitWidth(line2) - fitWidth("  › ")
-			if room >= 8 {
-				line2 += "  › " + truncEllipsis(la, room)
-			}
+	// The activity tail is the LAST thing to claim space: it is only appended with room to spare.
+	if la := lastActivity(l); la != "" {
+		if room := cw - fitWidth(line2) - fitWidth("  › "); room >= 8 {
+			line2 += "  › " + truncEllipsis(la, room)
 		}
 	}
 	return line1, line2
@@ -569,8 +604,12 @@ func (m *Model) laneDetail(l *apiv1.OpsLane) (string, []kit2.Field, string, erro
 			if name == "" {
 				name = a.GetWorkerId()
 			}
-			b.WriteString(fmt.Sprintf("⚙ %s v%d  %s  started %s  exec %s\n",
-				name, a.GetWorkerVersion(), a.GetStatus(), screenkit.FmtTime(a.GetStartedAt()), a.GetExecutionId()))
+			line := fmt.Sprintf("⚙ %s v%d  %s  started %s  exec %s",
+				name, a.GetWorkerVersion(), a.GetStatus(), screenkit.FmtTime(a.GetStartedAt()), a.GetExecutionId())
+			if sr := a.GetStepRunId(); sr != "" {
+				line += "  step " + sr
+			}
+			b.WriteString(line + "\n")
 			if la := a.GetLastActivity(); la != "" {
 				b.WriteString("   › " + la + "\n")
 			}

@@ -463,10 +463,20 @@ func TestOpsDeckPokeBurstCollapsesToOneRefetch(t *testing.T) {
 	m, rec := opsModel(t, fakeSnapshot(), 160)
 	m.reg = subs.NewRegistry()
 
+	// The real poke waiter BLOCKS on the registry channel, and drive() runs commands synchronously, so
+	// a real waiter would park the test forever. Substitute a non-blocking one — what the burst must
+	// prove is that 10 pokes still cost ONE fetch and still re-arm the stream each time.
+	var pokeArms int
+	m.ops.pokeFn = func(string) tea.Cmd {
+		pokeArms++
+		return func() tea.Msg { return nil }
+	}
+
 	if cmd := m.Init(); cmd == nil {
 		t.Fatal("Init should arm the stream waiters")
 	}
 	before := len(rec.snapReqs)
+	pokeArms = 0
 
 	var cmds []tea.Cmd
 	for i := 0; i < 10; i++ {
@@ -481,6 +491,11 @@ func TestOpsDeckPokeBurstCollapsesToOneRefetch(t *testing.T) {
 	t.Logf("snapshot RPCs after a 10-poke burst: %d", refetches)
 	if refetches != 1 {
 		t.Fatalf("a 10-poke burst must collapse to 1 ops-deck refetch, got %d", refetches)
+	}
+	// Every poke must still re-arm the waiter, or the stream dies after the first event.
+	t.Logf("poke waiters re-armed by 10 pokes: %d", pokeArms)
+	if pokeArms < 10 {
+		t.Errorf("each of the 10 pokes must re-arm the waiter, armed %d", pokeArms)
 	}
 
 	m.EnsureSubscriptions()
