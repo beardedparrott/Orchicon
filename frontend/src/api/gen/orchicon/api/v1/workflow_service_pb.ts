@@ -3057,6 +3057,20 @@ export class OpsActiveExecution extends Message<OpsActiveExecution> {
    */
   lastActivity = "";
 
+  /**
+   * This execution's OWN cost/tokens (SUM over its usage records). OpsLane.cost_usd is the RUN's total — every
+   * execution the run ever had, failed retries included — so on a long-lived run the lane's figure dwarfs the
+   * vitals' "$ / last hour" and reads as a discrepancy unless the current execution's share is shown beside it.
+   *
+   * @generated from field: double cost_usd = 9;
+   */
+  costUsd = 0;
+
+  /**
+   * @generated from field: int64 total_tokens = 10;
+   */
+  totalTokens = protoInt64.zero;
+
   constructor(data?: PartialMessage<OpsActiveExecution>) {
     super();
     proto3.util.initPartial(data, this);
@@ -3073,6 +3087,8 @@ export class OpsActiveExecution extends Message<OpsActiveExecution> {
     { no: 6, name: "status", kind: "scalar", T: 9 /* ScalarType.STRING */ },
     { no: 7, name: "started_at", kind: "message", T: Timestamp },
     { no: 8, name: "last_activity", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 9, name: "cost_usd", kind: "scalar", T: 1 /* ScalarType.DOUBLE */ },
+    { no: 10, name: "total_tokens", kind: "scalar", T: 3 /* ScalarType.INT64 */ },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): OpsActiveExecution {

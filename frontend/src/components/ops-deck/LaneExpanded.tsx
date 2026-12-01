@@ -30,12 +30,12 @@ function runIsTerminal(status: number): boolean {
 export interface LaneExpandedProps {
   lane: OpsLane;
   runId: string;
-  /** Step id whose quick-look modal is open (owned by the lane, one at a time). */
-  openStepId: string | undefined;
-  onOpenStep: (stepId: string | undefined) => void;
 }
 
-export function LaneExpanded({ lane, runId, openStepId, onOpenStep }: LaneExpandedProps) {
+// The grid owns its OWN tile popup (HeadsUpGrid's local state, exactly as on the run
+// page). The lane's bead/worker-pill popup is separate and lives on RunLane, because
+// it must work while the lane is collapsed — when this component is not mounted.
+export function LaneExpanded({ lane, runId }: LaneExpandedProps) {
   const workflowId = lane.run?.workflowId ?? "";
   const terminal = runIsTerminal(lane.run?.status ?? 0);
 
@@ -63,23 +63,7 @@ export function LaneExpanded({ lane, runId, openStepId, onOpenStep }: LaneExpand
   }
   return (
     <div className="pt-2" data-testid="ops-lane-expanded">
-      <HeadsUpGrid
-        tiles={tiles}
-        runId={runId}
-        expandedStepId={openStepId}
-        onExpandedChange={onOpenStep}
-      />
-      {/* HeadsUpGrid renders the modal itself when a tile is expanded; this fallback
-          covers the case where the lane opened a modal for a bead whose step is not
-          in the tile list (a superseded step) — one modal, never two. */}
-      {openStepId && !tiles.some((t) => t.stepId === openStepId) ? (
-        <div className="text-xs text-muted-foreground">
-          Step {openStepId} is no longer part of this version.{" "}
-          <button type="button" onClick={() => onOpenStep(undefined)} className="underline">
-            Dismiss
-          </button>
-        </div>
-      ) : null}
+      <HeadsUpGrid tiles={tiles} runId={runId} />
     </div>
   );
 }

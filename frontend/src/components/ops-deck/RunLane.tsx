@@ -31,11 +31,13 @@ import { cn } from "@/lib/utils";
 import { OpsCrumbs } from "./OpsCrumbs";
 import {
   beadGlyph,
+  doingNow,
   execStatusNum,
   projectAccent,
+  quickLookTile,
   sortedBeads,
 } from "./opsDeck";
-import { LaneExpanded } from "./LaneExpanded";
+import { HeadsUpExpandedModal, LaneExpanded } from "./LaneExpanded";
 
 export interface RunLaneProps {
   lane: OpsLane;
@@ -64,6 +66,10 @@ export interface RunLaneProps {
    * last DURABLE text block — the reason this prop exists.
    */
   liveActivity?: string;
+  /** The pulse's last few text lines for the active execution (oldest first). */
+  liveLines?: string[];
+  /** The tool the active execution is in right now, "" when none. */
+  liveTool?: string;
 }
 
 export function RunLane({
@@ -79,17 +85,25 @@ export function RunLane({
   busy,
   messageDisabledReason,
   liveActivity,
+  liveLines,
+  liveTool,
 }: RunLaneProps) {
   const run = lane.run;
   const runId = run?.id ?? "";
-  const [openStepId, setOpenStepId] = useState<string | undefined>(undefined);
+  // Which active execution's live popup is open (index into lane.active), if any.
+  // The LANE owns it — not the expanded grid — so the running bead and the worker
+  // pill open the popup whether or not the lane is expanded (quickLookTile).
+  const [openExecIndex, setOpenExecIndex] = useState<number | undefined>(undefined);
+  const quickLook = openExecIndex === undefined ? null : quickLookTile(lane, openExecIndex);
   const beads = sortedBeads(lane.steps);
+  // Running beads pair with lane.active by position (parallel steps → several).
+  const runningOrder = beads.filter((b) => b.status === 3).map((b) => b.stepId);
   const active = lane.active[0];
   const paused = run?.status === 6; // WorkflowRunStatus.PAUSED
   const accent = projectAccent(lane.projectId || "");
-  // The live pulse wins when it has text for this execution; the snapshot is the
-  // fallback, not the other way round — a pulse is fresher by construction.
-  const doingNow = liveActivity && liveActivity !== "" ? liveActivity : active?.lastActivity || "";
+  // Freshest first: pulse lines + tool, then the pulse's single activity, then the
+  // snapshot's durable last text block (doingNow in opsDeck.ts documents the order).
+  const now = doingNow(liveLines, liveTool, liveActivity, active?.lastActivity);
 
   return (
     <li
@@ -134,7 +148,8 @@ export function RunLane({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        setOpenStepId(b.stepId);
+                        const i = runningOrder.indexOf(b.stepId);
+                        setOpenExecIndex(i >= 0 && i < lane.active.length ? i : 0);
                       }}
                       title={`${b.name} — ${g.label} (click to open)`}
                       aria-label={`Open running step ${b.name}`}
@@ -160,10 +175,24 @@ export function RunLane({
             })}
           </ol>
 
-          {active ? <WorkerChip active={active} /> : null}
+          {active ? <WorkerChip active={active} onOpen={() => setOpenExecIndex(0)} /> : null}
 
-          <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-            ${Number(lane.costUsd ?? 0).toFixed(2)} · {Number(lane.totalTokens ?? 0).toLocaleString()} tok
+          {/* TWO SCOPES, BOTH NAMED. lane.costUsd is the RUN's lifetime total — every execution it
+              ever had, failed retries included — while the vitals strip shows spend in the last hour.
+              Unlabelled, a run that started this morning read "$2.51" beside a "$0.37 / last hour"
+              total and looked like a bug. The active execution's own share is shown first. */}
+          <span
+            className="font-mono text-[11px] tabular-nums text-muted-foreground"
+            data-testid="ops-lane-cost"
+            title={`This execution: $${Number(active?.costUsd ?? 0).toFixed(4)} · ${Number(active?.totalTokens ?? 0).toLocaleString()} tokens\nWhole run (all executions, incl. retries): $${Number(lane.costUsd ?? 0).toFixed(4)} · ${Number(lane.totalTokens ?? 0).toLocaleString()} tokens`}
+          >
+            {active ? (
+              <>
+                ${Number(active.costUsd ?? 0).toFixed(2)} now
+                <span className="text-muted-foreground/60"> · </span>
+              </>
+            ) : null}
+            ${Number(lane.costUsd ?? 0).toFixed(2)} run total · {Number(lane.totalTokens ?? 0).toLocaleString()} tok
           </span>
 
           {lane.blockageKind !== "" ? (
@@ -177,10 +206,32 @@ export function RunLane({
           ) : null}
         </div>
 
-        {doingNow ? (
-          <p className="truncate text-xs text-muted-foreground" title={doingNow} data-testid="ops-doing-now">
-            <span className="text-muted-foreground/70">doing now:</span> {doingNow}
-          </p>
+        {now.lines.length > 0 || now.tool ? (
+          <div className="space-y-0.5 text-xs text-muted-foreground" data-testid="ops-doing-now">
+            <div className="flex items-center gap-2">
+              <span className="text-muted-foreground/70">doing now:</span>
+              {now.tool ? (
+                <span
+                  data-testid="ops-doing-now-tool"
+                  className="rounded border border-primary/30 bg-primary/10 px-1.5 py-px font-mono text-[10px] text-foreground/80"
+                >
+                  ▸ {now.tool}
+                </span>
+              ) : null}
+            </div>
+            {now.lines.map((line, i) => (
+              <p
+                key={i}
+                title={line}
+                className={cn(
+                  "truncate border-l border-border/60 pl-2",
+                  i === now.lines.length - 1 ? "text-foreground/85" : "text-muted-foreground/80",
+                )}
+              >
+                {line}
+              </p>
+            ))}
+          </div>
         ) : null}
 
         <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
@@ -239,20 +290,39 @@ export function RunLane({
         </div>
 
         {/* Fetched only while expanded: a collapsed lane costs no extra query. */}
-        {expanded && runId ? <LaneExpanded lane={lane} runId={runId} openStepId={openStepId} onOpenStep={setOpenStepId} /> : null}
+        {expanded && runId ? <LaneExpanded lane={lane} runId={runId} /> : null}
       </div>
+
+      {/* The lane's ONE live popup (portaled to <body> by the modal itself, so the
+          lane's glass-panel cannot trap or clip it). Mounted only while open, so a
+          closed lane holds no stream — the liveness budget is unchanged. */}
+      {quickLook ? (
+        <HeadsUpExpandedModal tile={quickLook} onClose={() => setOpenExecIndex(undefined)} />
+      ) : null}
     </li>
   );
 }
 
-function WorkerChip({ active }: { active: OpsActiveExecution }) {
+function WorkerChip({ active, onOpen }: { active: OpsActiveExecution; onOpen: () => void }) {
   const statusNum = execStatusNum(active.status);
+  const label = `${active.workerName || "unknown worker"}${active.workerVersion > 0 ? ` v${active.workerVersion}` : ""}`;
   return (
     <span className="flex items-center gap-1.5" data-testid="ops-worker-chip">
-      <span className="rounded-full border bg-background/60 px-2 py-0.5 font-mono text-[11px]">
-        {active.workerName || "unknown worker"}
-        {active.workerVersion > 0 ? ` v${active.workerVersion}` : ""}
-      </span>
+      {/* A BUTTON: the pill is the most obvious thing on a lane to click, and it used to
+          be a plain span that did nothing. It opens the same live popup as the running bead. */}
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpen();
+        }}
+        title={`Open a live view of ${label}`}
+        aria-label={`Open a live view of ${label}`}
+        data-testid="ops-worker-chip-open"
+        className="rounded-full border bg-background/60 px-2 py-0.5 font-mono text-[11px] transition-colors hover:border-primary/60 hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+      >
+        {label}
+      </button>
       <ExecStatusBadge status={statusNum} />
       {active.startedAt ? (
         <span className="font-mono text-[11px] tabular-nums text-muted-foreground">

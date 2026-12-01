@@ -596,6 +596,10 @@ message OpsActiveExecution {
   string execution_id = 1; string step_run_id = 2; string worker_id = 3; string worker_name = 4;
   int32 worker_version = 5; string status = 6; google.protobuf.Timestamp started_at = 7;
   string last_activity = 8;             // durable last text block, ≤160 chars, "" if none (pulse supersedes in child 4)
+  // This execution's OWN cost/tokens (SUM over its usage records). OpsLane.cost_usd is the RUN's total — every
+  // execution the run ever had, failed retries included — so on a long-lived run the lane's figure dwarfs the
+  // vitals' "$ / last hour" and reads as a discrepancy unless the current execution's share is shown beside it.
+  double cost_usd = 9; int64 total_tokens = 10;
 }
 
 message OpsLane {

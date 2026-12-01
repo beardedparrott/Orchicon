@@ -16,7 +16,12 @@ import type {
   OpsStepBead,
 } from "@/api/gen/orchicon/api/v1/workflow_service_pb";
 
-import { EXEC_STATUS_LABELS } from "@/components/workflow-runs/headsUp";
+import { WorkerExecution } from "@/api/gen/orchicon/api/v1/execution_pb";
+import {
+  EXEC_STATUS_LABELS,
+  STEP_KIND_LABELS,
+  type HeadsUpTileData,
+} from "@/components/workflow-runs/headsUp";
 
 // --- look-ahead window ------------------------------------------------------
 
@@ -367,4 +372,103 @@ export function opsKeyAction(e: KeyEventLike): OpsKeyAction {
     if (target.isContentEditable === true) return null;
   }
   return KEY_ACTIONS[e.key] ?? null;
+}
+
+// --- quick-look (the lane's own live popup) ----------------------------------
+
+/**
+ * quickLookTile builds the HeadsUpTileData the live popup (HeadsUpExpandedModal)
+ * needs, straight from the SNAPSHOT — so a lane can open the popup for its running
+ * worker without first being expanded.
+ *
+ * WHY THIS EXISTS. The popup used to be reachable only through the expanded Heads-Up
+ * grid: the running bead set the open step, but the only thing that rendered the
+ * popup was the grid, which mounts only while the lane is expanded. On a collapsed
+ * lane — the default — clicking the bead (or the worker pill, which was not even a
+ * button) did nothing. The popup only reads the execution id/status/worker and the
+ * step's name/kind label, all of which the snapshot already carries.
+ *
+ * `execIndex` picks which active execution (parallel steps can have several); the
+ * step name is that execution's running bead when it can be paired by position,
+ * else the worker name.
+ */
+export function quickLookTile(lane: OpsLane, execIndex = 0): HeadsUpTileData | null {
+  const active = lane.active[execIndex];
+  if (!active || !active.executionId) return null;
+  const running = sortedBeads(lane.steps).filter((b) => b.status === 3);
+  const bead = running[execIndex] ?? running[0];
+  const kind = bead?.kind ?? 1;
+  return {
+    stepId: bead?.stepId ?? active.stepRunId,
+    stepName: bead?.name || active.workerName || "Running step",
+    stepKind: kind,
+    stepKindLabel: STEP_KIND_LABELS[kind] ?? "step",
+    queueIndex: bead?.queueIndex ?? 0,
+    depth: 0,
+    stepRun: null,
+    execution: new WorkerExecution({
+      id: active.executionId,
+      workerId: active.workerId,
+      workerName: active.workerName,
+      workerVersion: active.workerVersion,
+      status: execStatusNum(active.status),
+      startedAt: active.startedAt,
+    }),
+    isActive: true,
+    isUpcoming: false,
+    upcomingReason: "",
+  };
+}
+
+/**
+ * quickLookOpen reports whether a live popup (HeadsUpExpandedModal, portaled into
+ * <body>) is open. While one is, the page's shortcuts stand down ENTIRELY — Escape
+ * included: the popup closes itself on Escape, and the page used to ALSO treat that
+ * same Escape as "collapse the expanded lane", so closing the popup threw the operator
+ * out of the run they were looking at. The popup lives in a lane's local state and is
+ * portaled out of the page's tree, so the DOM is the one place both can see it.
+ */
+export function quickLookOpen(doc: Pick<Document, "querySelector"> | undefined): boolean {
+  return !!doc?.querySelector('[data-testid="heads-up-modal"]');
+}
+
+// --- "doing now" ---------------------------------------------------------------
+
+export interface DoingNow {
+  /** Up to 3 recent text lines, oldest first. */
+  lines: string[];
+  /** The tool the worker is in right now, "" when none. */
+  tool: string;
+}
+
+/** A pulse `activity` of the form "▸ <tool>" names a tool, not something the worker said. */
+const TOOL_ACTIVITY = /^▸\s+(.+)$/;
+
+/**
+ * doingNow decides what a lane's "doing now" block shows, from freshest to stalest:
+ *   1. the pulse's recent_text lines + current_tool (the live state, server-coalesced);
+ *   2. the pulse's single `activity` (an older server, or a window with no text yet) —
+ *      split into a tool tag when it is "▸ <tool>" rather than shown as the only line;
+ *   3. the snapshot's durable last text block (≤5 s stale).
+ *
+ * WHY: the lane used to render only `activity`, one truncated line, and the server
+ * overwrites `activity` with "▸ <tool>" on every tool call — so a tool-heavy worker
+ * read "doing now: ▸ bash" and nothing else. The operator asked for "a tiny bit more
+ * of the stream": the last few things the worker SAID, with the tool as a tag.
+ */
+export function doingNow(
+  liveLines: readonly string[] | undefined,
+  liveTool: string | undefined,
+  liveActivity: string | undefined,
+  snapshotActivity: string | undefined,
+): DoingNow {
+  const tool = (liveTool ?? "").trim();
+  const lines = (liveLines ?? []).map((l) => l.trim()).filter(Boolean).slice(-3);
+  if (lines.length > 0) return { lines, tool };
+  const act = (liveActivity ?? "").trim();
+  const m = TOOL_ACTIVITY.exec(act);
+  const fallback = (snapshotActivity ?? "").trim();
+  if (m) return { lines: fallback ? [fallback] : [], tool: tool || m[1] };
+  if (act) return { lines: [act], tool };
+  return { lines: fallback ? [fallback] : [], tool };
 }

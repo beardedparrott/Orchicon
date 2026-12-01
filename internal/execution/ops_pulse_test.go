@@ -417,3 +417,55 @@ func TestOpsPulseIgnoresMalformedEvents(t *testing.T) {
 		t.Fatalf("malformed events produced %d pulses", len(ps))
 	}
 }
+
+// recent_text survives tool calls, keeps the newest three complete lines, and current_tool is sticky across
+// quiet windows until the next complete text line — the operator's "doing now: ▸ bash" with no context.
+func TestOpsPulseRecentTextAndStickyTool(t *testing.T) {
+	agg := newPulseAggregator("tnt_a", "", nil)
+	agg.ingest(pulseTextEvent("tnt_a", "prj_1", "exec_a", "one\ntwo\n"))
+	agg.ingest(pulseTextEvent("tnt_a", "prj_1", "exec_a", "three\nfour\n"))
+	agg.ingest(pulseEvent("tnt_a", "prj_1", "exec_a", pulseEventToolCall, "running", map[string]any{"tool_name": "bash"}))
+
+	ps := agg.flush()
+	if len(ps) != 1 {
+		t.Fatalf("want 1 pulse, got %d", len(ps))
+	}
+	if got, want := strings.Join(ps[0].GetRecentText(), "|"), "two|three|four"; got != want {
+		t.Fatalf("recent_text = %q, want %q (newest 3, oldest first, untouched by the tool call)", got, want)
+	}
+	if got := ps[0].GetActivity(); got != "▸ bash" {
+		t.Fatalf("activity keeps its documented meaning, got %q", got)
+	}
+	if got := ps[0].GetCurrentTool(); got != "bash" {
+		t.Fatalf("current_tool = %q, want bash", got)
+	}
+
+	// A status-only event in the next window: tool_name is per-window and empties, current_tool persists.
+	agg.ingest(pulseEvent("tnt_a", "prj_1", "exec_a", "execution.health", "running", nil))
+	ps = agg.flush()
+	if len(ps) != 1 || ps[0].GetToolName() != "" || ps[0].GetCurrentTool() != "bash" {
+		t.Fatalf("want tool_name empty and current_tool sticky, got %q / %q", ps[0].GetToolName(), ps[0].GetCurrentTool())
+	}
+
+	// The next complete text line means the tool is over.
+	agg.ingest(pulseTextEvent("tnt_a", "prj_1", "exec_a", "tests pass\n"))
+	ps = agg.flush()
+	if got := ps[0].GetCurrentTool(); got != "" {
+		t.Fatalf("a new text line must clear current_tool, got %q", got)
+	}
+	if got, want := strings.Join(ps[0].GetRecentText(), "|"), "three|four|tests pass"; got != want {
+		t.Fatalf("recent_text = %q, want %q", got, want)
+	}
+
+	// Terminal promotes pending text into recent_text and clears the tool.
+	agg.ingest(pulseEvent("tnt_a", "prj_1", "exec_a", pulseEventToolCall, "running", map[string]any{"tool_name": "edit"}))
+	agg.ingest(pulseTextEvent("tnt_a", "prj_1", "exec_a", "done, no newline"))
+	agg.ingest(pulseEvent("tnt_a", "prj_1", "exec_a", "execution.succeeded", "succeeded", nil))
+	ps = agg.flush()
+	if got := ps[0].GetCurrentTool(); got != "" {
+		t.Fatalf("terminal must clear current_tool, got %q", got)
+	}
+	if rt := ps[0].GetRecentText(); rt[len(rt)-1] != "done, no newline" {
+		t.Fatalf("terminal must promote the pending line into recent_text, got %v", rt)
+	}
+}

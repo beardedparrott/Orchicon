@@ -109,13 +109,13 @@ export function VitalsStrip({
       />
       <Metric
         testId="vital-cost"
-        label="$ / last hour"
+        label="Spend · last 60 min"
         value={`$${costLastHour.toFixed(2)}`}
         onFilter={onFilter}
       />
       <div className="flex flex-1 items-center justify-end gap-2 px-3 py-2">
         <span className="text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
-          Tokens
+          Tokens · last 60 min
         </span>
         <Sparkline values={tokenBuckets} reducedMotion={reducedMotion} />
       </div>

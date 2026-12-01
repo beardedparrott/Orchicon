@@ -2773,6 +2773,15 @@ type OpsPulse struct {
 	TokensDelta   int64                  `protobuf:"varint,7,opt,name=tokens_delta,json=tokensDelta,proto3" json:"tokens_delta,omitempty"` // tokens observed in this window, 0 if unknown
 	At            *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=at,proto3" json:"at,omitempty"`
 	Terminal      bool                   `protobuf:"varint,9,opt,name=terminal,proto3" json:"terminal,omitempty"` // execution reached a terminal status in this window
+	// recent_text is the worker's last few COMPLETE text lines (oldest first, at most 3, each ≤160 chars).
+	// Unlike `activity`, a tool call does NOT replace them: a worker that is mostly running tools would
+	// otherwise only ever read "▸ bash", which is what the operator saw. It is the state as of this window,
+	// not a delta — a client replaces its copy wholesale.
+	RecentText []string `protobuf:"bytes,10,rep,name=recent_text,json=recentText,proto3" json:"recent_text,omitempty"`
+	// current_tool is the tool the worker is in NOW: set by a tool call and kept across windows until the
+	// worker writes its next complete text line (or the execution ends). `tool_name` is per-window and is
+	// empty on a quiet window even mid-tool, so it cannot drive a "currently running" tag.
+	CurrentTool   string `protobuf:"bytes,11,opt,name=current_tool,json=currentTool,proto3" json:"current_tool,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2868,6 +2877,20 @@ func (x *OpsPulse) GetTerminal() bool {
 		return x.Terminal
 	}
 	return false
+}
+
+func (x *OpsPulse) GetRecentText() []string {
+	if x != nil {
+		return x.RecentText
+	}
+	return nil
+}
+
+func (x *OpsPulse) GetCurrentTool() string {
+	if x != nil {
+		return x.CurrentTool
+	}
+	return ""
 }
 
 var File_orchicon_api_v1_execution_proto protoreflect.FileDescriptor
@@ -3052,7 +3075,7 @@ const file_orchicon_api_v1_execution_proto_rawDesc = "" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\"K\n" +
 	"\x16StreamOpsPulseResponse\x121\n" +
-	"\x06pulses\x18\x01 \x03(\v2\x19.orchicon.api.v1.OpsPulseR\x06pulses\"\xb0\x02\n" +
+	"\x06pulses\x18\x01 \x03(\v2\x19.orchicon.api.v1.OpsPulseR\x06pulses\"\xf4\x02\n" +
 	"\bOpsPulse\x12!\n" +
 	"\fexecution_id\x18\x01 \x01(\tR\vexecutionId\x12&\n" +
 	"\x0fworkflow_run_id\x18\x02 \x01(\tR\rworkflowRunId\x12\x1d\n" +
@@ -3063,7 +3086,11 @@ const file_orchicon_api_v1_execution_proto_rawDesc = "" +
 	"\ttool_name\x18\x06 \x01(\tR\btoolName\x12!\n" +
 	"\ftokens_delta\x18\a \x01(\x03R\vtokensDelta\x12*\n" +
 	"\x02at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x1a\n" +
-	"\bterminal\x18\t \x01(\bR\bterminal*\xf5\x02\n" +
+	"\bterminal\x18\t \x01(\bR\bterminal\x12\x1f\n" +
+	"\vrecent_text\x18\n" +
+	" \x03(\tR\n" +
+	"recentText\x12!\n" +
+	"\fcurrent_tool\x18\v \x01(\tR\vcurrentTool*\xf5\x02\n" +
 	"\x0fExecutionStatus\x12 \n" +
 	"\x1cEXECUTION_STATUS_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cEXECUTION_STATUS_DISPATCHING\x10\x01\x12\x1c\n" +
