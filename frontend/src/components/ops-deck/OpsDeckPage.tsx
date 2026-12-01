@@ -7,6 +7,12 @@
 //     workflowId/workflowRunId scope — the request fields are optional scopes), whose
 //     events are coalesced into a DEBOUNCED invalidation of the snapshot key, so a
 //     burst of step transitions collapses to one refetch;
+//   - ONE tenant-wide OpsPulse stream (`useStreamOpsPulse`, feature D4) — the live
+//     "doing now" feed. The server coalesces it to at most one pulse per execution
+//     per second, and this page coalesces again to at most one store flush per
+//     500 ms, so a text-chunk firehose never becomes a render. Its store is held in
+//     a ref + a throttled state bump; terminal pulses feed the SAME debounced
+//     invalidation as the workflow events;
 //   - the lane's own HeadsUpExpandedModal, which is mounted only while a bead is open.
 // Every lane/rail/queue/vitals component below is presentational, and
 // opsDeckStatic.test.ts fails if anyone gives one of them a timer or a stream.
@@ -29,6 +35,7 @@ import {
   useCancelExecution,
   useReleaseStuckExecutions,
   useSendExecutionMessage,
+  useStreamOpsPulse,
 } from "@/api/executions";
 import { useListProjects } from "@/api/projects";
 import { useStreamWorkflowEvents } from "@/api/workflowEvents";
@@ -59,6 +66,7 @@ import {
   type LaneFilter,
   type OpsDeckSearch,
 } from "./opsDeck";
+import type { OpsLane } from "@/api/gen/orchicon/api/v1/workflow_service_pb";
 
 export interface OpsDeckPageProps {
   search: OpsDeckSearch;
@@ -83,6 +91,36 @@ export function OpsDeckPage({ search, onSearchChange }: OpsDeckPageProps) {
     // documents them as optional filters), so one stream feeds the whole page.
     onEvent: scheduleSnapshotInvalidation,
   });
+
+  // --- live "doing now" (the page's ONE OpsPulse stream) ---------------------
+  // Mounted ONCE here, never per lane: the server sends one coalesced batch for
+  // every execution in the tenant, so N lanes cost one stream, not N. The latest
+  // pulse per execution lives in a ref inside the hook; the state bump below is
+  // what makes React re-read it, and it is throttled by the hook (≤2/s) — a
+  // per-pulse render would put the firehose straight into the render loop, which
+  // is the Heads-Up-grid failure this feature exists to avoid repeating.
+  const pulse = useStreamOpsPulse({
+    enabled:
+      snapshotQuery.isSuccess ||
+      snapshotQuery.isLoading ||
+      snapshotQuery.isError,
+    // A finished execution is worth one snapshot refetch — the lane disappears,
+    // the run's status changes — and it rides the same debounce as the workflow
+    // events so a wave of completions costs one request, not one each.
+    onTerminal: scheduleSnapshotInvalidation,
+  });
+  // Read the pulse store through one helper so the render below cannot forget
+  // `pulse.version` (the re-read trigger) — a lane reading `getLatest` without
+  // it would show the activity text it had on its FIRST render and never update.
+  const liveActivityFor = useCallback(
+    (lane: OpsLane) => {
+      const execID = lane.active[0]?.executionId;
+      if (!execID) return "";
+      void pulse.version;
+      return pulse.getLatest(execID)?.activity ?? "";
+    },
+    [pulse],
+  );
 
   // --- filter / expansion / dialog state -------------------------------------
   const [filter, setFilter] = useState<LaneFilter>("all");
@@ -470,6 +508,7 @@ export function OpsDeckPage({ search, onSearchChange }: OpsDeckPageProps) {
                     messageDisabledReason={
                       exec?.executionId ? null : "No active execution to message on this run."
                     }
+                    liveActivity={liveActivityFor(lane)}
                   />
                 );
               })}

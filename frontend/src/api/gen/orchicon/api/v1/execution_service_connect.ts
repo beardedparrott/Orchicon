@@ -9,7 +9,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-import { ApproveToolCallRequest, ApproveToolCallResponse, BatchDeleteExecutionsRequest, BatchDeleteExecutionsResponse, CancelExecutionRequest, CancelExecutionResponse, CheckpointNowRequest, CheckpointNowResponse, ContinueExecutionSessionRequest, ContinueExecutionSessionResponse, CreateFollowUpExecutionRequest, CreateFollowUpExecutionResponse, DeleteExecutionRequest, DeleteExecutionResponse, GetExecutionRequest, GetExecutionResponse, GetExecutionSessionRequest, GetExecutionSessionResponse, GetExecutionTodosRequest, GetExecutionTodosResponse, ListExecutionsRequest, ListExecutionsResponse, ListPendingApprovalsRequest, ListPendingApprovalsResponse, PauseExecutionRequest, PauseExecutionResponse, ReleaseStuckExecutionsRequest, ReleaseStuckExecutionsResponse, ResumeExecutionRequest, ResumeExecutionResponse, SendExecutionMessageRequest, SendExecutionMessageResponse, StreamExecutionEventsRequest, StreamExecutionEventsResponse } from "./execution_pb.js";
+import { ApproveToolCallRequest, ApproveToolCallResponse, BatchDeleteExecutionsRequest, BatchDeleteExecutionsResponse, CancelExecutionRequest, CancelExecutionResponse, CheckpointNowRequest, CheckpointNowResponse, ContinueExecutionSessionRequest, ContinueExecutionSessionResponse, CreateFollowUpExecutionRequest, CreateFollowUpExecutionResponse, DeleteExecutionRequest, DeleteExecutionResponse, GetExecutionRequest, GetExecutionResponse, GetExecutionSessionRequest, GetExecutionSessionResponse, GetExecutionTodosRequest, GetExecutionTodosResponse, ListExecutionsRequest, ListExecutionsResponse, ListPendingApprovalsRequest, ListPendingApprovalsResponse, PauseExecutionRequest, PauseExecutionResponse, ReleaseStuckExecutionsRequest, ReleaseStuckExecutionsResponse, ResumeExecutionRequest, ResumeExecutionResponse, SendExecutionMessageRequest, SendExecutionMessageResponse, StreamExecutionEventsRequest, StreamExecutionEventsResponse, StreamOpsPulseRequest, StreamOpsPulseResponse } from "./execution_pb.js";
 import { MethodKind } from "@bufbuild/protobuf";
 
 /**
@@ -52,6 +52,21 @@ export const ExecutionService = {
       name: "StreamExecutionEvents",
       I: StreamExecutionEventsRequest,
       O: StreamExecutionEventsResponse,
+      kind: MethodKind.ServerStreaming,
+    },
+    /**
+     * StreamOpsPulse is the Ops Deck's single live feed: a coalesced heartbeat
+     * per live execution (at most one per execution per flush window, 1s)
+     * carrying what the worker is doing now. ONE stream per client for the
+     * whole tenant — never one per execution. Tenant-isolated on the event
+     * envelope's tenant_id.
+     *
+     * @generated from rpc orchicon.api.v1.ExecutionService.StreamOpsPulse
+     */
+    streamOpsPulse: {
+      name: "StreamOpsPulse",
+      I: StreamOpsPulseRequest,
+      O: StreamOpsPulseResponse,
       kind: MethodKind.ServerStreaming,
     },
     /**

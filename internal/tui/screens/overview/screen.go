@@ -66,6 +66,7 @@ func New(cl *client.Clients, reg *subs.Registry, tenantID string) *Model {
 	m.Base.SetStatuses([]kit2.StatusMsg{
 		{Name: "telemetry", Status: "idle"},
 		{Name: "workflow-events", Status: "idle"},
+		{Name: "ops-pulse", Status: "idle"},
 	})
 	bindOpsThunks(m)
 	m.OnActivate = func() (bool, tea.Cmd) {
@@ -94,12 +95,24 @@ func (m *Model) EnsureSubscriptions() {
 		// shared registry keeps them apart.
 		m.wfSub = m.reg.WorkflowEvents(m.cl, m.tenantID)
 	}
+	if m.ops.pulseSub == nil {
+		// The deck's LIVE "doing now" feed (feature D4). ONE stream for the whole deck — it carries a
+		// coalesced pulse per execution per second, so there is nothing to gain from one per row and
+		// everything to lose (that is the Heads-Up grid failure). Its own subscription name, "ops-pulse",
+		// so its pokes reach this screen's waiter and not the Execution screen's.
+		//
+		// The callback runs on the STREAM goroutine: it folds the batch into the deck's map and flags a
+		// terminal batch, and nothing else — no fetch, no Cmd. Update consumes the flag on the tea loop,
+		// which is the only place a Cmd can be returned.
+		m.ops.pulseSub = m.reg.OpsPulse(m.cl, m.tenantID, m.opsProjectID(), m.ingestOpsPulse)
+	}
 }
 
 // Close unsubscribes (tab switch = unsubscribe).
 func (m *Model) Close() {
 	m.reg.CloseAll()
 	m.sub, m.wfSub = nil, nil
+	m.ops.pulseSub = nil
 	// Cancel an outstanding fallback tick: its generation no longer matches, so it is dropped.
 	m.ops.tickGen++
 	m.ops.tickArmed = false
@@ -121,6 +134,7 @@ func (m *Model) Init() tea.Cmd {
 		m.Load(),
 		m.reg.WaitStatus("telemetry"), m.reg.WaitEventPoke("telemetry"),
 		m.reg.WaitStatus("workflow-events"), m.reg.WaitEventPoke("workflow-events"),
+		m.reg.WaitStatus("ops-pulse"), m.reg.WaitEventPoke("ops-pulse"),
 	}
 	if m.Base.ActiveSourceName() == srcOpsDeck {
 		if c := m.armOpsTick(); c != nil {
@@ -150,6 +164,32 @@ func (m *Model) Update(msg tea.Msg) (screenkit.Screen, tea.Cmd) {
 				}
 			}
 			return m, tea.Batch(cmds...)
+		case "ops-pulse":
+			// A pulse batch landed. Re-arm the waiter ALWAYS. The DATA is already in the deck's map (the
+			// stream callback put it there), so the repaint needs no RPC — that is the whole point of the
+			// feed: the LIVE row's activity tail moves without a GetOpsSnapshot. Only a TERMINAL pulse is
+			// worth a refetch (the lane is about to change shape), and it coalesces through the same gate
+			// as the workflow-event pokes so a wave of completions costs one RPC.
+			cmd := m.pokeWait("ops-pulse")
+			if !m.takeOpsPulseTerminal() {
+				// Rebuilding the rows from the HELD snapshot re-renders the new activity text. This is
+				// local: opsItems reads m.ops.snap, no fetch.
+				if m.opsHeld() {
+					m.Base.LoadItems(srcOpsDeck, m.opsItems(m.Base.ListPaneWidth()), "")
+				}
+				return m, cmd
+			}
+			if !m.opsRefreshCoalesced() {
+				return m, cmd
+			}
+			if c := m.Base.Refresh(srcOpsDeck); c != nil {
+				return m, tea.Batch(cmd, c)
+			}
+			m.ops.mu.Lock()
+			m.ops.refreshArmed = false
+			m.ops.mu.Unlock()
+			return m, cmd
+
 		case "workflow-events":
 			// A workflow event landed: the Ops Deck's lanes/steps/vitals may all have moved. Re-arm the
 			// waiter ALWAYS (the stream keeps flowing) but refetch only when no fetch is already in

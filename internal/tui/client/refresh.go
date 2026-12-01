@@ -267,6 +267,14 @@ func (c *Clients) wireStreamReDial() {
 				return nil, err
 			}
 			return st.Conn()
+		case apiv1connect.ExecutionServiceStreamOpsPulseProcedure:
+			// The Ops Deck's live pulse feed. Needs its own arm: without one, a 401 on this stream can
+			// never recover and the deck's "doing now" line dies silently for the session.
+			st, err := c.Executions.StreamOpsPulse(ctx, connect.NewRequest(&apiv1.StreamOpsPulseRequest{}))
+			if err != nil {
+				return nil, err
+			}
+			return st.Conn()
 		case apiv1connect.WorkflowServiceStreamWorkflowEventsProcedure:
 			st, err := c.Workflows.StreamWorkflowEvents(ctx, connect.NewRequest(&apiv1.StreamWorkflowEventsRequest{}))
 			if err != nil {

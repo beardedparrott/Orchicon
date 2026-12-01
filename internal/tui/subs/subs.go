@@ -350,6 +350,56 @@ func (r *Registry) WorkflowEvents(cl *client.Clients, tenantID string) *stream.S
 	return sub
 }
 
+// OpsPulse subscribes to ExecutionService.StreamOpsPulse — the Ops Deck's ONE live feed.
+//
+// It is a COALESCED feed by construction: the server batches at most one pulse per execution per second
+// into a single response, so this subscription carries a handful of small messages a second for the whole
+// plane. That is why it is one stream for the deck (this constructor is called ONCE, from the Overview
+// screen) rather than one per lane — an ExecutionEvents stream per row is the Heads-Up grid failure under
+// a different name.
+//
+// The name is its OWN ("ops-pulse", not "execution-events"): the registry is keyed by name for status
+// channels, poke channels and WaitEventPoke, so reusing an existing name would silently deliver this
+// stream's pokes to the Execution screen's waiter and starve this screen's.
+//
+// onPulse receives the batch and is expected to fold it into an in-memory execID→OpsPulse map — it MUST
+// NOT refetch the snapshot; only a terminal pulse is worth an RPC, and the CALLBACK decides that (it sees
+// the `terminal` flag). A poke is also sent so the screen repaints even if it did not want the data.
+func (r *Registry) OpsPulse(cl *client.Clients, tenantID, projectID string, onPulse func(*apiv1.StreamOpsPulseResponse)) *stream.Sub[*apiv1.StreamOpsPulseResponse] {
+	name := "ops-pulse"
+	cfg := stream.Config[*apiv1.StreamOpsPulseResponse]{
+		Name: name,
+		Open: func(ctx context.Context, _ int64) (func() (*apiv1.StreamOpsPulseResponse, error), error) {
+			if err := guard(cl != nil && cl.Executions != nil, "ops pulse"); err != nil {
+				return nil, err
+			}
+			// No fromSequence: the pulse protocol has no sequence numbers. Each response is a DELTA batch
+			// (only the executions that changed in that window), so there is nothing to resume — and a
+			// replayed batch would paint stale activity over fresh.
+			s, err := cl.Executions.StreamOpsPulse(ctx, connect.NewRequest(&apiv1.StreamOpsPulseRequest{
+				ProjectId: projectID,
+			}))
+			if err != nil {
+				return nil, err
+			}
+			return client.ConnectRecv(s), nil
+		},
+		// No event id and no sequence: every response is a delta, not a numbered event.
+		GetEventID:  func(*apiv1.StreamOpsPulseResponse) string { return "" },
+		GetSequence: func(*apiv1.StreamOpsPulseResponse) int64 { return 0 },
+		OnStatus:    r.notify(name), OnError: r.notifyErr(name),
+		OnEvent: func(m *apiv1.StreamOpsPulseResponse) {
+			if onPulse != nil {
+				onPulse(m)
+			}
+			r.pokeEvent(name)(nil)
+		},
+	}
+	sub := stream.New(cfg)
+	r.add(sub)
+	return sub
+}
+
 // RecoveryEvents subscribes to StreamRecoveryEvents (enforcement UX).
 func (r *Registry) RecoveryEvents(cl *client.Clients, tenantID string) *stream.Sub[*apiv1.StreamRecoveryEventsResponse] {
 	name := "recovery-events"
