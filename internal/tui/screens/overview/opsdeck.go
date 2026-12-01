@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,8 +23,8 @@ import (
 
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
 	"github.com/beardedparrott/orchicon/internal/tui/screens/kit2"
-	"github.com/beardedparrott/orchicon/internal/tui/stream"
 	"github.com/beardedparrott/orchicon/internal/tui/screens/screenkit"
+	"github.com/beardedparrott/orchicon/internal/tui/stream"
 	"github.com/beardedparrott/orchicon/internal/tui/theme"
 )
 
@@ -1150,4 +1151,82 @@ func (m *Model) takeOpsPulseTerminal() bool {
 	}
 	m.ops.pulseTerminal = false
 	return true
+}
+
+// opsGroupDetail describes a SECTION row (NEEDS YOU / LIVE / INCOMING) in the detail pane.
+//
+// WHY: kit2 loads nothing for a folder row, so landing the cursor on a section header left the PREVIOUS
+// item's detail on screen — the operator read it as "this section" and reported the pane as not updating
+// on the fly. The Ops Deck's folders are sections, not categories, so each one gets a summary of its rows
+// from the held snapshot (no RPC, same rule as opsDetail).
+func (m *Model) opsGroupDetail(src, groupID string) (string, []kit2.Field, string) {
+	if src != srcOpsDeck {
+		return "", nil, ""
+	}
+	m.ops.mu.Lock()
+	snap := m.ops.snap
+	m.ops.mu.Unlock()
+	now := m.ops.now()
+	var b strings.Builder
+	switch groupID {
+	case grpNeeds:
+		atts := snap.GetAttention()
+		byKind := map[string]int{}
+		for _, a := range atts {
+			byKind[attentionLabel(a.GetKind())]++
+			fmt.Fprintf(&b, "%s %s · %s\n", string(attentionGlyph(a.GetKind())), attentionLabel(a.GetKind()), fullBreadcrumb(a.GetBreadcrumb()))
+		}
+		fields := []kit2.Field{{Key: "waiting on you", Value: strconv.Itoa(len(atts))}}
+		for _, k := range sortedCountKeys(byKind) {
+			fields = append(fields, kit2.Field{Key: k, Value: strconv.Itoa(byKind[k])})
+		}
+		b.WriteString("\nj/k onto a row for its detail · a/x approve/reject · R release stuck executions")
+		return "Needs you", fields, b.String()
+	case grpLive:
+		lanes := snap.GetLanes()
+		workers := map[string]bool{}
+		var total float64
+		for _, l := range lanes {
+			total += l.GetCostUsd()
+			worker := "no worker yet"
+			if a := l.GetActive(); len(a) > 0 {
+				workers[a[0].GetWorkerId()] = true
+				worker = a[0].GetWorkerName()
+				if v := a[0].GetWorkerVersion(); v > 0 {
+					worker += " v" + strconv.Itoa(int(v))
+				}
+			}
+			fmt.Fprintf(&b, "● %s · %s · %s\n", fullBreadcrumb(l.GetBreadcrumb()), worker, statusWord(l.GetRun().GetStatus()))
+		}
+		fields := []kit2.Field{
+			{Key: "live runs", Value: strconv.Itoa(len(lanes))},
+			{Key: "workers on them", Value: strconv.Itoa(len(workers))},
+			{Key: "run totals (all time)", Value: fmtCost(total)},
+		}
+		b.WriteString("\nj/k onto a lane for its detail · enter opens the run · p pause/resume · m message")
+		return "Live runs", fields, b.String()
+	case grpIncoming:
+		inc := sortIncomingAsc(snap.GetIncoming(), now)
+		for _, r := range inc {
+			fmt.Fprintf(&b, "%s %s · %s\n", relTime(incomingAt(r), now), string(incomingGlyph(r.GetKind())), fullBreadcrumb(r.GetBreadcrumb()))
+		}
+		fields := []kit2.Field{
+			{Key: "incoming", Value: strconv.Itoa(len(inc))},
+			{Key: "look-ahead", Value: m.opsLookLabel() + " (w to change)"},
+		}
+		b.WriteString("\nj/k onto a row for its detail")
+		return "Incoming", fields, b.String()
+	}
+	return "", nil, ""
+}
+
+// sortedCountKeys returns a count map's keys in order, so the section summary reads the same on every
+// repaint.
+func sortedCountKeys(m map[string]int) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }

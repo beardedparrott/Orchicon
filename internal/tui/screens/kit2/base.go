@@ -87,9 +87,15 @@ type detailMsg struct {
 	title  string
 	fields []Field
 	body   string
+	// seq orders replies: a reply OLDER than the latest request is dropped (see Base.detailSeq). 0 means
+	// "unsequenced" (a synchronous injection) and is always applied.
+	seq uint64
 }
 
-type detailErrMsg struct{ err error }
+type detailErrMsg struct {
+	err error
+	seq uint64
+}
 
 // Base is the kit2 screen model: multiple RPC-backed panes (kit2 Tables), one Detail, the shared
 // Focus ring, a first-class Stream, an ActionBar, an open Dialog, and the single mutation Executor.
@@ -122,8 +128,15 @@ type Base struct {
 	detailPaintOwner func() bool
 	onDetail         func(src, id string) tea.Cmd
 	detailID         string
-	shell            any
-	statuses         []StatusMsg
+	// detailSeq is the sequence number of the LATEST detail request. Each request runs as its own async
+	// command, so the replies to a quick j-j-j can land out of order; without this the pane showed whichever
+	// reply happened to arrive last — often a row the cursor had already left.
+	detailSeq uint64
+	// groupDetailFn, when set, describes a FOLDER row (see SetGroupDetail). nil keeps the historic behaviour:
+	// a folder row requests nothing and the pane keeps its previous content.
+	groupDetailFn func(src, groupID string) (title string, fields []Field, body string)
+	shell         any
+	statuses      []StatusMsg
 
 	// noAutoDetail suppresses the post-fetch auto-detail (the Ask screen's hero stays until the
 	// operator picks an item or sends the first message).
@@ -882,6 +895,11 @@ func (b *Base) Update(msg tea.Msg) (bool, tea.Cmd) {
 		if !b.ownsSource(msg.src) {
 			return true, nil // consumed and dropped: not ours
 		}
+		// A reply to a request the operator has since moved past is STALE: applying it would show a row the
+		// cursor is no longer on.
+		if msg.seq != 0 && msg.seq < b.detailSeq {
+			return true, nil
+		}
 		b.detailID = msg.id
 		// THE BODY BELONGS TO THE HOST when a screen says so.
 		body := msg.body
@@ -895,6 +913,9 @@ func (b *Base) Update(msg tea.Msg) (bool, tea.Cmd) {
 		return true, nil
 
 	case detailErrMsg:
+		if msg.seq != 0 && msg.seq < b.detailSeq {
+			return true, nil
+		}
 		b.detail.SetContent("couldn't load this item", []Field{{Key: "error", Value: friendlyFetchErr(msg.err.Error())}}, "")
 		return true, nil
 
@@ -1402,21 +1423,34 @@ func (b *Base) loadDetail() tea.Cmd {
 	// workflow detail function, because a synthesised row is a property of the LIST and every
 	// grouped source has the same folder rows.
 	if screenkit.IsGroupRow(id) {
-		return nil
+		if b.groupDetailFn == nil {
+			return nil
+		}
+		// The screen describes its folders: a LOCAL render (no fetch, and never the sentinel sent to the
+		// server), sequenced like any other request so a stale item reply cannot overwrite it.
+		b.detailSeq++
+		seq, src, gfn := b.detailSeq, s.name, b.groupDetailFn
+		gid := screenkit.GroupCategoryID(id)
+		return func() tea.Msg {
+			title, fields, body := gfn(src, gid)
+			return detailMsg{src: src, id: id, title: title, fields: fields, body: body, seq: seq}
+		}
 	}
 	src := s.name
 	// An explicit load ends any jump's claim on this pane: the operator (or the UI on their behalf — a
 	// create focusing its new row) is choosing what to look.
 	b.clearPendingOwn(src)
 	fn := b.detailFn
+	b.detailSeq++
+	seq := b.detailSeq
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		title, fields, body, err := fn(ctx, src, id)
 		if err != nil {
-			return detailErrMsg{err: err}
+			return detailErrMsg{err: err, seq: seq}
 		}
-		return detailMsg{src: src, id: id, title: title, fields: fields, body: body}
+		return detailMsg{src: src, id: id, title: title, fields: fields, body: body, seq: seq}
 	}
 }
 
@@ -1426,15 +1460,41 @@ func (b *Base) RequestDetail(src, id string) tea.Cmd {
 		return nil
 	}
 	fn := b.detailFn
+	b.detailSeq++
+	seq := b.detailSeq
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		title, fields, body, err := fn(ctx, src, id)
 		if err != nil {
-			return detailErrMsg{err: err}
+			return detailErrMsg{err: err, seq: seq}
 		}
-		return detailMsg{src: src, id: id, title: title, fields: fields, body: body}
+		return detailMsg{src: src, id: id, title: title, fields: fields, body: body, seq: seq}
 	}
+}
+
+// SetGroupDetail lets a screen describe its FOLDER rows in the detail pane. Without it a folder row loads
+// nothing and the pane keeps showing the previous item — fine for category folders that mean nothing on
+// their own, wrong for a screen whose folders ARE sections (the Ops Deck's NEEDS YOU / LIVE / INCOMING),
+// where the operator reads a stale item as "this section". fn receives the folder's category id.
+func (b *Base) SetGroupDetail(fn func(src, groupID string) (title string, fields []Field, body string)) {
+	b.groupDetailFn = fn
+}
+
+// DetailFetchForTest runs the detail load for the selected row and returns its message, so a test can
+// deliver replies OUT OF ORDER — the race the sequence numbers exist for.
+func (b *Base) DetailFetchForTest() tea.Msg {
+	cmd := b.loadDetail()
+	if cmd == nil {
+		return nil
+	}
+	return cmd()
+}
+
+// DeliverMsgForTest hands the base an arbitrary message (a detail reply obtained from DetailFetchForTest).
+func (b *Base) DeliverMsgForTest(msg tea.Msg) tea.Cmd {
+	_, cmd := b.Update(msg)
+	return cmd
 }
 
 // View renders the screen's panes. TWO PANES ONLY, matching the GUI: the FOCUSED source pane on the

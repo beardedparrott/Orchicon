@@ -57,6 +57,8 @@ func New(cl *client.Clients, reg *subs.Registry, tenantID string) *Model {
 	m.AddSource("cost-explorer", "Cost Explorer", m.fetchCost)
 	m.AddSource("usage", "Usage Records", m.fetchUsage)
 	m.SetDetail(m.detail)
+	// Section headers on the Ops Deck describe their section instead of leaving the last item on screen.
+	m.SetGroupDetail(m.opsGroupDetail)
 	// Empty states name WHY the pane is empty (never a bare "nothing here").
 	m.Base.SetSourceEmpty("dashboard", "no plane data to aggregate — the plane returned no executions, work items, workers, or runtime images")
 	m.Base.SetSourceEmpty("ops-deck", opsEmptyText("6h"))
