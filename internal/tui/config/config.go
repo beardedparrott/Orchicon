@@ -59,7 +59,10 @@ type Profile struct {
 	RefreshToken string
 	// TokenExpiresIn is the access token's lifetime in seconds, as the server reported it
 	// (LoginResponse/RefreshResponse expires_in).
-	TokenExpiresIn     int64
+	TokenExpiresIn int64
+	// TokenStorage records where this profile's credentials are persisted ("keyring" when stored
+	// in the OS keyring, "" when stored inline in the 0600 config file).
+	TokenStorage       string
 	InsecureSkipVerify bool // TLS skip-verify for self-signed dev instances
 	// Newline is the chat dock's newline-insertion chord: ctrl+j | alt+enter | backslash-enter | both.
 	Newline string
@@ -122,13 +125,24 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read config %s: %w", path, err)
 	}
-	return parse(string(data))
+	cfg, err := parse(string(data))
+	if err != nil {
+		return nil, err
+	}
+	hydrateProfileSecrets(path, cfg)
+	return cfg, nil
 }
 
-// Save writes the config as TOML with 0600 perms (0700 dir).
+// Save writes the config as TOML with 0600 perms (0700 dir). Profile credentials (token and
+// refresh_token) are stored in the OS keyring when available so ~/.orchicon/config does not hold
+// plaintext secrets on disk; headless hosts without a keyring fall back gracefully to the 0600 file.
 func Save(path string, cfg *Config) error {
 	if cfg == nil {
 		return errors.New("config: nil")
+	}
+	inKeyring, err := storeProfileSecrets(path, cfg)
+	if err != nil {
+		return err
 	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -150,7 +164,7 @@ func Save(path string, cfg *Config) error {
 		_ = tmp.Close()
 		return fmt.Errorf("config temp perms: %w", err)
 	}
-	if _, err := tmp.WriteString(render(cfg)); err != nil {
+	if _, err := tmp.WriteString(renderWithKeyring(cfg, inKeyring)); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("write config temp: %w", err)
 	}
@@ -250,8 +264,12 @@ func ResolveNamed(cfg *Config, name string) *Profile {
 // render emits minimal TOML. Kept hand-rolled (architect decision §3:
 // trivial struct, no new dependency).
 func render(cfg *Config) string {
+	return renderWithKeyring(cfg, nil)
+}
+
+func renderWithKeyring(cfg *Config, inKeyring map[string]bool) string {
 	var b strings.Builder
-	b.WriteString("# orch — Orchicon remote client config (0600; holds credentials)\n")
+	b.WriteString("# orch — Orchicon remote client config (0600; tokens stored in OS keyring when available)\n")
 	fmt.Fprintf(&b, "active = %q\n", cfg.Active)
 	if cfg.Theme != "" {
 		fmt.Fprintf(&b, "theme = %q\n", cfg.Theme)
@@ -301,9 +319,13 @@ func render(cfg *Config) string {
 		fmt.Fprintf(&b, "\n[profiles.%s]\n", name)
 		fmt.Fprintf(&b, "url = %q\n", p.URL)
 		fmt.Fprintf(&b, "auth_method = %q\n", string(p.AuthMethod))
-		fmt.Fprintf(&b, "token = %q\n", p.Token)
+		if inKeyring[name] {
+			fmt.Fprintf(&b, "token_storage = %q\n", TokenStorageKeyring)
+		} else {
+			fmt.Fprintf(&b, "token = %q\n", p.Token)
+			fmt.Fprintf(&b, "refresh_token = %q\n", p.RefreshToken)
+		}
 		fmt.Fprintf(&b, "username = %q\n", p.Username)
-		fmt.Fprintf(&b, "refresh_token = %q\n", p.RefreshToken)
 		fmt.Fprintf(&b, "insecure_skip_verify = %t\n", p.InsecureSkipVerify)
 		if p.Theme != "" {
 			fmt.Fprintf(&b, "theme = %q\n", p.Theme)
@@ -376,6 +398,10 @@ func parse(data string) (*Config, error) {
 		case "token":
 			if cur != nil {
 				cur.Token = unquote(value)
+			}
+		case "token_storage":
+			if cur != nil {
+				cur.TokenStorage = unquote(value)
 			}
 		case "username":
 			if cur != nil {
