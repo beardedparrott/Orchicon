@@ -34,8 +34,20 @@ import (
 var (
 	askSidecarOnce sync.Once
 	askSidecarPath string
-	askSidecarErr  error
+	// askSidecarDir is the process-lifetime temp dir the sidecar binary is built into. It must outlive an
+	// individual test (the path is cached across tests), so it is removed by TestMain, not t.TempDir.
+	askSidecarDir string
+	askSidecarErr error
 )
+
+// TestMain gives the cached sidecar binary a home that outlives one test but not the process.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if askSidecarDir != "" {
+		_ = os.RemoveAll(askSidecarDir)
+	}
+	os.Exit(code)
+}
 
 // askSidecarBinary returns an absolute path to a real `orchicon` binary and points `claude.HookBinEnv` at it,
 // so any sidecar entry built after this call spawns THAT rather than the test binary.
@@ -67,7 +79,18 @@ func askSidecarBinary(t *testing.T) string {
 			askSidecarErr = err
 			return
 		}
-		bin := filepath.Join(t.TempDir(), "orchicon")
+		// NOT t.TempDir(): that directory is deleted when THIS test returns, and askSidecarPath is cached
+		// for the whole process, so every later test would point at a path that no longer exists. Under
+		// `go test -count=2` that made the guard below fail on the second iteration with a missing file —
+		// a harness fault masquerading as the very defect the test exists to catch. os.MkdirTemp is
+		// removed by the TestMain-style cleanup registered below instead.
+		tmp, terr := os.MkdirTemp("", "orchicon-askbin-")
+		if terr != nil {
+			askSidecarErr = terr
+			return
+		}
+		askSidecarDir = tmp
+		bin := filepath.Join(tmp, "orchicon")
 		// -o into a temp dir: never overwrites a tracked bin/, and never races a parallel package's build.
 		cmd := exec.Command("go", "build", "-o", bin, "./cmd/orchicon")
 		cmd.Dir = root
@@ -96,6 +119,9 @@ func askSidecarBinary(t *testing.T) string {
 // removes the helper call, and it returns as a mysterious live-only failure again.
 func TestAskSidecarCommandIsNotTheTestBinary(t *testing.T) {
 	bin := askSidecarBinary(t)
+	if bin == "" {
+		t.Skip("could not provision a real orchicon binary; askSidecarBinary already skipped or logged why")
+	}
 
 	b := New(quiet())
 	srv := b.orchiconACPSServerForAsk("tnt_test", "conv_1")

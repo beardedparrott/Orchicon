@@ -14,6 +14,7 @@ import (
 
 	"connectrpc.com/connect"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
 	"github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1/apiv1connect"
@@ -404,6 +405,18 @@ func TestMarkdownRendersThroughMD(t *testing.T) {
 	}
 }
 
+// TestCodeRendersAsPlainText guards the code-body contract: source survives VERBATIM (tabs expanded to
+// four spaces) with no MARKDOWN mangling — a Go file must not lose its `#`-less indentation, get a bullet
+// inserted, or have its blank lines collapsed.
+//
+// The assertions run on ANSI-stripped text because a Go/TS/PY/YAML file IS syntax-highlighted now
+// (renderFile → md.RenderCode; syntax_test.go covers the colour spans themselves). This test previously
+// asserted the pre-highlighting iteration's "no highlighting at all" and passed only by luck: it ran
+// before the first TestGoFileRendersSyntaxColours warmed the palette, so the highlighter's early-return
+// path handed back plain lines. Under `go test -count=2` — or any test-order change — the second
+// iteration saw the warmed palette and the file came back full of SGR spans, failing an assertion about
+// a behaviour the product no longer has. The intent worth protecting is "the TEXT is untouched", not
+// "the text is uncoloured", so that is what it now checks.
 func TestCodeRendersAsPlainText(t *testing.T) {
 	stub := sampleStub()
 	src := "package main\n\nfunc main() {\n\tprintln(\"hi\")\n}\n"
@@ -412,13 +425,22 @@ func TestCodeRendersAsPlainText(t *testing.T) {
 	openRail(t, m, stub)
 	drive(t, m, m.OpenFile("main.go"))
 
-	// The source lines survive verbatim (tabs expanded to four spaces), with no markdown mangling.
-	joined := strings.Join(m.fileLines, "\n")
+	// Strip the highlighter's SGR spans, then assert the UNDERLYING text is the source, verbatim.
+	joined := ansi.Strip(strings.Join(m.fileLines, "\n"))
 	if !strings.Contains(joined, "package main") || !strings.Contains(joined, "func main() {") {
-		t.Errorf("the code lines did not render as plain text:\n%s", joined)
+		t.Errorf("the code lines did not survive as plain text:\n%s", joined)
 	}
 	if !strings.Contains(joined, "    println") {
 		t.Errorf("the tab was not expanded to four spaces:\n%q", joined)
+	}
+	// Markdown must never touch a code file: no bullet or emphasis markers inserted, no heading eaten.
+	if strings.Contains(joined, "* func") || strings.Contains(joined, "- func") || strings.Contains(joined, "## ") {
+		t.Errorf("markdown markers were injected into a code file:\n%s", joined)
+	}
+	// The blank line between the package clause and func main survives (a markdown renderer would have
+	// collapsed the paragraph break or turned it into a single newline).
+	if !strings.Contains(joined, "package main\n\nfunc main()") {
+		t.Errorf("the blank line between the package clause and func main was collapsed:\n%q", joined)
 	}
 }
 
