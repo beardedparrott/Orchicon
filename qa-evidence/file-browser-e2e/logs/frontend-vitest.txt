@@ -1,25 +1,25 @@
 npm notice run orchicon-frontend@0.0.0 test
 npm notice run vitest run
-Warning: Route file "/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/routes/manage-server.stability.test.ts" does not export a Route. This file will not be included in the route tree.
+Warning: Route file "<repo>/frontend/src/routes/manage-server.stability.test.ts" does not export a Route. This file will not be included in the route tree.
 
 If this file is not intended to be a route, you can exclude it using one of these options:
-  1. Rename the file to "/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/routes/-manage-server.stability.test.ts" (prefix with "-")
+  1. Rename the file to "<repo>/frontend/src/routes/-manage-server.stability.test.ts" (prefix with "-")
   2. Use 'routeFileIgnorePattern' in your config to match this file
 
 Current configuration:
   routeFileIgnorePrefix: "-"
   routeFileIgnorePattern: undefined
-Warning: Route file "/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/routes/settings.contextEditingSave.test.ts" does not export a Route. This file will not be included in the route tree.
+Warning: Route file "<repo>/frontend/src/routes/settings.contextEditingSave.test.ts" does not export a Route. This file will not be included in the route tree.
 
 If this file is not intended to be a route, you can exclude it using one of these options:
-  1. Rename the file to "/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/routes/-settings.contextEditingSave.test.ts" (prefix with "-")
+  1. Rename the file to "<repo>/frontend/src/routes/-settings.contextEditingSave.test.ts" (prefix with "-")
   2. Use 'routeFileIgnorePattern' in your config to match this file
 
 Current configuration:
   routeFileIgnorePrefix: "-"
   routeFileIgnorePattern: undefined
 
- RUN  v2.1.9 /home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend
+ RUN  v2.1.9 <repo>/frontend
 
  ✓ src/components/ModelPicker.test.tsx (15 tests) 6ms
  ✓ src/routes/-file-rail-width-wiring.test.ts (15 tests) 9ms
@@ -150,87 +150,87 @@ Current configuration:
  ✓ src/components/files-page/FilesPageNotice.test.tsx (5 tests) 15ms
 stderr | src/components/diffs/DiffSidebar.railHandle.test.tsx > DiffSidebar inline rail — resize handle > renders the handle with the separator role in the inline rail
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 
 stderr | src/components/diffs/DiffSidebar.railHandle.test.tsx > DiffSidebar inline rail — resize handle > renders the rail at the width it is GIVEN (the persisted value path)
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 
 stderr | src/components/diffs/DiffSidebar.railHandle.test.tsx > DiffSidebar inline rail — resize handle > renders a container-clamped width rather than the raw stored one
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 
 stderr | src/components/diffs/DiffSidebar.railHandle.test.tsx > DiffSidebar inline rail — resize handle > keeps the rail's tabs and their aria-pressed after the handle is added
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 
  ✓ src/components/diffs/DiffSidebar.railHandle.test.tsx (12 tests) 43ms
  ✓ src/lib/ask-bubble.test.ts (8 tests) 5ms
 stderr | src/components/files/FileRail.test.tsx > FileRail — host-owned state props (AC1) > renders nothing at all when closed, after every hook has run
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at FileRail (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/files/FileRail.tsx:54:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 
 stderr | src/components/files/FileRail.test.tsx > FileRail — rail mode > renders the tree/file tabs and a close control
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at FileRail (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/files/FileRail.tsx:54:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 
 stderr | src/components/files/FileRail.test.tsx > FileRail — rail mode > puts the width in an INLINE style with no competing width class
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at FileRail (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/files/FileRail.tsx:54:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 
 stderr | src/components/files/FileRail.test.tsx > FileRail — rail mode > renders the resize handle as an operable vertical separator
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at FileRail (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/files/FileRail.tsx:54:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 
 stderr | src/components/files/FileRail.test.tsx > FileRail — rail mode > places the handle on the INNER edge for the given side
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at FileRail (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/files/FileRail.tsx:54:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at FileRail (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/files/FileRail.tsx:54:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 
 stderr | src/components/files/FileRail.test.tsx > FileRail — page mode > renders as a page with no close button, no handle and no drawer
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at FileRail (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/files/FileRail.tsx:54:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 
 stderr | src/components/files/FileRail.test.tsx > FileRail — page mode > falls back to the two-pane tier under SSR, where there is no window
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at FileRail (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/files/FileRail.tsx:54:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 
  ✓ src/components/files/FileRail.test.tsx (17 tests) 48ms
  ✓ src/routes/-ask-composer-char-counter.test.ts (4 tests) 5ms
@@ -274,20 +274,20 @@ Warning: useLayoutEffect does nothing on the server, because its effect cannot b
  ✓ src/components/workflow-runs/executionUsage.test.ts (3 tests) 3ms
 stderr | src/components/diffs/DiffSidebar.twoRail.test.tsx > DiffSidebar — the shared two-rail clamp (AC3) > marks itself as a RESIZABLE RAIL, not a fixed sibling of the row
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 
  ✓ src/components/diffs/DiffSidebar.twoRail.test.tsx (3 tests) 20ms
 stderr | src/components/files/FileRail.twoRail.test.tsx > FileRail — the shared two-rail clamp (AC3) > marks itself as a RESIZABLE RAIL, not a fixed sibling of the row
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at FileRail (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/files/FileRail.tsx:54:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 
  ✓ src/components/files/FileRail.twoRail.test.tsx (2 tests) 20ms
 

@@ -2,26 +2,26 @@ npm notice run orchicon-frontend@0.0.0 typecheck
 npm notice run tsc -b
 npm notice run orchicon-frontend@0.0.0 test
 npm notice run vitest run
-Warning: Route file "/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/routes/manage-server.stability.test.ts" does not export a Route. This file will not be included in the route tree.
+Warning: Route file "<repo>/frontend/src/routes/manage-server.stability.test.ts" does not export a Route. This file will not be included in the route tree.
 
 If this file is not intended to be a route, you can exclude it using one of these options:
-  1. Rename the file to "/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/routes/-manage-server.stability.test.ts" (prefix with "-")
+  1. Rename the file to "<repo>/frontend/src/routes/-manage-server.stability.test.ts" (prefix with "-")
   2. Use 'routeFileIgnorePattern' in your config to match this file
 
 Current configuration:
   routeFileIgnorePrefix: "-"
   routeFileIgnorePattern: undefined
-Warning: Route file "/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/routes/settings.contextEditingSave.test.ts" does not export a Route. This file will not be included in the route tree.
+Warning: Route file "<repo>/frontend/src/routes/settings.contextEditingSave.test.ts" does not export a Route. This file will not be included in the route tree.
 
 If this file is not intended to be a route, you can exclude it using one of these options:
-  1. Rename the file to "/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/routes/-settings.contextEditingSave.test.ts" (prefix with "-")
+  1. Rename the file to "<repo>/frontend/src/routes/-settings.contextEditingSave.test.ts" (prefix with "-")
   2. Use 'routeFileIgnorePattern' in your config to match this file
 
 Current configuration:
   routeFileIgnorePrefix: "-"
   routeFileIgnorePattern: undefined
 
- RUN  v2.1.9 /home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend
+ RUN  v2.1.9 <repo>/frontend
 
  ✓ src/components/ModelPicker.test.tsx (15 tests) 5ms
  ✓ src/components/workflow-runs/headsUp.test.ts (23 tests) 11ms
@@ -157,88 +157,88 @@ Current configuration:
  ✓ src/lib/ask-bubble.test.ts (8 tests) 7ms
 stderr | src/components/diffs/DiffSidebar.railHandle.test.tsx > DiffSidebar inline rail — resize handle > renders the handle with the separator role in the inline rail
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 
 stderr | src/components/diffs/DiffSidebar.railHandle.test.tsx > DiffSidebar inline rail — resize handle > renders the rail at the width it is GIVEN (the persisted value path)
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 
 stderr | src/components/diffs/DiffSidebar.railHandle.test.tsx > DiffSidebar inline rail — resize handle > renders a container-clamped width rather than the raw stored one
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 
 stderr | src/components/diffs/DiffSidebar.railHandle.test.tsx > DiffSidebar inline rail — resize handle > keeps the rail's tabs and their aria-pressed after the handle is added
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 
  ✓ src/components/diffs/DiffSidebar.railHandle.test.tsx (12 tests) 43ms
  ✓ src/components/ModelPicker.order.test.tsx (3 tests) 5ms
  ✓ src/routes/-projects-new.execution-mode-default.test.ts (7 tests) 6ms
 stderr | src/components/files/FileRail.test.tsx > FileRail — host-owned state props (AC1) > renders nothing at all when closed, after every hook has run
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at FileRail (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/files/FileRail.tsx:54:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 
 stderr | src/components/files/FileRail.test.tsx > FileRail — rail mode > renders the tree/file tabs and a close control
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at FileRail (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/files/FileRail.tsx:54:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 
 stderr | src/components/files/FileRail.test.tsx > FileRail — rail mode > puts the width in an INLINE style with no competing width class
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at FileRail (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/files/FileRail.tsx:54:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 
 stderr | src/components/files/FileRail.test.tsx > FileRail — rail mode > renders the resize handle as an operable vertical separator
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at FileRail (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/files/FileRail.tsx:54:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 
 stderr | src/components/files/FileRail.test.tsx > FileRail — rail mode > places the handle on the INNER edge for the given side
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at FileRail (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/files/FileRail.tsx:54:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at FileRail (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/files/FileRail.tsx:54:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 
 stderr | src/components/files/FileRail.test.tsx > FileRail — page mode > renders as a page with no close button, no handle and no drawer
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at FileRail (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/files/FileRail.tsx:54:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 
 stderr | src/components/files/FileRail.test.tsx > FileRail — page mode > falls back to the two-pane tier under SSR, where there is no window
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at FileRail (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/files/FileRail.tsx:54:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 
  ✓ src/components/files/FileRail.test.tsx (17 tests) 60ms
  ✓ src/routes/-local-mode-disclosure-wiring.test.ts (4 tests) 8ms
@@ -276,20 +276,20 @@ Warning: useLayoutEffect does nothing on the server, because its effect cannot b
  ✓ src/components/workflow-runs/executionUsage.test.ts (3 tests) 3ms
 stderr | src/components/diffs/DiffSidebar.twoRail.test.tsx > DiffSidebar — the shared two-rail clamp (AC3) > marks itself as a RESIZABLE RAIL, not a fixed sibling of the row
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at DiffSidebar (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 
  ✓ src/components/diffs/DiffSidebar.twoRail.test.tsx (3 tests) 18ms
 stderr | src/components/files/FileRail.twoRail.test.tsx > FileRail — the shared two-rail clamp (AC3) > marks itself as a RESIZABLE RAIL, not a fixed sibling of the row
 Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
-    at FileRail (/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/files/FileRail.tsx:54:3)
-    at QueryClientProvider (file:///home/beardedparrott/projects/Orchicon/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
 
  ✓ src/components/files/FileRail.twoRail.test.tsx (2 tests) 18ms
 
@@ -301,7 +301,7 @@ Warning: useLayoutEffect does nothing on the server, because its effect cannot b
 npm notice run orchicon-frontend@0.0.0 lint
 npm notice run eslint .
 
-/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/auth/auth.tsx
+<repo>/frontend/src/auth/auth.tsx
    58:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
    63:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
    91:23  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
@@ -309,88 +309,88 @@ npm notice run eslint .
   118:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
   123:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
 
-/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/AntigravityAdapterCard.tsx
+<repo>/frontend/src/components/AntigravityAdapterCard.tsx
   41:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
 
-/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/ExecutionModeSelect.tsx
+<repo>/frontend/src/components/ExecutionModeSelect.tsx
   24:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
   34:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
   44:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
   56:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
 
-/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/GitStrategySelect.tsx
+<repo>/frontend/src/components/GitStrategySelect.tsx
    6:14  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
   24:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
   71:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
   81:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
 
-/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/ModelPicker.tsx
+<repo>/frontend/src/components/ModelPicker.tsx
   46:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
 
-/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/WorkerFormSections.tsx
+<repo>/frontend/src/components/WorkerFormSections.tsx
   73:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
   95:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
 
-/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/WorktreeTiles.tsx
+<repo>/frontend/src/components/WorktreeTiles.tsx
   15:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
 
-/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/ask/AskCard.tsx
+<repo>/frontend/src/components/ask/AskCard.tsx
    60:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
   109:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
   140:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
   171:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
   179:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
 
-/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/chat/TranscriptSearchBar.tsx
+<repo>/frontend/src/components/chat/TranscriptSearchBar.tsx
   40:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
 
-/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/telemetry/graphs.tsx
+<repo>/frontend/src/components/telemetry/graphs.tsx
    40:14  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components                                                                react-refresh/only-export-components
    91:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components                                                                react-refresh/only-export-components
   178:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components                                                                react-refresh/only-export-components
   209:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components                                                                react-refresh/only-export-components
   323:9   warning  The 'traces' logical expression could make the dependencies of useMemo Hook (at line 349) change on every render. To fix this, wrap the initialization of 'traces' in its own useMemo() Hook  react-hooks/exhaustive-deps
 
-/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/telemetry/reports-panel.tsx
+<repo>/frontend/src/components/telemetry/reports-panel.tsx
   47:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
 
-/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/telemetry/states.tsx
+<repo>/frontend/src/components/telemetry/states.tsx
    46:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
    60:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
   224:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
   231:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
 
-/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/telemetry/telemetry-filters.tsx
+<repo>/frontend/src/components/telemetry/telemetry-filters.tsx
   32:14  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
   51:14  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
   60:14  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
   65:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
   84:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
 
-/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/ui/button.tsx
+<repo>/frontend/src/components/ui/button.tsx
   79:18  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
 
-/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/work-items/RecurringScheduleForm.tsx
+<repo>/frontend/src/components/work-items/RecurringScheduleForm.tsx
   268:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
 
-/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/work-items/sequence-controls.tsx
+<repo>/frontend/src/components/work-items/sequence-controls.tsx
   36:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
 
-/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/work-items/work-item-parent-select.tsx
+<repo>/frontend/src/components/work-items/work-item-parent-select.tsx
   57:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
   65:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
   91:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
 
-/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/components/workflow-editor/StepNode.tsx
+<repo>/frontend/src/components/workflow-editor/StepNode.tsx
   14:14  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
 
-/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/lib/diff/useRailResize.ts
+<repo>/frontend/src/lib/diff/useRailResize.ts
   119:3  warning  React Hook useLayoutEffect contains a call to 'setNode'. Without a list of dependencies, this can lead to an infinite chain of updates. To fix this, pass [containerRef, railRef] as a second argument to the useLayoutEffect Hook  react-hooks/exhaustive-deps
 
-/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/lib/diff/useRailWidth.ts
+<repo>/frontend/src/lib/diff/useRailWidth.ts
   42:3  warning  React Hook useLayoutEffect contains a call to 'setNode'. Without a list of dependencies, this can lead to an infinite chain of updates. To fix this, pass [ref] as a second argument to the useLayoutEffect Hook  react-hooks/exhaustive-deps
 
-/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/routes/ask-orchicon.tsx
+<repo>/frontend/src/routes/ask-orchicon.tsx
    602:9  warning  The 'streamItems' logical expression could make the dependencies of useMemo Hook (at line 613) change on every render. Move it inside the useMemo callback. Alternatively, wrap the initialization of 'streamItems' in its own useMemo() Hook  react-hooks/exhaustive-deps
   1474:6  warning  React Hook useCallback has a missing dependency: 'setActiveConvId'. Either include it or remove the dependency array                                                                                                                           react-hooks/exhaustive-deps
   1495:5  warning  React Hook useCallback has a missing dependency: 'setActiveConvId'. Either include it or remove the dependency array                                                                                                                           react-hooks/exhaustive-deps
@@ -403,10 +403,10 @@ npm notice run eslint .
   4387:5  warning  React Hook useCallback has missing dependencies: 'MAX_FILE_BYTES', 'MAX_TOTAL_BYTES', and 'isAllowedFile'. Either include them or remove the dependency array                                                                                  react-hooks/exhaustive-deps
   4501:6  warning  React Hook useCallback has missing dependencies: 'MAX_FILE_BYTES' and 'MAX_TOTAL_BYTES'. Either include them or remove the dependency array                                                                                                    react-hooks/exhaustive-deps
 
-/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/routes/schedules.tsx
+<repo>/frontend/src/routes/schedules.tsx
   660:6  warning  React Hook useMemo has a missing dependency: 'recurring'. Either include it or remove the dependency array  react-hooks/exhaustive-deps
 
-/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/routes/workflows_.$id.tsx
+<repo>/frontend/src/routes/workflows_.$id.tsx
   201:6  warning  React Hook useEffect has missing dependencies: 'setEdges' and 'setNodes'. Either include them or remove the dependency array  react-hooks/exhaustive-deps
   343:5  warning  React Hook useCallback has a missing dependency: 'onEdgesChange'. Either include it or remove the dependency array            react-hooks/exhaustive-deps
   411:5  warning  React Hook useCallback has a missing dependency: 'setNodes'. Either include it or remove the dependency array                 react-hooks/exhaustive-deps
@@ -415,26 +415,26 @@ npm notice run eslint .
 
 npm notice run orchicon-frontend@0.0.0 npx
 npm notice run 'vitest' run src/routes/-diff-rail-width-wiring.test.ts
-Warning: Route file "/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/routes/manage-server.stability.test.ts" does not export a Route. This file will not be included in the route tree.
+Warning: Route file "<repo>/frontend/src/routes/manage-server.stability.test.ts" does not export a Route. This file will not be included in the route tree.
 
 If this file is not intended to be a route, you can exclude it using one of these options:
-  1. Rename the file to "/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/routes/-manage-server.stability.test.ts" (prefix with "-")
+  1. Rename the file to "<repo>/frontend/src/routes/-manage-server.stability.test.ts" (prefix with "-")
   2. Use 'routeFileIgnorePattern' in your config to match this file
 
 Current configuration:
   routeFileIgnorePrefix: "-"
   routeFileIgnorePattern: undefined
-Warning: Route file "/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/routes/settings.contextEditingSave.test.ts" does not export a Route. This file will not be included in the route tree.
+Warning: Route file "<repo>/frontend/src/routes/settings.contextEditingSave.test.ts" does not export a Route. This file will not be included in the route tree.
 
 If this file is not intended to be a route, you can exclude it using one of these options:
-  1. Rename the file to "/home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend/src/routes/-settings.contextEditingSave.test.ts" (prefix with "-")
+  1. Rename the file to "<repo>/frontend/src/routes/-settings.contextEditingSave.test.ts" (prefix with "-")
   2. Use 'routeFileIgnorePattern' in your config to match this file
 
 Current configuration:
   routeFileIgnorePrefix: "-"
   routeFileIgnorePattern: undefined
 
- RUN  v2.1.9 /home/beardedparrott/projects/Orchicon/.orchicon-worktrees/01M8QPX3FPAZPFXB0D4G0MNF2A/frontend
+ RUN  v2.1.9 <repo>/frontend
 
  ✓ src/routes/-diff-rail-width-wiring.test.ts (7 tests) 4ms
 
