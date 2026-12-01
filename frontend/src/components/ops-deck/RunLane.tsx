@@ -54,6 +54,16 @@ export interface RunLaneProps {
   busy?: boolean;
   /** Disabled reason for Message, or null when a live execution exists. */
   messageDisabledReason: string | null;
+  /**
+   * LIVE "doing now" text for this lane's active execution, from the page's single
+   * OpsPulse stream — the activity line the worker is producing THIS second.
+   *
+   * The lane does not subscribe for it (opsDeckStatic.test.ts guarantees that); the
+   * page owns the one stream and hands each lane its own slice. Empty/undefined
+   * falls back to the snapshot's `lastActivity`, which is ≤5 s stale and only the
+   * last DURABLE text block — the reason this prop exists.
+   */
+  liveActivity?: string;
 }
 
 export function RunLane({
@@ -68,6 +78,7 @@ export function RunLane({
   onPauseResume,
   busy,
   messageDisabledReason,
+  liveActivity,
 }: RunLaneProps) {
   const run = lane.run;
   const runId = run?.id ?? "";
@@ -76,6 +87,9 @@ export function RunLane({
   const active = lane.active[0];
   const paused = run?.status === 6; // WorkflowRunStatus.PAUSED
   const accent = projectAccent(lane.projectId || "");
+  // The live pulse wins when it has text for this execution; the snapshot is the
+  // fallback, not the other way round — a pulse is fresher by construction.
+  const doingNow = liveActivity && liveActivity !== "" ? liveActivity : active?.lastActivity || "";
 
   return (
     <li
@@ -163,9 +177,9 @@ export function RunLane({
           ) : null}
         </div>
 
-        {active?.lastActivity ? (
-          <p className="truncate text-xs text-muted-foreground" title={active.lastActivity} data-testid="ops-doing-now">
-            <span className="text-muted-foreground/70">doing now:</span> {active.lastActivity}
+        {doingNow ? (
+          <p className="truncate text-xs text-muted-foreground" title={doingNow} data-testid="ops-doing-now">
+            <span className="text-muted-foreground/70">doing now:</span> {doingNow}
           </p>
         ) : null}
 

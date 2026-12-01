@@ -40,6 +40,9 @@ function parkedStream() {
 }
 
 const streamSpy = parkedStream();
+// The pulse stream is parked by default too — the page opens it eagerly, so an
+// un-parked implementation would reconnect in a loop and keep the test alive.
+const pulseSpy = parkedStream();
 
 vi.mock("@/api/clients", () => {
   return {
@@ -55,15 +58,17 @@ vi.mock("@/api/clients", () => {
       releaseStuckExecutions: vi.fn(),
       cancelExecution: vi.fn(),
       sendExecutionMessage: vi.fn(),
+      streamOpsPulse: vi.fn(),
     },
     projectClient: { listProjects: vi.fn() },
   };
 });
 
-import { projectClient, workflowClient } from "@/api/clients";
+import { executionClient, projectClient, workflowClient } from "@/api/clients";
 
 const mockedWorkflow = vi.mocked(workflowClient, true);
 const mockedProject = vi.mocked(projectClient, true);
+const mockedExecution = vi.mocked(executionClient, true);
 
 function renderPage(search: { project: string; ahead: "6h" | "24h" | "7d" } = { project: "", ahead: "24h" }) {
   const queryClient = makeTestQueryClient();
@@ -78,6 +83,8 @@ function renderPage(search: { project: string; ahead: "6h" | "24h" | "7d" } = { 
 beforeEach(() => {
   vi.mocked(workflowClient.streamWorkflowEvents).mockImplementation(streamSpy as never);
   streamSpy.mockClear();
+  vi.mocked(executionClient.streamOpsPulse).mockImplementation(pulseSpy as never);
+  pulseSpy.mockClear();
   mockedWorkflow.getOpsSnapshot.mockResolvedValue({ snapshot: snapshotFixture() } as never);
   mockedProject.listProjects.mockResolvedValue({ projects: [] } as never);
 });

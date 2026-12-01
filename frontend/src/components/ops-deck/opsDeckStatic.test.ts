@@ -8,10 +8,14 @@
 // would be the thing that stops responding.
 //
 // So liveness is budgeted, deliberately, in exactly two places:
-//   1. OpsDeckPage.tsx — ONE snapshot query (5 s) and ONE tenant-wide event stream,
-//      whose events are debounced into a single invalidation;
+//   1. OpsDeckPage.tsx — ONE snapshot query (5 s), ONE tenant-wide workflow-event
+//      stream (debounced into a single invalidation) and ONE tenant-wide OpsPulse
+//      stream (the live "doing now" feed, coalesced server-side to ≤1 pulse per
+//      execution per second and client-side to ≤1 store flush per 500 ms);
 //   2. HeadsUpExpandedModal — the per-execution stream the operator explicitly opens.
-// Nothing else on this page may subscribe or schedule.
+// Nothing else on this page may subscribe or schedule. The pulse stream in
+// particular must stay on the page: giving each lane its own would be one socket per
+// run in flight, which is exactly the Heads-Up grid failure with a new name.
 //
 // WHY SOURCE-LEVEL ASSERTIONS: the failure mode is a hook call or a timer inside a
 // small presentational component, and proving its absence through rendered output
@@ -46,6 +50,7 @@ const FORBIDDEN = [
   // Any server-stream subscription.
   "useStreamWorkflowEvents",
   "useStreamExecutionEvents",
+  "useStreamOpsPulse",
   "useStream(",
   "useStream",
   // Any self-scheduled fetch.
@@ -87,12 +92,30 @@ describe("liveness is confined to the page and the opened modal", () => {
     // subscription (e.g. a per-lane stream) cannot slip in unnoticed.
     expect(c.match(/useGetOpsSnapshot\(/g)).toHaveLength(1);
     expect(c.match(/useStreamWorkflowEvents\(/g)).toHaveLength(1);
+    // ONE OpsPulse stream for the page, never one per lane (feature D4).
+    expect(c.match(/useStreamOpsPulse\(/g)).toHaveLength(1);
     // No hand-rolled liveness beside them.
     expect(c).not.toContain("setInterval");
     expect(c).not.toContain("refetchInterval");
     // The stream's events are DEBOUNCED into an invalidation, never applied directly.
     expect(c).toContain("useDebouncedInvalidation");
     expect(c).toContain("onEvent: scheduleSnapshotInvalidation");
+    // The pulse stream's terminal pulses ride the SAME debounce — a wave of
+    // completions must cost one refetch, not one each.
+    expect(c).toContain("onTerminal: scheduleSnapshotInvalidation");
+    // …and it must never bump React state per pulse.
+    expect(c).not.toContain("setPulseTick");
+  });
+
+  it("lane/rail/queue/vitals take their live activity as a PROP, never a stream", () => {
+    // RunLane renders `liveActivity` (fed by the page's one pulse stream) and falls
+    // back to the snapshot's lastActivity. It must not reach for the feed itself.
+    const lane = code(read("src/components/ops-deck/RunLane.tsx"));
+    expect(lane).toContain("liveActivity?: string;");
+    expect(lane).toContain("doing now:");
+    for (const pat of FORBIDDEN) {
+      expect(lane, `RunLane must not contain \`${pat}\``).not.toContain(pat);
+    }
   });
 
   it("the snapshot poll lives in the hook, at the file's 5s convention", () => {
