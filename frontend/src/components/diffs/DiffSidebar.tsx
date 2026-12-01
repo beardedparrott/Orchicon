@@ -212,7 +212,7 @@ export function DiffSidebar({
         !dragging && "transition-[width] duration-300 ease-in-out",
       )}
     >
-      <aside className="flex h-full w-full flex-col">
+      <aside className="flex h-full w-full flex-col" data-testid="ask-diff-sidebar">
         <TabHeader tab={tab} onTabChange={onTabChange} onClose={onClose} tabClasses={tabClasses} />
         {error && <LedgerErrorBanner error={error} />}
         {/* Tab content */}

@@ -1,0 +1,3 @@
+npm notice run orchicon-frontend@0.0.0 typecheck
+npm notice run tsc -b
+TYPECHECK_EXIT=0

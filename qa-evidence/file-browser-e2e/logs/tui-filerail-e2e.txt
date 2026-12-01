@@ -1,0 +1,23 @@
+$ ORCH_FILE_E2E=1 ORCH_PTY_SMOKE=1 ORCH_FILE_E2E_OUT=$PWD/qa-evidence/file-browser-e2e/tui go test -v ./internal/tui/ -run FileRailE2E -count=1
+=== RUN   TestFileRailE2EOpenClose
+--- PASS: TestFileRailE2EOpenClose (51.75s)
+=== RUN   TestFileRailE2EContainment
+    file_e2e_pty_test.go:166: cursor row before enter: 0
+    file_e2e_pty_test.go:176: refusal frame captured under $REPO/qa-evidence/file-browser-e2e/tui
+--- PASS: TestFileRailE2EContainment (23.64s)
+=== RUN   TestFileRailE2EDegraded
+--- PASS: TestFileRailE2EDegraded (34.47s)
+=== RUN   TestFileRailE2EResizeScroll
+--- PASS: TestFileRailE2EResizeScroll (21.33s)
+=== RUN   TestFileRailE2EWheelAndDragParity
+    file_e2e_scroll_test.go:215: rail grip at col 79 ("┊"), scrollbar at col 141; rail occupies [79,142)
+    file_e2e_scroll_test.go:241: wheel in rail: filler 1 -> 35; transcript stayed at 3
+    file_e2e_scroll_test.go:269: wheel out of rail: transcript 3 -> 12; rail stayed at 35
+    file_e2e_scroll_test.go:309: scrollbar: press held at filler 1, drag moved it to 45
+    file_e2e_scroll_test.go:325: divider: grip at col 79, rail width 63 cols (right edge pinned at 142)
+    file_e2e_scroll_test.go:328: note: rail is 63 cols, not the 48 minimum — the clamp assertion below still holds
+    file_e2e_scroll_test.go:350: divider drag LEFT: grip col 79 -> 71, rail width 63 -> 71 cols; composed content area NARROWED by 8 cols (the rail took them)
+    file_e2e_scroll_test.go:375: divider drag RIGHT (past the minimum): grip col 71 -> 94, rail width 71 -> 48 cols — clamp holds at FileRailMinWidth 48
+--- PASS: TestFileRailE2EWheelAndDragParity (36.57s)
+PASS
+ok  	github.com/beardedparrott/orchicon/internal/tui	167.769s

@@ -2589,8 +2589,10 @@ function AskOrchiconPage() {
         // column between them at MIN_CHAT_WIDTH.
         pairedWidth={fileVisible ? fileRailWidth : null}
       />
-      {/* Main chat area — centered column */}
-      <div className="flex flex-1 flex-col min-h-0 min-w-0">
+      {/* Main chat area — centered column.
+          This flex-1 cell between the two rails is the surface the two-rail
+          proof measures (AC3): >= MIN_CHAT_WIDTH (360px) with both rails open. */}
+      <div className="flex flex-1 flex-col min-h-0 min-w-0" data-testid="ask-chat-column">
         {!activeConvId ? (
           /* --- Greeting state: centered + header on mobile --- */
           <div className="flex flex-1 flex-col min-h-0">
