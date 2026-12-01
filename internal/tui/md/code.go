@@ -54,6 +54,9 @@ func codeColorsUsable(sf Surface) bool {
 //     never \x1b[0m or bare 39m/49m — no band holes;
 //   - fail closed: unusable surface/colours, unknown extensions, or empty input return
 //     plain-text clamped lines, never errors;
+//   - transparent grounds render plain BY DESIGN: an empty Surface.Bg (transparent themes
+//     leave PanelBg unset) means codeColorsUsable fails closed, because the only way to
+//     restore a transparent ground would be a bare 49m — which the band rule forbids;
 //   - width: every line satisfies lipgloss.Width(line) <= width. Over-wide lines are
 //     hard-split on visible cells only (hardSplitCode), never sliced mid-escape-sequence.
 //
@@ -126,8 +129,8 @@ func codeSpanClose(sf Surface) string {
 // (via the surface-restoring close, never a reset) at its end. No escape sequence is ever
 // sliced in half, and no colour leaks past its token.
 func hardSplitCode(s string, width int, close string) []string {
-	if width <= 0 {
-		return []string{s}
+	if width < 1 {
+		width = 1
 	}
 	if lipgloss.Width(s) <= width {
 		return []string{s}
