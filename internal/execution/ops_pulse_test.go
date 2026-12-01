@@ -469,3 +469,47 @@ func TestOpsPulseRecentTextAndStickyTool(t *testing.T) {
 		t.Fatalf("terminal must promote the pending line into recent_text, got %v", rt)
 	}
 }
+
+// Reasoning arrives on the text channel WRAPPED as {"kind":"reasoning","text":…,"seq":N}. The lane must show
+// the unwrapped words, never the JSON — the operator's report was a lane reading
+// `{"kind":"reasoning","text":" a pull request\""}{"kind":"reasoning","text":" in"}…`.
+func TestOpsPulseUnwrapsReasoningEnvelopes(t *testing.T) {
+	agg := newPulseAggregator("tnt_a", "", nil)
+	for i, frag := range []string{"Now", " let me write a proper", " script", " that verifies the hand-off"} {
+		w, _ := json.Marshal(map[string]any{"kind": "reasoning", "text": frag, "seq": i})
+		agg.ingest(pulseTextEvent("tnt_a", "prj_1", "exec_r", string(w)))
+	}
+	// A tool call ends the reasoning block.
+	agg.ingest(pulseEvent("tnt_a", "prj_1", "exec_r", pulseEventToolCall, "running", map[string]any{"tool_name": "bash"}))
+	ps := agg.flush()
+	if len(ps) != 1 {
+		t.Fatalf("want 1 pulse, got %d", len(ps))
+	}
+	rt := ps[0].GetRecentText()
+	if len(rt) != 1 || rt[0] != "Now let me write a proper script that verifies the hand-off" {
+		t.Fatalf("recent_text = %q, want the unwrapped reasoning sentence", rt)
+	}
+	for _, l := range rt {
+		if strings.Contains(l, `"kind"`) || strings.Contains(l, "{") {
+			t.Fatalf("raw envelope leaked into recent_text: %q", l)
+		}
+	}
+
+	// Reasoning and answer text interleave on one channel; switching streams ends the other's block, so a
+	// thought is never spliced into a sentence.
+	w, _ := json.Marshal(map[string]any{"kind": "reasoning", "text": "checking the gate"})
+	agg.ingest(pulseTextEvent("tnt_a", "prj_1", "exec_r", string(w)))
+	agg.ingest(pulseTextEvent("tnt_a", "prj_1", "exec_r", "All tests pass.\n"))
+	ps = agg.flush()
+	if got, want := strings.Join(ps[0].GetRecentText(), "|"), "Now let me write a proper script that verifies the hand-off|checking the gate|All tests pass."; got != want {
+		t.Fatalf("recent_text = %q, want %q", got, want)
+	}
+	if got := ps[0].GetActivity(); got != "All tests pass." {
+		t.Fatalf("activity is answer text only, got %q", got)
+	}
+
+	// Plain text that merely starts with "{" (a JSON answer, a code block) is NOT swallowed.
+	if got, r := decodePulseText(`{"a":1}`); r || got != `{"a":1}` {
+		t.Fatalf("non-reasoning JSON must pass through as text, got %q reasoning=%v", got, r)
+	}
+}
