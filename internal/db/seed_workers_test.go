@@ -1084,6 +1084,30 @@ func TestGateWorkersDoNotShareAMarker(t *testing.T) {
 	}
 }
 
+// TestSSEFencesPRAndMergeAndOnlyShippersMerge guards the SSE's PR/merge boundary: the SSE's composed
+// prompt (// comments are not part of the string) names AGENTS.md and refuses gh pr create/checks/merge,
+// and only the two legitimate shippers (DevOps, Quick) carry `gh pr merge` language.
+func TestSSEFencesPRAndMergeAndOnlyShippersMerge(t *testing.T) {
+	_, marker, sse := cannedSeedByName(t, "Senior Software Engineer")
+	if marker != db.SSENoMergeMarker || marker == db.PreExistingRemedyMarker {
+		t.Errorf("SSE RollMarker = %q, want its own sseNoMergeMarker", marker)
+	}
+	for _, want := range []string{"AGENTS.md", "gh pr create", "gh pr checks", "gh pr merge", "DevOps Engineer", db.SSENoMergeMarker} {
+		if !strings.Contains(sse, want) {
+			t.Errorf("SSE prompt lacks %q — the PR/merge fence has vanished", want)
+		}
+	}
+	shippers := map[string]bool{"DevOps Engineer": true, "Quick Software Engineer": true}
+	for _, w := range db.CannedWorkers() {
+		if shippers[w.Name] || w.Name == "Senior Software Engineer" {
+			continue
+		}
+		if strings.Contains(db.SeedAgentsMD(&w), "gh pr merge") {
+			t.Errorf("%s carries `gh pr merge` language but is not a legitimate shipper", w.Name)
+		}
+	}
+}
+
 // TestSeedClearsAStoredWallClockBudget is the regression test for the guillotine: a stored
 // per-worker wall_clock_seconds must be CLEARED by the seeder.
 //
