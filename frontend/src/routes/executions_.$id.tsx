@@ -343,8 +343,20 @@ function ExecutionDetailPage() {
           {/* Left diff rail — slide-out file-edit + diff side-by-side view.
               Rendered as a flex sibling so the live session chat stays fully
               visible and interactive alongside it (chat column is flex-1
-              min-w-0). Distinct from ExecutionContextSidebar on the right. */}
-          <div ref={diffRowRef} className="flex items-stretch min-h-0 gap-3 min-w-0">
+              min-w-0). Distinct from ExecutionContextSidebar on the right.
+
+              THE ROW IS AUTO-HEIGHT ON PURPOSE, and the custom property is what
+              gives the file rail a definite height on it: this row's ancestors are all
+              auto-height (no `h-dvh` here, unlike the Ask page), so a percentage
+              height on the rail would resolve against an indefinite parent and the
+              rail's full tree would define the row. The property mirrors
+              SessionChatPane's own budget — `h-[calc(100vh-260px)]` with
+              `min-h-[420px]` (SessionChatPane.tsx:868) — so the rail beside it is
+              exactly as tall as the transcript pane and its tree scrolls inside
+              that height. The row itself stays auto-height with NO overflow, so the
+              transcript keeps its single scroller (SessionChatPane's own) and the
+              chat column never grows a second one. */}
+          <div ref={diffRowRef} className="flex items-stretch min-h-0 gap-3 min-w-0 [--file-rail-height:max(420px,calc(100dvh_-_260px))]">
             <DiffSidebar
               open={diffOpen}
               onClose={() => setDiffOpen(false)}
