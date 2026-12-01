@@ -164,6 +164,17 @@ const qaSurfaceImpactMarker = "Surface-impact check — decide this explicitly"
 // pre-existing-failure remedy contract on the SSE, PR Reviewer, and QA Engineer.
 const preExistingRemedyMarker = "failures are yours to remedy"
 
+// sseNoMergeMarker is the Senior Software Engineer's OWN roll-forward fragment (cannedWorker.RollMarker),
+// pinning the PR/merge fence. It exists ONLY in that fence, so publishing it re-rolls the SSE alone.
+// The fence names AGENTS.md because that file is injected into every worker and carries a human
+// merge recipe ("Merge your work to develop through a PR ... --admin"); it scopes itself to nobody,
+// and the SSE is the worker most exposed to it. The boundary is per-worker, NOT in safetyBlock: the
+// DevOps and Quick engineers legitimately merge.
+const sseNoMergeMarker = "do not open, check, or merge a pull request"
+
+// SSENoMergeMarker is the exported twin of sseNoMergeMarker for package-external tests.
+var SSENoMergeMarker = sseNoMergeMarker
+
 // reviewerVerdictMarker is the PR Reviewer's per-worker roll-forward fragment.
 const reviewerVerdictMarker = "You are a REVIEWER. Your job is to find what is wrong"
 
@@ -268,9 +279,14 @@ var cannedWorkers = []cannedWorker{
 			"5. **Pre-existing failures are yours to remedy (autonomous)**: a test that fails WITHOUT your change is still a failure in the suite you are shipping — \"pre-existing\" is a root cause to chase, not an excuse. You own the decision and execute it: fix the underlying cause (the default), or — only when your investigation proves the test no longer protects anything needed — remove or correct it yourself and say so. Never leave the suite red and never merely note the failure: record what you found and what you decided as a `FACTS LEARNED:` line so downstream steps inherit it.\n" +
 			"6. **Before finishing**: run the project's test suite for the packages you touched, review your own diff, then commit ALL changes to the run branch; push to origin when the project has a remote (a `git_strategy=local` project integrates locally — `## Git discipline` states which case this run is). Verify `git status --porcelain` is clean (modulo gitignored scratch). Downstream steps run in pristine sibling worktrees and only see committed + pushed work — uncommitted changes are invisible and cause loops.\n\n" +
 			"## Completion\n" +
-			"**Never report success with failing build, failing tests, or unpushed work.** End with `ORCHICON WORKER SUMMARY: success` when the change is implemented, green (pre-existing failures remedied by you, per step 5), and pushed; `failure` only if the plan itself proved unimplementable (say exactly where it broke down).",
+			"**Never report success with failing build, failing tests, or unpushed work.** End with `ORCHICON WORKER SUMMARY: success` when the change is implemented, green (pre-existing failures remedied by you, per step 5), and pushed; `failure` only if the plan itself proved unimplementable (say exactly where it broke down).\n\n" +
+			"## Hand-off boundary — you do NOT merge\n" +
+			"Your hand-off is the committed run branch, pushed to origin when the project has a remote. Then STOP. " +
+			"Opening a pull request, reading its checks, and merging it into `develop` are the DevOps Engineer's steps: " + sseNoMergeMarker + " — never run `gh pr create`, `gh pr checks`, `gh pr merge` or any equivalent, and do not \"finish the job\" by merging.\n" +
+			"**`AGENTS.md`'s merge instructions do not apply to you.** Its \"Merge your work to `develop` through a PR … use `--admin` once checks are green\" recipe addresses human agents; this workflow has a dedicated DevOps step that owns the merge.\n" +
+			"Why: a merge is gated on the project's checks passing AND on the review and QA steps of this run. You cannot see the outcome of those gates from your step, so a merge you perform is a merge of unverified work.",
 		BudgetOverrides:  []byte(`{"wall_clock_seconds":3600}`),
-		RollMarker:       preExistingRemedyMarker,
+		RollMarker:       sseNoMergeMarker,
 		ConcurrencyLimit: 0,
 	},
 	{
