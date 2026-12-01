@@ -60,8 +60,8 @@ type Service struct {
 	// grants is the in-memory, directory-keyed, per-conversation session grant store ("allow for this
 	// directory" answers).
 	grants *grantStore
-	// fullsend records the conversations in FULLSEND: the operator has waived the permission PROMPT for
-	// them.
+	// fullsend caches the conversations in FULLSEND (hydrated from Postgres on cache miss): the
+	// operator has waived the permission PROMPT for them.
 	fullsend *fullsendStore
 	// once records the absolute targets the operator answered ALLOW_ONCE for, per conversation: the
 	// execution guard's shim cannot ask.
@@ -569,9 +569,10 @@ func (s *Service) DeleteConversation(ctx context.Context, req *connect.Request[a
 		s.turns.remove(req.Msg.Id, token)
 	}
 	// Conversation end clears the conversation's consent state (C9): its in-memory directory grants (a
-	// new conversation must ask again) and any ask still awaiting a decision (a late reply.
+	// new conversation must ask again), its cached fullsend entry, and any ask still awaiting a decision.
 	s.grants.ClearConversation(req.Msg.Id)
 	s.once.ClearConversation(req.Msg.Id)
+	s.fullsend.ClearConversation(req.Msg.Id)
 	s.pending.removeConversation(req.Msg.Id)
 	// And its MCP client (child 6): the conversation's stdio children must not outlive it.
 	s.closeAskMCP(req.Msg.Id)
@@ -716,7 +717,7 @@ func (s *Service) SetConversationFullsend(ctx context.Context, req *connect.Requ
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	defer ttx.Rollback(ctx)
-	row, err := db.GetConversation(ctx, ttx.Tx, tenantID, req.Msg.Id)
+	row, err := db.UpdateConversationFullsend(ctx, ttx.Tx, tenantID, req.Msg.Id, req.Msg.Enabled)
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
 			return nil, connect.NewError(connect.CodeNotFound, errors.New("conversation not found"))
@@ -727,11 +728,14 @@ func (s *Service) SetConversationFullsend(ctx context.Context, req *connect.Requ
 		nil, audit.Snapshot(map[string]any{"fullsend": req.Msg.Enabled})); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("audit conversation.fullsend_changed: %w", err))
 	}
+	count, _ := db.CountConversationMessages(ctx, ttx.Tx, tenantID, row.ID)
+	preview, _ := db.LastMessagePreview(ctx, ttx.Tx, tenantID, row.ID)
+	stallWindow := s.chatStallWindow(ctx, ttx.Tx, tenantID)
 	if err := ttx.Commit(ctx); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	// SET AFTER THE COMMIT: the audit row and the mode must not be able to disagree. A
-	// flag set before a failed commit would be a bypass with no record of who armed it.
+	// SET AFTER THE COMMIT: the persisted column, the audit row, and the in-memory cache must not be
+	// able to disagree. A flag set before a failed commit would be a bypass with no durable record.
 	s.fullsend.Set(row.ID, req.Msg.Enabled)
 
 	// The operator's decision: "Clear it too — fullsend means stop asking." And it is the consistent
@@ -739,12 +743,10 @@ func (s *Service) SetConversationFullsend(ctx context.Context, req *connect.Requ
 	if req.Msg.Enabled {
 		s.approvePendingForFullsend(row.ID)
 	}
-	count, _ := db.CountConversationMessages(ctx, ttx.Tx, tenantID, row.ID)
-	preview, _ := db.LastMessagePreview(ctx, ttx.Tx, tenantID, row.ID)
-	st := s.turnStatus(row.ID, s.chatStallWindow(ctx, ttx.Tx, tenantID))
+	st := s.turnStatus(row.ID, stallWindow)
 	return connect.NewResponse(&apiv1.SetConversationFullsendResponse{
 		// The conversation is returned so the caller renders the state the SERVER holds rather than the one
-		// it hoped for — fullsend is read back off the store by conversationRowToProto.
+		// it hoped for — fullsend is read back off the committed row.
 		Conversation: s.conversationRowToProto(row, count, preview, st),
 	}), nil
 }
@@ -932,6 +934,42 @@ func requireTenant(ctx context.Context) (string, error) {
 	return id, nil
 }
 
+// isFullsendEnabled reports whether FULLSEND is on for convID, hydrating the in-memory cache from
+// Postgres on a cache miss (for example after a plane restart). Fails closed (false) if the pool is
+// nil, the tenant/conversation is missing, or the read fails.
+func (s *Service) isFullsendEnabled(ctx context.Context, convID string) bool {
+	if s == nil || convID == "" {
+		return false
+	}
+	if on, known := s.fullsend.Lookup(convID); known {
+		return on
+	}
+	if s.pool == nil {
+		return false
+	}
+	tenantID := tenant.FromContext(ctx)
+	if tenantID == "" {
+		return false
+	}
+	ttx, err := s.pool.BeginTenantTx(ctx, tenantID)
+	if err != nil {
+		if s.log != nil {
+			s.log.Warn("ask orchicon: hydrate fullsend failed (begin tx)", "conversation", convID, "error", err)
+		}
+		return false
+	}
+	defer ttx.Rollback(ctx)
+	conv, err := db.GetConversation(ctx, ttx.Tx, tenantID, convID)
+	if err != nil {
+		if !errors.Is(err, db.ErrNotFound) && s.log != nil {
+			s.log.Warn("ask orchicon: hydrate fullsend failed (get conversation)", "conversation", convID, "error", err)
+		}
+		return false
+	}
+	s.fullsend.Set(convID, conv.Fullsend)
+	return conv.Fullsend
+}
+
 // conversationRowToProto maps a stored conversation onto the wire.
 func (s *Service) conversationRowToProto(r db.ConversationRow, messageCount int, lastPreview string, st turnStatusInfo) *apiv1.Conversation {
 	p := &apiv1.Conversation{
@@ -941,9 +979,9 @@ func (s *Service) conversationRowToProto(r db.ConversationRow, messageCount int,
 		ModelRef:  r.ModelRef,
 		SessionId: r.SessionID,
 		Mode:      conversationModeToProto(r.Mode),
-		// FULLSEND is COMPUTED, never stored: it rides the same read-time seam as turn_in_flight below, so
-		// every list/get answers with the state the plane holds right now rather than a column someone.
-		Fullsend:  s.fullsend.Enabled(r.ID),
+		// FULLSEND is persisted per conversation in Postgres (ask_orchicon_conversations.fullsend). When
+		// s.pool == nil (pool-less unit tests), fall back to the in-memory store.
+		Fullsend:  r.Fullsend || (s.pool == nil && s.fullsend.Enabled(r.ID)),
 		ProjectId: r.ProjectID,
 		// SkillFiles is the SELECTABLE skill path array (real on-disk paths),
 		// DISTINCT from AgentConfig.skills (tenant-wide free-text prompt prose).

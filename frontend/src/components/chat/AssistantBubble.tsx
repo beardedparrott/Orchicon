@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { Markdown } from "@/components/markdown";
 import { cn } from "@/lib/utils";
 import { CopyButton } from "./CopyButton";
@@ -12,7 +12,7 @@ interface AssistantBubbleProps {
   highlight?: string;
 }
 
-export function AssistantBubble({
+export const AssistantBubble = memo(function AssistantBubble({
   text,
   at,
   label = "Orchicon",
@@ -87,4 +87,4 @@ export function AssistantBubble({
       </div>
     </div>
   );
-}
+});

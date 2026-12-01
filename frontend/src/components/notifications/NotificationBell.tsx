@@ -4,8 +4,8 @@ import { useNotifications } from "./useNotifications";
 import { NotificationPanel } from "./NotificationPanel";
 
 export function NotificationBell() {
-  const { items, unreadCount, isLoading, isError, refetch, markItemRead, markAllRead, clearAll } = useNotifications();
   const [open, setOpen] = useState(false);
+  const { items, unreadCount, isLoading, isError, refetch, markItemRead, markAllRead, clearAll } = useNotifications({ open });
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
 

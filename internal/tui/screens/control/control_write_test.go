@@ -100,7 +100,7 @@ func TestSettingsEditSaveValidatesModelRefs(t *testing.T) {
 	m, dock := newWriteModel(t)
 
 	var got *apiv1.TenantSettings
-	m.rpcUpdateSettings = func(ctx context.Context, s *apiv1.TenantSettings) error {
+	m.rpcUpdateSettings = func(ctx context.Context, s *apiv1.TenantSettings, _ []string) error {
 		got = s
 		return nil
 	}

@@ -13,7 +13,7 @@
 // @ts-nocheck
 
 import type { BinaryReadOptions, FieldList, JsonReadOptions, JsonValue, PartialMessage, PlainMessage } from "@bufbuild/protobuf";
-import { Message, proto3, Timestamp } from "@bufbuild/protobuf";
+import { Message, proto3, protoInt64, Timestamp } from "@bufbuild/protobuf";
 
 /**
  * Project lifecycle states. See docs/02_Domain_Model.md §2.1.
@@ -464,6 +464,25 @@ export class FileTreeEntry extends Message<FileTreeEntry> {
    */
   children: FileTreeEntry[] = [];
 
+  /**
+   * bytes; 0 for directories
+   *
+   * @generated from field: int64 size = 5;
+   */
+  size = protoInt64.zero;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp modified_at = 6;
+   */
+  modifiedAt?: Timestamp;
+
+  /**
+   * NUL in first 8 KiB; always false for directories
+   *
+   * @generated from field: bool is_binary = 7;
+   */
+  isBinary = false;
+
   constructor(data?: PartialMessage<FileTreeEntry>) {
     super();
     proto3.util.initPartial(data, this);
@@ -476,6 +495,9 @@ export class FileTreeEntry extends Message<FileTreeEntry> {
     { no: 2, name: "path", kind: "scalar", T: 9 /* ScalarType.STRING */ },
     { no: 3, name: "is_dir", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
     { no: 4, name: "children", kind: "message", T: FileTreeEntry, repeated: true },
+    { no: 5, name: "size", kind: "scalar", T: 3 /* ScalarType.INT64 */ },
+    { no: 6, name: "modified_at", kind: "message", T: Timestamp },
+    { no: 7, name: "is_binary", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): FileTreeEntry {
@@ -978,6 +1000,128 @@ export class ListProjectFilesResponse extends Message<ListProjectFilesResponse> 
 
   static equals(a: ListProjectFilesResponse | PlainMessage<ListProjectFilesResponse> | undefined, b: ListProjectFilesResponse | PlainMessage<ListProjectFilesResponse> | undefined): boolean {
     return proto3.util.equals(ListProjectFilesResponse, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.ReadProjectFileRequest
+ */
+export class ReadProjectFileRequest extends Message<ReadProjectFileRequest> {
+  /**
+   * project id; the file is resolved inside its project_dir
+   *
+   * @generated from field: string id = 1;
+   */
+  id = "";
+
+  /**
+   * Absolute path inside project_dir (as echoed by FileTreeEntry.path) or a path relative to it.
+   *
+   * @generated from field: string path = 2;
+   */
+  path = "";
+
+  constructor(data?: PartialMessage<ReadProjectFileRequest>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.ReadProjectFileRequest";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "path", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): ReadProjectFileRequest {
+    return new ReadProjectFileRequest().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): ReadProjectFileRequest {
+    return new ReadProjectFileRequest().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): ReadProjectFileRequest {
+    return new ReadProjectFileRequest().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: ReadProjectFileRequest | PlainMessage<ReadProjectFileRequest> | undefined, b: ReadProjectFileRequest | PlainMessage<ReadProjectFileRequest> | undefined): boolean {
+    return proto3.util.equals(ReadProjectFileRequest, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.ReadProjectFileResponse
+ */
+export class ReadProjectFileResponse extends Message<ReadProjectFileResponse> {
+  /**
+   * empty when is_binary
+   *
+   * @generated from field: bytes content = 1;
+   */
+  content = new Uint8Array(0);
+
+  /**
+   * true on-disk size, even when truncated
+   *
+   * @generated from field: int64 size = 2;
+   */
+  size = protoInt64.zero;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp modified_at = 3;
+   */
+  modifiedAt?: Timestamp;
+
+  /**
+   * content is the first 2 MiB only
+   *
+   * @generated from field: bool truncated = 4;
+   */
+  truncated = false;
+
+  /**
+   * @generated from field: bool is_binary = 5;
+   */
+  isBinary = false;
+
+  /**
+   * extension-derived; empty if unknown
+   *
+   * @generated from field: string media_type = 6;
+   */
+  mediaType = "";
+
+  constructor(data?: PartialMessage<ReadProjectFileResponse>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.ReadProjectFileResponse";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "content", kind: "scalar", T: 12 /* ScalarType.BYTES */ },
+    { no: 2, name: "size", kind: "scalar", T: 3 /* ScalarType.INT64 */ },
+    { no: 3, name: "modified_at", kind: "message", T: Timestamp },
+    { no: 4, name: "truncated", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+    { no: 5, name: "is_binary", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+    { no: 6, name: "media_type", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): ReadProjectFileResponse {
+    return new ReadProjectFileResponse().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): ReadProjectFileResponse {
+    return new ReadProjectFileResponse().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): ReadProjectFileResponse {
+    return new ReadProjectFileResponse().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: ReadProjectFileResponse | PlainMessage<ReadProjectFileResponse> | undefined, b: ReadProjectFileResponse | PlainMessage<ReadProjectFileResponse> | undefined): boolean {
+    return proto3.util.equals(ReadProjectFileResponse, a, b);
   }
 }
 

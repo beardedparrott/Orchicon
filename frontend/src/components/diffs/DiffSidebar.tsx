@@ -80,6 +80,14 @@ export interface DiffSidebarProps {
   width?: number;
   /** host setter, called with the clamped width (drag, keyboard, re-clamp) */
   onWidthChange?: (w: number) => void;
+  /**
+   * The OTHER rail's host-stored width while it is open inline in the SAME row
+   * (the file rail on the right); null/undefined when closed. Both rails pass
+   * each other's stored width so each evaluates the shared two-rail clamp with
+   * identical inputs — the fix for two independently-clamped rails reserving
+   * MIN_CHAT_WIDTH twice and squeezing the chat column between them.
+   */
+  pairedWidth?: number | null;
 }
 
 export function DiffSidebar({
@@ -99,8 +107,12 @@ export function DiffSidebar({
   containerRef,
   width = RAIL_DEFAULT_WIDTH,
   onWidthChange,
+  pairedWidth,
 }: DiffSidebarProps) {
-  const { edits, loading, error } = useSessionFileEdits(ownerKind, ownerId, isLive);
+  // Only fetch the ledger and subscribe to live edits when the sidebar is actually open.
+  // Keeping this disabled while closed prevents hidden DiffSidebars on Ask and Execution
+  // pages from spending HTTP sockets and RPCs nobody is viewing.
+  const { edits, loading, error } = useSessionFileEdits(ownerKind, ownerId, open && isLive, open);
   const narrow = useIsNarrow();
   // The rail reads its OWN measured width (host-set inline width OR the 480px
   // default) and collapses to one column below MIN_SIDE_BY_SIDE_PX. Hooks are
@@ -123,6 +135,11 @@ export function DiffSidebar({
     railRef,
     width,
     onWidthChange: onWidthChange ?? (() => {}),
+    // Which edge of the row this rail sits on, and how wide the OTHER rail is
+    // while it is open: together they make the shared two-rail clamp agree with
+    // the file rail's copy of it.
+    side: "left",
+    pairedWidth: pairedWidth ?? null,
   });
 
   const files = useMemo(() => groupByFile(edits), [edits]);
@@ -179,6 +196,10 @@ export function DiffSidebar({
   return (
     <div
       ref={railRef}
+      // Marks this node as a RESIZABLE RAIL rather than a fixed sibling: the
+      // sibling file rail's clamp measures the row's children, and counting this
+      // rail's width as "fixed" would double-book it against `pairedWidth`.
+      data-resizable-rail="diff"
       // The width is an INLINE style on this node (not a utility class): this is
       // the same node useRailWidth observes, so the measured-width
       // side-by-side/unified decision re-derives on every drag — no second

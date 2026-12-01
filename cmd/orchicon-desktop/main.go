@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	_ "embed"
 	"flag"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/controlport"
 	"github.com/beardedparrott/orchicon/internal/desktop"
 	"github.com/beardedparrott/orchicon/internal/instancectl"
+	"github.com/beardedparrott/orchicon/internal/localtls"
 	"github.com/beardedparrott/orchicon/internal/planebind"
 )
 
@@ -91,6 +93,20 @@ func main() {
 	// it twice would hand the SPA a credential the endpoints do not accept.
 	controlToken := desktop.NewControlToken()
 
+	// Enable TLS + HTTP/2 on the desktop loopback origin when the local CA is
+	// trusted by the OS webview store (Windows CurrentUser Root, macOS Login
+	// Keychain, Linux system CA store) or explicitly requested via ORCHICON_DESKTOP_TLS=1.
+	var originTLS *tls.Config
+	if os.Getenv("ORCHICON_TLS_MODE") != "off" {
+		if bundle, tlsErr := localtls.Ensure(localtls.DefaultDir(), nil); tlsErr == nil {
+			if os.Getenv("ORCHICON_DESKTOP_TLS") == "1" || localtls.TrustStatus(bundle.CAPath).SystemTrusted {
+				if cfg, cfgErr := localtls.ServerTLSConfig(bundle.CertPath, bundle.KeyPath); cfgErr == nil {
+					originTLS = cfg
+				}
+			}
+		}
+	}
+
 	shell, err := desktop.New(desktop.Config{
 		PlaneURL: planeURL,
 		Logf:     log.Printf,
@@ -98,6 +114,7 @@ func main() {
 		// this does and does not defend against.
 		ControlToken: controlToken,
 		PrefsPath:    desktop.PrefsPath(),
+		TLSConfig:    originTLS,
 	})
 	if err != nil {
 		log.Fatalf("orchicon-desktop: %v", err)

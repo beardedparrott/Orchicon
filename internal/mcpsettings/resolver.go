@@ -271,6 +271,7 @@ func unionSkills(res []mcpclient.InlineSkillFile, add []db.InlineSkillFile) []mc
 func specFromRow(r db.MCPServerRow) mcpclient.ServerSpec {
 	spec := mcpclient.ServerSpec{
 		ID:      r.ID,
+		Name:    r.Name,
 		Command: append([]string{r.Command}, r.Args...),
 		URL:     r.URL,
 		Headers: r.Headers,

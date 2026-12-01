@@ -16,18 +16,25 @@ func newFullsendStore() *fullsendStore {
 	return &fullsendStore{byConv: make(map[string]bool)}
 }
 
-// Set turns FULLSEND on or off for one conversation.
+// Set turns FULLSEND on or off for one conversation in the cache.
 func (f *fullsendStore) Set(convID string, on bool) {
 	if f == nil || convID == "" {
 		return
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !on {
-		delete(f.byConv, convID)
-		return
+	f.byConv[convID] = on
+}
+
+// Lookup reports the cached FULLSEND value for convID and whether the cache holds an entry for it.
+func (f *fullsendStore) Lookup(convID string) (on, known bool) {
+	if f == nil || convID == "" {
+		return false, false
 	}
-	f.byConv[convID] = true
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	on, known = f.byConv[convID]
+	return on, known
 }
 
 // Enabled reports whether FULLSEND is on for convID.

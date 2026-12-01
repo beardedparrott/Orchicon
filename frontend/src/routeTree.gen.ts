@@ -28,6 +28,7 @@ import { Route as ManageServerRouteImport } from './routes/manage-server'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as IdeaCloudRouteImport } from './routes/idea-cloud'
 import { Route as HomeRouteImport } from './routes/home'
+import { Route as FilesRouteImport } from './routes/files'
 import { Route as ExecutionsRouteImport } from './routes/executions'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as CostExplorerRouteImport } from './routes/cost-explorer'
@@ -149,6 +150,11 @@ const IdeaCloudRoute = IdeaCloudRouteImport.update({
 const HomeRoute = HomeRouteImport.update({
   id: '/home',
   path: '/home',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FilesRoute = FilesRouteImport.update({
+  id: '/files',
+  path: '/files',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ExecutionsRoute = ExecutionsRouteImport.update({
@@ -297,6 +303,7 @@ export interface FileRoutesByFullPath {
   '/cost-explorer': typeof CostExplorerRoute
   '/dashboard': typeof DashboardRoute
   '/executions': typeof ExecutionsRoute
+  '/files': typeof FilesRoute
   '/home': typeof HomeRoute
   '/idea-cloud': typeof IdeaCloudRoute
   '/login': typeof LoginRoute
@@ -345,6 +352,7 @@ export interface FileRoutesByTo {
   '/cost-explorer': typeof CostExplorerRoute
   '/dashboard': typeof DashboardRoute
   '/executions': typeof ExecutionsRoute
+  '/files': typeof FilesRoute
   '/home': typeof HomeRoute
   '/idea-cloud': typeof IdeaCloudRoute
   '/login': typeof LoginRoute
@@ -394,6 +402,7 @@ export interface FileRoutesById {
   '/cost-explorer': typeof CostExplorerRoute
   '/dashboard': typeof DashboardRoute
   '/executions': typeof ExecutionsRoute
+  '/files': typeof FilesRoute
   '/home': typeof HomeRoute
   '/idea-cloud': typeof IdeaCloudRoute
   '/login': typeof LoginRoute
@@ -444,6 +453,7 @@ export interface FileRouteTypes {
     | '/cost-explorer'
     | '/dashboard'
     | '/executions'
+    | '/files'
     | '/home'
     | '/idea-cloud'
     | '/login'
@@ -492,6 +502,7 @@ export interface FileRouteTypes {
     | '/cost-explorer'
     | '/dashboard'
     | '/executions'
+    | '/files'
     | '/home'
     | '/idea-cloud'
     | '/login'
@@ -540,6 +551,7 @@ export interface FileRouteTypes {
     | '/cost-explorer'
     | '/dashboard'
     | '/executions'
+    | '/files'
     | '/home'
     | '/idea-cloud'
     | '/login'
@@ -589,6 +601,7 @@ export interface RootRouteChildren {
   CostExplorerRoute: typeof CostExplorerRoute
   DashboardRoute: typeof DashboardRoute
   ExecutionsRoute: typeof ExecutionsRoute
+  FilesRoute: typeof FilesRoute
   HomeRoute: typeof HomeRoute
   IdeaCloudRoute: typeof IdeaCloudRoute
   LoginRoute: typeof LoginRoute
@@ -761,6 +774,13 @@ declare module '@tanstack/react-router' {
       path: '/home'
       fullPath: '/home'
       preLoaderRoute: typeof HomeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/files': {
+      id: '/files'
+      path: '/files'
+      fullPath: '/files'
+      preLoaderRoute: typeof FilesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/executions': {
@@ -965,6 +985,7 @@ const rootRouteChildren: RootRouteChildren = {
   CostExplorerRoute: CostExplorerRoute,
   DashboardRoute: DashboardRoute,
   ExecutionsRoute: ExecutionsRoute,
+  FilesRoute: FilesRoute,
   HomeRoute: HomeRoute,
   IdeaCloudRoute: IdeaCloudRoute,
   LoginRoute: LoginRoute,

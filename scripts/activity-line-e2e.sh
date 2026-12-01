@@ -15,7 +15,7 @@
 #
 # EACH LEG STARTS ITS OWN SERVER(s), so nothing here depends on a process a previous shell left
 # running — and no leg can silently attach to a stale plane or the container's own sandbox plane:
-#   * the Go test binds its OWN in-process plane (ORCH_ACTIVITY_E2E_ADDR, default 127.0.0.1:8080);
+#   * the Go test binds its OWN in-process plane (ORCH_ACTIVITY_E2E_ADDR; the Go default is an ephemeral port, this script pins one);
 #   * the Playwright config (frontend/playwright.activity-e2e.config.ts) starts BOTH the standalone
 #     plane on :18080 and the SPA dev server on :5174 as its webServer entries.
 #

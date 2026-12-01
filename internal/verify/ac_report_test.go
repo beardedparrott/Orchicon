@@ -120,3 +120,50 @@ AC3: FAIL — expected x, observed y`)
 		t.Errorf("summary should count the ones needing attention (AC2 no-evidence, AC3 fail): %q", s)
 	}
 }
+
+// TestPreExistingNeedsBaseEvidence pins the PRE-EXISTING verdict: it parses in every spelling, it is
+// evidenced only when it names the base it was reproduced on, and the summary keeps it visible.
+func TestPreExistingNeedsBaseEvidence(t *testing.T) {
+	for _, v := range []string{
+		"AC8: PRE-EXISTING — make tui-pty-gate fails on base 5ef97f31e, identical on HEAD",
+		"- AC8: PREEXISTING — make tui-pty-gate fails on base 5ef97f31e, identical on HEAD",
+		"AC8: pre existing — make tui-pty-gate fails on base 5ef97f31e, identical on HEAD",
+	} {
+		rep := ParseACReport(v)
+		if len(rep.Answers) != 1 || rep.Answers[0].Verdict != ACPreExisting || !rep.Answers[0].Evidenced {
+			t.Errorf("%q: want one evidenced pre_existing answer, got %+v", v, rep.Answers)
+		}
+	}
+	bare := ParseACReport("AC8: PRE-EXISTING — make tui-pty-gate is flaky here, not my change")
+	if bare.Answers[0].Evidenced {
+		t.Errorf("a PRE-EXISTING answer that names no base must not count as evidenced: %+v", bare.Answers[0])
+	}
+	if len(bare.Unverified()) != 1 {
+		t.Errorf("an unevidenced PRE-EXISTING answer needs attention: %+v", bare.Unverified())
+	}
+	rep := ParseACReport("AC1: PASS — go test ./a → ok\nAC8: PRE-EXISTING — make tui-pty-gate fails on base 5ef97f31e too")
+	if got := rep.Summary(); !strings.Contains(got, "1 pre-existing on base (AC8)") || !strings.Contains(got, "0 need attention") {
+		t.Errorf("summary must name the pre-existing criterion and not count it as needing attention: %q", got)
+	}
+}
+
+// CI-UNAVAILABLE: a merging worker reports a CI job that never acquired a runner (PR #1062, macOS).
+func TestParseCIUnavailable(t *testing.T) {
+	out := "ORCHICON WORKER SUMMARY: success — merged #1062\n" +
+		"CI-UNAVAILABLE: platform tests (macos-latest) run 46519821535 sha 0b37ee67d\n" +
+		"- `CI-UNAVAILABLE: platform tests (macos-latest) run 46519821535 sha 0b37ee67d`\n" + // duplicate, bulleted
+		"ci unavailable: windows-installer run 1 sha abc1234\n" +
+		"CI-UNAVAILABLE: <job name> run <run-id> sha <merged sha>\n" + // the prompt's template, echoed
+		"the merge note mentions CI-UNAVAILABLE: inline, which is not a line of its own\n"
+	got := ParseCIUnavailable(out)
+	want := []string{
+		"platform tests (macos-latest) run 46519821535 sha 0b37ee67d",
+		"windows-installer run 1 sha abc1234",
+	}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("ParseCIUnavailable = %q, want %q", got, want)
+	}
+	if n := len(ParseCIUnavailable("ORCHICON WORKER SUMMARY: success\nAC1: PASS — go test ./a → ok")); n != 0 {
+		t.Errorf("no CI-UNAVAILABLE line must parse to nothing, got %d", n)
+	}
+}

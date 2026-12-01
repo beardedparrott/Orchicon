@@ -99,8 +99,7 @@ func DecideTool(h HookInput, projectDir, policyPath string) HookVerdict {
 func decideBash(h HookInput, projectDir, policyPath string) HookVerdict {
 	cmd := stringInput(h.ToolInput, "command")
 	if rule, denied := workerrestrict.MatchCommand(cmd); denied {
-		return denyVerdict(rule, fmt.Sprintf(
-			"refused: the command matches the worker deny rule %q (the same rule internal/neverallow and internal/opencode enforce).", rule))
+		return denyVerdict(rule, workerrestrict.CommandRefusalReason(rule))
 	}
 	targets := commandTargets(cmd)
 	// The protected-root rule applies to the PATH-SCOPED binaries only — the same scope the OS-level
@@ -109,7 +108,8 @@ func decideBash(h HookInput, projectDir, policyPath string) HookVerdict {
 		machine, scope := workerrestrict.ProtectedRoots(projectDir, nil)
 		for _, t := range targets {
 			if root := protectedpath.DestroyedBy(t, machine, scope); root != "" {
-				return denyVerdict("protected_path", protectedpath.Refusal(t, root))
+				return denyVerdict("protected_path", protectedpath.Refusal(t, root)+
+					" Adapt your approach to operate only inside the worktree/project or "+workerrestrict.ScratchDir+" and continue your task.")
 			}
 		}
 	}

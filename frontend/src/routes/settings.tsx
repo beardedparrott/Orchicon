@@ -486,6 +486,10 @@ function DefaultsTab() {
   const [draftBudgetWallClock, setDraftBudgetWallClock] = useState("");
   const [draftBudgetToolCalls, setDraftBudgetToolCalls] = useState("");
   const [draftCompactMaxTurns, setDraftCompactMaxTurns] = useState("");
+  // Context hygiene: typed tenant settings (not budget-JSON keys), same as every other field here.
+  // Context editing drops BYTES (free, deterministic) where compaction rewrites MEANING (a model call).
+  const [draftKeepToolCalls, setDraftKeepToolCalls] = useState("");
+  const [draftMaxToolOutputBytes, setDraftMaxToolOutputBytes] = useState("");
   const [draftCompactTiers, setDraftCompactTiers] = useState<CompactTiers>(defaultCompactTiers);
   const [draftWarn, setDraftWarn] = useState<BudgetWarnings>(emptyWarnings);
   const [draftReapGrace, setDraftReapGrace] = useState("");
@@ -501,6 +505,11 @@ function DefaultsTab() {
   const [draftRetentionVacuum, setDraftRetentionVacuum] = useState(true);
   const [draftRetentionTimeout, setDraftRetentionTimeout] = useState("");
   const [draftOutboxRetentionDays, setDraftOutboxRetentionDays] = useState("");
+  // Antigravity (agy): which Google credential agy authenticates with, and whether it may send
+  // usage telemetry. Both are sent on EVERY save — the telemetry column is written
+  // unconditionally server-side, so a client that omitted it would silently turn it off.
+  const [draftAntigravityAuthMethod, setDraftAntigravityAuthMethod] = useState("oauth-personal");
+  const [draftAntigravityShareTelemetry, setDraftAntigravityShareTelemetry] = useState(false);
   const [saving, setSaving] = useState(false);
   // Save errors MUST surface (QA round 3: try/finally with no catch
   // swallowed them — a rejected save looked identical to a successful one,
@@ -526,6 +535,8 @@ function DefaultsTab() {
       setDraftBudgetWallClock(budget.wallClockSeconds);
       setDraftBudgetToolCalls(budget.toolCallCount);
       setDraftCompactMaxTurns(budget.compactMaxTurns);
+      setDraftKeepToolCalls(String(settings.contextEditingKeepToolCalls ?? ""));
+      setDraftMaxToolOutputBytes(String(settings.maxToolOutputBytes ?? ""));
       setDraftCompactTiers(budget.compactTiers);
       setDraftWarn(budget.warnings);
       setDraftReapGrace(String(settings.executionReapGraceSeconds ?? ""));
@@ -549,50 +560,106 @@ function DefaultsTab() {
       setDraftOutboxRetentionDays(
         settings.outboxRetentionDays ? String(settings.outboxRetentionDays) : "",
       );
+      setDraftAntigravityAuthMethod(settings.antigravityAuthMethod || "oauth-personal");
+      setDraftAntigravityShareTelemetry(settings.antigravityShareTelemetry ?? false);
     }
   }, [settings]);
 
   async function handleSave() {
     setSaving(true);
     setSaveError(null);
+    // Nullable optional fields have THREE distinct states:
+    //   blank -> undefined + named in clearFields (server stores NULL -> built-in default)
+    //   "0"   -> explicit 0 (disables the stall check / "keep nothing" for retention)
+    //   ">0"  -> explicit override
+    // Never coerce blank with `parseInt(v) || 0`: that silently turned every untouched stall field
+    // into explicit 0 (DISABLED) on every Save.
+    const optBigInt = (raw: string): bigint | undefined => {
+      const s = raw.trim();
+      if (s === "") return undefined;
+      const n = Number.parseInt(s, 10);
+      return Number.isNaN(n) ? undefined : BigInt(n);
+    };
+    const optInt = (raw: string): number | undefined => {
+      const s = raw.trim();
+      if (s === "") return undefined;
+      const n = Number.parseInt(s, 10);
+      return Number.isNaN(n) ? undefined : n;
+    };
+    const clearFields: string[] = [];
+    const markClear = (name: string, raw: string) => {
+      if (raw.trim() === "") clearFields.push(name);
+    };
+    markClear("stall_no_progress_window_seconds", draftNoProgress);
+    markClear("stall_no_file_diff_window_seconds", draftNoFileDiff);
+    markClear("stall_text_loop_window_seconds", draftTextLoop);
+    markClear("stall_repetition_count", draftRepetitionCount);
+    markClear("stall_repetition_window_seconds", draftRepetitionWindow);
+    markClear("stall_nudge_max", draftNudgeMax);
+    markClear("stall_nudge_reply_window_seconds", draftNudgeReplyWindow);
+    markClear("stall_nudge_cooldown_seconds", draftNudgeCooldown);
+    markClear("stall_tool_hang_seconds", draftToolHang);
+    markClear("max_tool_output_bytes", draftMaxToolOutputBytes);
+    markClear("context_editing_keep_tool_calls", draftKeepToolCalls);
+    markClear("execution_retention_keep", draftRetentionKeep);
+
     try {
       await updateSettings.mutateAsync({
-        defaultWorkerModel: draftWorkerModel,
-        defaultAskOrchiconModel: draftAskOrchiconModel,
-        stallNoProgressWindowSeconds: BigInt(parseInt(draftNoProgress) || 0),
-        stallNoFileDiffWindowSeconds: BigInt(parseInt(draftNoFileDiff) || 0),
-        stallTextLoopWindowSeconds: BigInt(parseInt(draftTextLoop) || 0),
-        stallRepetitionCount: parseInt(draftRepetitionCount) || 0,
-        stallRepetitionWindowSeconds: BigInt(parseInt(draftRepetitionWindow) || 0),
-        stallNudgeMax: parseInt(draftNudgeMax) || 0,
-        stallNudgeReplyWindowSeconds: BigInt(parseInt(draftNudgeReplyWindow) || 0),
-        stallNudgeCooldownSeconds: BigInt(parseInt(draftNudgeCooldown) || 0),
-        stallToolHangSeconds: BigInt(parseInt(draftToolHang) || 0),
-        defaultBudgetOverrides: buildBudgetDefaults(
-          draftBudgetTokens,
-          draftBudgetCost,
-          draftBudgetWallClock,
-          draftBudgetToolCalls,
-          draftCompactMaxTurns,
-          draftCompactTiers,
-          draftWarn,
-        ),
-        executionReapGraceSeconds: BigInt(parseInt(draftReapGrace) || 0),
-        executionReapConsecutiveFailures: parseInt(draftReapFailures) || 0,
-        logDirectory: draftLogDirectory,
-        logMaxSizeMb: BigInt(parseInt(draftLogMaxSize) || 0),
-        logRollIntervalHours: BigInt(parseInt(draftLogRollInterval) || 0),
-        logRetentionDays: parseInt(draftLogRetention) || 0,
-        logMaxFiles: parseInt(draftLogMaxFiles) || 0,
-        maxConcurrentRuns: parseInt(draftMaxConcurrentRuns) || 0,
-        executionRetentionEnabled: draftRetentionEnabled,
-        // An EMPTY field must reach the wire as undefined so the DB stores NULL and the
-        // built-in default (150) applies. Sending 0 would mean "keep nothing".
-        executionRetentionKeep:
-          draftRetentionKeep.trim() === "" ? undefined : BigInt(parseInt(draftRetentionKeep) || 0),
-        executionRetentionVacuum: draftRetentionVacuum,
-        executionRetentionTimeoutSeconds: parseInt(draftRetentionTimeout) || 0,
-        outboxRetentionDays: parseInt(draftOutboxRetentionDays) || 0,
+        settings: {
+          defaultWorkerModel: draftWorkerModel,
+          defaultAskOrchiconModel: draftAskOrchiconModel,
+          stallNoProgressWindowSeconds: optBigInt(draftNoProgress),
+          stallNoFileDiffWindowSeconds: optBigInt(draftNoFileDiff),
+          stallTextLoopWindowSeconds: optBigInt(draftTextLoop),
+          stallRepetitionCount: optInt(draftRepetitionCount),
+          stallRepetitionWindowSeconds: optBigInt(draftRepetitionWindow),
+          stallNudgeMax: optInt(draftNudgeMax),
+          stallNudgeReplyWindowSeconds: optBigInt(draftNudgeReplyWindow),
+          stallNudgeCooldownSeconds: optBigInt(draftNudgeCooldown),
+          stallToolHangSeconds: optBigInt(draftToolHang),
+          defaultBudgetOverrides: buildBudgetDefaults(
+            draftBudgetTokens,
+            draftBudgetCost,
+            draftBudgetWallClock,
+            draftBudgetToolCalls,
+            draftCompactMaxTurns,
+            "", // maxToolOutputBytes is a typed tenant setting now, not a budget-document key
+            draftCompactTiers,
+            draftWarn,
+            // The document this form was seeded from, so blocks it does not render survive a Save instead
+            // of being silently deleted by the rebuild. `settings` is optional at this point in the render
+            // (the form only exists once it has loaded), so this is guarded rather than non-null asserted:
+            // an unseeded form has nothing to preserve and must not crash the save.
+            settings?.defaultBudgetOverrides,
+          ),
+          executionReapGraceSeconds: BigInt(parseInt(draftReapGrace) || 0),
+          executionReapConsecutiveFailures: parseInt(draftReapFailures) || 0,
+          logDirectory: draftLogDirectory,
+          logMaxSizeMb: BigInt(parseInt(draftLogMaxSize) || 0),
+          logRollIntervalHours: BigInt(parseInt(draftLogRollInterval) || 0),
+          logRetentionDays: parseInt(draftLogRetention) || 0,
+          logMaxFiles: parseInt(draftLogMaxFiles) || 0,
+          maxConcurrentRuns: parseInt(draftMaxConcurrentRuns) || 0,
+          executionRetentionEnabled: draftRetentionEnabled,
+          // An EMPTY field must reach the wire as undefined (+ clearFields) so the DB stores NULL
+          // and the built-in default (150) applies. Sending 0 would mean "keep nothing".
+          executionRetentionKeep:
+            draftRetentionKeep.trim() === "" ? undefined : BigInt(parseInt(draftRetentionKeep) || 0),
+          executionRetentionVacuum: draftRetentionVacuum,
+          // Typed tenant settings, carried like executionRetentionKeep: blank = undefined +
+          // clearFields (NULL means the env/built-in default); a typed number, 0 included, is the value.
+          maxToolOutputBytes:
+            draftMaxToolOutputBytes.trim() === ""
+              ? undefined
+              : BigInt(parseInt(draftMaxToolOutputBytes) || 0),
+          contextEditingKeepToolCalls:
+            draftKeepToolCalls.trim() === "" ? undefined : parseInt(draftKeepToolCalls) || 0,
+          executionRetentionTimeoutSeconds: parseInt(draftRetentionTimeout) || 0,
+          outboxRetentionDays: parseInt(draftOutboxRetentionDays) || 0,
+          antigravityAuthMethod: draftAntigravityAuthMethod,
+          antigravityShareTelemetry: draftAntigravityShareTelemetry,
+        },
+        clearFields,
       });
     } catch (e) {
       // Surface the rejection (validation errors included) — never swallow.
@@ -650,75 +717,75 @@ function DefaultsTab() {
           <CardHeader>
             <CardTitle>Recovery stall parameters</CardTitle>
             <CardDescription>
-              Per-execution stall detection thresholds. Zero means "use the env-var
-              default or sensible built-in default". These are read at dispatch time
-              with env-var fallback for dev/debugging overrides.
+              Per-execution stall detection thresholds. Leave a field blank to use
+              its env-var override or built-in default; set 0 to disable that check.
+              Negative values are rejected.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
               <StallField
                 label="No progress window (seconds)"
-                description="No step_finish or new tokens within this window"
+                description="No step_finish or new tokens within this window. Blank = default (600); 0 = disabled."
                 value={draftNoProgress}
                 onChange={setDraftNoProgress}
-                placeholder="300"
+                placeholder="600"
               />
               <StallField
                 label="No file diff window (seconds)"
-                description="No file modifications within this window. Empty/0 = built-in default (900) — a fresh tenant keeps real stall detection. Set a negative value (e.g. -1) to disable this check."
+                description="No file modifications within this window (advisory). Blank = default (1500); 0 = disabled."
                 value={draftNoFileDiff}
                 onChange={setDraftNoFileDiff}
-                placeholder="900"
+                placeholder="1500"
               />
               <StallField
                 label="Text loop window (seconds)"
-                description="No meaningful action within this window. Empty/0 = built-in default (600) — a fresh tenant keeps real stall detection. Set a negative value (e.g. -1) to disable this check."
+                description="No meaningful action within this window. Blank = default (600); 0 = disabled."
                 value={draftTextLoop}
                 onChange={setDraftTextLoop}
                 placeholder="600"
               />
               <StallField
                 label="Repetition count"
-                description="Same tool-call signature repeated this many times"
+                description="Same tool-call signature repeated this many times. Blank = default (15); 0 = disabled."
                 value={draftRepetitionCount}
                 onChange={setDraftRepetitionCount}
-                placeholder="5"
+                placeholder="15"
               />
               <StallField
                 label="Repetition window (seconds)"
-                description="Window for repetition detection"
+                description="Window for repetition detection. Blank = default (300); 0 = disabled."
                 value={draftRepetitionWindow}
                 onChange={setDraftRepetitionWindow}
                 placeholder="300"
               />
               <StallField
                 label="Nudge max"
-                description="Max nudges to a live session before an advisory stall escalates to a kill + recovery"
+                description="Max nudges to a live session before an advisory stall escalates to a kill + recovery. Blank = default (4); 0 = disabled."
                 value={draftNudgeMax}
                 onChange={setDraftNudgeMax}
-                placeholder="2"
+                placeholder="4"
               />
               <StallField
                 label="Nudge reply window (seconds)"
-                description="How long a nudge waits for the worker to break the pattern before the next trip escalates"
+                description="How long a nudge waits for the worker to break the pattern before the next trip escalates. Blank = default (300); 0 = disabled."
                 value={draftNudgeReplyWindow}
                 onChange={setDraftNudgeReplyWindow}
                 placeholder="300"
               />
               <StallField
                 label="Nudge cooldown (seconds)"
-                description="Minimum gap between nudges"
+                description="Minimum gap between nudges. Blank = default (60); 0 = disabled."
                 value={draftNudgeCooldown}
                 onChange={setDraftNudgeCooldown}
                 placeholder="60"
               />
               <StallField
                 label="Tool hang (seconds)"
-                description="A tool call with no events for longer than this has its in-flight turn aborted (session kept) and a course-correcting redirect injected. 0 = default 180s; negative = disabled."
+                description="A tool call with no events for longer than this triggers tool-hang handling. Blank = default (900); 0 = disabled."
                 value={draftToolHang}
                 onChange={setDraftToolHang}
-                placeholder="180"
+                placeholder="900"
               />
             </div>
           </CardContent>
@@ -773,7 +840,22 @@ function DefaultsTab() {
                 onChange={setDraftCompactMaxTurns}
                 placeholder="never"
               />
+              <StallField
+                label="Tool output cap (bytes)"
+                description="How much of a single tool's output stays in context. Every byte kept here is re-sent on every later turn, so this is the biggest lever on per-turn cost. Oversized output is truncated head+tail and the full payload is written to .orchicon/outputs/<execution>/ so the worker can read the rest instead of re-running. Empty = 131072 (128 KiB)."
+                value={draftMaxToolOutputBytes}
+                onChange={setDraftMaxToolOutputBytes}
+                placeholder="131072"
+              />
             </div>
+
+            <StallField
+              label="Keep last N tool results"
+              description="Context editing: only the newest N tool results stay verbatim; older ones are replaced by a stub naming the tool and its arguments, so the agent still knows the call happened without paying for its output every turn. This is a tool-call count rather than a share of the window on purpose — cost is driven by the absolute number of tokens re-sent per turn, so a percentage-of-window trigger never fires on a large-window model. Errors are never stubbed. New tenants default to 20; 0 or empty = off."
+              value={draftKeepToolCalls}
+              onChange={setDraftKeepToolCalls}
+              placeholder="20 (0 or empty = off)"
+            />
 
             <BudgetWarningsEditor
               value={draftWarn}
@@ -850,6 +932,60 @@ function DefaultsTab() {
       {!isLoading && (
         <Card>
           <CardHeader>
+            <CardTitle>Antigravity (Google agy)</CardTitle>
+            <CardDescription>
+              How Orchicon's Antigravity adapter signs in to Google's own <code>agy</code> binary, and
+              whether agy may send usage telemetry. Orchicon runs agy; it never reads or stores your
+              Google credentials.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-4">
+            <label className="grid gap-2">
+              <span className="font-medium">Auth method</span>
+              <select
+                className="h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm"
+                value={draftAntigravityAuthMethod}
+                onChange={(e) => setDraftAntigravityAuthMethod(e.target.value)}
+              >
+                <option value="oauth-personal">Personal Google sign-in (oauth-personal)</option>
+                <option value="oauth-business">Google Workspace (oauth-business)</option>
+                <option value="gemini-api-key">Gemini API key (gemini-api-key)</option>
+                <option value="agent-platform">Agent platform (agent-platform)</option>
+              </select>
+              <span className="text-xs text-muted-foreground">
+                Personal sign-in reuses the CLI&apos;s cached login. It cannot be used inside a
+                runtime container — a container run needs the Gemini API key, read from the tenant
+                secret <code>GEMINI_API_KEY</code>.
+              </span>
+            </label>
+
+            {draftAntigravityAuthMethod === "oauth-personal" && settings?.antigravityTosNotice ? (
+              <p className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200">
+                {settings.antigravityTosNotice}
+              </p>
+            ) : null}
+
+            <label className="flex items-start gap-3">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={draftAntigravityShareTelemetry}
+                onChange={(e) => setDraftAntigravityShareTelemetry(e.target.checked)}
+              />
+              <span>
+                <span className="font-medium">Share agy usage telemetry with Google</span>
+                <span className="block text-xs text-muted-foreground">
+                  Off by default: agy is launched with <code>--disable-telemetry</code> unless you opt in.
+                </span>
+              </span>
+            </label>
+          </CardContent>
+        </Card>
+      )}
+
+      {!isLoading && (
+        <Card>
+          <CardHeader>
             <CardTitle>Data retention</CardTitle>
               <CardDescription>
                 Prune old execution history on a schedule and VACUUM the tables it shrank. Deleting rows
@@ -868,7 +1004,7 @@ function DefaultsTab() {
                 <span>
                   <span className="font-medium">Prune old execution history automatically</span>
                   <span className="block text-xs text-muted-foreground">
-                    Off by default. While off, nothing is deleted and history grows without bound.
+                    On by default for new tenants (keeps newest 150 executions). Turn off to retain history indefinitely.
                   </span>
                 </span>
               </label>
@@ -1183,7 +1319,7 @@ function BudgetWarningsEditor({
                   max="1"
                   value={value[dim].fracs[idx]}
                   onChange={(e) => setFrac(dim, idx, e.target.value)}
-                  placeholder={["0.25", "0.5", "0.75"][idx]}
+                  placeholder={["0.5", "0.75", "0.9"][idx]}
                 />
               </div>
             ))}
@@ -1230,17 +1366,17 @@ function CompactTiersEditor({
     [
       "warn",
       "Warn",
-      "Compact the session when the worker first crosses a warning tier (~25% of a limit). Off by default — the earliest stage is the most disruptive to interrupt, and the worker can still correct course without a destructive collapse.",
+      "Compact the session when the worker first crosses a warning tier (~50% of a limit). Off by default — the earliest stage is the most disruptive to interrupt, and the worker can still correct course without a destructive collapse.",
     ],
     [
       "escalate",
       "Escalate",
-      "Compact when the worker is deeply into budget (~50% of a limit). On by default — shrinking the re-sent working set before the hard abort.",
+      "Compact when the worker reaches the escalate tier (~75% of a limit). Off by default — warns the worker to tighten up without interrupting in-flight work.",
     ],
     [
       "final",
       "Final",
-      "Compact at the final warning (~75% of a limit), just before the hard abort. On by default so re-sent context is as small as possible right before the stop.",
+      "Compact at the final warning (~90% of a limit), just before the hard abort. On by default so re-sent context is as small as possible right before the stop.",
     ],
   ];
   return (

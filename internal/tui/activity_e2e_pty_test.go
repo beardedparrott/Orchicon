@@ -37,11 +37,16 @@ func skipActivityE2E(t *testing.T) {
 func activityE2EOut() string { return os.Getenv("ORCH_ACTIVITY_E2E_OUT") }
 
 // activityE2EAddr is where the fixture plane binds.
+//
+// THE DEFAULT IS AN EPHEMERAL PORT, not :8080. :8080 is the dev plane's port, so on any host running dev
+// the standing PTY gate failed before it observed anything (run 01M8PWZSH4D98CRT03FG4S8EFC: a worker
+// had to discover ORCH_ACTIVITY_E2E_ADDR by hand). The only caller that needs a FIXED address is the
+// Playwright half, and scripts/activity-line-e2e.sh pins it explicitly.
 func activityE2EAddr() string {
 	if a := os.Getenv("ORCH_ACTIVITY_E2E_ADDR"); a != "" {
 		return a
 	}
-	return "127.0.0.1:8080"
+	return "127.0.0.1:0"
 }
 
 // activityE2EPlane starts the fixture plane — the address the SPA's dev proxy targets, so the

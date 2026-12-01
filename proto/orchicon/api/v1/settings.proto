@@ -38,13 +38,13 @@ message TenantSettings {
   // that made "disabled" unreachable before.
 
   // No step_finish or new tokens within this window triggers stalled.
-  // Seconds. Blank = default 300 (5 min); 0 disables.
+  // Seconds. Blank = default 600 (10 min); 0 disables.
   optional int64 stall_no_progress_window_seconds = 10;
 
   // No file modifications within this window raises an ADVISORY stalled
   // notice (it never kills the worker; a reviewer that legitimately writes no
   // files must not be reaped mid-flight).
-  // Seconds. Blank = default 900 (15 min); 0 disables.
+  // Seconds. Blank = default 1500 (25 min); 0 disables.
   optional int64 stall_no_file_diff_window_seconds = 11;
 
   // No meaningful action (tool call, file diff, step finish) within this
@@ -54,7 +54,7 @@ message TenantSettings {
 
   // Same tool-call signature repeated this many times within the
   // repetition window triggers repeated-call stall.
-  // Blank = default 5; 0 disables.
+  // Blank = default 15; 0 disables.
   optional int32 stall_repetition_count = 13;
 
   // Window for repetition detection. Seconds. Blank = default 300 (5 min);
@@ -65,11 +65,11 @@ message TenantSettings {
   // These tune the nudge-first routing: an advisory stall (text_loop /
   // repetition / no_file_progress) nudges the live session first, and only
   // escalates to a fatal kill + recovery after the nudge budget is spent.
-  // Each field has an env-var counterpart (ORCHICON_STALL_NUDGE_*). Zero
-  // means "use the env var or code default".
+  // Each field has an env-var counterpart (ORCHICON_STALL_NUDGE_*). Blank =
+  // built-in default (or env var); 0 = disabled.
 
   // Max nudges sent to a live session before an advisory stall escalates to
-  // a fatal kill + recovery. Blank = default 2; 0 disables.
+  // a fatal kill + recovery. Blank = default 4; 0 disables.
   optional int32 stall_nudge_max = 31;
 
   // How long a nudge waits for the worker to break the pattern before the
@@ -86,9 +86,23 @@ message TenantSettings {
   // injected as the next user turn (session and cache prefix fully
   // preserved). Latched once per session; an unheeded hang escalates to the
   // stall/liveness layer (probe → fatal).
-  // Blank = default 180s; 0 disables. Negative is the OLD spelling of
+  // Blank = default 900s; 0 disables. Negative is the OLD spelling of
   // "disabled" and is now rejected — see the section comment above.
   optional int64 stall_tool_hang_seconds = 34;
+
+  // --- Context hygiene: how many tool results stay verbatim ---
+  // Context editing keeps the newest N tool results and replaces older ones with a stub that names the
+  // tool and its arguments, so the agent still knows the call happened without paying for its output on
+  // every later turn. A tool-call count rather than a share of the window, because cost is driven by the
+  // ABSOLUTE tokens re-sent per turn.
+  // New tenants default to 20; set 0 or clear (NULL) to disable.
+  optional int32 context_editing_keep_tool_calls = 44;
+
+  // The per-tool-result cap in BYTES: how much of one tool's output stays in model context. The single
+  // largest lever on per-turn cost, since every byte kept is re-sent on every later turn. Oversized output
+  // is truncated head+tail and the full payload offloaded to .orchicon/outputs/<execution>/.
+  // Blank/NULL = fall back to ORCHICON_MAX_TOOL_OUTPUT_BYTES, then 131072.
+  optional int64 max_tool_output_bytes = 43;
 
   // --- Execution liveness reaper ---
   // The liveness reaper fails executions whose runtime process is gone
@@ -115,7 +129,7 @@ message TenantSettings {
   // tokens), wall_clock_seconds, tool_call_count, compact_max_turns, an
   // optional `compact_tiers` array [warn, escalate, final] that gates which
   // budget-ladder tier ALSO triggers a context compaction (default
-  // [false, true, true] — the earliest tier never compacts, because the lossy
+  // [false, false, true] — only the final warning compacts, because the lossy
   // collapse interrupts the worker mid-flight), and an optional `warnings`
   // block:
   //   warnings.fractions.<dim> = [warn, escalate, final] as fractions of the
@@ -200,10 +214,9 @@ message TenantSettings {
   // around ONE row — the rows had been deleted, and the data directory grew anyway. Pruning without
   // VACUUM is the bug this feature exists to fix.
   //
-  // SHIPS OFF. A background job that deletes history must never be how an operator discovers the
-  // feature exists, so a tenant that has never configured this prunes nothing.
+  // Enabled by default for newly provisioned tenants (keeps the newest 150 executions + VACUUM).
 
-  // Whether the scheduled retention pass prunes at all. Default false.
+  // Whether the scheduled retention pass prunes at all. Default true for new tenants.
   bool execution_retention_enabled = 35;
 
   // How many of the newest executions survive a pass; everything older and terminal is removed.
@@ -224,6 +237,37 @@ message TenantSettings {
   // The outbox relay prunes published rows on its own ticker, but only within ORCHICON_OUTBOX_RETENTION_DAYS.
   // This makes the window a tenant setting. Zero = inherit the env-var/code default (7 days).
   int32 outbox_retention_days = 39;
+
+  // --- Antigravity (agy) adapter ---
+  //
+  // HOW THE ACP SERVER AUTHENTICATES. agy's ACP server requires an explicit
+  // `authenticate {methodId}` before `session/new`; which method is right is a
+  // PER-OPERATOR decision, so it is a tenant setting and not a product constant:
+  //
+  //   oauth-personal    (DEFAULT) reuse the CLI's cached interactive Google login.
+  //                     The operator accepts Google's Antigravity terms — which
+  //                     restrict using the service with third-party products — by
+  //                     enabling this; see antigravity_tos_notice below.
+  //   oauth-business    Google Workspace / enterprise OAuth.
+  //   gemini-api-key    the ONLY method that works inside a runtime container: the
+  //                     personal credential lives in the host OS keyring and cannot
+  //                     be bind-mounted. Reads the tenant secret GEMINI_API_KEY and
+  //                     passes it to the child as an env var only, never on argv.
+  //   agent-platform    the Google agent-platform credential plane.
+  //
+  // Empty on update = leave unchanged. An unknown value is InvalidArgument.
+  string antigravity_auth_method = 40;
+
+  // Whether Google may receive agy usage telemetry. Default FALSE: the Antigravity
+  // terms treat telemetry as a separate grant, so nothing is shared without an
+  // explicit opt-in. When false, the spawn spec passes `--disable-telemetry`.
+  bool antigravity_share_telemetry = 41;
+
+  // READ-ONLY. The exact Antigravity terms notice to show wherever oauth-personal is
+  // selected (and in the adapter detail). Filled by the server from the single
+  // exported constant in internal/antigravity/authmethod, so web, TUI and desktop
+  // render the same words; a value sent on update is ignored.
+  string antigravity_tos_notice = 42;
 
   google.protobuf.Timestamp created_at = 100;
   google.protobuf.Timestamp updated_at = 101;
