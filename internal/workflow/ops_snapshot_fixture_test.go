@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,8 +18,13 @@ import (
 // ORCHICON_TEST_DSN is unset rather than silently passing: a snapshot test that never touched a
 // database would prove nothing about lanes, breadcrumbs or query counts.
 //
-// The schema is dropped and re-migrated on every call, so each test starts from a clean, fully
-// migrated database and a re-run never trips over a previous run's rows.
+// The fixture rows are deleted and the schema re-migrated at the end of every test, so a re-run
+// never trips over a previous run's rows and a shared throwaway database is left clean.
+//
+// SAFETY: this used to `DROP SCHEMA public CASCADE`. The repo's other DB tests document
+// ORCHICON_TEST_DSN pointing at a live-looking `orchicon` database, so a drop-schema reset here
+// could wipe real data. It is gone: the pool now only ever DELETEs the two tenant ids this file
+// seeds, and never removes a schema.
 func opsTestPool(t *testing.T) *db.Pool {
 	t.Helper()
 	dsn := os.Getenv("ORCHICON_TEST_DSN")
@@ -31,13 +37,48 @@ func opsTestPool(t *testing.T) *db.Pool {
 		t.Fatalf("open test pool: %v", err)
 	}
 	t.Cleanup(pool.Close)
-	if _, err := pool.Exec(ctx, `DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;`); err != nil {
-		t.Fatalf("reset test schema: %v", err)
-	}
+	t.Cleanup(func() { opsPurgeTenants(t, pool) })
+	// The seeded rows are removed up front too, so a run that was killed mid-test does not leave
+	// duplicate keys behind for the next one.
+	opsPurgeTenants(t, pool)
 	if err := migrate.Run(ctx, pool, assets.MigrationsFS, assets.MigrationsDir); err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}
 	return pool
+}
+
+// opsSeededTenants are the only tenants this file ever writes, and therefore the only rows
+// opsPurgeTenants will delete. Anything else in the database is left untouched.
+var opsSeededTenants = []string{"tnt_opsdeck_a", "tnt_opsdeck_other"}
+
+// opsPurgeTenants deletes every row the fixture seeds, scoped to opsSeededTenants. It runs as the
+// pooled connection (no tenant tx) because it removes the tenants' rows outright.
+func opsPurgeTenants(t *testing.T, pool *db.Pool) {
+	t.Helper()
+	ctx := context.Background()
+	// Children before parents; every statement is scoped to the seeded tenants.
+	stmts := []string{
+		`DELETE FROM worker_executions WHERE tenant_id = ANY($1)`,
+		`DELETE FROM workflow_step_runs WHERE tenant_id = ANY($1)`,
+		`DELETE FROM workflow_runs WHERE tenant_id = ANY($1)`,
+		`DELETE FROM workflow_versions WHERE tenant_id = ANY($1)`,
+		`DELETE FROM workflows WHERE tenant_id = ANY($1)`,
+		`DELETE FROM usage_records WHERE tenant_id = ANY($1)`,
+		`DELETE FROM work_item_dependencies WHERE tenant_id = ANY($1)`,
+		`DELETE FROM work_items WHERE tenant_id = ANY($1)`,
+		`DELETE FROM workers WHERE tenant_id = ANY($1)`,
+		`DELETE FROM projects WHERE tenant_id = ANY($1)`,
+	}
+	for _, stmt := range stmts {
+		if _, err := pool.Exec(ctx, stmt, opsSeededTenants); err != nil {
+			// A table that does not exist in this schema is not a failure for the purge; a real
+			// error is.
+			if strings.Contains(err.Error(), "does not exist") {
+				continue
+			}
+			t.Fatalf("purge seeded tenants: %v\nstatement: %s", err, stmt)
+		}
+	}
 }
 
 // opsFixture is one fully-seeded tenant world used by every assertion below.
