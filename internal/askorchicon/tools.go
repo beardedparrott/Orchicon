@@ -17,6 +17,10 @@ type ToolFn func(ctx context.Context, pool *db.Pool, args json.RawMessage) (json
 type PropertySchema struct {
 	Type        string `json:"type"`
 	Description string `json:"description,omitempty"`
+	// Items describes an ARRAY's elements. Needed by any `type: "array"` property: the shipped schema
+	// carried an array with no element description (`ask_user.options`), which Gemini rejects with
+	// 400 INVALID_ARGUMENT and which therefore broke every agy Ask turn that offered ask_user.
+	Items *PropertySchema `json:"items,omitempty"`
 }
 
 // ToolDefinition describes a tool available to the agent.
@@ -231,8 +235,16 @@ func allTools(pool *db.Pool, log *slog.Logger, secretsKEK []byte) []ToolDefiniti
 			Mutating: false,
 			Fn:       toolAskUser,
 			Properties: map[string]PropertySchema{
-				"question":    {Type: "string", Description: "The clarifying question to put to the user, in one or two sentences."},
-				"options":     {Type: "array", Description: "Two or more choice options. Each is either an object {label, description?} or a plain string label. Omit only for a free-text-only question (then set allow_other=true)."},
+				"question": {Type: "string", Description: "The clarifying question to put to the user, in one or two sentences."},
+				"options": {
+					Type: "array",
+					Description: "Two or more choice options. Each is either an object {label, description?} or " +
+						"a plain string label. Omit only for a free-text-only question (then set allow_other=true).",
+					// AN ARRAY MUST DESCRIBE ITS ELEMENTS. Without this, Gemini rejects the whole
+					// tool schema with 400 INVALID_ARGUMENT and every agy Ask turn offering ask_user
+					// fails — which is exactly what live QA reported.
+					Items: &PropertySchema{Type: "string", Description: "A choice: either a plain label or an object with label and optional description."},
+				},
 				"allow_other": {Type: "boolean", Description: "Also accept a free-text answer in addition to the options. SET THIS TRUE ON EVERY OPTION CARD: your options are a shortcut, not the whole set of answers, and without this an operator whose answer is not listed can only pick something untrue or abandon the card. Required true when options is empty (a free-text-only question)."},
 			},
 			Required: []string{"question"},
@@ -297,7 +309,7 @@ func allTools(pool *db.Pool, log *slog.Logger, secretsKEK []byte) []ToolDefiniti
 		},
 		{
 			Name:        "create_work_item",
-			Description: "Create a new work item within a project. Requires title and project_id. Optionally accepts kind, parent_id, description, acceptance_criteria, priority, budgets, context_window, workflow_id, scheduled_start_at, auto_start_workflow, runtime_image, context_files, ephemeral. An EPHEMERAL item is machine-managed and transient (Quick Work mode): it is hidden from every human work-item view and must be HARD-DELETED with hard_delete_work_item when the job ends — cancelling it would leave exactly the invisible record it exists to avoid. Ephemeral items are top-level only (no parent_id).",
+			Description: "Create a new work item within a project. Requires title and project_id. Optionally accepts kind, parent_id, description, acceptance_criteria, priority, budgets, context_window, workflow_id, scheduled_start_at, auto_start_workflow, runtime_image, context_files, secret_ids, ephemeral. An EPHEMERAL item is machine-managed and transient (Quick Work mode): it is hidden from every human work-item view and must be HARD-DELETED with hard_delete_work_item when the job ends — cancelling it would leave exactly the invisible record it exists to avoid. Ephemeral items are top-level only (no parent_id).",
 			Mutating:    true,
 			Fn:          toolCreateWorkItem,
 			Properties: map[string]PropertySchema{
@@ -314,10 +326,16 @@ func allTools(pool *db.Pool, log *slog.Logger, secretsKEK []byte) []ToolDefiniti
 				"scheduled_start_at":  {Type: "string", Description: "Scheduled start time (ISO 8601 or 'N minutes from now'). Setting this marks the item scheduled."},
 				"auto_start_workflow": {Type: "boolean", Description: "Start the bound workflow immediately on save (opt-in, default false). Only applies when workflow_id is set and no scheduled_start_at is given; conflicts with a schedule."},
 				"runtime_image":       {Type: "string", Description: "Runtime container image tag; empty = base image"},
-				"context_files":       {Type: "array", Description: "Absolute file or directory paths to include as worker context (same model as project context files)"},
-				"ephemeral":           {Type: "boolean", Description: "Mark the item machine-managed and transient (Quick Work): hidden from every human view and meant to be hard-deleted when the job ends. Default false. Top-level only — rejected with a parent_id."},
-				"recurrence":          {Type: "object", Description: recurrenceToolDescription},
-				"execution_mode":      {Type: "string", Description: "Where this item's runs execute: local (in-process on the host, the default) or runtime (inside a container). Omit to inherit the project's mode. THIS APPLIES TO RECURRING ITEMS TOO — a recurring item set to local fires locally every time. Set it explicitly when the operator asks for a local run."},
+				"context_files": {Type: "array", Description: "Absolute file or directory paths to include as worker context (same model as project context files)",
+					Items: &PropertySchema{Type: "string", Description: "One element."}},
+				"ephemeral": {Type: "boolean", Description: "Mark the item machine-managed and transient (Quick Work): hidden from every human view and meant to be hard-deleted when the job ends. Default false. Top-level only — rejected with a parent_id."},
+				// ASK, DO NOT GUESS. An operator creating work that needs a credential (a dev-plane
+				// token, a provider key) has to be OFFERED the list; leaving the field out meant they
+				// had to remember to attach it afterwards. The operator asked for exactly this:
+				// "add secrets to the list of questions ... that way I don't forget to include them".
+				"secret_ids":     {Type: "array", Description: "Tenant secret IDs to inject into this item's runs AND to allow its worker to read via `orchicon secret get`. ALWAYS ASK the operator which secrets this work needs — list the tenant's secrets first and offer the real names — instead of omitting the field: an item created without the credential it needs fails at run time with no obvious cause. Max 10.", Items: &PropertySchema{Type: "string", Description: "One secret id."}},
+				"recurrence":     {Type: "object", Description: recurrenceToolDescription},
+				"execution_mode": {Type: "string", Description: "Where this item's runs execute: local (in-process on the host, the default) or runtime (inside a container). Omit to inherit the project's mode. THIS APPLIES TO RECURRING ITEMS TOO — a recurring item set to local fires locally every time. Set it explicitly when the operator asks for a local run."},
 			},
 			Required: []string{"title", "project_id"},
 		},
@@ -347,8 +365,9 @@ func allTools(pool *db.Pool, log *slog.Logger, secretsKEK []byte) []ToolDefiniti
 				"auto_start_workflow":  {Type: "boolean", Description: "Start the bound workflow immediately on save. true with no scheduled_start_at clears any existing schedule."},
 				"workflow_run_id":      {Type: "string", Description: "The workflow run ID this item is bound to; empty string allows re-scheduling"},
 				"runtime_image":        {Type: "string", Description: "Runtime container image tag; empty string resets to the base image"},
-				"context_files":        {Type: "array", Description: "Absolute file or directory paths to include as worker context (same model as project context files); an empty list clears the selection"},
-				"kind":                 {Type: "string", Description: "New kind (epic, feature, task, subtask). The parent/child hierarchy is resolved automatically (see description)."},
+				"context_files": {Type: "array", Description: "Absolute file or directory paths to include as worker context (same model as project context files); an empty list clears the selection",
+					Items: &PropertySchema{Type: "string", Description: "One element."}},
+				"kind": {Type: "string", Description: "New kind (epic, feature, task, subtask). The parent/child hierarchy is resolved automatically (see description)."},
 			},
 			Required: []string{"id"},
 		},
@@ -384,7 +403,8 @@ func allTools(pool *db.Pool, log *slog.Logger, secretsKEK []byte) []ToolDefiniti
 			Properties: map[string]PropertySchema{
 				"project_id": {Type: "string", Description: "Project ID"},
 				"parent_id":  {Type: "string", Description: "Parent work item ID (empty = top level)"},
-				"child_ids":  {Type: "array", Description: "Direct child work item IDs in the new order"},
+				"child_ids": {Type: "array", Description: "Direct child work item IDs in the new order",
+					Items: &PropertySchema{Type: "string", Description: "One element."}},
 			},
 			Required: []string{"project_id", "child_ids"},
 		},
@@ -563,8 +583,9 @@ func allTools(pool *db.Pool, log *slog.Logger, secretsKEK []byte) []ToolDefiniti
 			Mutating:    true,
 			Fn:          toolCreateWorkflow,
 			Properties: map[string]PropertySchema{
-				"name":         {Type: "string", Description: "Workflow name"},
-				"steps":        {Type: "array", Description: "Optional JSON array of step objects ({id, name, kind, ref, worker_version, depends_on, config, position_x, position_y}) seeded as draft version 1"},
+				"name": {Type: "string", Description: "Workflow name"},
+				"steps": {Type: "array", Description: "Optional JSON array of step objects ({id, name, kind, ref, worker_version, depends_on, config, position_x, position_y}) seeded as draft version 1",
+					Items: &PropertySchema{Type: "object", Description: "One step object."}},
 				"description":  {Type: "string", Description: "Optional description; stored as the draft version-1 version_note when version_note is empty"},
 				"version_note": {Type: "string", Description: "Optional note describing draft version 1"},
 				"type":         {Type: "string", Description: "Optional workflow type: one_shot or template"},
@@ -667,11 +688,27 @@ func allTools(pool *db.Pool, log *slog.Logger, secretsKEK []byte) []ToolDefiniti
 			Properties:  map[string]PropertySchema{"execution_id": {Type: "string", Description: "Execution ID to diagnose"}, "workflow_run_id": {Type: "string", Description: "Workflow run ID to diagnose"}},
 		},
 		{
-			Name:        "get_usage",
-			Description: "Get token usage and cost data. Optionally filter by project, provider, or model. Returns a bounded, compact list ({count, truncated, note, items}) — pass next_page_token to page through the rest.",
-			Mutating:    false,
-			Fn:          toolGetUsage,
-			Properties:  map[string]PropertySchema{"project_id": {Type: "string", Description: "Optional project ID filter"}, "provider": {Type: "string", Description: "Optional provider filter"}, "model": {Type: "string", Description: "Optional model filter"}, "page_token": {Type: "string", Description: "Cursor for the next page — pass the previous response's next_page_token (default: first page)"}},
+			Name: "get_usage",
+			Description: "Get token usage and cost data. SCOPE IT TO WHAT YOU ARE ASKING ABOUT — pass execution_id for a per-execution figure " +
+				"(this is SUM(total_tokens) over that execution's rows, the same number the executions page shows), task_id for a work item, " +
+				"workflow_run_id is NOT a filter here so scope by execution_id or task_id, or session_id for one Ask conversation. " +
+				"Returns {count, truncated, note, items, summary}: `items` is a bounded page of individual turn records, and `summary` " +
+				"carries the total_tokens / cost_usd / record_count over the WHOLE scope (not just the page) plus the scope that was applied. " +
+				"An empty items list with a non-zero summary means the scope matched but paging started past it; an empty result with " +
+				"record_count 0 means nothing matched THAT scope.",
+			Mutating: false,
+			Fn:       toolGetUsage,
+			Properties: map[string]PropertySchema{
+				"project_id":   {Type: "string", Description: "Optional project ID filter"},
+				"task_id":      {Type: "string", Description: "Optional work item ID filter"},
+				"execution_id": {Type: "string", Description: "Optional execution ID filter — use this for per-execution token/cost totals"},
+				"session_id":   {Type: "string", Description: "Optional Ask Orchicon conversation ID filter"},
+				"provider":     {Type: "string", Description: "Optional provider filter"},
+				"model":        {Type: "string", Description: "Optional model filter"},
+				"start_time":   {Type: "string", Description: "Optional RFC3339 lower bound on occurred_at"},
+				"end_time":     {Type: "string", Description: "Optional RFC3339 upper bound on occurred_at"},
+				"page_token":   {Type: "string", Description: "Cursor for the next page — pass the previous response's next_page_token (default: first page)"},
+			},
 		},
 
 		// --- Policies ---
@@ -754,8 +791,9 @@ func allTools(pool *db.Pool, log *slog.Logger, secretsKEK []byte) []ToolDefiniti
 			Description: "Reorder categories within a target_type set. ordered_ids must be a permutation of existing ids.",
 			Mutating:    true,
 			Fn:          toolReorderCategories,
-			Properties:  map[string]PropertySchema{"target_type": {Type: "string", Description: "Target type"}, "ordered_ids": {Type: "array", Description: "Category IDs in new order"}},
-			Required:    []string{"target_type", "ordered_ids"},
+			Properties: map[string]PropertySchema{"target_type": {Type: "string", Description: "Target type"}, "ordered_ids": {Type: "array", Description: "Category IDs in new order",
+				Items: &PropertySchema{Type: "string", Description: "One element."}}},
+			Required: []string{"target_type", "ordered_ids"},
 		},
 		// --- Runtime Images ---
 		{
@@ -777,16 +815,20 @@ func allTools(pool *db.Pool, log *slog.Logger, secretsKEK []byte) []ToolDefiniti
 			Description: "Create a new runtime image spec (draft status) with a name, slug, and optional apt packages + toolchain lines. The image is built later via the UI. Accepts optional env (JSON object string) and dockerfile_override.",
 			Mutating:    true,
 			Fn:          toolCreateRuntimeImage,
-			Properties:  map[string]PropertySchema{"name": {Type: "string", Description: "Image name"}, "slug": {Type: "string", Description: "Image slug (lowercase words with hyphens)"}, "description": {Type: "string", Description: "Optional description"}, "apt_packages": {Type: "array", Description: "Optional list of apt package names"}, "toolchains": {Type: "array", Description: "Optional toolchain install lines (pip/npm/mise/curl)"}, "env": {Type: "string", Description: "Optional env as JSON object string (e.g. \"{\\\"PLAYWRIGHT_BROWSERS_PATH\\\":\\\"/ms-playwright\\\"}\")"}, "dockerfile_override": {Type: "string", Description: "Optional raw Dockerfile text (empty = generate from structured fields)"}, "tag": {Type: "string", Description: "Optional tag; defaults to \"<slug>:latest\""}},
-			Required:    []string{"name", "slug"},
+			Properties: map[string]PropertySchema{"name": {Type: "string", Description: "Image name"}, "slug": {Type: "string", Description: "Image slug (lowercase words with hyphens)"}, "description": {Type: "string", Description: "Optional description"}, "apt_packages": {Type: "array", Description: "Optional list of apt package names",
+				Items: &PropertySchema{Type: "string", Description: "One element."}}, "toolchains": {Type: "array", Description: "Optional toolchain install lines (pip/npm/mise/curl)",
+				Items: &PropertySchema{Type: "string", Description: "One element."}}, "env": {Type: "string", Description: "Optional env as JSON object string (e.g. \"{\\\"PLAYWRIGHT_BROWSERS_PATH\\\":\\\"/ms-playwright\\\"}\")"}, "dockerfile_override": {Type: "string", Description: "Optional raw Dockerfile text (empty = generate from structured fields)"}, "tag": {Type: "string", Description: "Optional tag; defaults to \"<slug>:latest\""}},
+			Required: []string{"name", "slug"},
 		},
 		{
 			Name:        "update_runtime_image",
 			Description: "Update a runtime image spec (draft/failed; ready reverts to draft). Requires id + version (optimistic concurrency). Optionally updates name, slug, description, apt_packages, toolchains, env (JSON object string), dockerfile_override, tag.",
 			Mutating:    true,
 			Fn:          toolUpdateRuntimeImage,
-			Properties:  map[string]PropertySchema{"id": {Type: "string", Description: "Runtime image ID"}, "version": {Type: "number", Description: "Current spec version (optimistic concurrency)"}, "name": {Type: "string", Description: "New name"}, "slug": {Type: "string", Description: "New slug"}, "description": {Type: "string", Description: "New description"}, "apt_packages": {Type: "array", Description: "New apt packages"}, "toolchains": {Type: "array", Description: "New toolchain lines"}, "env": {Type: "string", Description: "New env as JSON object string"}, "dockerfile_override": {Type: "string", Description: "New Dockerfile override"}, "tag": {Type: "string", Description: "New tag"}},
-			Required:    []string{"id", "version"},
+			Properties: map[string]PropertySchema{"id": {Type: "string", Description: "Runtime image ID"}, "version": {Type: "number", Description: "Current spec version (optimistic concurrency)"}, "name": {Type: "string", Description: "New name"}, "slug": {Type: "string", Description: "New slug"}, "description": {Type: "string", Description: "New description"}, "apt_packages": {Type: "array", Description: "New apt packages",
+				Items: &PropertySchema{Type: "string", Description: "One element."}}, "toolchains": {Type: "array", Description: "New toolchain lines",
+				Items: &PropertySchema{Type: "string", Description: "One element."}}, "env": {Type: "string", Description: "New env as JSON object string"}, "dockerfile_override": {Type: "string", Description: "New Dockerfile override"}, "tag": {Type: "string", Description: "New tag"}},
+			Required: []string{"id", "version"},
 		},
 		{
 			Name:        "build_runtime_image",
@@ -848,30 +890,35 @@ func allTools(pool *db.Pool, log *slog.Logger, secretsKEK []byte) []ToolDefiniti
 		// --- Settings ---
 		{
 			Name:        "get_settings",
-			Description: "Get the current tenant settings (default models, stall parameters).",
+			Description: "Get the current tenant settings (default models, stall parameters, Antigravity auth method + ToS notice). antigravity_tos_notice is read-only text to show wherever oauth-personal is selected.",
 			Mutating:    false,
 			Fn:          toolGetSettings,
 		},
 		{
 			Name:        "update_settings",
-			Description: "Update tenant settings (default models, stall parameters, nudge, execution budget, reaper). All fields are optional — zero/empty fields are left unchanged.",
+			Description: "Update tenant settings (default models, stall parameters, nudge, execution budget, context hygiene, reaper). All fields are optional — omitted fields are left unchanged. For nullable stall/cap fields, 0 DISABLES the check and passing the field name in clear_fields resets it to NULL (built-in default).",
 			Mutating:    true,
 			Fn:          toolUpdateSettings,
 			Properties: map[string]PropertySchema{
 				"default_worker_model":                {Type: "string", Description: "Default model for workers"},
 				"default_ask_orchicon_model":          {Type: "string", Description: "Default model for Ask Orchicon"},
-				"stall_no_progress_window_seconds":    {Type: "number", Description: "Seconds without token progress before a session is considered stalled (0 = leave unchanged)"},
-				"stall_no_file_diff_window_seconds":   {Type: "number", Description: "Seconds without file modifications before an advisory liveness probe is sent (0 = leave unchanged)"},
-				"stall_text_loop_window_seconds":      {Type: "number", Description: "Seconds window for text-loop detection (0 = leave unchanged)"},
-				"stall_repetition_count":              {Type: "number", Description: "Same tool-call signature repeated this many times within the repetition window before aborting (0 = leave unchanged)"},
-				"stall_repetition_window_seconds":     {Type: "number", Description: "Seconds window for repetition detection (0 = leave unchanged)"},
-				"stall_nudge_max":                     {Type: "number", Description: "Max liveness probes sent before an advisory stall escalates to fatal (0 = leave unchanged)"},
-				"stall_nudge_reply_window_seconds":    {Type: "number", Description: "Seconds a probe is awaited before the execution is considered unresponsive (0 = leave unchanged)"},
-				"stall_nudge_cooldown_seconds":        {Type: "number", Description: "Seconds between consecutive probes (0 = leave unchanged)"},
-				"stall_tool_hang_seconds":             {Type: "number", Description: "Seconds a tool call with no events is allowed before it is cancelled natively and a course-correcting redirect is injected (0 = leave unchanged; negative = disabled)"},
+				"stall_no_progress_window_seconds":    {Type: "number", Description: "Seconds without token progress before a session is considered stalled (omit = leave unchanged; 0 = disabled; built-in default = 600)"},
+				"stall_no_file_diff_window_seconds":   {Type: "number", Description: "Seconds without file modifications before an advisory liveness probe is sent (omit = leave unchanged; 0 = disabled; built-in default = 1500)"},
+				"stall_text_loop_window_seconds":      {Type: "number", Description: "Seconds window for text-loop detection (omit = leave unchanged; 0 = disabled; built-in default = 600)"},
+				"stall_repetition_count":              {Type: "number", Description: "Same tool-call signature repeated this many times within the repetition window before aborting (omit = leave unchanged; 0 = disabled; built-in default = 15)"},
+				"stall_repetition_window_seconds":     {Type: "number", Description: "Seconds window for repetition detection (omit = leave unchanged; 0 = disabled; built-in default = 300)"},
+				"stall_nudge_max":                     {Type: "number", Description: "Max liveness probes sent before an advisory stall escalates to fatal (omit = leave unchanged; 0 = disabled; built-in default = 4)"},
+				"stall_nudge_reply_window_seconds":    {Type: "number", Description: "Seconds a probe is awaited before the execution is considered unresponsive (omit = leave unchanged; 0 = disabled; built-in default = 300)"},
+				"stall_nudge_cooldown_seconds":        {Type: "number", Description: "Seconds between consecutive probes (omit = leave unchanged; 0 = disabled; built-in default = 60)"},
+				"stall_tool_hang_seconds":             {Type: "number", Description: "Seconds a tool call with no events is allowed before tool-hang handling triggers (omit = leave unchanged; 0 = disabled; built-in default = 900)"},
+				"max_tool_output_bytes":               {Type: "number", Description: "Per-tool-result cap in BYTES. How much of one tool's output stays in model context — oversized output is truncated head+tail and offloaded to .orchicon/outputs/<execution>/. Omit = leave unchanged; clear_fields resets to built-in default 131072 (128 KiB)."},
+				"context_editing_keep_tool_calls":     {Type: "number", Description: "Context editing: keep the newest N tool results verbatim and stub older ones (new tenants default to 20; omit = leave unchanged; 0 or clear_fields = off)."},
+				"clear_fields":                        {Type: "array", Description: "Optional list of nullable field names (snake_case, e.g. 'stall_tool_hang_seconds') to reset back to NULL (built-in default).", Items: &PropertySchema{Type: "string", Description: "Snake-case field name to clear to NULL."}},
 				"default_budget_overrides":            {Type: "string", Description: "JSON object of default execution-budget gates. An OMITTED gate means NO LIMIT — there are no built-in ceilings, so each one exists only because an operator set it. Example: {\"cost_usd\":10,\"wall_clock_seconds\":7200,\"compact_max_turns\":30}. Empty string = leave unchanged."},
-				"execution_reap_grace_seconds":        {Type: "number", Description: "Liveness reaper grace before a stuck running execution is reaped (0 = leave unchanged)"},
-				"execution_reap_consecutive_failures": {Type: "number", Description: "Liveness probe failures before the reaper acts (0 = leave unchanged)"},
+				"execution_reap_grace_seconds":        {Type: "number", Description: "Liveness reaper grace before a stuck running execution is reaped (0 = leave unchanged; built-in default = 60)"},
+				"execution_reap_consecutive_failures": {Type: "number", Description: "Liveness probe failures before the reaper acts (0 = leave unchanged; built-in default = 3)"},
+				"antigravity_auth_method":             {Type: "string", Description: "Antigravity (agy) ACP auth method: oauth-personal (default) | oauth-business | gemini-api-key | agent-platform. gemini-api-key is the only method that works inside a runtime container (it reads the tenant secret GEMINI_API_KEY; the personal credential lives in the host keyring). Empty = leave unchanged. In a container, oauth-personal is refused up front."},
+				"antigravity_share_telemetry":         {Type: "boolean", Description: "Whether Google may receive agy usage telemetry (default false). Omitted = leave unchanged."},
 			},
 		},
 
@@ -900,10 +947,11 @@ func allTools(pool *db.Pool, log *slog.Logger, secretsKEK []byte) []ToolDefiniti
 			Mutating:    true,
 			Fn:          toolCreateMCPServer,
 			Properties: map[string]PropertySchema{
-				"name":            {Type: "string", Description: "Entry name (immutable after create)"},
-				"transport":       {Type: "string", Description: "'stdio' or 'streamable-http' (default stdio)"},
-				"command":         {Type: "string", Description: "stdio: executable"},
-				"args":            {Type: "array", Description: "stdio: argv array"},
+				"name":      {Type: "string", Description: "Entry name (immutable after create)"},
+				"transport": {Type: "string", Description: "'stdio' or 'streamable-http' (default stdio)"},
+				"command":   {Type: "string", Description: "stdio: executable"},
+				"args": {Type: "array", Description: "stdio: argv array",
+					Items: &PropertySchema{Type: "string", Description: "One element."}},
 				"env":             {Type: "object", Description: "stdio: env map; values may be ${SECRET_NAME} references"},
 				"url":             {Type: "string", Description: "streamable-http: endpoint URL"},
 				"headers":         {Type: "object", Description: "streamable-http: headers; values may be ${SECRET_NAME} references"},
@@ -920,10 +968,11 @@ func allTools(pool *db.Pool, log *slog.Logger, secretsKEK []byte) []ToolDefiniti
 			Mutating:    true,
 			Fn:          toolUpdateMCPServer,
 			Properties: map[string]PropertySchema{
-				"id":              {Type: "string", Description: "MCP server ID"},
-				"transport":       {Type: "string", Description: "'stdio' or 'streamable-http'"},
-				"command":         {Type: "string", Description: "stdio: executable"},
-				"args":            {Type: "array", Description: "stdio: argv array"},
+				"id":        {Type: "string", Description: "MCP server ID"},
+				"transport": {Type: "string", Description: "'stdio' or 'streamable-http'"},
+				"command":   {Type: "string", Description: "stdio: executable"},
+				"args": {Type: "array", Description: "stdio: argv array",
+					Items: &PropertySchema{Type: "string", Description: "One element."}},
 				"replace_args":    {Type: "boolean", Description: "Replace args entirely (default merges nothing; args only replace when true)"},
 				"env":             {Type: "object", Description: "stdio: env map; values may be ${SECRET_NAME}"},
 				"replace_env":     {Type: "boolean", Description: "Replace env entirely instead of merging"},

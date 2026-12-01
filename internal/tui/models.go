@@ -12,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
+	"github.com/beardedparrott/orchicon/internal/db"
 	"github.com/beardedparrott/orchicon/internal/tui/modelpick"
 	"github.com/beardedparrott/orchicon/internal/tui/screens/kit2"
 )
@@ -27,6 +28,12 @@ type sessionMetrics struct {
 	cacheRead int64
 	prompt    int64
 	costUSD   float64
+	// The billing parity with the cost explorer (and the web strip): the session's record count
+	// and how many of them are plan-quota. The cost segment renders "Included in plan" (never
+	// "$0.0000") when every record is plan-quota — counting here is load-bearing, because a bare
+	// costUSD of 0 cannot tell "the plan paid" from "metered and free".
+	recordCount      int
+	planQuotaRecords int
 }
 
 // metricsMsg carries a finished metrics read.
@@ -270,17 +277,7 @@ func (m *App) refreshMetrics() tea.Cmd {
 			if err != nil {
 				return metricsMsg{convID: convID, err: err}
 			}
-			// Records are newest-first, so the FIRST record's input side is the best available proxy for the
-			// conversation's CURRENT context occupancy (the sum across turns is not the context size).
-			for i, r := range resp.Msg.GetRecords() {
-				out.tokens += r.GetTotalTokens()
-				out.cacheRead += r.GetCacheReadTokens()
-				out.prompt += r.GetPromptTokens()
-				out.costUSD += r.GetCostUsd()
-				if i == 0 {
-					out.ctxUsed = r.GetPromptTokens() + r.GetCacheReadTokens() + r.GetCacheWriteTokens()
-				}
-			}
+			out = foldUsageRecords(out, resp.Msg.GetRecords())
 		}
 		if needWindow && model != "" {
 			if w, err := modelpick.ContextWindow(ctx, cl, model); err == nil {
@@ -289,6 +286,36 @@ func (m *App) refreshMetrics() tea.Cmd {
 		}
 		return metricsMsg{convID: convID, m: out}
 	}
+}
+
+// foldUsageRecords rolls a conversation's usage records (NEWEST FIRST) into the strip's numbers.
+//
+// Context occupancy comes from the NEWEST record: the sum across turns is not the context size. That
+// record's occupancy is the ADAPTER'S OWN report (ContextTokens) when it gave one, else its input side
+// (prompt + cache reads + cache writes). The preference is load-bearing: an adapter that runs a whole
+// turn behind one usage row (agy) stores the turn's CUMULATIVE spend in the token columns, so deriving
+// occupancy from them rendered "ctx 6.0M/1.0M". It mirrors summarizeAskMetrics in the web client
+// (frontend/src/lib/ask-metrics-format.ts) — the two must agree.
+func foldUsageRecords(out sessionMetrics, records []*apiv1.UsageRecord) sessionMetrics {
+	for i, r := range records {
+		out.tokens += r.GetTotalTokens()
+		out.cacheRead += r.GetCacheReadTokens()
+		out.prompt += r.GetPromptTokens()
+		out.costUSD += r.GetCostUsd()
+		out.recordCount++
+		// Billing parity: a plan-quota turn is "the plan paid", not "$0.0000".
+		if r.GetBilling() == db.BillingPlanQuota {
+			out.planQuotaRecords++
+		}
+		if i == 0 {
+			if reported := r.GetContextTokens(); reported > 0 {
+				out.ctxUsed = reported
+			} else {
+				out.ctxUsed = r.GetPromptTokens() + r.GetCacheReadTokens() + r.GetCacheWriteTokens()
+			}
+		}
+	}
+	return out
 }
 
 // applyMetrics installs a finished read, dropping a result that belongs to a
@@ -362,7 +389,7 @@ func (m *App) metricsStats() string {
 	if ratio, ok := cacheHitRatio(mx.cacheRead, mx.prompt); ok {
 		segs = append(segs, "cache "+ratio+" ("+modelpick.FmtTokens(mx.cacheRead)+")")
 	}
-	segs = append(segs, fmtCost(mx.costUSD))
+	segs = append(segs, fmtAskCost(mx.costUSD, mx.planQuotaRecords, mx.recordCount))
 	return strings.Join(segs, " · ")
 }
 
@@ -385,7 +412,7 @@ func (m *App) metricsLine() string {
 	if ratio, ok := cacheHitRatio(mx.cacheRead, mx.prompt); ok {
 		segs = append(segs, "cache "+ratio+" ("+modelpick.FmtTokens(mx.cacheRead)+")")
 	}
-	segs = append(segs, fmtCost(mx.costUSD))
+	segs = append(segs, fmtAskCost(mx.costUSD, mx.planQuotaRecords, mx.recordCount))
 	return strings.Join(segs, " · ")
 }
 
@@ -412,4 +439,33 @@ func fmtCtx(used, window int64) string {
 // fmtCost renders the session cost at the precision the usage records carry.
 func fmtCost(usd float64) string {
 	return fmt.Sprintf("$%.4f", usd)
+}
+
+// planQuotaLabel is what the strip shows in place of a dollar amount when a session's cost is
+// covered by a subscription plan. It mirrors the backend's "zero is not free" language
+// (orchicon.BillingDisclaimer, internal/orchicon/catalog_data.go): a plan-quota run costs $0
+// because the operator's plan already paid for it, which is a DIFFERENT claim from "free".
+const planQuotaLabel = "Included in plan"
+
+// fmtAskCost renders the strip's cost segment with the SAME three cases the web strip and the cost
+// explorer use:
+//
+//   - every record is plan-quota  → "Included in plan" (never "$0.0000")
+//   - a mix of plan-quota and metered → "$1.2345 + 2 plan-quota turns"
+//   - no plan-quota records → "$1.2345", exactly as before
+//
+// planQuotaRecords counts the session's plan-quota records and recordCount the session's total, so
+// the two together say whether the session is wholly, partly or not at all plan-covered.
+func fmtAskCost(usd float64, planQuotaRecords, recordCount int) string {
+	if planQuotaRecords <= 0 {
+		return fmtCost(usd)
+	}
+	if recordCount > 0 && planQuotaRecords >= recordCount {
+		return planQuotaLabel
+	}
+	turns := "turns"
+	if planQuotaRecords == 1 {
+		turns = "turn"
+	}
+	return fmt.Sprintf("%s + %d plan-quota %s", fmtCost(usd), planQuotaRecords, turns)
 }

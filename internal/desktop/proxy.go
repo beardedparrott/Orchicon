@@ -37,7 +37,12 @@ func isPlanePath(p string) bool {
 
 // proxy builds the reverse proxy to the configured plane.
 func (s *Shell) newProxy() *httputil.ReverseProxy {
+	tr := s.proxyTransport
+	if tr == nil {
+		tr = DefaultProxyTransport()
+	}
 	return &httputil.ReverseProxy{
+		Transport: tr,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			// READ THE TARGET PER REQUEST, UNDER THE LOCK.
 			s.mu.Lock()

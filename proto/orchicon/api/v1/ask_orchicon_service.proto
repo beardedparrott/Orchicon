@@ -52,11 +52,12 @@ service AskOrchiconService {
   // write side of Conversation.fullsend; the response carries the conversation back so
   // the caller renders the state the SERVER holds rather than the one it hoped for.
   //
-  // It is per CONVERSATION and in-memory (it dies with the plane), which is the same
-  // scope and lifetime as a session grant — and it is deliberately NOT a pending value
-  // for a conversation that does not exist yet. A bypass that applies to a conversation
-  // the operator has not looked at is one they did not knowingly arm; the mode field had
-  // exactly this leak, and it was fixed by scoping the write to the open conversation.
+  // It is per CONVERSATION and persisted in Postgres (ask_orchicon_conversations.fullsend),
+  // surviving plane restarts while still obeying deny / never-allow rules — and it is
+  // deliberately NOT a pending value for a conversation that does not exist yet. A bypass
+  // that applies to a conversation the operator has not looked at is one they did not
+  // knowingly arm; the mode field had exactly this leak, and it was fixed by scoping the
+  // write to the open conversation.
   rpc SetConversationFullsend(SetConversationFullsendRequest) returns (SetConversationFullsendResponse);
 
   // SetConversationProject places a conversation in a PROJECT (or clears it),
@@ -684,4 +685,19 @@ message ReplyPermissionAskResponse {
   bool expired = 2;
   // detail explains the outcome in one line.
   string detail = 3;
+  // assistant_message_id names the NEW TURN this reply started, and it exists so a client can ATTACH
+  // to that turn instead of waiting to discover it.
+  //
+  // A live ask (the orchicon adapter) is answered inside the turn that asked it, so the client is
+  // already consuming that turn's stream and there is nothing new to observe: this field is empty
+  // there. An ask served over MCP (the claude/opencode/antigravity adapters) is answered by
+  // CONTINUING the conversation after the asking turn has ended — `applied` alone says "your answer
+  // was sent as your next message", with no way to name the message it produced. A client could then
+  // only find the reply by accident: it re-attached when a polled rail row still reported a turn in
+  // flight, so a LONG reply (still running at the next poll) appeared and a SHORT one (finished
+  // between polls) did not, until the operator left the conversation and re-opened it.
+  //
+  // Empty on every path that starts no turn: a live question answer, a permission decision, and an
+  // expired ask.
+  string assistant_message_id = 4;
 }

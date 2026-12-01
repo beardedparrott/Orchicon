@@ -9,7 +9,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-import { ArchiveProjectRequest, CreateProjectRequest, GetProjectRequest, ListProjectFilesRequest, ListProjectFilesResponse, ListProjectsRequest, ListProjectsResponse, PauseProjectRequest, UpdateProjectRequest } from "./project_pb.js";
+import { ArchiveProjectRequest, CreateProjectRequest, GetProjectRequest, ListProjectFilesRequest, ListProjectFilesResponse, ListProjectsRequest, ListProjectsResponse, PauseProjectRequest, ReadProjectFileRequest, ReadProjectFileResponse, UpdateProjectRequest } from "./project_pb.js";
 import { ActivateProjectRequest, ActivateProjectResponse, ArchiveProjectResponse, CreateProjectResponse, DeleteProjectRequest, DeleteProjectResponse, GetProjectResponse, PauseProjectResponse, StreamProjectEventsRequest, StreamProjectEventsResponse, UpdateProjectResponse } from "./project_service_pb.js";
 import { MethodKind } from "@bufbuild/protobuf";
 
@@ -111,6 +111,20 @@ export const ProjectService = {
       name: "ListProjectFiles",
       I: ListProjectFilesRequest,
       O: ListProjectFilesResponse,
+      kind: MethodKind.Unary,
+    },
+    /**
+     * ReadProjectFile returns the bytes of one regular file inside project_dir.
+     * Hard-contained to project_dir: there is deliberately NO dir_path escape hatch.
+     * Capped at 2 MiB (truncated=true beyond); binary files (NUL in the first 8 KiB)
+     * return is_binary=true and empty content.
+     *
+     * @generated from rpc orchicon.api.v1.ProjectService.ReadProjectFile
+     */
+    readProjectFile: {
+      name: "ReadProjectFile",
+      I: ReadProjectFileRequest,
+      O: ReadProjectFileResponse,
       kind: MethodKind.Unary,
     },
   }

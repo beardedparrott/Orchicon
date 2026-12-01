@@ -217,9 +217,13 @@ func TestPTYMouseGate(t *testing.T) {
 	s.sendMouse(0, 20, 40-1, true)
 	s.readFor(1 * time.Second)
 	_, _ = s.tty.WriteString(strings.Repeat("\x7f", 40))
+	// EVERYTHING PAINTED SINCE /theme WAS TYPED, not a fixed-size tail. The palette list grew to ~13
+	// styled rows, and a 6000-byte tail no longer reached back to its "themes (TUI palettes)" header —
+	// the gate failed while the command had plainly run and painted the whole list.
+	mark := len(s.readFor(0))
 	_, _ = s.tty.WriteString("/theme\r")
 	themed := s.readFor(2 * time.Second)
-	tail := stripCSI(tailOf(themed, 6000))
+	tail := stripCSI(themed[mark:])
 	// The /theme command surface runs IN the running shell (palette select + live repaint).
 	for _, want := range []string{"themes (TUI palettes)", "/theme <name> switches"} {
 		if !strings.Contains(tail, want) {

@@ -167,3 +167,39 @@ func (m *App) persistListShare() {
 		m.dock.SetNotice(listSharePrefNote + " (this run only — cannot write " + path + ": " + err.Error() + ")")
 	}
 }
+
+// fileRailPrefNote is the noun the file rail's load/write failures report under.
+const fileRailPrefNote = "file rail width"
+
+// loadFileRailWidth restores the operator's file-rail width (0 = auto), on the same silent-on-failure
+// rule as the diff rail's.
+func (m *App) loadFileRailWidth() {
+	path := collapsedPrefsPath()
+	if path == "" {
+		return // no config location (or a test): nothing persisted to restore
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		return
+	}
+	if cfg.FileRailWidth > 0 {
+		m.filePaneW = cfg.FileRailWidth
+	}
+}
+
+// persistFileRailWidth writes the operator's file-rail width (0 = auto) to the config file.
+func (m *App) persistFileRailWidth() {
+	path := collapsedPrefsPath()
+	if path == "" {
+		return // no config location (or a test): nothing to write, and nothing to report
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		m.dock.SetNotice(fileRailPrefNote + " (this run only — cannot read " + path + ")")
+		return
+	}
+	cfg.FileRailWidth = m.filePaneW
+	if err := config.Save(path, cfg); err != nil {
+		m.dock.SetNotice(fileRailPrefNote + " (this run only — cannot write " + path + ": " + err.Error() + ")")
+	}
+}

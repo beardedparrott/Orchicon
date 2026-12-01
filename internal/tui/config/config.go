@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -80,6 +80,9 @@ type Config struct {
 	// DiffRailWidth is the operator's width for the TUI's left DIFF RAIL, in cells (0 =
 	// auto/proportional).
 	DiffRailWidth int
+	// FileRailWidth is the operator's width for the TUI's right FILE RAIL, in cells (0 =
+	// auto/proportional). The same contract as DiffRailWidth: 0 is "auto" and is never written.
+	FileRailWidth int
 	// This is a CLIENT-SIDE, TUI-ONLY preference, by design, not an oversight: a `theme` field on the
 	// project row was considered and rejected.
 	ProjectThemes map[string]string
@@ -264,6 +267,10 @@ func render(cfg *Config) string {
 	if cfg.DiffRailWidth > 0 {
 		fmt.Fprintf(&b, "diff_rail_width = %d\n", cfg.DiffRailWidth)
 	}
+	// The file rail's width, omitted at 0 on the same rule.
+	if cfg.FileRailWidth > 0 {
+		fmt.Fprintf(&b, "file_rail_width = %d\n", cfg.FileRailWidth)
+	}
 	// The project→palette bindings, SORTED by project id so an unchanged map rewrites byte-identical —
 	// the same reason collapsed_groups sorts, above.
 	if len(cfg.ProjectThemes) > 0 {
@@ -407,6 +414,16 @@ func parse(data string) (*Config, error) {
 					return nil, fmt.Errorf("config line %d: %w", i+1, err)
 				}
 				cfg.DiffRailWidth = n
+			}
+		case "file_rail_width":
+			// MANDATORY for the same reason diff_rail_width's case is: render writes it, and the `default`
+			// below rejects an unknown key, so a config this program wrote must load.
+			if cur == nil {
+				n, err := strconv.Atoi(value)
+				if err != nil {
+					return nil, fmt.Errorf("config line %d: %w", i+1, err)
+				}
+				cfg.FileRailWidth = n
 			}
 		case "list_share_pct":
 			// MANDATORY for the same reason diff_rail_width's case is: render writes it, and the `default`

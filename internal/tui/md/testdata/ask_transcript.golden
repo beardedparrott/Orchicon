@@ -1,0 +1,18 @@
+[38;2;51;204;255m[1mAsk follow-up[22m[38;2;224;224;224m
+
+Here is[1m why[22m the[3m band[23m matters, with[38;2;232;232;232m[48;2;42;42;42m inline chip[38;2;224;224;224m[48;2;32;36;48m inline.
+
+[38;2;51;204;255m• [38;2;224;224;224mfirst item with a long body that wraps inside a narrow pane for sure
+  yes
+[38;2;51;204;255m• [38;2;224;224;224msecond item
+
+[1m[38;2;51;204;255mgo · ⧉ copyable[38;2;224;224;224m[22m
+[38;2;224;224;224m[48;2;32;36;48mfunc main() {            [38;2;224;224;224m[48;2;32;36;48m
+[38;2;224;224;224m[48;2;32;36;48m	fmt.Println("hi")[38;2;224;224;224m[48;2;32;36;48m
+[38;2;224;224;224m[48;2;32;36;48m}                        [38;2;224;224;224m[48;2;32;36;48m
+
+[2m│[22m [2;3mthe operator said: ship the surface, not the reset[22;23m
+
+[1ma[22m    [2m│[22m [1mb[22m   
+[2m─────┼─────[22m
+1    [2m│[22m 2   

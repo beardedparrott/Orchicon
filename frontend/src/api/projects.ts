@@ -29,7 +29,7 @@ export const projectKeys = {
 
 // useListProjects fetches a page of projects for the resolved tenant.
 // Deleted projects are excluded server-side unless status is explicitly set.
-export function useListProjects(opts?: { search?: string; status?: ProjectStatus; sortBy?: string; sortOrder?: string }) {
+export function useListProjects(opts?: { search?: string; status?: ProjectStatus; sortBy?: string; sortOrder?: string; refetchInterval?: number | false }) {
   return useQuery({
     queryKey: [...projectKeys.list(), opts],
     queryFn: async () => {
@@ -42,7 +42,8 @@ export function useListProjects(opts?: { search?: string; status?: ProjectStatus
       });
       return res.projects as Project[];
     },
-    refetchInterval: 5_000,
+    staleTime: 20_000,
+    refetchInterval: opts?.refetchInterval !== undefined ? opts.refetchInterval : 30_000,
   });
 }
 

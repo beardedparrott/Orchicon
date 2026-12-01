@@ -149,11 +149,12 @@ type AskOrchiconServiceClient interface {
 	// write side of Conversation.fullsend; the response carries the conversation back so
 	// the caller renders the state the SERVER holds rather than the one it hoped for.
 	//
-	// It is per CONVERSATION and in-memory (it dies with the plane), which is the same
-	// scope and lifetime as a session grant — and it is deliberately NOT a pending value
-	// for a conversation that does not exist yet. A bypass that applies to a conversation
-	// the operator has not looked at is one they did not knowingly arm; the mode field had
-	// exactly this leak, and it was fixed by scoping the write to the open conversation.
+	// It is per CONVERSATION and persisted in Postgres (ask_orchicon_conversations.fullsend),
+	// surviving plane restarts while still obeying deny / never-allow rules — and it is
+	// deliberately NOT a pending value for a conversation that does not exist yet. A bypass
+	// that applies to a conversation the operator has not looked at is one they did not
+	// knowingly arm; the mode field had exactly this leak, and it was fixed by scoping the
+	// write to the open conversation.
 	SetConversationFullsend(context.Context, *connect.Request[v1.SetConversationFullsendRequest]) (*connect.Response[v1.SetConversationFullsendResponse], error)
 	// SetConversationProject places a conversation in a PROJECT (or clears it),
 	// which is the second, higher level of organization over conversations: the
@@ -663,11 +664,12 @@ type AskOrchiconServiceHandler interface {
 	// write side of Conversation.fullsend; the response carries the conversation back so
 	// the caller renders the state the SERVER holds rather than the one it hoped for.
 	//
-	// It is per CONVERSATION and in-memory (it dies with the plane), which is the same
-	// scope and lifetime as a session grant — and it is deliberately NOT a pending value
-	// for a conversation that does not exist yet. A bypass that applies to a conversation
-	// the operator has not looked at is one they did not knowingly arm; the mode field had
-	// exactly this leak, and it was fixed by scoping the write to the open conversation.
+	// It is per CONVERSATION and persisted in Postgres (ask_orchicon_conversations.fullsend),
+	// surviving plane restarts while still obeying deny / never-allow rules — and it is
+	// deliberately NOT a pending value for a conversation that does not exist yet. A bypass
+	// that applies to a conversation the operator has not looked at is one they did not
+	// knowingly arm; the mode field had exactly this leak, and it was fixed by scoping the
+	// write to the open conversation.
 	SetConversationFullsend(context.Context, *connect.Request[v1.SetConversationFullsendRequest]) (*connect.Response[v1.SetConversationFullsendResponse], error)
 	// SetConversationProject places a conversation in a PROJECT (or clears it),
 	// which is the second, higher level of organization over conversations: the

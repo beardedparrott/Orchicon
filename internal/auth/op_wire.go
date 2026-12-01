@@ -55,15 +55,36 @@ func opRedirectURIs(cfg config.AuthConfig) []string {
 		}
 		uris = append(uris, u)
 	}
+	if cfg.RedirectURL != "" {
+		// When local TLS is active, the Vite dev server (and direct callers) may
+		// use https:// on the same localhost port; register the sibling scheme so
+		// OIDC login succeeds over both http:// and https://.
+		if strings.HasPrefix(cfg.RedirectURL, "http://localhost:") || strings.HasPrefix(cfg.RedirectURL, "http://127.0.0.1:") {
+			add("https://" + strings.TrimPrefix(cfg.RedirectURL, "http://"))
+		} else if strings.HasPrefix(cfg.RedirectURL, "https://localhost:") || strings.HasPrefix(cfg.RedirectURL, "https://127.0.0.1:") {
+			add("http://" + strings.TrimPrefix(cfg.RedirectURL, "https://"))
+		}
+	}
 	if cfg.PlaneURL != "" {
-		base := strings.TrimSuffix(cfg.PlaneURL, "/")
-		add(base + "/auth/callback")
-		// localhost and 127.0.0.1 are DIFFERENT origins to a browser, and an operator may reach the
-		// plane by either. Register both spellings of the same port.
-		if strings.Contains(base, "://localhost:") {
-			add(strings.Replace(base, "://localhost:", "://127.0.0.1:", 1) + "/auth/callback")
-		} else if strings.Contains(base, "://127.0.0.1:") {
-			add(strings.Replace(base, "://127.0.0.1:", "://localhost:", 1) + "/auth/callback")
+		addOrigin := func(origin string) {
+			base := strings.TrimSuffix(origin, "/")
+			add(base + "/auth/callback")
+			// localhost and 127.0.0.1 are DIFFERENT origins to a browser, and an operator may reach the
+			// plane by either. Register both spellings of the same port.
+			if strings.Contains(base, "://localhost:") {
+				add(strings.Replace(base, "://localhost:", "://127.0.0.1:", 1) + "/auth/callback")
+			} else if strings.Contains(base, "://127.0.0.1:") {
+				add(strings.Replace(base, "://127.0.0.1:", "://localhost:", 1) + "/auth/callback")
+			}
+		}
+		addOrigin(cfg.PlaneURL)
+		// Register the sibling scheme (https:// alongside http:// and vice versa)
+		// so the plane's single-port TLS+HTTP/2 listener works seamlessly with
+		// the embedded OP under both schemes.
+		if strings.HasPrefix(cfg.PlaneURL, "http://") {
+			addOrigin("https://" + strings.TrimPrefix(cfg.PlaneURL, "http://"))
+		} else if strings.HasPrefix(cfg.PlaneURL, "https://") {
+			addOrigin("http://" + strings.TrimPrefix(cfg.PlaneURL, "https://"))
 		}
 	}
 	if cfg.OPIssuer != "" {

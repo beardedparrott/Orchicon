@@ -10,6 +10,8 @@ func TestEntitlementForReadAndWrite(t *testing.T) {
 		{"/orchicon.api.v1.ProjectService/CreateProject", "project:write"},
 		{"/orchicon.api.v1.ProjectService/GetProject", "project:read"},
 		{"/orchicon.api.v1.ProjectService/ListProjects", "project:read"},
+		{"/orchicon.api.v1.ProjectService/ListProjectFiles", "project:read"},
+		{"/orchicon.api.v1.ProjectService/ReadProjectFile", "project:read"},
 		{"/orchicon.api.v1.WorkerService/PublishWorkerVersion", "worker:publish"},
 		{"/orchicon.api.v1.PolicyService/SupersedePolicy", "policy:supersede"},
 		{"/orchicon.api.v1.WebhookService/ListSubscriptions", "webhook:read"},

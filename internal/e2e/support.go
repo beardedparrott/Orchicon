@@ -18,24 +18,25 @@ import (
 )
 
 type opts struct {
-	baseURL      string
-	token        string
-	refreshToken string
-	insecureTLS  bool
-	projectID    string
-	projectDir   string
-	runtimeImage string
-	localOnly    bool
-	cleanup      bool
-	launch       bool
-	launchOnly   bool
-	cleanupOnly  bool
-	out          string
-	askTimeout   time.Duration
-	taskTimeout  time.Duration
-	orchiconRef  string
-	claudeRef    string
-	opencodeRef  string
+	baseURL        string
+	token          string
+	refreshToken   string
+	insecureTLS    bool
+	projectID      string
+	projectDir     string
+	runtimeImage   string
+	localOnly      bool
+	cleanup        bool
+	launch         bool
+	launchOnly     bool
+	cleanupOnly    bool
+	out            string
+	askTimeout     time.Duration
+	taskTimeout    time.Duration
+	orchiconRef    string
+	claudeRef      string
+	opencodeRef    string
+	antigravityRef string
 }
 
 type adapter struct{ kind, ref string }
@@ -91,6 +92,7 @@ func (c opts) adapters() []adapter {
 	for _, a := range []adapter{
 		{kind: "orchicon", ref: c.orchiconRef},
 		{kind: "claude", ref: c.claudeRef},
+		{kind: "antigravity", ref: c.antigravityRef},
 		{kind: "opencode", ref: c.opencodeRef},
 	} {
 		if strings.TrimSpace(a.ref) != "" {
@@ -310,7 +312,7 @@ func askOne(ctx context.Context, cs *client.Clients, rep *report, projectID stri
 	convID, err := createConversation(ctx, cs, projectID, a.ref, mode, prompt)
 	if err != nil {
 		rep.asks = append(rep.asks, askRow{mode: modeString2(mode), adapter: a.kind, err: err})
-		fmt.Printf("ask %-10s %-8s FAILED   %v\n", modeString2(mode), a.kind, err)
+		fmt.Printf("ask %-10s %-11s FAILED   %v\n", modeString2(mode), a.kind, err)
 		return
 	}
 	reply, err := awaitReply(ctx, cs, convID, timeout)
@@ -322,7 +324,7 @@ func askOne(ctx context.Context, cs *client.Clients, rep *report, projectID stri
 	if err != nil {
 		status = "FAILED   " + oneLine(err.Error())
 	}
-	fmt.Printf("ask %-10s %-8s %-8s %s\n", modeString2(mode), a.kind, status, time.Since(started).Round(time.Second))
+	fmt.Printf("ask %-10s %-11s %-8s %s\n", modeString2(mode), a.kind, status, time.Since(started).Round(time.Second))
 }
 
 // planEpic is the epic and its six tasks, mirrored from the WorkerTesting project where this shape is
@@ -388,6 +390,22 @@ var planEpic = struct {
 			},
 		},
 		{
+			title: "Alerts + air-quality strip: NWS/Open-Meteo AQI and advisory badges, severity tokens, dismissible detail drawer, offline fixture tests",
+			ac: []string{
+				"`GET /api/alerts` returns normalised severity levels and AQI readings with offline fixture coverage",
+				"Active advisories render severity badges using design tokens and expand in a keyboard-dismissible drawer",
+				"When no advisories are active the strip collapses cleanly without layout shift",
+			},
+		},
+		{
+			title: "Saved locations + URL state: localStorage favourites bar, shareable ?city=&compare=&unit= query sync, corrupted-storage fallback",
+			ac: []string{
+				"Pinning and removing cities persists across reloads via `localStorage` and survives malformed stored JSON",
+				"Changing selected city, compare slot or C/F unit updates the URL query string without a full reload",
+				"Opening a shareable URL restores the exact city, compare slot and unit selection",
+			},
+		},
+		{
 			title: "End-to-end interaction contract: catalogue every button/search/filter, prove single+compare parity, keyboard and resize through localhost:9090",
 			ac: []string{
 				"Every button, search and filter in the app is catalogued with the behaviour it must exhibit",
@@ -398,10 +416,11 @@ var planEpic = struct {
 	},
 }
 
-// createPlan creates the epic and its six tasks. DETERMINISTIC BY CHOICE: an Ask asked to build a plan can
-// answer with a clarifying question or stall, and a matrix run that depends on a model behaving fails for
-// reasons unrelated to what it tests — measured, twice, as "produced epic <none> with 0 task(s)". The Ask is
-// still exercised by step 1; it just does not own the plan.
+// createPlan creates the epic and its eight tasks (2 per adapter across all 4 adapters). DETERMINISTIC
+// BY CHOICE: an Ask asked to build a plan can answer with a clarifying question or stall, and a matrix
+// run that depends on a model behaving fails for reasons unrelated to what it tests — measured, twice,
+// as "produced epic <none> with 0 task(s)". The Ask is still exercised by step 1; it just does not own
+// the plan.
 func createPlan(ctx context.Context, cs *client.Clients, rep *report, projectID string) (string, []workItem, error) {
 	epicID, err := createWorkItem(ctx, cs, projectID, "", apiv1.WorkItemKind_WORK_ITEM_KIND_EPIC,
 		planEpic.title, "Weather web app epic, mirrored from the WorkerTesting project.")
@@ -414,7 +433,7 @@ func createPlan(ctx context.Context, cs *client.Clients, rep *report, projectID 
 	tasks := make([]workItem, 0, len(planEpic.tasks))
 	for i, t := range planEpic.tasks {
 		id, cerr := createWorkItemWithAC(ctx, cs, projectID, epicID, apiv1.WorkItemKind_WORK_ITEM_KIND_TASK,
-			t.title, fmt.Sprintf("Task %d of 6 in the mirrored weather-web-app epic.", i+1),
+			t.title, fmt.Sprintf("Task %d of %d in the mirrored weather-web-app epic.", i+1, len(planEpic.tasks)),
 			numberedAC(t.ac))
 		if cerr != nil {
 			return epicID, tasks, fmt.Errorf("create task %q: %w", t.title, cerr)
@@ -435,13 +454,13 @@ func createPlan(ctx context.Context, cs *client.Clients, rep *report, projectID 
 // "running" for the whole window and reported a timeout on work that was progressing fine. The item is
 // still checked, because a task with no workflow run (or one whose run was never created) is finished when
 // the ITEM is terminal.
-func waitTask(ctx context.Context, cs *client.Clients, rep *report, t workItem, n int, timeout time.Duration) {
+func waitTask(ctx context.Context, cs *client.Clients, rep *report, t workItem, n, total int, timeout time.Duration) {
 	started := time.Now()
 	deadline := started.Add(timeout)
 
 	record := func(status string) {
 		rep.tasks = append(rep.tasks, taskRow{n: n, title: t.title, status: status, elapsed: time.Since(started)})
-		fmt.Printf("run %d/6    : %-12s %s (%s)\n", n, status, truncate(t.title, 50),
+		fmt.Printf("run %d/%d    : %-12s %s (%s)\n", n, total, status, truncate(t.title, 50),
 			time.Since(started).Round(time.Second))
 	}
 
@@ -557,8 +576,8 @@ func (r *report) write(path string, c opts) {
 		}
 	}
 
-	fmt.Fprintf(&b, "\n## 2. Epic and tasks\n\n- epic: %s\n- tasks created: **%d** of 6\n",
-		r.epicTitle, len(r.items)-1)
+	fmt.Fprintf(&b, "\n## 2. Epic and tasks\n\n- epic: %s\n- tasks created: **%d** of %d\n",
+		r.epicTitle, len(r.items)-1, len(planEpic.tasks))
 
 	b.WriteString("\n## 3+4. Task matrix\n\n| # | adapter | mode | title |\n|---|---|---|---|\n")
 	for _, p := range r.plan {

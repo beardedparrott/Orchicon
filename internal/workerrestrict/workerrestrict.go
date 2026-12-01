@@ -53,9 +53,17 @@ func ProjectBoundaryDenyPatterns() []string {
 		"rm --no-preserve-root *", "rm -rf --no-preserve-root *",
 		"/bin/rm *", "/usr/bin/rm *", "/bin/rm -rf *", "/usr/bin/rm -rf *",
 		"rm -rf . /", "rm -rf . ..",
-		// shell-construct smuggling variants that hide rm.
-		"(*rm*", "{*rm*",
-		"* & rm *", "* && rm *", "* ; rm *", "* || rm *", "* | rm *",
+		// Target-scoped compound rm globs: allow benign chained in-project cleanup like
+		// `git checkout -- x && rm -rf build/` while keeping chained root/system/home wipes
+		// blocked in both Go-side MatchCommand and static glob consumers (opencode.json).
+		"* rm -rf /", "* rm -r /", "* rm -R /", "* rm -f /", "* rm -fr /", "* rm -Rf /",
+		"* rm -rf /*", "* rm -fr /*", "* rm -r /*", "* rm -R /*", "* rm -f /*",
+		"* rm -rf ~", "* rm -rf ~ *", "* rm -rf ~/*",
+		"* rm -rf $HOME", "* rm -rf $HOME *", "* rm -rf $HOME/*",
+		"* rm -rf ${HOME}/*", "* rm -rf ${HOME}*",
+		"* rm --no-preserve-root *", "* rm -rf --no-preserve-root *",
+		"* /bin/rm *", "* /usr/bin/rm *",
+		"* rm -rf . /", "* rm -rf . ..",
 		"* > /dev/sd*", "* >> /dev/sd*", ": > /dev/sd*",
 		"echo * > /dev/sd*", "echo * >> /dev/sd*",
 		"cat * > /dev/sd*", "cat * >> /dev/sd*", "cp * /dev/sd*",
@@ -76,14 +84,108 @@ func WorkerDenyPatterns() []string {
 }
 
 // MatchCommand reports the first rule in WorkerDenyPatterns that matches cmd, and whether any
-// matched.
+// matched. It checks the full command first (for pipe/compound rules like `curl * | sh` and
+// `* && sudo *`), then splits compound shell commands (`&&`, `||`, `;`, `|`, `&`, subshells) and
+// checks each segment so subshell/chained smuggling like `(rm -rf /etc)` is still caught without
+// blanket-banning benign in-project `&& rm -rf build/`.
 func MatchCommand(cmd string) (rule string, denied bool) {
-	for _, p := range WorkerDenyPatterns() {
-		if matchGlob(p, cmd) {
-			return p, true
+	rules := WorkerDenyPatterns()
+	if r, ok := MatchCommandAgainst(rules, cmd); ok {
+		return r, true
+	}
+	for _, seg := range splitShellSegments(cmd) {
+		if seg == "" || seg == cmd {
+			continue
+		}
+		if r, ok := MatchCommandAgainst(rules, seg); ok {
+			return r, true
 		}
 	}
 	return "", false
+}
+
+// CommandRefusalReason formats an actionable, improvisation-friendly explanation for a command
+// denied by MatchCommand so workers know WHY it was blocked and how to adapt without retrying the
+// same blocked pattern.
+func CommandRefusalReason(rule string) string {
+	if strings.Contains(rule, "rm ") || strings.HasSuffix(rule, "rm") {
+		return "refused by worker boundary rule \"" + rule + "\": deleting files outside the worktree/project " +
+			"(such as /, system directories, or ~/$HOME) is not permitted. Adapt and continue: delete only " +
+			"relative paths inside the worktree or " + ScratchDir + ", leave external user-profile/system " +
+			"state alone (or redirect test output into the worktree or " + ScratchDir + "), and proceed with your task."
+	}
+	return "refused by worker boundary rule \"" + rule + "\". Do not repeat the blocked command — " +
+		"improvise a permitted alternative inside the worktree/project (or " + ScratchDir + ") and continue your task."
+}
+
+// splitShellSegments splits a shell command on unquoted compound separators (`&&`, `||`, `;`, `|`,
+// `&`, newline) and unwraps outer subshell/group braces `( ... )` / `{ ... }` on each segment.
+func splitShellSegments(cmd string) []string {
+	var parts []string
+	var cur strings.Builder
+	var inSingle, inDouble, escaped bool
+	flush := func() {
+		s := strings.TrimSpace(cur.String())
+		cur.Reset()
+		if s == "" {
+			return
+		}
+		// Unwrap nested subshell / brace groups like `(rm -rf /)` or `{ rm -rf ~/*; }`.
+		for {
+			trimmed := strings.TrimSpace(s)
+			trimmed = strings.TrimLeft(trimmed, "({")
+			trimmed = strings.TrimRight(trimmed, ")}")
+			trimmed = strings.TrimSpace(trimmed)
+			if trimmed == s {
+				break
+			}
+			s = trimmed
+		}
+		if s != "" {
+			parts = append(parts, s)
+		}
+	}
+	for i := 0; i < len(cmd); i++ {
+		ch := cmd[i]
+		if escaped {
+			cur.WriteByte(ch)
+			escaped = false
+			continue
+		}
+		if ch == '\\' && !inSingle {
+			cur.WriteByte(ch)
+			escaped = true
+			continue
+		}
+		if ch == '\'' && !inDouble {
+			inSingle = !inSingle
+			cur.WriteByte(ch)
+			continue
+		}
+		if ch == '"' && !inSingle {
+			inDouble = !inDouble
+			cur.WriteByte(ch)
+			continue
+		}
+		if !inSingle && !inDouble {
+			if ch == ';' || ch == '\n' {
+				flush()
+				continue
+			}
+			if (ch == '&' || ch == '|') && i+1 < len(cmd) && cmd[i+1] == ch {
+				flush()
+				i++ // consume second char of && or ||
+				continue
+			}
+			if ch == '|' || ch == '&' {
+				flush()
+				continue
+			}
+		}
+		cur.WriteByte(ch)
+	}
+	flush()
+	return parts
 }
 
 // MatchCommandAgainst reports whether any of the supplied rules matches cmd and which one — the
@@ -139,6 +241,16 @@ func OutsideProject(target, projectDir string) (allowed bool, rule string) {
 	}
 	// A glob-style tool input carries a trailing wildcard, not a literal path.
 	t = strings.TrimSuffix(t, "/**")
+
+	// A WINDOWS-SPELLED BOUNDARY TAKES THE WINDOWS ARM, ON ANY HOST. On a real Windows build the
+	// filepath code below already does the right thing, but a Linux build given a `C:\repo` boundary
+	// (a unit test, or a plane classifying a path reported by a remote Windows worker) would treat it
+	// as a RELATIVE name and compare it byte-for-byte. winpath.go implements those rules without a
+	// build tag so the answer is the same everywhere.
+	if looksWindows(projectDir) {
+		return outsideProjectWindows(t, projectDir)
+	}
+
 	p := t
 	if !filepath.IsAbs(p) {
 		if strings.TrimSpace(projectDir) == "" {

@@ -414,7 +414,14 @@ func (r *WorkflowReconciler) reconcileRun(ctx context.Context, tenantID, runID s
 		}
 		return fmt.Errorf("get run: %w", err)
 	}
-	// Only progress non-terminal runs.
+	// Only progress non-terminal runs. PAUSED IS NON-TERMINAL BUT NOT PROGRESSABLE: the
+	// operator stopped it deliberately, so the reconciler must leave it exactly where it is —
+	// no dispatch, no recovery, no reaping of the worktree it exists to keep. It returns here
+	// rather than in the branch below, so nothing terminal (run events, work-item failure,
+	// runtime reaping) fires for a run that is merely waiting.
+	if run.Status == domain.WorkflowRunPaused {
+		return nil
+	}
 	if run.Status == domain.WorkflowRunCompleted || run.Status == domain.WorkflowRunFailed || run.Status == domain.WorkflowRunAborted {
 		if r.runtime != nil {
 			if err := r.runtime.ReapForRun(context.Background(), run.ID); err != nil {
@@ -718,6 +725,7 @@ func (r *WorkflowReconciler) reconcileRun(ctx context.Context, tenantID, runID s
 		}
 
 		// Progress pending steps whose deps are satisfied → ready.
+		unroutableFailure := r.hasUnroutableFailure(ctx, ttx.Tx, tenantID, runID, steps, stepRuns)
 		for _, sr := range stepRuns {
 			if sr.SupersededBy != "" {
 				continue
@@ -735,9 +743,17 @@ func (r *WorkflowReconciler) reconcileRun(ctx context.Context, tenantID, runID s
 			if !ok {
 				continue
 			}
+			// When an active step has already failed without a routable verdict, do not promote
+			// unrelated pending steps (e.g. a downstream task whose upstream loop_decision was
+			// just marked skipped) — they belong to the failure settle sweep below. Still allow a
+			// loop_decision whose direct dependency is failed so its upstream-failure recovery hook
+			// can run.
+			if unroutableFailure && !isDirectLoopForFailedDep(step, runByID) {
+				continue
+			}
 			// D3 rule 4 — hold-at-PENDING.
 			if step.Kind == domain.StepKindLoopDecision && sr.Iteration > 0 &&
-				r.loopDecisionUpstreamFailed(step, runByID) {
+				r.loopDecisionUpstreamFailed(ctx, ttx.Tx, tenantID, step, runByID) {
 				continue
 			}
 			if r.depsSatisfied(step, runByID) {
@@ -771,12 +787,13 @@ func (r *WorkflowReconciler) reconcileRun(ctx context.Context, tenantID, runID s
 				if sr.SupersededBy != "" {
 					continue
 				}
+				// Always consult runByID so a step already transitioned earlier in this pass (e.g.
+				// pending→ready or recovering→failed) is never acted on with a stale slice copy.
+				if r2, ok := runByID[sr.StepID]; ok {
+					sr = r2
+				}
 				if sr.Status != domain.StepRunReady && sr.Status != domain.StepRunRecovering {
-					if r2, ok := runByID[sr.StepID]; ok && (r2.Status == domain.StepRunReady || r2.Status == domain.StepRunRecovering) {
-						sr = r2
-					} else {
-						continue
-					}
+					continue
 				}
 				// For recovering steps, hold the dispatch until the recovery is READY: terminal `resumed` AND a
 				// seed resolvable for the exact dispatching worker (the file gate then writes/verifies.
@@ -879,7 +896,7 @@ func (r *WorkflowReconciler) reconcileRun(ctx context.Context, tenantID, runID s
 			if s, ok := stepByID[sr.StepID]; ok {
 				stepCfg = s.Config
 			}
-			terminal, failed, err := r.pollTaskStep(ctx, ttx.Tx, tenantID, &run, sr, stepCfg, runByID, &recoveryTriggers)
+			terminal, failed, err := r.pollTaskStep(ctx, ttx.Tx, tenantID, &run, sr, stepCfg, runByID, &recoveryTriggers, steps)
 			if err != nil {
 				return err
 			}
@@ -1019,13 +1036,20 @@ func (r *WorkflowReconciler) reconcileRun(ctx context.Context, tenantID, runID s
 			allSucceeded = false
 		case domain.StepRunRunning:
 			allSucceeded = false
-			anyRunning = true
+			if stepBlocksRunFailureSettle(sr) {
+				anyRunning = true
+			} else {
+				nonTerminal = append(nonTerminal, sr)
+			}
 		case domain.StepRunApprovalPending:
 			allSucceeded = false
 		case domain.StepRunRecovering:
-			// Recovering is not terminal — the step is being retried.
-			// Keep the run running (don't set anyFailed).
+			// Recovering is not terminal — when no other step has failed, keep the run running
+			// (don't set anyFailed). Include it in nonTerminal so that if the run DOES fail from
+			// another unroutable step, the failure sweep skips it instead of leaving it stranded
+			// in recovering across abort/resume.
 			allSucceeded = false
+			nonTerminal = append(nonTerminal, sr)
 		default:
 			allSucceeded = false
 			nonTerminal = append(nonTerminal, sr)
@@ -1034,8 +1058,25 @@ func (r *WorkflowReconciler) reconcileRun(ctx context.Context, tenantID, runID s
 	// If the run has failed, skip the not-yet-dispatched steps so the UI accurately reflects the run
 	// state instead of showing them as "pending" forever.
 	if anyFailed {
+		// A LOOP THAT HAS NOT ROUTED YET IS NOT "NOT-YET-DISPATCHED" — IT IS DUE.
+		//
+		// This sweep is what actually killed the loop. Relaxing the hold gate (see
+		// loopDecisionUpstreamFailed) let a verdict-failed upstream through it, but by then this pass had
+		// already marked every pending step run `skipped`, the loop_decision included, and flipped the run
+		// to failed. The loop never got the turn it was waiting for.
+		//
+		// Runs whose loops have all decided return an empty set here and keep today's behaviour exactly.
+		var oweLoop map[string]bool
+		if r.loopOwesRouting(ctx, ttx.Tx, tenantID, runID, steps) {
+			oweLoop = loopDesiredDownstreams(steps, r.stepRunsOf(ctx, ttx.Tx, tenantID, runID))
+		}
 		for _, cur := range nonTerminal {
-			if cur.Status == domain.StepRunRunning {
+			if stepBlocksRunFailureSettle(cur) {
+				continue
+			}
+			if oweLoop[cur.StepID] {
+				r.log.Info("run has a failed step but a loop_decision still has to route it — leaving its steps dispatchable",
+					"run", runID, "step", cur.StepID, "status", cur.Status)
 				continue
 			}
 			now2 := time.Now().UTC()
@@ -1105,7 +1146,7 @@ func (r *WorkflowReconciler) reconcileRun(ctx context.Context, tenantID, runID s
 		if err := r.enqueueRunEvent(ctx, ttx.Tx, domain.WorkflowEventRunCompleted, run, ""); err != nil {
 			return fmt.Errorf("enqueue run_completed: %w", err)
 		}
-	} else if anyFailed && !anyRunning {
+	} else if anyFailed && !anyRunning && !r.loopOwesRouting(ctx, ttx.Tx, tenantID, runID, steps) {
 		now := time.Now().UTC()
 		// Update the linked work item to failed, carrying the run-level
 		// narrative.
@@ -1167,6 +1208,17 @@ func (r *WorkflowReconciler) reconcileRun(ctx context.Context, tenantID, runID s
 		reapRuntime = true
 		if err := r.enqueueRunEvent(ctx, ttx.Tx, domain.WorkflowEventRunFailed, run, ""); err != nil {
 			return fmt.Errorf("enqueue run_failed: %w", err)
+		}
+	}
+
+	// Prune dispatchedSteps against the exact committed step-run rows before releasing them to
+	// dispatchInline: a step dispatched in an earlier inner pass can be superseded by a loop
+	// re-entry or skipped by the failure sweep in a later pass of the same transaction.
+	if len(dispatchedSteps) > 0 {
+		if latestStepRuns, lerr := db.ListWorkflowStepRuns(ctx, ttx.Tx, tenantID, runID); lerr == nil {
+			dispatchedSteps = filterActiveDispatches(dispatchedSteps, latestStepRuns)
+		} else {
+			dispatchedSteps = filterActiveDispatches(dispatchedSteps, stepRuns)
 		}
 	}
 
@@ -1823,15 +1875,223 @@ func upstreamFaultedByInfra(status, verdict string) bool {
 	return verdict == ""
 }
 
-// loopDecisionUpstreamFailed reports whether ANY upstream dependency of a loop_decision step is
-// terminal-FAILED.
-func (r *WorkflowReconciler) loopDecisionUpstreamFailed(step workflow.StepWire, runs map[string]db.WorkflowStepRunRow) bool {
-	for _, dep := range step.DependsOn {
-		if up, ok := runs[dep]; ok && up.SupersededBy == "" && up.Status == domain.StepRunFailed {
-			return true
+// loopVerdictForFailedStep resolves the judgement a FAILED upstream delivered, from the three places
+// it can live, in order of deliberateness.
+//
+// WHY A HELPER AND NOT THREE INLINE CHECKS. This ordering is used by the loop chain and is the exact
+// thing that was wrong: reading `_verdict` alone treated a worker's own reported `failure` as an
+// infrastructure fault, because `_verdict` is stamped only when the failure is judged to have been
+// CAUSED by a verdict. The decision field is the worker's judgement and is stamped for every report.
+//
+//  1. `_verdict`  the narrow, deliberate signal
+//  2. `_decision` the worker's own report ("failure" from `ORCHICON WORKER SUMMARY: failure`)
+//  3. the work item's `_verdict` — where the recovery engine records it
+//
+// Empty means the step died WITHOUT a judgement (crash, stall, tool error), and recovery still owns
+// those. That is the distinction the whole classifier rests on, so it is made in one place.
+func loopVerdictForFailedStep(decision, verdict string, wiResult map[string]any) string {
+	if verdict != "" {
+		return verdict
+	}
+	if decision != "" {
+		return decision
+	}
+	if wiResult != nil {
+		if v, ok := wiResult["_verdict"].(string); ok && v != "" {
+			return v
 		}
 	}
+	return ""
+}
+
+const workerSummaryFailurePrefix = "worker reported failure in its own orchicon worker summary"
+
+// executionDeliveredVerdict returns the worker's own failure verdict directly from a failed
+// execution row, or "" when the execution failed from a crash, stall, tool error, or platform
+// evidence rejection.
+//
+// WHY READ THE EXECUTION ROW DIRECTLY. TaskReconciler.OnResult commits executions.status='failed'
+// (with output and error_message atomically) BEFORE running ReconcileExecutionGit and
+// transitionWorkItemOnResult -> propagateStepRunResults. WorkflowReconciler.pollTaskStep can poll
+// inside that gap (measured: 77ms on run 01M8HPQ6RJPP09ST4WHFZXS469) while sr.Result still carries
+// only dispatch-time keys. Reading the execution row closes that race completely.
+func executionDeliveredVerdict(exec db.ExecutionRow) string {
+	if exec.Status != domain.ExecutionFailed {
+		return ""
+	}
+	if strings.Contains(strings.ToLower(exec.ErrorMessage), workerSummaryFailurePrefix) {
+		return "failure"
+	}
+	if strings.TrimSpace(exec.ErrorMessage) == "" {
+		if d := extractSummaryDecision(string(exec.Output)); d == "failure" {
+			return d
+		}
+	}
+	return ""
+}
+
+// stepDeliveredVerdict returns the worker's OWN decision for a failed step, or "" when the failure was
+// not a judgement (a crash, a stall, a tool error, a dispatch fault).
+//
+// It checks the step run's result (`_verdict`/`_decision`), then the bound work item's results, and
+// finally the failed execution row itself so the race between updateExecStatus and
+// propagateStepRunResults (during ReconcileExecutionGit) can never misclassify a verdict as a crash.
+func (r *WorkflowReconciler) stepDeliveredVerdict(ctx context.Context, tx pgx.Tx, tenantID string, sr db.WorkflowStepRunRow) string {
+	var stepResult struct {
+		Verdict  string `json:"_verdict"`
+		Decision string `json:"_decision"`
+	}
+	_ = json.Unmarshal(sr.Result, &stepResult)
+	// THE SAME RESOLUTION THE LOOP CHAIN USES, and this function was the one that still read only
+	// `_verdict`. That is why the routing gate never fired on run 01M8CSC92YWEZSC2FTRWC2K5A7: QA's
+	// step run carries `_decision: "failure"` and NO `_verdict`, so this returned "" — polling fell
+	// through to the recovery branch, and the run resumed QA on attempt 4 instead of looping to SSE.
+	//
+	// `_verdict` was already fixed on the loop-chain side (loopVerdictForFailedStep, 454c4e818); this
+	// was the other half of the same wire, and fixing one side is what made the bug survive a rebuild.
+	if v := loopVerdictForFailedStep(stepResult.Decision, stepResult.Verdict, nil); v != "" {
+		return v
+	}
+	if wid := stepRunWorkItemID(sr); wid != "" {
+		if wi, err := db.GetWorkItem(ctx, tx, tenantID, wid); err == nil && len(wi.Results) > 0 {
+			var wiResult map[string]any
+			if json.Unmarshal(wi.Results, &wiResult) == nil {
+				// The work item may carry either key; the shared resolver handles both.
+				decision, _ := wiResult["_decision"].(string)
+				verdict, _ := wiResult["_verdict"].(string)
+				if v := loopVerdictForFailedStep(decision, verdict, wiResult); v != "" {
+					return v
+				}
+			}
+		}
+	}
+	if sr.WorkerExecutionID != "" {
+		if exec, err := db.GetExecution(ctx, tx, tenantID, sr.WorkerExecutionID); err == nil {
+			if v := executionDeliveredVerdict(exec); v != "" {
+				return v
+			}
+		}
+	}
+	return ""
+}
+
+// stepRunWorkItemID reads the bound work item id a step run recorded at dispatch. The step run column
+// set has no work-item field, so the dispatch-time result key is the only place it lives (the same key
+// loopDecisionUpstreamVerdict reads).
+func stepRunWorkItemID(sr db.WorkflowStepRunRow) string {
+	var result struct {
+		WorkItemID string `json:"_work_item_id"`
+	}
+	_ = json.Unmarshal(sr.Result, &result)
+	return result.WorkItemID
+}
+
+// loopOwesRouting reports whether any loop_decision in this run still has to route on a DELIVERED
+// VERDICT failure.
+//
+// It is the run-settle gate: while a loop has a direct failed upstream that delivered a verdict
+// (not an infra fault / stall / stopped recovery) and the loop itself has not decided yet, the run
+// must stay open so the loop can fire and route back. When a step failed by infrastructure fault
+// (no verdict) or has no direct loop_decision dependent (e.g. SSE/Architect failed upstream of PR
+// Reviewer), no loop can route it — returning false lets the failure sweep skip pending steps and
+// settle the run to failed instead of wedging in `running` forever.
+func (r *WorkflowReconciler) loopOwesRouting(ctx context.Context, tx pgx.Tx, tenantID, runID string, allSteps []workflow.StepWire) bool {
+	runs, err := db.ListWorkflowStepRuns(ctx, tx, tenantID, runID)
+	if err != nil {
+		return false
+	}
+	return loopOwesVerdictRouting(allSteps, runs, r.stepRunsOf(ctx, tx, tenantID, runID), func(sr db.WorkflowStepRunRow) string {
+		return loopDecisionUpstreamVerdict(ctx, tx, tenantID, sr)
+	})
+}
+
+func (r *WorkflowReconciler) hasUnroutableFailure(ctx context.Context, tx pgx.Tx, tenantID, runID string, allSteps []workflow.StepWire, stepRuns []db.WorkflowStepRunRow) bool {
+	return runHasUnroutableFailure(allSteps, stepRuns, r.stepRunsOf(ctx, tx, tenantID, runID), func(sr db.WorkflowStepRunRow) string {
+		return loopDecisionUpstreamVerdict(ctx, tx, tenantID, sr)
+	})
+}
+
+// stepRunsOf returns a lister for every step run of a step id in this run, for the verdict-routing
+// rules. Superseded iterations are included; the rules decide what that means.
+// THE TRANSACTION IS REQUIRED, NOT OPTIONAL: db.ListWorkflowStepRuns dereferences it, so passing nil
+// panics on the first call. Every call site below is already inside the reconcile pass's transaction,
+// which is also the only place these rules need to read.
+func (r *WorkflowReconciler) stepRunsOf(ctx context.Context, tx pgx.Tx, tenantID, runID string) stepRunsByStepIDFunc {
+	return func(stepID string) ([]db.WorkflowStepRunRow, error) {
+		return listStepRunsByStepID(ctx, tx, tenantID, runID, stepID)
+	}
+}
+
+// loopDecisionUpstreamFailed reports whether ANY upstream dependency of a loop_decision step is
+// terminal-FAILED — the D3 rule-4 hold-at-PENDING gate.
+//
+// WHY THE VERDICT MATTERS, AND WHY THIS WAS A REGRESSION. The D3 pass (#... 6f6c21aa3) introduced this
+// gate when the only way an upstream reached `failed` was an infrastructure fault, so "failed upstream
+// => hold the loop" was right. #940 (d7587a3c6) then established, and taught the recovery path, that a
+// worker's own `ORCHICON WORKER SUMMARY: failure` is a DELIVERED JUDGEMENT rather than a fault — but it
+// did not touch this gate. From then on a Reviewer that REJECTED work failed its step, the gate held the
+// loop_decision at PENDING, and the run died with the work never routed back to the engineer:
+//
+//	run 01M85764NHHH69ACHZ5BDFR6K9 — PR Reviewer reported failure (AC1-3 pass, AC5 gate red),
+//	step-9gfybwnv (loop_branch: step-sse) never fired, SSE stayed at 1 of 6 attempts.
+//
+// A REJECTED REVIEW IS EXACTLY THE THING THE LOOP EXISTS FOR. Suppressing it inverts the loop: the
+// branch fired only when the reviewer was happy, which is the one case that does not need it.
+//
+// A genuine fault (crash, stall, tool error) still holds: verdict == "" is upstreamFaultedByInfra's
+// signal, and recovery owns that failure.
+func (r *WorkflowReconciler) loopDecisionUpstreamFailed(ctx context.Context, tx pgx.Tx, tenantID string, step workflow.StepWire, runs map[string]db.WorkflowStepRunRow) bool {
+	for _, dep := range step.DependsOn {
+		up, ok := runs[dep]
+		if !ok || up.SupersededBy != "" || up.Status != domain.StepRunFailed {
+			continue
+		}
+		// A DELIVERED VERDICT MUST ROUTE, NOT HOLD. Same predicate the recovery path uses, so the two
+		// cannot disagree about what "failed" means.
+		if !upstreamFaultedByInfra(up.Status, loopDecisionUpstreamVerdict(ctx, tx, tenantID, up)) {
+			continue
+		}
+		return true
+	}
 	return false
+}
+
+// loopDecisionUpstreamVerdict reads the worker's own decision for a FAILED upstream step, or "" when the
+// failure was not a judgement.
+//
+// It uses the same resolution chain as stepDeliveredVerdict: step-run `_verdict`/`_decision`, then
+// the bound work item's results, then the failed execution row itself (closing the propagation race
+// and the case where an active workflow run leaves wi.Results empty).
+func loopDecisionUpstreamVerdict(ctx context.Context, tx pgx.Tx, tenantID string, up db.WorkflowStepRunRow) string {
+	var result struct {
+		WorkItemID string `json:"_work_item_id"`
+		Verdict    string `json:"_verdict"`
+		Decision   string `json:"_decision"`
+	}
+	_ = json.Unmarshal(up.Result, &result)
+	if v := loopVerdictForFailedStep(result.Decision, result.Verdict, nil); v != "" {
+		return v
+	}
+	if result.WorkItemID != "" {
+		if wi, err := db.GetWorkItem(ctx, tx, tenantID, result.WorkItemID); err == nil && len(wi.Results) > 0 {
+			var wiResult map[string]any
+			if json.Unmarshal(wi.Results, &wiResult) == nil {
+				decision, _ := wiResult["_decision"].(string)
+				verdict, _ := wiResult["_verdict"].(string)
+				if v := loopVerdictForFailedStep(decision, verdict, wiResult); v != "" {
+					return v
+				}
+			}
+		}
+	}
+	if up.WorkerExecutionID != "" {
+		if exec, err := db.GetExecution(ctx, tx, tenantID, up.WorkerExecutionID); err == nil {
+			if v := executionDeliveredVerdict(exec); v != "" {
+				return v
+			}
+		}
+	}
+	return ""
 }
 
 // evaluateGate evaluates the step's gate_policy_ref (docs/02 §2.5 Tier 1).
@@ -2071,13 +2331,26 @@ func (r *WorkflowReconciler) dispatchStep(ctx context.Context, tx pgx.Tx, tenant
 			// The marker is written on the WORK ITEM's results (that is where the task reconciler records
 			// it), so a FAILED upstream is asked directly. Only on the failure path, so a healthy run pays
 			// no extra query.
-			verdict := upResult.Verdict
+			// A DELIVERED DECISION IS A DELIVERED VERDICT — see loopVerdictForFailedStep.
+			//
+			// Reading `_verdict` alone is what parked run 01M8CSC92YWEZSC2FTRWC2K5A7: QA reported
+			// `_decision: "failure"` with no `_verdict`, the empty verdict was classified as an
+			// infrastructure fault, and the recovery branch spawned an iteration waiting on a
+			// recovery that had already been ruled out upstream.
+			verdict := loopVerdictForFailedStep(upResult.Decision, upResult.Verdict, nil)
 			if verdict == "" && s.Status == domain.StepRunFailed && upResult.WorkItemID != "" {
 				if wi, werr := db.GetWorkItem(ctx, tx, tenantID, upResult.WorkItemID); werr == nil && len(wi.Results) > 0 {
 					var wiResult map[string]any
 					if json.Unmarshal(wi.Results, &wiResult) == nil {
-						verdict, _ = wiResult["_verdict"].(string)
+						decision, _ := wiResult["_decision"].(string)
+						v, _ := wiResult["_verdict"].(string)
+						verdict = loopVerdictForFailedStep(decision, v, wiResult)
 					}
+				}
+			}
+			if verdict == "" && s.Status == domain.StepRunFailed && s.WorkerExecutionID != "" {
+				if exec, eerr := db.GetExecution(ctx, tx, tenantID, s.WorkerExecutionID); eerr == nil {
+					verdict = executionDeliveredVerdict(exec)
 				}
 			}
 			upInfos = append(upInfos, upInfo{
@@ -2089,8 +2362,15 @@ func (r *WorkflowReconciler) dispatchStep(ctx context.Context, tx pgx.Tx, tenant
 				fmt.Errorf("loop_decision step %q: no upstream step result found", step.Name))
 		}
 		// Wait until every upstream reaches a terminal state before deciding.
+		// If an upstream was SKIPPED (e.g. an earlier step failed by infra fault), no verdict will
+		// ever arrive — mark this loop_decision skipped instead of spinning in Ready forever.
+		hasSkippedUpstream := false
 		allTerminal := true
 		for _, u := range upInfos {
+			if u.run.Status == domain.StepRunSkipped {
+				hasSkippedUpstream = true
+				continue
+			}
 			if u.run.Status != domain.StepRunSucceeded && u.run.Status != domain.StepRunFailed {
 				allTerminal = false
 				break
@@ -2098,6 +2378,18 @@ func (r *WorkflowReconciler) dispatchStep(ctx context.Context, tx pgx.Tx, tenant
 		}
 		if !allTerminal {
 			break
+		}
+		if hasSkippedUpstream {
+			now := time.Now().UTC()
+			updated, err := db.UpdateWorkflowStepRun(ctx, tx, tenantID, sr.ID, sr.Version, db.UpdateWorkflowStepRunFields{
+				Status:  strPtr(domain.StepRunSkipped),
+				EndedAt: &now,
+			})
+			if err != nil {
+				return fmt.Errorf("skip loop_decision with skipped upstream: %w", err)
+			}
+			runs[sr.StepID] = updated
+			return nil
 		}
 
 		// If any upstream failed (crash, stall, tool error), trigger recovery for each failed step and
@@ -2164,7 +2456,7 @@ func (r *WorkflowReconciler) dispatchStep(ctx context.Context, tx pgx.Tx, tenant
 			break
 		}
 
-		// All upstreams succeeded.
+		// All upstreams succeeded (or delivered a verdict that routes instead of recovering).
 		decisions := make([]string, 0, len(upInfos))
 		for _, u := range upInfos {
 			d := u.decision
@@ -2178,6 +2470,9 @@ func (r *WorkflowReconciler) dispatchStep(ctx context.Context, tx pgx.Tx, tenant
 						}
 					}
 				}
+			}
+			if d == "" && u.verdict != "" {
+				d = u.verdict
 			}
 			decisions = append(decisions, d)
 		}
@@ -2202,7 +2497,10 @@ func (r *WorkflowReconciler) dispatchStep(ctx context.Context, tx pgx.Tx, tenant
 			}
 			r.log.Info("loop_decision: rejected, looping back",
 				"run", run.ID, "step", step.ID, "loop_branch", cfg.LoopBranch, "iteration", currentIter)
-			if err := r.loopDecisionReenter(ctx, tx, tenantID, run, sr, step, runs, cfg.LoopBranch, currentIter, now, allSteps); err != nil {
+			// CARRY THE REJECTION INTO THE RE-ARMED STEPS. Without this the loop fires and the
+			// engineer re-derives the same work — see loopFeedback.
+			feedback := loopFeedbackFrom(runs, step, currentIter)
+			if err := r.loopDecisionReenter(ctx, tx, tenantID, run, sr, step, runs, cfg.LoopBranch, currentIter, now, allSteps, feedback); err != nil {
 				return err
 			}
 
@@ -2702,6 +3000,46 @@ func (r *WorkflowReconciler) buildCompositePrompt(ctx context.Context, tx pgx.Tx
 	// Iteration context: tell the worker if this is a re-do (loop-back).
 	if currentRun, ok := runs[wi.WorkflowStepID]; ok && currentRun.Iteration > 0 {
 		fmt.Fprintf(&sb, "This is iteration %d of this step. You may have done this work before — review your previous output and the feedback from downstream steps before repeating yourself.\n\n", currentRun.Iteration)
+
+		// THE REJECTION, IN THE WORKER'S OWN PROMPT.
+		//
+		// Telling a step "this is iteration 2" without saying WHY is what made the loop useless: it
+		// re-derived the same work and produced the same defect. The rejecting step's own summary is
+		// the single most valuable thing the next attempt can be given, and it was sitting in a row
+		// that nothing read.
+		//
+		// Stated as a hard constraint rather than context, because a fixer that treats feedback as
+		// optional background will fix the easy part and ship the reported defect again.
+		var fb struct {
+			FromStep  string   `json:"_loop_feedback_from"`
+			Summary   string   `json:"_loop_feedback_summary"`
+			Issues    []string `json:"_loop_feedback_issues"`
+			Decision  string   `json:"_loop_feedback_decision"`
+			Iteration int      `json:"_loop_feedback_iteration"`
+		}
+		if len(currentRun.Result) > 0 && json.Unmarshal(currentRun.Result, &fb) == nil && (fb.Summary != "" || len(fb.Issues) > 0) {
+			sb.WriteString("### Why this is being re-run\n\n")
+			if fb.FromStep != "" {
+				fmt.Fprintf(&sb, "The step `%s` rejected the previous iteration", fb.FromStep)
+				if fb.Decision != "" {
+					fmt.Fprintf(&sb, " (its decision was `%s`)", fb.Decision)
+				}
+				sb.WriteString(". Its own account of what is wrong:\n\n")
+			}
+			if fb.Summary != "" {
+				sb.WriteString("> " + strings.ReplaceAll(fb.Summary, "\n", "\n> ") + "\n\n")
+			}
+			if len(fb.Issues) > 0 {
+				sb.WriteString("Blocking issues it named:\n\n")
+				for _, iss := range fb.Issues {
+					sb.WriteString("- " + iss + "\n")
+				}
+				sb.WriteString("\n")
+			}
+			sb.WriteString("**Do not re-derive this.** Address the blockers above directly. If you believe the " +
+				"rejection is wrong, say so in your summary with the evidence — but do not simply repeat the " +
+				"work that was rejected, because it will be rejected again.\n\n")
+		}
 	}
 
 	// Git/branch guidance: keyed on the run's worktree_status AND effective git strategy so a non-repo
@@ -3378,9 +3716,9 @@ func (r *WorkflowReconciler) resolveRuntimeImage(ctx context.Context, tx pgx.Tx,
 			return "", fmt.Errorf("get bound work item: %w", err)
 		}
 		if img := strings.TrimSpace(wi.RuntimeImage); img != "" {
-			return img, nil
+			return db.CanonicalRuntimeImage(img), nil
 		}
-		return resolveProjectDefaultImage(ctx, tx, tenantID, run.ProjectID), nil
+		return db.CanonicalRuntimeImage(resolveProjectDefaultImage(ctx, tx, tenantID, run.ProjectID)), nil
 	}
 	// One-shot: collect WORK_ITEM markers' images; all must agree.
 	values := []string{}
@@ -3400,7 +3738,7 @@ func (r *WorkflowReconciler) resolveRuntimeImage(ctx context.Context, tx pgx.Tx,
 			return "", fmt.Errorf("get marker work item %s: %w", wid, err)
 		}
 		if img := strings.TrimSpace(wi.RuntimeImage); img != "" {
-			values = append(values, img)
+			values = append(values, db.CanonicalRuntimeImage(img))
 		}
 	}
 	chosen, err := resolveImageFromValues(values)
@@ -3412,7 +3750,7 @@ func (r *WorkflowReconciler) resolveRuntimeImage(ctx context.Context, tx pgx.Tx,
 	}
 	// One-shot with no explicit image: fall back to the run's project
 	// default, else the base image.
-	return resolveProjectDefaultImage(ctx, tx, tenantID, run.ProjectID), nil
+	return db.CanonicalRuntimeImage(resolveProjectDefaultImage(ctx, tx, tenantID, run.ProjectID)), nil
 }
 
 // resolveProjectDefaultImage returns the project's default_runtime_image when set, else the base
@@ -3568,6 +3906,54 @@ var recoveryResultKeys = []string{
 	"_recovery_worker_version", "_recovery_adapter",
 	"_recovery_failure_reason",
 	"_failed_execution_id", "_failed_worker_id", "_recovery_strategy",
+}
+
+// stepResumableFaultReason reports WHY a failed step execution is a LIVENESS fault (a stall or a
+// wall-clock timeout) rather than a failed attempt — or "" when it is not one.
+//
+// It re-reads the execution because the caller's row is out of scope, and it is only reached on the
+// failure path, so the extra query costs nothing on the happy one.
+func (r *WorkflowReconciler) stepResumableFaultReason(ctx context.Context, tx pgx.Tx, tenantID, execID string) string {
+	if execID == "" {
+		return ""
+	}
+	exec, err := db.GetExecution(ctx, tx, tenantID, execID)
+	if err != nil {
+		return ""
+	}
+	return resumableFaultReason(exec.ErrorMessage)
+}
+
+// resumableFaultReason classifies an execution's error message as a liveness fault.
+//
+// ONLY LIVENESS SIGNALS QUALIFY, and they are matched by PREFIX so a worker's own verdict can never
+// masquerade as one: a delivered `ORCHICON WORKER SUMMARY: failure` is recorded as "worker reported
+// failure in its own ORCHICON WORKER SUMMARY: …" and must always be routed as a judgement, not
+// recovered. Recovery re-runs the same review against unchanged work, which is why a verdict must
+// reach a loop branch instead.
+//
+// The signals themselves are written by the adapters' terminal paths:
+//
+//	"stalled:no_progress"                    opencode/internal orchicon monitor, fatal stall
+//	"stalled:…:nudge_budget_spent"           escalated advisory stall (same, after its nudges)
+//	"claude session stalled: …"              internal/claude stall watchdog
+//	"wall_clock_timeout"                     a deadline, reported by every adapter since the fix that
+//	                                         stopped labelling a deadline "cancelled"
+func resumableFaultReason(errorMessage string) string {
+	msg := strings.TrimSpace(errorMessage)
+	if msg == "" {
+		return ""
+	}
+	switch {
+	case strings.HasPrefix(msg, "stalled:"):
+		return msg
+	case strings.HasPrefix(msg, "claude session stalled:"):
+		return msg
+	case msg == "wall_clock_timeout", strings.HasPrefix(msg, "wall_clock_timeout"),
+		strings.HasSuffix(msg, ": wall_clock_timeout"):
+		return "wall_clock_timeout"
+	}
+	return ""
 }
 
 // recoveringStepResult builds the result JSON written when a step run transitions to recovering.
@@ -3799,10 +4185,18 @@ func (r *WorkflowReconciler) stepRunResultWithVerdict(ctx context.Context, tx pg
 			merged["_decision"] = d
 		}
 	}
+	if _, ok := merged["_verdict"]; !ok {
+		if v := executionDeliveredVerdict(exec); v != "" {
+			merged["_verdict"] = v
+		}
+	}
 	if _, ok := merged["_summary"]; !ok {
 		if sum := extractWorkerSummary(output); sum != "" {
 			merged["_summary"] = sum
 		}
+	}
+	if _, ok := merged["_issues"]; !ok && output != "" {
+		extractIssuesLine(output, merged)
 	}
 	if _, ok := merged["_worker"]; !ok && exec.WorkerID != "" {
 		merged["_worker"] = exec.WorkerID
@@ -3817,7 +4211,7 @@ func (r *WorkflowReconciler) stepRunResultWithVerdict(ctx context.Context, tx pg
 	return raw, nil
 }
 
-func (r *WorkflowReconciler) pollTaskStep(ctx context.Context, tx pgx.Tx, tenantID string, run *db.WorkflowRunRow, sr db.WorkflowStepRunRow, stepConfig string, runByID map[string]db.WorkflowStepRunRow, recoveryTriggers *[]recoveryTriggerReq) (bool, bool, error) {
+func (r *WorkflowReconciler) pollTaskStep(ctx context.Context, tx pgx.Tx, tenantID string, run *db.WorkflowRunRow, sr db.WorkflowStepRunRow, stepConfig string, runByID map[string]db.WorkflowStepRunRow, recoveryTriggers *[]recoveryTriggerReq, allSteps []workflow.StepWire) (bool, bool, error) {
 	var parsed struct {
 		WorkItemID string `json:"_work_item_id"`
 	}
@@ -3838,6 +4232,33 @@ func (r *WorkflowReconciler) pollTaskStep(ctx context.Context, tx pgx.Tx, tenant
 
 	// Task AND worker-backed approval steps complete on their OWN execution's terminal state.
 	if sr.WorkerExecutionID == "" {
+		// AN UNLINKED STEP IS JUDGED BY THE EXECUTIONS TABLE, NOT BY A STOPWATCH.
+		//
+		// Dispatch is two writes in two transactions: dispatchStep commits the step run `running` with
+		// worker_execution_id = "", and the real id is linked later. That gap used to be resolved by
+		// elapsed time alone (dispatchLinkGrace = 15s), so a dispatch whose LINK was slow — not whose
+		// execution was missing — was declared lost and returned to `ready`. Dispatch then created a
+		// second execution on the same step and the same worktree.
+		//
+		// Measured on run 01M8FE5CWEZ9WP7QXQREDJDM9D: 01M8FE6PF… (15:22:25→16:29:57) and
+		// 01M8FE85YG… (15:23:14→15:59:45) overlapped for 66 minutes on step-sse. The second started
+		// 49s after the first, i.e. past the grace, while the first was alive and working.
+		//
+		// The authoritative question is "does a non-terminal execution exist for this step", which the
+		// executions table can answer at any age. Only when NOTHING non-terminal exists is the link
+		// genuinely lost — and that is the only case that returns the step to ready.
+		if live, lerr := liveExecutionForStep(ctx, tx, tenantID, run.ID, sr.StepID); lerr == nil && live != "" {
+			// A live execution exists but the link has not landed yet. ADOPT it rather than re-dispatch:
+			// this is the write dispatch's own second transaction would have made, and doing it here
+			// converges the step instead of racing it.
+			fields := db.UpdateWorkflowStepRunFields{WorkerExecutionID: &live}
+			if updated, uerr := db.UpdateWorkflowStepRun(ctx, tx, tenantID, sr.ID, sr.Version, fields); uerr == nil {
+				runByID[sr.StepID] = updated
+				r.log.Info("task step was running unlinked — adopted its live execution instead of re-dispatching",
+					"run", run.ID, "step", sr.StepID, "execution", live)
+			}
+			return false, false, nil
+		}
 		// A task step with NO execution link has not FAILED — nothing was ever attempted.
 		if !(sr.StartedAt != nil && time.Since(*sr.StartedAt) < dispatchLinkGrace) {
 			reason := "no execution was created for the step — re-dispatching"
@@ -3977,11 +4398,36 @@ func (r *WorkflowReconciler) pollTaskStep(ctx context.Context, tx pgx.Tx, tenant
 				}
 				return true, false, nil
 
-			case domain.ExecutionFailed, domain.ExecutionFailedToStart, domain.ExecutionTerminated:
+			case domain.ExecutionFailed, domain.ExecutionFailedToStart, domain.ExecutionTerminated,
+				domain.ExecutionUnhealthy:
 				// fall through to the recovery block below.
+				//
+				// `unhealthy` is in this set because executions STARTED BY THE PREVIOUSLY-DEPLOYED PLANE were
+				// terminated as `unhealthy` on a fatal stall. Without it those rows are invisible to this
+				// switch, fall to `default: return false, false` (still in flight), and wedge their step in
+				// `recovering` with no recovery ever triggered — the "marked failed, never resumed" defect.
 			default:
 				return false, false, nil
 			}
+		}
+	}
+
+	// A DELIVERED VERDICT IS A DECISION, NOT A FAULT — AND THE LOOP MUST GET IT.
+	//
+	// This check sits ABOVE the attempt budget on purpose. The budget below is what charged a QA verdict
+	// against `max_attempts` and, with `summarize_restart`, resumed the same step on the same work item
+	// until it was gone: six executions on run 01M8B2A33SB9, 15 seconds apart, no checkpoint, no
+	// worktree, an identical `Output` each time. The judgement never changed, so no attempt could.
+	//
+	// Same predicate the loop's hold gate and the loop chain already use (upstreamFaultedByInfra), so all
+	// three now agree on what "failed" means. Scoped to a step that a live loop_decision will actually
+	// route on; see verdict_routing.go for why that walk is transitive.
+	if routedLoop, ok := verdictRoutedLoop(sr.StepID, allSteps, r.stepRunsOf(ctx, tx, tenantID, run.ID)); ok {
+		if verdict := r.stepDeliveredVerdict(ctx, tx, tenantID, sr); verdict != "" {
+			r.log.Info("task step delivered a verdict — routing to the loop instead of recovering",
+				"run", run.ID, "step", sr.StepID, "work_item", wi.ID,
+				"loop_decision", routedLoop, "verdict", verdict, "attempt", sr.Attempt)
+			return true, true, nil
 		}
 	}
 
@@ -3991,9 +4437,32 @@ func (r *WorkflowReconciler) pollTaskStep(ctx context.Context, tx pgx.Tx, tenant
 		ephemeralDefaultStepRecovery := wi.Ephemeral && sr.StepKind != domain.StepKindApproval
 		rc := resolveStepRecoveryConfig(stepConfig, ephemeralDefaultStepRecovery)
 
+		// A STALL OR A WALL-CLOCK TIMEOUT IS A LIVENESS FAULT, NOT A FAILED ATTEMPT.
+		//
+		// It says nothing about whether the work is achievable — the worker was stopped for being slow or
+		// quiet, and it had already committed its progress (see internal/checkpoint). Charging it against
+		// the step's max_attempts meant three timeouts consumed a 3-attempt budget and the run died
+		// WITHOUT RECOVERY EVER BEING TRIGGERED, which is the other half of "marked failed, not resumed".
+		//
+		// Reaching recovery is the point: recovery has its OWN bound (recovery/engine.go,
+		// defaultMaxRetries = 5 per workflow run), and on exhaustion it escalates to L3, which BLOCKS for
+		// a human rather than failing terminally. That ladder is the ceiling — this must not add a second
+		// one, or a run would have two different budgets disagreeing about when to give up.
+		resumable := r.stepResumableFaultReason(ctx, tx, tenantID, sr.WorkerExecutionID)
+
 		if sr.Attempt >= rc.MaxAttempts-1 {
-			return true, true, nil
+			if resumable == "" {
+				return true, true, nil
+			}
+			r.log.Info("task step exhausted its attempt budget on a LIVENESS fault — routing to recovery instead of failing",
+				"run", run.ID, "step", sr.StepID, "work_item", wi.ID,
+				"attempt", sr.Attempt, "max_attempts", rc.MaxAttempts, "reason", resumable)
 		}
+		// NOTE: no separate resume counter is enforced here. The bound is the RECOVERY engine's per-run
+		// retry budget (defaultMaxRetries = 5), which already counts every resumption of this run and
+		// escalates to L3 — a human block, not a terminal failure — when it is exhausted. Adding a second
+		// budget here would give one run two ceilings that disagree about when to stop, which is how a
+		// recoverable stall turns into a hard failure at a number nobody can explain.
 
 		newAttempt := sr.Attempt + 1
 		r.log.Info("task step failed, running recovery strategy",
@@ -4282,7 +4751,9 @@ func (r *WorkflowReconciler) approvalReenter(ctx context.Context, tx pgx.Tx, ten
 	nextIter := currentIter + 1
 
 	chainIDs := chainStepIDs(allSteps, loopBranch, step.ID)
-	if err := r.createChainRuns(ctx, tx, tenantID, run.ID, chainIDs, nextIter, allSteps); err != nil {
+	// nil: an approval re-entry follows a HUMAN decision, which carries its own reason on the approval
+	// row. Threading a reviewer summary here would be inventing one.
+	if err := r.createChainRuns(ctx, tx, tenantID, run.ID, chainIDs, nextIter, allSteps, nil); err != nil {
 		return fmt.Errorf("approval step %q: create chain runs: %w", step.Name, err)
 	}
 
@@ -4482,13 +4953,13 @@ func (r *WorkflowReconciler) createLoopDecisionIteration(ctx context.Context, tx
 
 // loopDecisionReenter creates a new step run for the loop branch target, then marks the loop
 // decision as RUNNING.
-func (r *WorkflowReconciler) loopDecisionReenter(ctx context.Context, tx pgx.Tx, tenantID string, run db.WorkflowRunRow, sr db.WorkflowStepRunRow, step workflow.StepWire, runs map[string]db.WorkflowStepRunRow, loopBranch string, currentIter int, now time.Time, allSteps []workflow.StepWire) error {
+func (r *WorkflowReconciler) loopDecisionReenter(ctx context.Context, tx pgx.Tx, tenantID string, run db.WorkflowRunRow, sr db.WorkflowStepRunRow, step workflow.StepWire, runs map[string]db.WorkflowStepRunRow, loopBranch string, currentIter int, now time.Time, allSteps []workflow.StepWire, feedback *loopFeedback) error {
 	nextIter := currentIter + 1
 
 	// Create new step runs for every step between the loop target and this loop decision (inclusive of
 	// target, exclusive of decision) so the whole chain re-executes.
 	chainIDs := chainStepIDs(allSteps, loopBranch, step.ID)
-	if err := r.createChainRuns(ctx, tx, tenantID, run.ID, chainIDs, nextIter, allSteps); err != nil {
+	if err := r.createChainRuns(ctx, tx, tenantID, run.ID, chainIDs, nextIter, allSteps, feedback); err != nil {
 		return fmt.Errorf("loop_decision step %q: create chain runs: %w", step.Name, err)
 	}
 
@@ -4572,7 +5043,7 @@ func chainStepIDs(allSteps []workflow.StepWire, fromID, toID string) []string {
 
 // createChainRuns supersedes existing step runs for each step in the given list and creates new
 // PENDING iterations.
-func (r *WorkflowReconciler) createChainRuns(ctx context.Context, tx pgx.Tx, tenantID, runID string, stepIDs []string, iteration int, allSteps []workflow.StepWire) error {
+func (r *WorkflowReconciler) createChainRuns(ctx context.Context, tx pgx.Tx, tenantID, runID string, stepIDs []string, iteration int, allSteps []workflow.StepWire, feedback *loopFeedback) error {
 	// Build a stepKind lookup from the workflow version.
 	kindByID := make(map[string]string, len(allSteps))
 	for _, s := range allSteps {
@@ -4612,6 +5083,21 @@ func (r *WorkflowReconciler) createChainRuns(ctx context.Context, tx pgx.Tx, ten
 			StepKind:      kind,
 			Status:        domain.StepRunPending,
 			Iteration:     iteration,
+		}
+		// THE WHOLE POINT OF LOOPING: THE FIXER MUST KNOW WHAT WAS WRONG.
+		//
+		// These runs used to be created with NO Result at all, so SSE re-entered knowing only "this is
+		// iteration 2" and nothing about why. It re-derived the same work, produced the same defect,
+		// and the loop burned its iterations on a message-free round trip — which is how "route the
+		// verdict to SSE" produced no visible improvement.
+		//
+		// The reviewer's own diagnosis rides on every step in the chain, not just the first: an
+		// intermediate reviewer needs it too, and suppressing it there would recreate the blind spot
+		// one step later.
+		if feedback != nil {
+			if payload, err := feedback.resultJSON(); err == nil {
+				newRun.Result = payload
+			}
 		}
 		if _, err := db.CreateWorkflowStepRun(ctx, tx, newRun); err != nil {
 			return fmt.Errorf("create chain step run %s: %w", sid, err)
@@ -4661,8 +5147,10 @@ func (r *WorkflowReconciler) pollLoopDecisionChain(ctx context.Context, tx pgx.T
 		if active.ID == "" {
 			return false, nil
 		}
-		// A chain step is complete once it reaches a terminal state.
-		if active.Status != domain.StepRunSucceeded {
+		// Intermediate chain steps must have succeeded; direct upstream dependencies of this
+		// loop_decision may also be failed (e.g. a second rejection verdict on Iteration 1) so
+		// the loop wakes up and re-evaluates.
+		if !loopChainStepReady(*stepDef, cid, active.Status) {
 			return false, nil
 		}
 	}
@@ -4803,4 +5291,71 @@ func imageForRun(resolved string, needsServe bool) string {
 		return db.RuntimeBaseImage()
 	}
 	return strings.TrimSpace(resolved)
+}
+
+// loopFeedback is what a loop-back hands to the steps it re-arms.
+//
+// THE DEFECT THIS CLOSES. Looping a rejected step back to the engineer only helps if the engineer
+// learns WHY. These chain runs were created with no Result at all, so SSE re-entered knowing only
+// "this is iteration N" — it re-derived the same work, produced the same defect, and the loop spent
+// its iterations on a round trip that carried no information. Fixing the ROUTING without this made
+// the loop fire and changed nothing about the outcome.
+//
+// What travels is the rejecting step's own account of itself: its summary (which is where a QA or
+// reviewer explains the failure), its issues list, and its decision. Deliberately NOT the full
+// output — the summary is the reviewer's distilled judgement, and the raw stream would bury it.
+type loopFeedback struct {
+	// FromStep names the step whose judgement this is, so the fixer can tell "QA rejected this" from
+	// "the PR reviewer rejected this".
+	FromStep string   `json:"_loop_feedback_from"`
+	Summary  string   `json:"_loop_feedback_summary,omitempty"`
+	Issues   []string `json:"_loop_feedback_issues,omitempty"`
+	Decision string   `json:"_loop_feedback_decision,omitempty"`
+	// Iteration is the loop generation, so a third pass can see it is the third.
+	Iteration int `json:"_loop_feedback_iteration"`
+}
+
+func (f *loopFeedback) resultJSON() ([]byte, error) { return json.Marshal(f) }
+
+// loopFeedbackFrom collects the rejecting step's judgement from the runs of the steps that feed the
+// loop decision. It reads the FIRST upstream that carries a failure verdict, because that is the
+// step that rejected the work.
+func loopFeedbackFrom(runs map[string]db.WorkflowStepRunRow, step workflow.StepWire, iteration int) *loopFeedback {
+	for _, dep := range step.DependsOn {
+		up, ok := runs[dep]
+		if !ok || len(up.Result) == 0 {
+			continue
+		}
+		var r struct {
+			Summary  string   `json:"_summary"`
+			Output   string   `json:"_output"`
+			Issues   []string `json:"_issues"`
+			Decision string   `json:"_decision"`
+			Verdict  string   `json:"_verdict"`
+		}
+		if err := json.Unmarshal(up.Result, &r); err != nil {
+			continue
+		}
+		summary := strings.TrimSpace(r.Summary)
+		if summary == "" {
+			// A step that reported a decision but no separate summary keeps its judgement in the
+			// output; trim it so one verbose report cannot swallow the next attempt's prompt.
+			summary = trimForSeed(r.Output)
+		}
+		if summary == "" && len(r.Issues) == 0 {
+			continue
+		}
+		decision := r.Decision
+		if decision == "" {
+			decision = r.Verdict
+		}
+		return &loopFeedback{
+			FromStep:  up.StepID,
+			Summary:   summary,
+			Issues:    r.Issues,
+			Decision:  decision,
+			Iteration: iteration + 1,
+		}
+	}
+	return nil
 }

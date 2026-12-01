@@ -186,8 +186,8 @@ func TestTurnCountGateRespectsPerExecutionCap(t *testing.T) {
 func TestTurnCountGateComposesWithBudgetTrigger(t *testing.T) {
 	s := turnGateSession(t, `{"tokens":200,"compact_tiers":[false,true,true],"compact_max_turns":2,"context_compaction":{"recent_turns":2}}`)
 	// Seed enough fresh tokens to cross the escalate tier on the first
-	// call: 120/200 = 60% ≥ 0.5 (escalate).
-	usage := Usage{InputTokens: 120}
+	// call: 160/200 = 80% ≥ 0.75 (escalate).
+	usage := Usage{InputTokens: 160}
 	// lastCompactStep == 0 → turns-since = step ≥ 2 would ALSO satisfy the turn gate, but the budget
 	// trigger runs FIRST and its doCompact success updates lastCompactStep + compactions.
 	got := s.maybeCompact(context.Background(), 2, usage)

@@ -4,7 +4,6 @@ package mcpclient
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -167,22 +166,7 @@ func (m *Manager) connectAttemptRaw(ctx context.Context, spec ServerSpec, protoc
 		return nil, spawn, fmt.Errorf("mcp server %q: tool discovery failed%s: %w", spec.ID, detail, err)
 	}
 
-	conn := &serverConn{spec: spec, client: client, session: session, toolName: make(map[string]string, len(res.Tools))}
-	for _, t := range res.Tools {
-		if t == nil || t.Name == "" {
-			continue
-		}
-		local := ToolName(spec.ID, t.Name)
-		conn.toolName[local] = t.Name
-		def := ToolDef{Name: local, Description: t.Description}
-		if t.InputSchema != nil {
-			schema, serr := json.Marshal(t.InputSchema)
-			if serr == nil {
-				def.ParamsJSON = string(schema)
-			}
-		}
-		conn.defs = append(conn.defs, def)
-	}
+	conn := &serverConn{spec: spec, client: client, session: session, rawTools: res.Tools}
 	return conn, spawn, nil
 }
 

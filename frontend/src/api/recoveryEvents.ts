@@ -30,7 +30,7 @@ export function useStreamRecoveryEvents(opts: UseStreamRecoveryEventsOpts) {
   );
   return useStream({
     name: "recovery-events",
-    stream: (req) => recoveryClient.streamRecoveryEvents(req),
+    stream: (req, opts) => recoveryClient.streamRecoveryEvents(req, opts),
     request,
     getEventId: (resp: StreamRecoveryEventsResponse) => {
       const evt = resp.event;
