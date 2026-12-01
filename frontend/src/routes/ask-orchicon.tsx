@@ -2590,7 +2590,7 @@ function AskOrchiconPage() {
         pairedWidth={fileVisible ? fileRailWidth : null}
       />
       {/* Main chat area — centered column */}
-      <div className="flex flex-1 flex-col min-h-0 min-w-0">
+      <div className="flex flex-1 flex-col min-h-0 min-w-0" data-testid="ask-chat-column">
         {!activeConvId ? (
           /* --- Greeting state: centered + header on mobile --- */
           <div className="flex flex-1 flex-col min-h-0">
