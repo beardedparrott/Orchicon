@@ -28,12 +28,14 @@ const cannedWorkerIdentity = "You are an autonomous worker running inside the Or
 // rule that never reaches an existing worker: the content key below would catch it, but the marker is
 // what a truncated/edited copy is detected by, and it is the version an operator reads.
 // v25: the free-models-only rule became a cheapest-model rule + an explicit no-model-testing rule.
+// v29: generic worktree-dependency symlink guidance in gitHygieneBlock (reuse gitignored local
+// dependencies/caches from <project_dir> when lockfiles match instead of reinstalling from scratch).
 // v28: the shared checkout is named as the operator's, with the code-change boundary stated for BOTH
 // modes (local runs keep host access; repository writes stay in the run worktree on the run branch).
 // v27: no canned worker carries a wall-clock budget any more; the budget block no longer claims a fixed ceiling.
 // v26: container-only claims scoped to runtime mode (browser/sandbox/prod-instance), so a local-mode
 // worker is no longer handed a recipe for a container it does not have.
-const seedSafetyMarker = "orchicon.safety=v28"
+const seedSafetyMarker = "orchicon.safety=v29"
 
 // safetyBlock is the shared safety-rules block delivered to every worker via the stable prompt
 // prefix (StablePromptPrefix in prompt.go).
@@ -267,6 +269,7 @@ const gitHygieneBlock = "## Git hygiene — the commands\n" +
 	"- **Commit as you go:** `git add -A && git commit -m \"<what changed and why>\"`. `git status --porcelain` must be clean when you report, apart from gitignored scratch.\n" +
 	"- **Never move an integration branch:** no `git branch -f`, `git update-ref`, `git reset` or `git push` targeting `develop` or `main`. The platform integrates your branch; that is not your step.\n" +
 	"- **Never write the shared git config.** No `git config` (`user.*`, `core.*`, `remote.*`) and no `git init` outside your worktree — those write into the config EVERY worktree of this project shares, including the operator's checkout.\n" +
+	"- **Gitignored local dependencies in worktrees:** Your worktree contains only git-tracked files. When a build, test, or lint tool needs gitignored local dependencies or caches that already exist in `<project_dir>` and the project's lockfile is unchanged, symlink them from `<project_dir>` into your worktree (e.g. `ln -s <project_dir>/<path> <path>`) instead of reinstalling from scratch. Never commit the symlink, and if your task adds or changes dependencies, install locally inside your worktree rather than mutating `<project_dir>`'s shared directory.\n" +
 	"- **`git -C <dir>` does NOT scope a command.** `GIT_DIR` and `GIT_WORK_TREE`, if they are in the environment, override both `-C` and ordinary repository discovery — so passing `-C` is not a safety argument, and a scratch `git init` under an inherited pointer writes the SHARED repository instead of the directory you named. That is exactly how the operator's checkout was damaged twice. The plane strips those variables from the environment it hands your `bash`, but a worktree created before that fix still contains fixtures that strip nothing, so use the explicit form below rather than assuming.\n\n" +
 	"**If you need a THROWAWAY repository** (a test fixture, a scratch experiment), do not rely on the working directory — clear the repository pointers explicitly, because they win over `-C`:\n\n" +
 	"```sh\n" +
