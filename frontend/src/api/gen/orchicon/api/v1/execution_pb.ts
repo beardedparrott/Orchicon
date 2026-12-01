@@ -2394,6 +2394,25 @@ export class OpsPulse extends Message<OpsPulse> {
    */
   terminal = false;
 
+  /**
+   * recent_text is the worker's last few COMPLETE text lines (oldest first, at most 3, each ≤160 chars).
+   * Unlike `activity`, a tool call does NOT replace them: a worker that is mostly running tools would
+   * otherwise only ever read "▸ bash", which is what the operator saw. It is the state as of this window,
+   * not a delta — a client replaces its copy wholesale.
+   *
+   * @generated from field: repeated string recent_text = 10;
+   */
+  recentText: string[] = [];
+
+  /**
+   * current_tool is the tool the worker is in NOW: set by a tool call and kept across windows until the
+   * worker writes its next complete text line (or the execution ends). `tool_name` is per-window and is
+   * empty on a quiet window even mid-tool, so it cannot drive a "currently running" tag.
+   *
+   * @generated from field: string current_tool = 11;
+   */
+  currentTool = "";
+
   constructor(data?: PartialMessage<OpsPulse>) {
     super();
     proto3.util.initPartial(data, this);
@@ -2411,6 +2430,8 @@ export class OpsPulse extends Message<OpsPulse> {
     { no: 7, name: "tokens_delta", kind: "scalar", T: 3 /* ScalarType.INT64 */ },
     { no: 8, name: "at", kind: "message", T: Timestamp },
     { no: 9, name: "terminal", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+    { no: 10, name: "recent_text", kind: "scalar", T: 9 /* ScalarType.STRING */, repeated: true },
+    { no: 11, name: "current_tool", kind: "scalar", T: 9 /* ScalarType.STRING */ },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): OpsPulse {

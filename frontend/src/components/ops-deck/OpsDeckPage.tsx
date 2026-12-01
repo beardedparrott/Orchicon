@@ -60,6 +60,7 @@ import {
   filterLanes,
   laneSignature,
   opsKeyAction,
+  quickLookOpen,
   pendingStepApprovalFor,
   AHEAD_SECONDS,
   type Ahead,
@@ -118,6 +119,18 @@ export function OpsDeckPage({ search, onSearchChange }: OpsDeckPageProps) {
       if (!execID) return "";
       void pulse.version;
       return pulse.getLatest(execID)?.activity ?? "";
+    },
+    [pulse],
+  );
+  // The pulse's richer state for the same execution: its last few text lines and the
+  // tool it is in now (see doingNow in opsDeck.ts). Same version-read rule as above.
+  const livePulseFor = useCallback(
+    (lane: OpsLane): { lines: string[]; tool: string } => {
+      const execID = lane.active[0]?.executionId;
+      if (!execID) return { lines: [], tool: "" };
+      void pulse.version;
+      const p = pulse.getLatest(execID);
+      return { lines: p?.recentText ?? [], tool: p?.currentTool ?? "" };
     },
     [pulse],
   );
@@ -331,6 +344,8 @@ export function OpsDeckPage({ search, onSearchChange }: OpsDeckPageProps) {
     const onKey = (e: KeyboardEvent) => {
       const action = opsKeyAction(e);
       if (!action) return;
+      // A live popup owns the keyboard outright (it closes itself on Escape).
+      if (quickLookOpen(typeof document === "undefined" ? undefined : document)) return;
       if (action === "escape") {
         if (confirm) setConfirm(null);
         else if (messageRunId) setMessageRunId(undefined);
@@ -509,6 +524,8 @@ export function OpsDeckPage({ search, onSearchChange }: OpsDeckPageProps) {
                       exec?.executionId ? null : "No active execution to message on this run."
                     }
                     liveActivity={liveActivityFor(lane)}
+                    liveLines={livePulseFor(lane).lines}
+                    liveTool={livePulseFor(lane).tool}
                   />
                 );
               })}

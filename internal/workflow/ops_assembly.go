@@ -396,6 +396,10 @@ func opsBuildLane(run db.WorkflowRunRow, st *opsState, now time.Time) *apiv1.Ops
 			active.StartedAt = timestamppb.New(*exec.StartedAt)
 		}
 		active.LastActivity = opsLastActivity(st.texts[exec.ID])
+		if tot, ok := st.usage[exec.ID]; ok {
+			active.CostUsd = tot.CostUSD
+			active.TotalTokens = tot.Tokens
+		}
 		lane.Active = append(lane.Active, active)
 	}
 

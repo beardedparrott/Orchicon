@@ -51,6 +51,9 @@ const (
 	// ~40-char chunks and only a COMPLETE line is publishable, so a partial line has to be held across
 	// chunks — but a worker that never emits a newline must not grow the buffer without bound.
 	opsPulseTextBufMax = 2048
+	// opsPulseRecentMax is how many complete text lines a pulse carries in recent_text. Three is "a tiny bit
+	// more of the stream" (the operator's words) without turning a lane into a transcript.
+	opsPulseRecentMax = 3
 )
 
 // pulseEnvelope is the subset of the execution event envelope the pulse needs. The relay publishes one
@@ -82,7 +85,14 @@ type pulseState struct {
 	buf       string // un-terminated text tail (kept ≤ opsPulseTextBufMax bytes)
 	activity  string // latest COMPLETE line, or "▸ <tool>"
 	toolName  string
-	at        time.Time
+	// recent is the last opsPulseRecentMax COMPLETE text lines, oldest first. A tool call never touches it,
+	// which is the point: `activity` is overwritten by every tool call, so a tool-heavy worker read "▸ bash"
+	// forever and the operator could not see what it was thinking.
+	recent []string
+	// currentTool is STICKY across windows (toolName is per-window): set by a tool call, cleared by the next
+	// complete text line or by a terminal status.
+	currentTool string
+	at          time.Time
 	// lastUpdate is the LRU key: the time this state was last TOUCHED (not the event's own timestamp — a
 	// replayed old event must not make its execution look stale and get evicted).
 	lastUpdate time.Time
@@ -167,12 +177,14 @@ func (a *pulseAggregator) ingest(data []byte) {
 		st.promotePending()
 		if env.ToolName != "" {
 			st.toolName = env.ToolName
+			st.currentTool = env.ToolName
 			st.activity = truncRunes("▸ "+env.ToolName, opsPulseActivityMax)
 		}
 	}
 
 	if isTerminalExecutionStatus(env.Status) {
 		st.promotePending()
+		st.currentTool = ""
 		st.terminal = true
 	}
 }
@@ -223,6 +235,11 @@ func (a *pulseAggregator) ingestText(st *pulseState, chunk string) {
 		if line := lastNonBlankLine(head); line != "" {
 			st.activity = truncRunes(line, opsPulseActivityMax)
 		}
+		// EVERY complete line in this chunk feeds recent_text, not only the last one: a chunk that closes a
+		// three-line paragraph should show the paragraph.
+		for _, l := range strings.Split(head, "\n") {
+			st.pushRecent(l)
+		}
 	}
 	// Bound the partial tail: keep the LAST bytes (the newest text), rune-safe so a multi-byte character is
 	// never split.
@@ -240,8 +257,24 @@ func (a *pulseAggregator) ingestText(st *pulseState, chunk string) {
 func (st *pulseState) promotePending() {
 	if line := lastNonBlankLine(st.buf); line != "" {
 		st.activity = truncRunes(line, opsPulseActivityMax)
+		st.pushRecent(line)
 	}
 	st.buf = ""
+}
+
+// pushRecent appends one complete text line to recent_text (blank lines skipped, each line capped like
+// activity), keeping only the newest opsPulseRecentMax. A new line of text also means the worker is no
+// longer inside the tool it last called, so it clears currentTool.
+func (st *pulseState) pushRecent(line string) {
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return
+	}
+	st.recent = append(st.recent, truncRunes(line, opsPulseActivityMax))
+	if len(st.recent) > opsPulseRecentMax {
+		st.recent = st.recent[len(st.recent)-opsPulseRecentMax:]
+	}
+	st.currentTool = ""
 }
 
 // flush returns a pulse for every execution that CHANGED since the last flush, and forgets the executions
@@ -256,15 +289,18 @@ func (a *pulseAggregator) flush() []*apiv1.OpsPulse {
 			continue
 		}
 		out = append(out, &apiv1.OpsPulse{
-			ExecutionId:    st.execID,
-			WorkflowRunId:  st.runID,
-			ProjectId:      st.projectID,
-			Status:         st.status,
-			Activity:       st.activity,
-			ToolName:       st.toolName,
-			TokensDelta:    0, // no producer publishes token counts on execution events (see file header)
-			At:             timestamppb.New(st.at),
-			Terminal:       st.terminal,
+			ExecutionId:   st.execID,
+			WorkflowRunId: st.runID,
+			ProjectId:     st.projectID,
+			Status:        st.status,
+			Activity:      st.activity,
+			ToolName:      st.toolName,
+			TokensDelta:   0, // no producer publishes token counts on execution events (see file header)
+			At:            timestamppb.New(st.at),
+			Terminal:      st.terminal,
+			// A COPY: the slice is mutated in place by later windows, and the pulse may still be queued.
+			RecentText:  append([]string(nil), st.recent...),
+			CurrentTool: st.currentTool,
 		})
 		st.dirty = false
 		// tool_name is per-WINDOW: the next pulse reports the next window's tool, not a stale one.

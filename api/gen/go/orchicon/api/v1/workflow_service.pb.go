@@ -3538,6 +3538,11 @@ type OpsActiveExecution struct {
 	Status        string                 `protobuf:"bytes,6,opt,name=status,proto3" json:"status,omitempty"`
 	StartedAt     *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
 	LastActivity  string                 `protobuf:"bytes,8,opt,name=last_activity,json=lastActivity,proto3" json:"last_activity,omitempty"` // durable last text block, ≤160 chars, "" if none (pulse supersedes in child 4)
+	// This execution's OWN cost/tokens (SUM over its usage records). OpsLane.cost_usd is the RUN's total — every
+	// execution the run ever had, failed retries included — so on a long-lived run the lane's figure dwarfs the
+	// vitals' "$ / last hour" and reads as a discrepancy unless the current execution's share is shown beside it.
+	CostUsd       float64 `protobuf:"fixed64,9,opt,name=cost_usd,json=costUsd,proto3" json:"cost_usd,omitempty"`
+	TotalTokens   int64   `protobuf:"varint,10,opt,name=total_tokens,json=totalTokens,proto3" json:"total_tokens,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3626,6 +3631,20 @@ func (x *OpsActiveExecution) GetLastActivity() string {
 		return x.LastActivity
 	}
 	return ""
+}
+
+func (x *OpsActiveExecution) GetCostUsd() float64 {
+	if x != nil {
+		return x.CostUsd
+	}
+	return 0
+}
+
+func (x *OpsActiveExecution) GetTotalTokens() int64 {
+	if x != nil {
+		return x.TotalTokens
+	}
+	return 0
 }
 
 type OpsLane struct {
@@ -4233,7 +4252,7 @@ const file_orchicon_api_v1_workflow_service_proto_rawDesc = "" +
 	"\x06status\x18\x04 \x01(\x0e2\x1e.orchicon.api.v1.StepRunStatusR\x06status\x12\x1f\n" +
 	"\vqueue_index\x18\x05 \x01(\x05R\n" +
 	"queueIndex\x12!\n" +
-	"\floop_outcome\x18\x06 \x01(\tR\vloopOutcome\"\xb4\x02\n" +
+	"\floop_outcome\x18\x06 \x01(\tR\vloopOutcome\"\xf2\x02\n" +
 	"\x12OpsActiveExecution\x12!\n" +
 	"\fexecution_id\x18\x01 \x01(\tR\vexecutionId\x12\x1e\n" +
 	"\vstep_run_id\x18\x02 \x01(\tR\tstepRunId\x12\x1b\n" +
@@ -4244,7 +4263,10 @@ const file_orchicon_api_v1_workflow_service_proto_rawDesc = "" +
 	"\x06status\x18\x06 \x01(\tR\x06status\x129\n" +
 	"\n" +
 	"started_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tstartedAt\x12#\n" +
-	"\rlast_activity\x18\b \x01(\tR\flastActivity\"\xd8\x03\n" +
+	"\rlast_activity\x18\b \x01(\tR\flastActivity\x12\x19\n" +
+	"\bcost_usd\x18\t \x01(\x01R\acostUsd\x12!\n" +
+	"\ftotal_tokens\x18\n" +
+	" \x01(\x03R\vtotalTokens\"\xd8\x03\n" +
 	"\aOpsLane\x12.\n" +
 	"\x03run\x18\x01 \x01(\v2\x1c.orchicon.api.v1.WorkflowRunR\x03run\x12#\n" +
 	"\rworkflow_name\x18\x02 \x01(\tR\fworkflowName\x12\x1d\n" +

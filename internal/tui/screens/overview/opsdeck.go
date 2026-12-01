@@ -479,11 +479,32 @@ func (m *Model) laneLines(l *apiv1.OpsLane, accent lipgloss.Color, w int, now ti
 // for this lane. The snapshot is the fallback (first paint, and any lane the feed has not touched yet).
 func (m *Model) lastActivity(l *apiv1.OpsLane) string {
 	for _, a := range l.GetActive() {
-		if p := m.pulseFor(a.GetExecutionId()); p != nil && p.GetActivity() != "" {
-			return strings.ReplaceAll(p.GetActivity(), "\n", " ")
+		p := m.pulseFor(a.GetExecutionId())
+		if p == nil {
+			continue
+		}
+		if s := pulseTail(p); s != "" {
+			return s
 		}
 	}
 	return snapshotActivity(l)
+}
+
+// pulseTail is the one-line tail for a pulse: the worker's last complete text line, prefixed with the
+// tool it is in now ("▸ bash · reading the hub…"). `activity` alone is overwritten by every tool call, so a
+// tool-heavy worker read "▸ bash" and nothing else — recent_text keeps what it last SAID. The tool goes
+// first because it is short and the row truncates from the right. Falls back to `activity` for a pulse
+// from a server that predates recent_text.
+func pulseTail(p *apiv1.OpsPulse) string {
+	rt := p.GetRecentText()
+	if len(rt) == 0 {
+		return strings.ReplaceAll(p.GetActivity(), "\n", " ")
+	}
+	last := strings.ReplaceAll(rt[len(rt)-1], "\n", " ")
+	if tool := p.GetCurrentTool(); tool != "" {
+		return "▸ " + tool + " · " + last
+	}
+	return last
 }
 
 // snapshotActivity is the snapshot's own last_activity — lastActivity's fallback, and the function the

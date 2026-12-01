@@ -28,6 +28,7 @@
 //     leave this modal's socket alive behind the page being opened, which was the original complaint.
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { ExternalLink, X } from "lucide-react";
 
 import { executionKeys, useGetExecution, useStreamExecutionEvents } from "@/api/executions";
@@ -101,10 +102,22 @@ export function HeadsUpExpandedModal({ tile, onClose }: HeadsUpExpandedModalProp
       ? Number(workItem.contextWindow)
       : undefined;
 
-  return (
+  // PORTALED TO <body>, NOT RENDERED IN PLACE. `fixed inset-0` only means "the viewport" when no
+  // ancestor establishes a containing block for fixed descendants — and `backdrop-filter`, `filter`
+  // and `transform` all do. The Ops Deck lane is a `.glass-panel` (backdrop-filter: blur, index.css)
+  // with `overflow-hidden`, so a modal rendered inside it sized itself to the LANE and was clipped by
+  // it: it covered the lane's own Collapse button, hid its Close button, and could not be scrolled
+  // (the body scroll is locked above). Rendering into document.body makes the viewport the containing
+  // block wherever the modal is opened from. React events still bubble through the React tree, which
+  // is why the backdrop and the box below stop propagation where it matters.
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-2 sm:p-4"
-      onClick={onClose}
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-2 sm:p-4"
+      onClick={(e) => {
+        e.stopPropagation();
+        onClose();
+      }}
+      data-testid="heads-up-modal"
       role="dialog"
       aria-modal="true"
       aria-label={`Step ${tile.stepName}`}
@@ -176,6 +189,7 @@ export function HeadsUpExpandedModal({ tile, onClose }: HeadsUpExpandedModalProp
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
