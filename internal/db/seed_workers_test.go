@@ -347,8 +347,8 @@ func TestSeedKeepsSyncingAdoptedWorker(t *testing.T) {
 	}
 	if _, err := ttx.Exec(ctx,
 		`UPDATE worker_versions
-		    SET agents_md = replace(agents_md, 'orchicon.safety=v28', 'orchicon.safety=v0')
-		  WHERE worker_id = $1 AND tenant_id = 'tnt_dev' AND version = 1`, userID); err != nil {
+		    SET agents_md = replace(agents_md, $2, 'orchicon.safety=v0')
+		  WHERE worker_id = $1 AND tenant_id = 'tnt_dev' AND version = 1`, userID, db.SafetyMarker); err != nil {
 		t.Fatalf("stale marker: %v", err)
 	}
 	if err := ttx.Commit(ctx); err != nil {
@@ -367,7 +367,7 @@ func TestSeedKeepsSyncingAdoptedWorker(t *testing.T) {
 		userID).Scan(&agents); err != nil {
 		t.Fatalf("query adopted agents: %v", err)
 	}
-	if !strings.Contains(agents, "orchicon.safety=v28") {
+	if !strings.Contains(agents, db.SafetyMarker) {
 		t.Errorf("adopted worker should have been rolled forward to the current marker, got %q", agents[len(agents)-40:])
 	}
 }
@@ -411,7 +411,7 @@ func TestSeedBaseQACarriesPlaywright(t *testing.T) {
 	for _, want := range []string{
 		"Browser automation (Playwright) — VISUAL verification",
 		"read the screenshot back with your Read tool",
-		"orchicon.safety=v28",
+		db.SafetyMarker,
 	} {
 		if !strings.Contains(agents, want) {
 			t.Errorf("base QA agents_md missing %q", want)
@@ -493,8 +493,8 @@ func TestSeedCannedWorkersCarrySandboxPlaneGuard(t *testing.T) {
 			t.Errorf("canned worker must not carry prod/dev instance wording (contains %q)", forbid)
 		}
 	}
-	if !strings.Contains(agents, "orchicon.safety=v28") {
-		t.Errorf("canned worker must carry the current safety marker (orchicon.safety=v28)")
+	if !strings.Contains(agents, db.SafetyMarker) {
+		t.Errorf("canned worker must carry the current safety marker (%s)", db.SafetyMarker)
 	}
 }
 
@@ -533,7 +533,7 @@ func TestSeedSDLCWorkersAreTimeBoxedWorkhorses(t *testing.T) {
 		if tc.box != "" && !strings.Contains(agents, tc.box) {
 			t.Errorf("%s agents_md missing %q", id, tc.box)
 		}
-		if !strings.Contains(agents, "orchicon.safety=v28") {
+		if !strings.Contains(agents, db.SafetyMarker) {
 			t.Errorf("%s agents_md missing the safety marker", id)
 		}
 		if budget != tc.budget {
@@ -682,7 +682,7 @@ func TestSeedDesignApproverCarriesDesignReviewContract(t *testing.T) {
 		t.Fatalf("query canned Design Approver agents: %v", err)
 	}
 	checks := []string{
-		"orchicon.safety=v28",
+		db.SafetyMarker,
 		"review the design/architecture PLAN only",
 		"plan is sound and complete; implementation may begin",
 		"plan does not meet the bar",
@@ -722,7 +722,7 @@ func TestSeedCodeApproverCarriesCodeReviewContract(t *testing.T) {
 		t.Fatalf("query canned Code Approver agents: %v", err)
 	}
 	checks := []string{
-		"orchicon.safety=v28",
+		db.SafetyMarker,
 		"review the completed IMPLEMENTATION",
 		"do not re-review it",
 		"implementation is done and meets the acceptance criteria",
@@ -760,7 +760,7 @@ func TestSeedDevOpsCarriesMergeConflictResolutionContract(t *testing.T) {
 		t.Fatalf("query canned DevOps agents: %v", err)
 	}
 	checks := []string{
-		"orchicon.safety=v28",
+		db.SafetyMarker,
 		"Merge conflicts — detect AND resolve",
 		"git merge origin/develop",
 		"git add",
@@ -848,13 +848,13 @@ func TestSeedRollForwardPreservesModelRef(t *testing.T) {
 		     labels, published_at, created_at)
 		 SELECT $1, 'tnt_dev', worker_id, 2, 'user version', 'published',
 		        'google/gemini-2.5-pro', role, skills, behavior,
-		        replace(agents_md, 'orchicon.safety=v28', 'orchicon.safety=v0'),
+		        replace(agents_md, $3, 'orchicon.safety=v0'),
 		        context_sources, permissions, gated_tools, budget_overrides,
 		        execution_policy_ref, concurrency_limit, recovery_workflow_ref,
 		        labels, now(), now()
 		   FROM worker_versions
 		  WHERE id = $2 AND tenant_id = 'tnt_dev'`,
-		db.NewID(), v1id); err != nil {
+		db.NewID(), v1id, db.SafetyMarker); err != nil {
 		t.Fatalf("insert published v2: %v", err)
 	}
 	if _, err := ttx.Exec(ctx,
@@ -942,7 +942,7 @@ func TestSeedAutomationResearchTrioSeededWithRoleAndGenericPurposes(t *testing.T
 		if modelRef != "" {
 			t.Errorf("%s model_ref = %q, want empty (runtime_ref retired; dispatch kind derives at run time)", tc.slug, modelRef)
 		}
-		if !strings.Contains(agents, "Sandbox vs plane") || !strings.Contains(agents, "orchicon.safety=v28") {
+		if !strings.Contains(agents, "Sandbox vs plane") || !strings.Contains(agents, db.SafetyMarker) {
 			t.Errorf("%s agents_md missing seed markers", tc.slug)
 		}
 		if !strings.Contains(agents, "Worktree hygiene") {
