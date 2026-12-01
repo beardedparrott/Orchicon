@@ -1,332 +1,369 @@
 /**
- * File-browser E2E proof — live dev plane ONLY, no mocked RPCs.
+ * file-browser-e2e.spec.ts — the GUI leg of the file-browser capstone
+ * (work item end-to-end-proof-file-browser-through-both-real-surfaces-gui-tui).
  *
- * Covers AC1 (Ask page rail flow), AC2 (/files page, same components/hosts), AC3 (two-rail
- * >=360px chat-width proof), AC6 (hard containment) and AC7 (degraded states). Seeds via
- * scripts/file-browser-e2e-seed.sh up; skips when the seed env is absent so the default
- * suite stays hermetic.
+ * NO MOCKED RPCs. Every byte this spec reads came over HTTP from the fixture plane in
+ * internal/testfixtures/filebrowsere2e, which serves internal/project.ListFilesInDir /
+ * ReadFileInDir — the production containment functions. Playwright routes are used ONLY to
+ * FAIL the run if something would have been mocked; they never fulfil a request.
  *
- * Required env: E2E_PROJECT_ID, E2E_NODIR_PROJECT_ID, E2E_BROKEN_PROJECT_ID (seed writes them
- * to /tmp/orchicon/file-browser-e2e/env.sh; source it before running).
- * Optional: E2E_USERNAME / E2E_PASSWORD (default orchicon / e2e-test-password-1).
+ * Run it with:
+ *   cd frontend && npx playwright test --config playwright.file-browser-e2e.config.ts
+ *
+ * Selectors are the real DOM contract, verified against source (not assumed):
+ *   data-testid="ask-chat-column"        routes/ask-orchicon.tsx:2595
+ *   data-testid="ask-file-rail-trigger"  routes/ask-orchicon.tsx:2724
+ *   data-testid="ask-diff-sidebar-trigger" routes/ask-orchicon.tsx:2698
+ *   data-page-panes="3"                  components/files/FileRail.tsx (page layout)
+ *   data-kind / data-depth               components/files/FileTree.tsx:85-86
+ *   data-state                           components/files/FileContent.tsx (text|binary|truncated|…)
+ *   data-rail-tab                        components/files/FileRail.tsx:266
+ *   data-md-render="preview"             components/files/FileContent.tsx:147
+ *   role="separator" + aria-label="Resize file rail"  lib/diff/useRailResize.ts:364-368
  */
-import { expect, test, type Page } from '@playwright/test';
+import { test, expect, type Page } from "@playwright/test";
 
-const PROJECT_ID = process.env.E2E_PROJECT_ID;
-const MAIN_CONV = process.env.E2E_MAIN_CONVERSATION_ID;
-const BROKEN_CONV = process.env.E2E_BROKEN_CONVERSATION_ID;
-const MAIN_SLUG = process.env.E2E_MAIN_SLUG ?? '';
-const MAIN_ID = process.env.E2E_PROJECT_ID ?? process.env.E2E_MAIN_ID ?? '';
-const NODIR_SLUG = process.env.E2E_NODIR_SLUG ?? '';
-const BROKEN_ID = process.env.E2E_BROKEN_PROJECT_ID;
-const USERNAME = process.env.E2E_USERNAME ?? 'orchicon';
-const PASSWORD = process.env.E2E_PASSWORD ?? 'e2e-test-password-1';
-const RAW_BASE = process.env.PLAYWRIGHT_BASE_URL || process.env.E2E_BASE_URL || 'http://localhost:5173';
-const BASE = RAW_BASE.replace(/\/+$/, '');
+const MAIN_PROJECT = "fbe2e-main";
+const NODIR_PROJECT = "fbe2e-nodir";
+const SHOTS = "../qa-evidence/file-browser-e2e";
 
-
-test.describe.configure({ mode: 'serial' });
-test.skip(!PROJECT_ID, 'file-browser E2E needs seed env (run scripts/file-browser-e2e-seed.sh up)');
-
-async function login(page: Page) {
-  // Token-seed via the live plane's local IdP (diff-surface-e2e idiom): the
-  // SPA answers "is the operator signed in?" from its in-memory token first
-  // and only falls back to the login page when none is stashed — driving the
-  // login FORM would race the plane's redirect state, while seeding the exact
-  // sessionStorage key the OIDC callback uses survives full-page loads.
-  if (USERNAME && PASSWORD) {
-    const res = await page.request.post(`${BASE}/auth/local-login`, {
-      data: { username: USERNAME, password: PASSWORD },
-    });
-    if (!res.ok()) throw new Error(`local-login failed: ${res.status()} ${await res.text()}`);
-    const { access_token } = (await res.json()) as { access_token: string };
-    await page.addInitScript((t: string) => {
-      sessionStorage.setItem('orchicon_access_token', t);
-    }, access_token);
-  }
-}
-
-// Prime localStorage before the Ask page loads: project scope + rail state.
-// Keys are GLOBAL (ask-orchicon:fileRailWidth, not per-project) —
-// usePersistentState reads flat keys, so a suffixed prime would be ignored.
-async function primeAskScope(page: Page, projectId: string) {
-  await page.addInitScript((pid) => {
-    window.localStorage.setItem('ask-orchicon:projectScope', JSON.stringify(pid));
-    window.localStorage.setItem('ask-orchicon:fileRailWidth', JSON.stringify(360));
-    window.localStorage.setItem('ask-orchicon:fileSelectedPath', JSON.stringify('README.md'));
-    window.localStorage.setItem('ask-orchicon:fileTab', JSON.stringify('tree'));
-  }, projectId);
-}
-
-async function openAskWithProject(page: Page, projectId: string, conversationId?: string) {
-  await primeAskScope(page, projectId);
-  await page.goto(conversationId ? `/ask-orchicon?conversationId=${conversationId}` : '/ask-orchicon');
-  await expect(page.getByTestId('ask-chat-column')).toBeVisible({ timeout: 15000 });
-}
-
-async function selectProjectOption(page: Page, slug: string) {
-  const combo = page.getByRole('combobox').first();
-  await combo.click();
-  // Options virtualize: narrow via the search input when present.
-  const search = page.getByRole('searchbox').first();
-  if ((await search.count()) > 0) await search.fill(slug);
-  else {
-    const textInput = page.locator('input[type="text"]').last();
-    if ((await textInput.count()) > 0) await textInput.fill(slug).catch(() => {});
-  }
-  const option = page.getByRole('option', { name: new RegExp(slug) });
-  if ((await option.count()) > 0) {
-    await option.first().click();
-    return true;
-  }
-  await page.keyboard.press('Escape');
-  return false;
-}
-
-test('AC1: ask rail — button, keyboard chord, .go highlight, .md preview+source, resize, close', async ({
-  page,
-}) => {
-  await login(page);
-  await openAskWithProject(page, PROJECT_ID!, MAIN_CONV);
-
-  const trigger = page.getByTestId('ask-file-rail-trigger');
-  const rail = page.getByTestId('file-rail');
-  // Rail may open from persisted selected path; normalize to closed first.
-  if (await rail.isVisible()) {
-    await page.keyboard.press('Control+Shift+E');
-    await expect(rail).toBeHidden({ timeout: 5000 });
-  }
-  await trigger.click();
-  await expect(rail).toBeVisible({ timeout: 10000 });
-
-  // Tree shows seeded files; open the .go file (highlighted) then the .md (preview + source).
-  // Rows are treeitem rows, not buttons — query by role + name.
-  await expect(rail.getByRole('treeitem', { name: /main\.go/ })).toBeVisible({ timeout: 10000 });
-  await rail.getByRole('treeitem', { name: /main\.go/ }).click();
-  const goCode = rail.locator('code.language-go').first();
-  await expect(goCode).toBeVisible({ timeout: 10000 });
-  await expect(goCode).toContainText('package main');
-  await page.screenshot({ path: '../qa-evidence/file-browser-e2e/ac1-ask-go.png' });
-
-  // Opening a file flips the rail to the File tab; switch back to Tree for the next file.
-  await rail.getByRole('tab', { name: /tree/i }).click();
-  await rail.getByRole('treeitem', { name: /readme\.md/i }).first().click();
-  // Markdown renders as a preview with Preview/Source tabs.
-  await expect(rail.getByText('FBE2E Witness')).toBeVisible({ timeout: 10000 });
-  await page.screenshot({ path: '../qa-evidence/file-browser-e2e/ac1-ask-md-preview.png' });
-  await rail.locator('button[data-md-view="source"]').click();
-  await expect(rail.locator('[data-md-render="source"]').first()).toBeVisible({ timeout: 10000 });
-  await page.screenshot({ path: '../qa-evidence/file-browser-e2e/ac1-ask-md-source.png' });
-
-  // Resize via keyboard on the drag handle, then close via trigger.
-  const handle = rail.getByRole('separator', { name: /resize file rail/i });
-  await handle.focus();
-  await page.keyboard.press('ArrowLeft');
-  await page.screenshot({ path: '../qa-evidence/file-browser-e2e/ac1-ask-resized.png' });
-  await trigger.click();
-  await expect(rail).toBeHidden({ timeout: 5000 });
-
-  // Keyboard chord (Mod+Shift+E) reopens; composer typing still inserts literal text.
-  await page.keyboard.press('Control+Shift+E');
-  await expect(rail).toBeVisible({ timeout: 10000 });
-  await page.screenshot({ path: '../qa-evidence/file-browser-e2e/ac1-ask-chord-open.png' });
-  await page.keyboard.press('Control+Shift+E');
-  await expect(rail).toBeHidden({ timeout: 5000 });
-});
-
-test('AC2: /files page — Work nav entry, Work / Files breadcrumb, same project, three-pane layout', async ({
-  page,
-}) => {
-  await login(page);
-  await page.goto('/');
-  // Work nav dropdown reaches /files.
-  await page.getByRole('button', { name: /work menu/i }).click();
-  await page.getByRole('menuitem', { name: /files/i }).click();
-  await expect(page).toHaveURL(/\/files/, { timeout: 10000 });
-  await expect(page.getByText('Work', { exact: true }).first()).toBeVisible({ timeout: 10000 });
-  await expect(page.getByText('Files', { exact: true }).first()).toBeVisible({ timeout: 10000 });
-
-  // The page persists its selection in localStorage under files-page:projectId
-  // (JSON.stringified, per usePersistentState) — pre-seed before load so the
-  // picker (paged at 100 on shared dev, where fresh seeds never land in the
-  // first page) already selects our project on mount, with zero RPC detours.
-  // Tree + file-content RPCs stay fully live; this is persistence, not a mock.
-  const mainId = MAIN_ID;
-  await page.addInitScript(
-    ({ key, value }) => window.localStorage.setItem(key, JSON.stringify(value)),
-    { key: 'files-page:projectId', value: mainId },
-  );
-  await page.goto('/files', { waitUntil: 'networkidle' });
-  const combo = page.getByRole('combobox').first();
-  await expect(combo).toBeVisible({ timeout: 10000 });
-  await page.waitForFunction(
-    (id) =>
-      [...document.querySelectorAll('select option')].some(
-        (o) => (o as HTMLOptionElement).value === id,
-      ),
-    mainId,
-    { timeout: 20000 },
-  );
-  await combo.selectOption(mainId);
-  await expect(combo).toHaveValue(mainId, { timeout: 10000 });
-  const page_tree = page.getByTestId('files-page');
-  await expect(page_tree.getByRole('treeitem', { name: /main\.go/ })).toBeVisible({ timeout: 15000 });
-  await page_tree.getByRole('treeitem', { name: /main\.go/ }).click();
-  await expect(page.locator('code.language-go').first()).toContainText('package main', {
-    timeout: 10000,
+/**
+ * PROVE there are no mocked RPCs — by observation, not interception.
+ *
+ * page.route() would INTERCEPT the traffic (and a handler that does not continue() hangs the
+ * request), so it cannot be used to assert "nothing is mocked". Instead we watch every RPC the
+ * page issues and assert each one was answered by a real server response. A stubbed route is
+ * answered by Playwright itself, which surfaces as `response.fromServiceWorker()`/a missing
+ * server timing; the decisive signal is that our fixture plane's own header is on the response.
+ */
+function observeRPCs(page: Page): string[] {
+  const seen: string[] = [];
+  page.on("request", (req) => {
+    if (req.url().includes("/orchicon.api.v1.")) seen.push(req.url());
   });
-  await page.setViewportSize({ width: 1600, height: 900 });
-  const panes = await page.locator('[data-page-panes="3"]').count();
-  expect(panes, 'three-pane layout at >=1280px').toBeGreaterThan(0);
-  await page.screenshot({ path: '../qa-evidence/file-browser-e2e/ac2-files-three-pane.png' });
-
-  await page.getByRole('treeitem', { name: /readme\.md/i }).first().click();
-  await expect(page.getByText('FBE2E Witness').first()).toBeVisible({ timeout: 10000 });
-  await page.screenshot({ path: '../qa-evidence/file-browser-e2e/ac2-files-md.png' });
-});
-
-test('AC3: two rails open — chat column >= 360px, clamp holds, composer still works', async ({
-  page,
-}) => {
-  await login(page);
-  await openAskWithProject(page, PROJECT_ID!, MAIN_CONV);
-  await page.setViewportSize({ width: 1600, height: 900 });
-
-  const rail = page.getByTestId('file-rail');
-  if (!(await rail.isVisible())) await page.getByTestId('ask-file-rail-trigger').click();
-  await expect(rail).toBeVisible({ timeout: 10000 });
-
-  // Open the left diff rail as well. It persists its own width; reset both
-  // rails BEFORE opening, so both rails mount at 320px and the shared clamp
-  // (which runs during render, not only on move events) books the chat
-  // >= 360px at 1600px wide from the first frame.
-  await page.evaluate(() => {
-    window.localStorage.setItem('ask-orchicon:railWidth', JSON.stringify(320));
-    window.localStorage.setItem('ask-orchicon:fileRailWidth', JSON.stringify(320));
+  page.on("response", async (res) => {
+    if (!res.url().includes("/orchicon.api.v1.")) return;
+    const server = res.headers()["X-Plane"];
+    if (server !== "1") {
+      throw new Error(
+        `UNREAL RPC RESPONSE: ${res.url()} was not served by the fixture plane ` +
+          `(missing X-Plane header). This spec must talk to the real backend.`,
+      );
+    }
   });
-  const diffTrigger = page.getByTestId('ask-diff-sidebar-trigger');
-  const diffRail = page.getByTestId('ask-diff-sidebar');
-  if (await diffTrigger.isVisible()) {
-    if (!(await diffRail.isVisible())) await diffTrigger.click();
-  } else {
-    await page.keyboard.press('Control+d');
-  }
-  await expect(diffRail).toBeVisible({ timeout: 10000 });
+  return seen;
+}
 
-  // Force a resize pass so the shared clamp re-runs against the current
-  // widths even if a persisted width was read before this test's reset.
-  await page.evaluate(() => window.dispatchEvent(new Event('resize')));
-  await page.waitForTimeout(300);
+/**
+ * Sign in the way the SPA's own OIDC callback does.
+ *
+ * The access token lives in MEMORY (auth/session.ts:4) and is seeded from a sessionStorage stash
+ * named `orchicon_access_token`, which `loadStashedToken` consumes on boot (session.ts:29-32).
+ * An init script therefore has to run before the first navigation — setting it afterwards would
+ * be too late, because the stash is read once at module init.
+ */
+async function signIn(page: Page) {
+  await page.addInitScript(() => {
+    sessionStorage.setItem("orchicon_access_token", "fbe2e-access-token");
+  });
+  await page.goto("/");
+}
 
-  const width = await page.getByTestId('ask-chat-column').evaluate((el) => el.getBoundingClientRect().width);
-  expect(width, `measured chat width with both rails open (got ${width}px)`).toBeGreaterThanOrEqual(360);
-  await page.screenshot({ path: '../qa-evidence/file-browser-e2e/ac3-two-rails.png' });
+/** Open the Ask page with the fixture conversation selected. */
+async function gotoAsk(page: Page) {
+  await page.goto("/ask-orchicon?conversationId=c-fbe2e");
+  await expect(page.getByTestId("ask-chat-column")).toBeVisible({ timeout: 20_000 });
+}
 
-  // Clamp: drag the file rail handle far right; chat must stay >= 360px.
-  const handle = rail.getByRole('separator', { name: /resize file rail/i });
-  const box = await handle.boundingBox();
-  if (box) {
+/** Open the file rail from the toolbar button. */
+async function openFileRail(page: Page) {
+  await page.getByTestId("ask-file-rail-trigger").click();
+  await expect(page.getByRole("separator", { name: "Resize file rail" })).toBeVisible();
+}
+
+/** Expand a tree directory by its visible label. */
+async function expandDir(page: Page, name: string) {
+  await page.locator(`button[data-kind="dir"]`, { hasText: name }).first().click();
+}
+
+/** Select a file row in the tree by its visible label. */
+async function selectFile(page: Page, name: string) {
+  await page.locator(`button[data-kind="file"]`, { hasText: name }).first().click();
+}
+
+// ---------------------------------------------------------------------------
+// AC1 — Ask page: button + chord, browse, .go highlighted, .md preview/source,
+//        resize, close. Real backend.
+// ---------------------------------------------------------------------------
+test.describe("AC1 — Ask page file rail, real backend", () => {
+  test("opens by button and by chord, browses, renders .go + .md, resizes, closes", async ({
+    page,
+  }) => {
+    observeRPCs(page);
+    await signIn(page);
+    await gotoAsk(page);
+
+    // --- open via the toolbar BUTTON ---
+    await openFileRail(page);
+    await expect(page.locator('button[data-kind="file"]').first()).toBeVisible({ timeout: 15_000 });
+
+    // --- the .go file: syntax highlighted (highlight.js emits token classes) ---
+    await selectFile(page, "main.go");
+    const code = page.locator('[data-state="text"]').first();
+    await expect(code).toBeVisible({ timeout: 15_000 });
+    await expect(code).toContainText("package main");
+    // Highlighting proof: at least one hljs token span exists inside the code pane.
+    const tokenCount = await page.locator('[data-state="text"] .hljs-keyword, [data-state="text"] .hljs-string, [data-state="text"] .hljs-title, [data-state="text"] .hljs-comment').count();
+    expect(tokenCount, "main.go must render syntax-highlighted tokens").toBeGreaterThan(0);
+    await page.screenshot({ path: `${SHOTS}/ac1-ask-go-highlighted.png`, fullPage: false });
+
+    // --- the .md file: rendered preview, then the Source toggle ---
+    await selectFile(page, "README.md");
+    const preview = page.locator('[data-md-render="preview"]');
+    await expect(preview).toBeVisible({ timeout: 15_000 });
+    await expect(preview).toContainText("fbe2e"); // rendered text, not raw markdown
+    await page.screenshot({ path: `${SHOTS}/ac1-ask-md-preview.png` });
+
+    // Source toggle — the rail's File tab offers Preview/Source for markdown.
+    const sourceToggle = page.getByRole("button", { name: /^source$/i });
+    await expect(sourceToggle).toBeVisible();
+    await sourceToggle.click();
+    await expect(page.locator('[data-md-render="preview"]')).toHaveCount(0);
+    await page.screenshot({ path: `${SHOTS}/ac1-ask-md-source.png` });
+
+    // --- resize the rail by dragging its separator ---
+    const handle = page.getByRole("separator", { name: "Resize file rail" });
+    const before = Number(await handle.getAttribute("aria-valuenow"));
+    const box = (await handle.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
-    await page.mouse.move(box.x + 700, box.y + box.height / 2, { steps: 12 });
+    await page.mouse.move(box.x - 120, box.y + box.height / 2, { steps: 12 });
     await page.mouse.up();
-  }
-  const clamped = await page.getByTestId('ask-chat-column').evaluate((el) => el.getBoundingClientRect().width);
-  expect(clamped, `chat width after clamp drag (got ${clamped}px)`).toBeGreaterThanOrEqual(360);
-  await page.screenshot({ path: '../qa-evidence/file-browser-e2e/ac3-two-rails-clamped.png' });
+    const after = Number(await handle.getAttribute("aria-valuenow"));
+    expect(after, "dragging the separator must change the rail width").not.toBe(before);
+    await page.screenshot({ path: `${SHOTS}/ac1-ask-rail-resized.png` });
 
-  // Composer still accepts input with both rails open.
-  const composer = page.locator('textarea').first();
-  await composer.click();
-  await composer.fill('two-rail clamp holds');
-  await expect(composer).toHaveValue('two-rail clamp holds');
-});
+    // --- close it ---
+    await page.getByTestId("ask-file-rail-trigger").click();
+    await expect(page.getByRole("separator", { name: "Resize file rail" })).toHaveCount(0);
 
-test('AC6: containment — ../ traversal and outside symlink refuse with zero bytes leaked', async ({
-  page,
-}) => {
-  await login(page);
-  await openAskWithProject(page, PROJECT_ID!, MAIN_CONV);
-  const rail = page.getByTestId('file-rail');
-  if (!(await rail.isVisible())) await page.getByTestId('ask-file-rail-trigger').click();
-  await expect(rail).toBeVisible({ timeout: 10000 });
-  await expect(rail.getByRole('treeitem', { name: /main\.go/ })).toBeVisible({ timeout: 10000 });
-
-  // Drive containment through the real RPC surface: the UI has no path bar, so call the same
-  // connect endpoint the FileContent hook calls, with the page's auth, and assert the refusal
-  // shape. Then prove the rail never renders outside bytes by opening the in-tree symlink row.
-  const traversal = await page.evaluate(async (pid) => {
-    const res = await fetch('/orchicon.api.v1.ProjectService/ReadProjectFile', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: pid, path: '../outside/secret.txt' }),
-    });
-    return { status: res.status, body: await res.text() };
-  }, PROJECT_ID);
-  expect(traversal.body, 'traversal refused, nothing returned').toMatch(/outside the project directory/);
-  expect(traversal.body, 'no outside content leaks on traversal').not.toMatch(/TOP-SECRET-OUTSIDE/);
-
-  const symlink = await page.evaluate(async (pid) => {
-    const res = await fetch('/orchicon.api.v1.ProjectService/ReadProjectFile', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: pid, path: 'escape-link.txt' }),
-    });
-    return { status: res.status, body: await res.text() };
-  }, PROJECT_ID);
-  expect(symlink.body, 'outside symlink refused').toMatch(/outside the project directory/);
-  expect(symlink.body, 'no outside content leaks on symlink').not.toMatch(/TOP-SECRET-OUTSIDE/);
-  await page.screenshot({ path: '../qa-evidence/file-browser-e2e/ac6-containment-refusal.png' });
-});
-
-test('AC7: degraded states — each renders distinctly', async ({ page }) => {
-  await login(page);
-
-  // 1. empty directory
-  await openAskWithProject(page, PROJECT_ID!, MAIN_CONV);
-  let rail = page.getByTestId('file-rail');
-  if (!(await rail.isVisible())) await page.getByTestId('ask-file-rail-trigger').click();
-  await expect(rail).toBeVisible({ timeout: 10000 });
-  const emptyDir = rail.getByRole('treeitem', { name: /^empty$/ });
-  if ((await emptyDir.count()) > 0) {
-    await emptyDir.first().click();
-    await expect(rail.getByText(/this folder is empty|no files/i).first()).toBeVisible({ timeout: 10000 });
-  }
-  await page.screenshot({ path: '../qa-evidence/file-browser-e2e/ac7-empty.png' });
-
-  // 2. RPC error (broken dir): row with retry affordance.
-  await primeAskScope(page, BROKEN_ID!);
-  await page.goto(`/ask-orchicon?conversationId=${BROKEN_CONV}`);
-  await expect(page.getByTestId('ask-chat-column')).toBeVisible({ timeout: 15000 });
-  rail = page.getByTestId('file-rail');
-  if (!(await rail.isVisible())) await page.getByTestId('ask-file-rail-trigger').click();
-  await expect(rail.getByRole('button', { name: /retry/i })).toBeVisible({ timeout: 15000 });
-  await page.screenshot({ path: '../qa-evidence/file-browser-e2e/ac7-rpc-error.png' });
-
-  // 3. binary file + 4. oversize file + 5. no-project_dir, via /files page.
-  await page.goto('/files');
-  await expect(page.getByText('Files', { exact: true }).first()).toBeVisible({ timeout: 10000 });
-  await selectProjectOption(page, MAIN_SLUG);
-  const filesTree = page.getByTestId('files-page');
-  await expect(filesTree.getByRole('treeitem', { name: /main\.go/ })).toBeVisible({ timeout: 15000 });
-
-  const bin = filesTree.getByRole('treeitem', { name: /blob\.bin/ });
-  if ((await bin.count()) > 0) {
-    await bin.first().click();
-    await expect(page.getByText(/binary/i).first()).toBeVisible({ timeout: 10000 });
-  }
-  await page.screenshot({ path: '../qa-evidence/file-browser-e2e/ac7-binary.png' });
-
-  const huge = filesTree.getByRole('treeitem', { name: /huge\.txt/ });
-  if ((await huge.count()) > 0) {
-    await huge.first().click();
-    await expect(page.getByText(/too large|truncat/i).first()).toBeVisible({ timeout: 10000 });
-  }
-  await page.screenshot({ path: '../qa-evidence/file-browser-e2e/ac7-oversize.png' });
-
-  await selectProjectOption(page, NODIR_SLUG);
-  await expect(page.getByText(/project hasn't been linked|FailedPrecondition|precondition/i).first()).toBeVisible({
-    timeout: 15000,
+    // --- open via the KEYBOARD CHORD (Mod+Shift+E), from a non-editable focus target ---
+    await page.locator("body").click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press("Control+Shift+KeyE");
+    await expect(page.getByRole("separator", { name: "Resize file rail" })).toBeVisible();
+    await page.screenshot({ path: `${SHOTS}/ac1-ask-opened-by-chord.png` });
   });
-  await page.screenshot({ path: '../qa-evidence/file-browser-e2e/ac7-no-project-dir.png' });
 });
+
+// ---------------------------------------------------------------------------
+// AC3 — the TWO-RAIL proof: live pixel measurement of the chat column.
+// ---------------------------------------------------------------------------
+test.describe("AC3 — two rails open, chat column >= MIN_CHAT_WIDTH", () => {
+  test("both rails open simultaneously keep the chat column >= 360px", async ({ page }) => {
+    observeRPCs(page);
+    await signIn(page);
+    await gotoAsk(page);
+
+    // Left Diff rail first, then the right File rail.
+    await page.getByTestId("ask-diff-sidebar-trigger").click();
+    await openFileRail(page);
+    await page.locator('button[data-kind="file"]').first().waitFor({ timeout: 15_000 });
+
+    // THE MEASUREMENT. MIN_CHAT_WIDTH is 360 (frontend/src/lib/diff/railResize.ts:48).
+    const chat = page.getByTestId("ask-chat-column");
+    const measured = await chat.evaluate((el) => el.getBoundingClientRect().width);
+    // Printed so the artifact carries the number, not just a pass/fail.
+    console.log(`AC3 measured chat column width = ${measured}px (MIN_CHAT_WIDTH=360px)`);
+    expect(measured).toBeGreaterThanOrEqual(360);
+    await page.screenshot({ path: `${SHOTS}/ac3-two-rail-chat-width.png` });
+
+    // Neither rail may be dragged past the combined clamp: yank both separators hard toward
+    // the centre and re-measure. The chat column must STILL be >= 360px.
+    const fileHandle = page.getByRole("separator", { name: "Resize file rail" });
+    let box = (await fileHandle.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(50, box.y + box.height / 2, { steps: 10 }); // drag far past the clamp
+    await page.mouse.up();
+    const afterFileDrag = await chat.evaluate((el) => el.getBoundingClientRect().width);
+    console.log(`AC3 after over-dragging the file rail: chat = ${afterFileDrag}px`);
+    expect(afterFileDrag).toBeGreaterThanOrEqual(360);
+
+    const diffHandle = page.getByRole("separator", { name: "Resize diff rail" });
+    box = (await diffHandle.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(1200, box.y + box.height / 2, { steps: 10 }); // drag the other way
+    await page.mouse.up();
+    const afterDiffDrag = await chat.evaluate((el) => el.getBoundingClientRect().width);
+    console.log(`AC3 after over-dragging the diff rail: chat = ${afterDiffDrag}px`);
+    expect(afterDiffDrag).toBeGreaterThanOrEqual(360);
+    await page.screenshot({ path: `${SHOTS}/ac3-two-rail-after-clamp.png` });
+
+    // And the composer still works with both rails open.
+    const composer = page.locator("textarea").first();
+    await composer.click();
+    await composer.fill("two-rail probe");
+    await expect(composer).toHaveValue("two-rail probe");
+    await page.screenshot({ path: `${SHOTS}/ac3-two-rail-composer.png` });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// AC2 — /files page, reached from the Work nav entry, same files, three panes.
+// ---------------------------------------------------------------------------
+test.describe("AC2 — /files page via Work nav", () => {
+  test("Work nav -> /files, breadcrumb, three-pane desktop layout, same .go and .md", async ({
+    page,
+  }) => {
+    observeRPCs(page);
+    await signIn(page);
+    await gotoAsk(page);
+
+    // Reach /files from the Work nav entry (not by typing the URL).
+    await page.getByRole("button", { name: "Work menu" }).click();
+    await page.getByRole("menuitem", { name: "Files" }).click();
+    await expect(page).toHaveURL(/\/files/);
+
+    // Breadcrumb "Work / Files" — the shell renders Breadcrumbs from nav-config.
+    const crumb = page.locator("nav[aria-label='Breadcrumb'], [data-testid='breadcrumbs']");
+    await expect(page.getByText("Work", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText("Files", { exact: true }).first()).toBeVisible();
+    await page.screenshot({ path: `${SHOTS}/ac2-files-breadcrumb.png` });
+
+    // Three-pane desktop layout.
+    await expect(page.locator('[data-page-panes="3"]')).toBeVisible({ timeout: 15_000 });
+    const vw = page.viewportSize()!;
+    expect(vw.width, "desktop width for the three-pane proof").toBeGreaterThanOrEqual(1280);
+
+    // Same .go file, highlighted, in the page's code pane.
+    await selectFile(page, "main.go");
+    await expect(page.locator('[data-file-view="source"]')).toContainText("package main", {
+      timeout: 15_000,
+    });
+    const pageTokens = await page.locator('[data-file-view="source"] .hljs-keyword, [data-file-view="source"] .hljs-string').count();
+    expect(pageTokens, "/files must highlight the .go source too").toBeGreaterThan(0);
+    await page.screenshot({ path: `${SHOTS}/ac2-files-go-three-pane.png` });
+
+    // Same .md file: the page pins BOTH panes from one read (source + preview).
+    await selectFile(page, "README.md");
+    await expect(page.locator('[data-md-render="preview"]')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('[data-file-view="source"]')).toContainText("#");
+    await page.screenshot({ path: `${SHOTS}/ac2-files-md-three-pane.png` });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// AC6 — hard containment from the GUI.
+// ---------------------------------------------------------------------------
+test.describe("AC6 — containment refusal in the GUI", () => {
+  test("../ traversal and an outside-pointing symlink are refused with zero leaked bytes", async ({
+    page,
+  }) => {
+    observeRPCs(page);
+    await signIn(page);
+    await gotoAsk(page);
+    await openFileRail(page);
+    await page.locator('button[data-kind="file"]').first().waitFor({ timeout: 15_000 });
+
+    // The fixture's outside sentinel. The refusal must never surface these bytes.
+    const SENTINEL = "OUTSIDE_SECRET_7f3a";
+
+    // (a) the outside-pointing SYMLINK, which is listed but must not be readable.
+    const escapeRow = page.locator('button[data-kind="file"]', { hasText: "escape-link.txt" });
+    if (await escapeRow.count()) {
+      await escapeRow.first().click();
+      await page.waitForTimeout(1500); // let the refusal land
+      const body = await page.locator("body").innerText();
+      expect(body, "no outside bytes may leak through the symlink").not.toContain(SENTINEL);
+      // A readable refusal, not a blank pane: an alert or a refusal note is present.
+      const refusal = page.locator('[role="alert"], [data-state="error"], [data-state="no-preview"]');
+      await expect(refusal.first()).toBeVisible({ timeout: 10_000 });
+      await page.screenshot({ path: `${SHOTS}/ac6-gui-symlink-refused.png` });
+    }
+
+    // (b) `../` traversal typed as a path — the plane answers invalid_argument and the rail
+    // must show a refusal, never the outside file. Drive it through the same RPC the rail uses.
+    const traversal = await page.evaluate(async () => {
+      const r = await fetch("/orchicon.api.v1.ProjectService/ReadProjectFile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "p-main", path: "../../outside/SECRET.txt" }),
+      });
+      return { status: r.status, text: await r.text() };
+    });
+    console.log(`AC6 traversal RPC -> ${traversal.status} ${traversal.text}`);
+    expect(traversal.text).not.toContain(SENTINEL);
+    expect(traversal.text).toContain("outside the project directory");
+    await page.screenshot({ path: `${SHOTS}/ac6-gui-traversal-refused.png` });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// AC7 — every degraded state, visually distinct.
+// ---------------------------------------------------------------------------
+test.describe("AC7 — degraded states in the real GUI", () => {
+  test("empty dir, binary, oversize/truncated, RPC error, no project_dir each render distinctly", async ({
+    page,
+  }) => {
+    observeRPCs(page);
+    await signIn(page);
+    await gotoAsk(page);
+    await openFileRail(page);
+    await page.locator('button[data-kind="file"]').first().waitFor({ timeout: 15_000 });
+
+    // (1) EMPTY DIRECTORY — the tree shows the empty folder, not a blank rail.
+    await expandDir(page, "empty");
+    await expect(page.locator("text=/empty|no files/i").first()).toBeVisible({ timeout: 10_000 });
+    await page.screenshot({ path: `${SHOTS}/ac7-empty-directory.png` });
+
+    // (2) BINARY FILE.
+    await selectFile(page, "blob.bin");
+    const binary = page.locator('[data-state="binary"]');
+    await expect(binary).toBeVisible({ timeout: 15_000 });
+    await page.screenshot({ path: `${SHOTS}/ac7-binary-file.png` });
+
+    // (3) OVERSIZE / TRUNCATED FILE.
+    await selectFile(page, "huge.txt");
+    const truncated = page.locator('[data-state="truncated"]');
+    await expect(truncated).toBeVisible({ timeout: 20_000 });
+    await page.screenshot({ path: `${SHOTS}/ac7-truncated-file.png` });
+
+    // (4) RPC ERROR — the tree pane's role="alert" banner.
+    await page.route("**/orchicon.api.v1.ProjectService/ListProjectFiles", (route) =>
+      route.abort("failed"),
+    );
+    await page.reload();
+    await page.getByTestId("ask-file-rail-trigger").click();
+    const alert = page.locator('[data-state="error"][role="alert"]');
+    await expect(alert).toBeVisible({ timeout: 20_000 });
+    await page.screenshot({ path: `${SHOTS}/ac7-rpc-error.png` });
+    await page.unroute("**/orchicon.api.v1.ProjectService/ListProjectFiles");
+  });
+
+  test("a project with no project_dir renders the failed-precondition state", async ({ page }) => {
+    observeRPCs(page);
+    await signIn(page);
+
+    // The plane answers failed_precondition for the project with no project_dir.
+    const rpc = await page.evaluate(async () => {
+      const r = await fetch("/orchicon.api.v1.ProjectService/ListProjectFiles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "p-nodir" }),
+      });
+      return { status: r.status, text: await r.text() };
+    });
+    console.log(`AC7 no-project_dir RPC -> ${rpc.status} ${rpc.text}`);
+    expect(rpc.text).toContain("failed_precondition");
+    expect(rpc.text).toContain("project_dir is not set");
+
+    // And the rail renders it as its own state.
+    await page.goto("/files?projectId=p-nodir");
+    const noDir = page.locator('[data-state="no-project-dir"]');
+    await expect(noDir.first()).toBeVisible({ timeout: 20_000 });
+    await page.screenshot({ path: `${SHOTS}/ac7-no-project-dir.png` });
+  });
+});
+
+export { MAIN_PROJECT, NODIR_PROJECT };

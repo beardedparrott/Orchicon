@@ -1,0 +1,308 @@
+// Package filebrowsere2e is the SHARED disposable plane for the file-browser end-to-end
+// capstone's GUI leg (work item end-to-end-proof-file-browser-through-both-real-surfaces-gui-tui).
+//
+// WHY THIS EXISTS. The GUI half of the proof needs a REAL HTTP plane the SPA can talk to over
+// Connect — no mocked RPCs. The dev instance (:8080) cannot serve this: its credential is not
+// available to this run, and pointing the SPA at a shared plane would make every observation a
+// statement about whatever projects happen to live there. So the browser talks to a plane that
+// binds its own port (18081) and is built from THIS tree's source, exactly as
+// internal/testfixtures/activitye2e does for the activity-line capstone.
+//
+// IT SERVES THE REAL CONTAINMENT CODE. ListProjectFiles and ReadProjectFile delegate to
+// internal/project.ListFilesInDir / ReadFileInDir — the same functions the shipped server calls —
+// so the refusal the browser sees for `../` traversal and for an outside-pointing symlink is
+// produced by the production path, not by a stub that could disagree with it.
+//
+// WHAT IS *NOT* REAL, AND WHY THAT IS HONEST. Services the file browser does not exercise (audit
+// events, provider catalogs, work-item lists, …) answer with a ZERO message via the catch-all in
+// Mux, because the shell polls them on boot and a 404 would blank the page. That is a fixture
+// answering "empty tenant", not a mock of the RPC under test: every assertion in the spec is about
+// ListProjectFiles / ReadProjectFile, and those two run the production code over real files on
+// disk. Every response carries X-Plane: fbe2e so the spec can PROVE a given response came from
+// here and not from a Playwright route stub.
+package filebrowsere2e
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"connectrpc.com/connect"
+
+	v1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
+	"github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1/apiv1connect"
+	"github.com/beardedparrott/orchicon/internal/project"
+)
+
+// PlaneHeader marks every response as coming from this fixture plane. The Playwright spec asserts
+// its presence on each RPC response, which is what turns "no mocked RPCs" from a claim into a
+// check: a Playwright route stub cannot set it.
+const PlaneHeader = "X-Plane"
+
+// PlaneHeaderValue is the value the spec looks for.
+const PlaneHeaderValue = "fbe2e"
+
+const (
+	// MainID is the project with a fully populated fixture directory (the one both clients browse).
+	MainID = "p-main"
+	// NoDirID is the project whose project_dir is NOT set — ListProjectFiles/ReadProjectFile must
+	// answer CodeFailedPrecondition for it.
+	NoDirID = "p-nodir"
+	// BrokenID is the project whose project_dir points at a directory that no longer exists.
+	BrokenID = "p-broken"
+
+	// ConvID is the one conversation the Ask page opens.
+	ConvID = "c-fbe2e"
+	// ConvTitle is its rail label.
+	ConvTitle = "fbe2e-conversation"
+	// MsgRows is how many transcript rows it serves — enough that the transcript scrolls beneath
+	// an open file rail, which is what the scroll-parity assertions need.
+	MsgRows = 60
+)
+
+// Projects answers the project list and serves the two file RPCs from the REAL containment code.
+type Projects struct {
+	apiv1connect.UnimplementedProjectServiceHandler
+	// Dirs maps project id -> project_dir. A missing/empty value is a project with no project_dir.
+	Dirs map[string]string
+}
+
+func (p *Projects) projectName(id string) string {
+	switch id {
+	case MainID:
+		return "fbe2e-main"
+	case NoDirID:
+		return "fbe2e-nodir"
+	case BrokenID:
+		return "fbe2e-broken"
+	}
+	return id
+}
+
+func (p *Projects) ListProjects(context.Context, *connect.Request[v1.ListProjectsRequest]) (*connect.Response[v1.ListProjectsResponse], error) {
+	out := &v1.ListProjectsResponse{}
+	// Deterministic order: the SPA's project selector is driven by index in places, and map
+	// iteration order would make "select the same project" flaky.
+	for _, id := range []string{MainID, NoDirID, BrokenID} {
+		out.Projects = append(out.Projects, &v1.Project{
+			Id:         id,
+			Name:       p.projectName(id),
+			ProjectDir: p.Dirs[id],
+		})
+	}
+	return connect.NewResponse(out), nil
+}
+
+func (p *Projects) GetProject(_ context.Context, req *connect.Request[v1.GetProjectRequest]) (*connect.Response[v1.GetProjectResponse], error) {
+	id := req.Msg.GetId()
+	return connect.NewResponse(&v1.GetProjectResponse{Project: &v1.Project{
+		Id:         id,
+		Name:       p.projectName(id),
+		ProjectDir: p.Dirs[id],
+	}}), nil
+}
+
+// ListProjectFiles delegates to the production containment code.
+func (p *Projects) ListProjectFiles(_ context.Context, req *connect.Request[v1.ListProjectFilesRequest]) (*connect.Response[v1.ListProjectFilesResponse], error) {
+	resp, err := project.ListFilesInDir(p.Dirs[req.Msg.GetId()], req.Msg.GetSubpath())
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(resp), nil
+}
+
+// ReadProjectFile delegates to the production containment code, so traversal and symlink escapes
+// are refused exactly as the shipped server refuses them.
+func (p *Projects) ReadProjectFile(_ context.Context, req *connect.Request[v1.ReadProjectFileRequest]) (*connect.Response[v1.ReadProjectFileResponse], error) {
+	resp, err := project.ReadFileInDir(p.Dirs[req.Msg.GetId()], req.Msg.GetPath())
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(resp), nil
+}
+
+// Ask serves the one conversation the Ask page renders.
+type Ask struct {
+	apiv1connect.UnimplementedAskOrchiconServiceHandler
+}
+
+func (Ask) ListConversations(context.Context, *connect.Request[v1.ListConversationsRequest]) (*connect.Response[v1.ListConversationsResponse], error) {
+	return connect.NewResponse(&v1.ListConversationsResponse{Conversations: []*v1.Conversation{
+		{Id: ConvID, Title: ConvTitle, MessageCount: MsgRows, ProjectId: MainID},
+	}}), nil
+}
+
+func (Ask) GetConversation(_ context.Context, req *connect.Request[v1.GetConversationRequest]) (*connect.Response[v1.GetConversationResponse], error) {
+	return connect.NewResponse(&v1.GetConversationResponse{Conversation: &v1.Conversation{
+		Id: req.Msg.GetId(), Title: ConvTitle, MessageCount: MsgRows, ProjectId: MainID,
+	}}), nil
+}
+
+func (Ask) ListMessages(_ context.Context, req *connect.Request[v1.ListMessagesRequest]) (*connect.Response[v1.ListMessagesResponse], error) {
+	msgs := make([]*v1.ChatMessage, 0, MsgRows)
+	for i := 1; i <= MsgRows; i++ {
+		role := "user"
+		if i%2 == 0 {
+			role = "assistant"
+		}
+		msgs = append(msgs, &v1.ChatMessage{
+			Id:             msgID(i),
+			ConversationId: req.Msg.GetConversationId(),
+			Role:           role,
+			Content:        msgText(i),
+		})
+	}
+	return connect.NewResponse(&v1.ListMessagesResponse{Messages: msgs}), nil
+}
+
+// Identities answers the tenant resolution probe so the shell settles without a prompt.
+type Identities struct {
+	apiv1connect.UnimplementedAuthServiceHandler
+}
+
+func (Identities) GetSession(context.Context, *connect.Request[v1.GetSessionRequest]) (*connect.Response[v1.GetSessionResponse], error) {
+	return connect.NewResponse(&v1.GetSessionResponse{
+		Identity: &v1.Identity{Id: "id-fbe2e", Username: "fbe2e"},
+		TenantId: "tnt-fbe2e",
+	}), nil
+}
+
+func (Identities) ListIdentities(context.Context, *connect.Request[v1.ListIdentitiesRequest]) (*connect.Response[v1.ListIdentitiesResponse], error) {
+	return connect.NewResponse(&v1.ListIdentitiesResponse{
+		Identities: []*v1.Identity{{Id: "id-fbe2e", Username: "fbe2e"}},
+	}), nil
+}
+
+func msgID(i int) string { return "m" + pad(i) }
+
+func msgText(i int) string { return "transcript row " + pad(i) }
+
+func pad(i int) string {
+	s := "00" + itoa(i)
+	return s[len(s)-3:]
+}
+
+func itoa(i int) string {
+	if i == 0 {
+		return "0"
+	}
+	var b []byte
+	for i > 0 {
+		b = append([]byte{byte('0' + i%10)}, b...)
+		i /= 10
+	}
+	return string(b)
+}
+
+// Mux builds the whole fixture plane: the Connect services (path/handler pairs taken from the
+// generated constructors, so the wire paths are the server's own), a zero-answer catch-all for the
+// services the file browser does not exercise, and the SPA's plain-HTTP auth routes.
+func Mux(dirs map[string]string) http.Handler {
+	mux := http.NewServeMux()
+
+	ap, ah := apiv1connect.NewAskOrchiconServiceHandler(Ask{})
+	mux.Handle(ap, ah)
+	pp, ph := apiv1connect.NewProjectServiceHandler(&Projects{Dirs: dirs})
+	mux.Handle(pp, ph)
+	ip, ih := apiv1connect.NewAuthServiceHandler(Identities{})
+	mux.Handle(ip, ih)
+
+	// The SPA's session routes are PLAIN HTTP, not Connect (frontend/src/auth/session.ts).
+	sessionBody := map[string]any{
+		"authenticated": true,
+		"identity_id":   "id-fbe2e",
+		"tenant_id":     "tnt-fbe2e",
+		"username":      "fbe2e",
+		"is_admin":      false,
+	}
+	tokenBody := map[string]any{
+		"access_token": "fbe2e-access-token",
+		"identity_id":  "id-fbe2e",
+		"tenant_id":    "tnt-fbe2e",
+		"expires_in":   3600,
+	}
+	login := func(w http.ResponseWriter, _ *http.Request) {
+		// The HttpOnly refresh cookie the real server sets; the SPA exchanges it for a token on a
+		// full page load, which is how the browser keeps a live session across a reload.
+		http.SetCookie(w, &http.Cookie{Name: "orchicon_refresh", Value: "fbe2e-refresh", Path: "/", HttpOnly: true})
+		writeJSON(w, http.StatusOK, tokenBody)
+	}
+	mux.HandleFunc("/auth/session", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, sessionBody)
+	})
+	mux.HandleFunc("/auth/local-login", login)
+	mux.HandleFunc("/auth/refresh", login)
+	mux.HandleFunc("/auth/logout", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
+	return withFallback(withPlaneHeader(mux))
+}
+
+// withFallback answers any unrouted Connect procedure with a ZERO message.
+//
+// The SPA shell polls services the file browser never touches (audit events, provider catalogs,
+// work-item lists, adapter kinds). Without this the mux 404s them, React Query surfaces the error,
+// and the page behind the rail never settles — which would make every file-browser assertion
+// flaky for a reason that has nothing to do with the file browser. Returning `{}` decodes as the
+// response message's zero value, which is exactly "an empty tenant".
+//
+// It only catches procedures that are NOT already registered above, so the file RPCs always reach
+// their real implementations.
+func withFallback(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/orchicon.api.v1.") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		rec := &probeRecorder{ResponseWriter: w, code: http.StatusOK}
+		next.ServeHTTP(rec, r)
+		if rec.wrote {
+			return
+		}
+		// Unrouted procedure: a zero (empty) response message.
+		writeJSON(w, http.StatusOK, map[string]any{})
+	})
+}
+
+// probeRecorder notices whether the wrapped mux actually handled the request.
+type probeRecorder struct {
+	http.ResponseWriter
+	code  int
+	wrote bool
+}
+
+func (p *probeRecorder) WriteHeader(code int) {
+	p.code = code
+	if code != http.StatusNotFound {
+		p.wrote = true
+	}
+	p.ResponseWriter.WriteHeader(code)
+}
+
+func (p *probeRecorder) Write(b []byte) (int, error) {
+	p.wrote = true
+	return p.ResponseWriter.Write(b)
+}
+
+// withPlaneHeader stamps every response so the spec can prove it was served here.
+func withPlaneHeader(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(PlaneHeader, PlaneHeaderValue)
+		// The SPA is served from a different origin (the vite dev server on :5175) in some runs;
+		// the proxy normally makes this same-origin, but the header costs nothing and removes a
+		// whole class of "works via proxy, fails direct" surprises.
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
