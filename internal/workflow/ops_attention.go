@@ -65,29 +65,43 @@ func opsBuildAttention(st *opsState, runs []db.WorkflowRunRow, in opsInput) []*a
 	}
 
 	// --- Tier-2 tool approvals -------------------------------------------
-	// The approval store is keyed by execution and carries no project/run, so the chain is
-	// resolved through the execution row when that execution belongs to a live lane.
+	// The approval store is keyed by execution and carries no tenant, project or run: it is the
+	// PROCESS-WIDE feed ExecutionService hands out (PendingApprovalRequests), spanning every tenant.
+	// An approval row therefore has to be RESOLVED through the execution it names before it may
+	// appear here — the tenant scope, the project filter and the breadcrumb all depend on that
+	// chain. An approval whose execution is not one of the caller's live-lane executions is DROPPED
+	// rather than emitted unscoped: emitting it leaked another tenant's pending approvals into every
+	// snapshot and ignored project_id.
 	for _, ap := range in.approvals {
 		if ap == nil {
+			continue
+		}
+		// st.execs is loaded with a tenant-scoped query, so an execution missing here is not one of
+		// the caller's own rows: another tenant's approval, or one on a run that is no longer live.
+		// Dropping it is what stops the process-wide approval store leaking across tenants.
+		exec, ok := st.execs[ap.GetExecutionId()]
+		if !ok {
+			continue
+		}
+		run, ok := runByID[exec.WorkflowRunID]
+		if !ok {
+			continue
+		}
+		if in.projectID != "" && run.ProjectID != in.projectID {
 			continue
 		}
 		a := &apiv1.OpsAttention{
 			Kind:           opsAttentionToolApproval,
 			Severity:       opsSeverityApproval,
+			Breadcrumb:     opsBuildBreadcrumb(run.ProjectID, run.WorkItemID, st),
+			ProjectId:      run.ProjectID,
+			WorkflowRunId:  run.ID,
 			ExecutionId:    ap.GetExecutionId(),
 			ToolApprovalId: ap.GetRequestId(),
 			Detail:         toolApprovalDetail(ap),
 		}
 		if ap.GetRequestedAt() != nil {
 			a.CreatedAt = timestamppb.New(ap.GetRequestedAt().AsTime())
-		}
-		if exec, ok := st.execs[ap.GetExecutionId()]; ok {
-			a.ProjectId = exec.ProjectID
-			if run, ok := runByID[exec.WorkflowRunID]; ok {
-				a.WorkflowRunId = run.ID
-				a.ProjectId = run.ProjectID
-				a.Breadcrumb = opsBuildBreadcrumb(run.ProjectID, run.WorkItemID, st)
-			}
 		}
 		out = append(out, a)
 	}

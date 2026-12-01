@@ -106,6 +106,13 @@ type opsFixture struct {
 	execID     string
 	// approvalStepRunID is the step run in approval_pending (AC7).
 	approvalStepRunID string
+	// approvalExecID is the execution behind the projectB approval lane. A Tier-2 tool approval
+	// resolves its project/breadcrumb through the execution it names, so the fixture needs a real
+	// execution row per lane a tool approval is seeded against (AC7 tool-approval half).
+	approvalExecID string
+	// otherExecID is the second tenant's execution. Its pending approval must never surface: the
+	// approval store is process-wide and carries no tenant of its own.
+	otherExecID string
 }
 
 // opsSeedProject creates a project with the given id/name.
@@ -198,6 +205,8 @@ func seedOpsFixture(t *testing.T, pool *db.Pool) *opsFixture {
 		workerName:        "Ops Runner",
 		execID:            "exec_ops_running",
 		approvalStepRunID: "wsr_ops_approval_step",
+		approvalExecID:    "exec_ops_approval",
+		otherExecID:       "exec_ops_other",
 	}
 
 	// Two projects in the caller's tenant, plus a second tenant entirely.
@@ -276,10 +285,20 @@ func seedOpsFixture(t *testing.T, pool *db.Pool) *opsFixture {
 		CurrentStep: "plan", RunContext: []byte("{}"), WorkItemID: f.featureID,
 		RuntimeImage: "base", StartedAt: timePtr(time.Now().Add(-10 * time.Minute).UTC()),
 	})
+	// The execution behind the approval step, so a Tier-2 tool approval raised against this
+	// execution resolves to projectB (and to the feature work item's breadcrumb).
+	opsSeedExecution(t, pool, db.ExecutionRow{
+		ID: f.approvalExecID, TenantID: f.tenantID, ProjectID: f.projectB,
+		WorkerID: f.workerID, WorkerVersion: 3, AdapterID: strptr("adp_ops"),
+		Status: domain.ExecutionRunning, HealthState: "healthy",
+		WorkflowRunID: f.runApprovalID, WorkflowStepID: f.approvalStepRunID,
+		StartedAt: timePtr(time.Now().Add(-9 * time.Minute).UTC()),
+	})
 	opsSeedStepRun(t, pool, db.WorkflowStepRunRow{
 		ID: f.approvalStepRunID, TenantID: f.tenantID, WorkflowRunID: f.runApprovalID,
 		StepID: "plan", StepName: "Plan", StepKind: domain.StepKindApproval,
 		Status: domain.StepRunApprovalPending, Iteration: 1, Result: []byte("{}"),
+		WorkerExecutionID: f.approvalExecID,
 	})
 
 	// Incoming: one scheduled 10 minutes ahead, one recurring 30 hours ahead, one ephemeral that
@@ -302,11 +321,26 @@ func seedOpsFixture(t *testing.T, pool *db.Pool) *opsFixture {
 		Ephemeral: true, ScheduledStartAt: timePtr(now.Add(5 * time.Minute)),
 	})
 
-	// The second tenant's live run must never surface in the caller's snapshot.
+	// The second tenant's live run must never surface in the caller's snapshot. It carries a step
+	// run and an execution so a process-wide tool approval naming THAT execution has something to
+	// resolve against — and still must not appear.
 	opsSeedRun(t, pool, "tnt_opsdeck_other", db.WorkflowRunRow{
 		ID: "wfr_other_running", TenantID: "tnt_opsdeck_other", WorkflowID: "wf_ops_a",
 		WorkflowVersion: 1, ProjectID: "prj_other", Status: domain.WorkflowRunRunning,
 		CurrentStep: "plan", RunContext: []byte("{}"), RuntimeImage: "base",
+		StartedAt: timePtr(now.Add(-1 * time.Minute)),
+	})
+	opsSeedStepRun(t, pool, db.WorkflowStepRunRow{
+		ID: "wsr_other_running", TenantID: "tnt_opsdeck_other", WorkflowRunID: "wfr_other_running",
+		StepID: "plan", StepName: "Plan", StepKind: domain.StepKindTask,
+		Status: domain.StepRunRunning, Iteration: 1, Result: []byte("{}"),
+		WorkerExecutionID: f.otherExecID,
+	})
+	opsSeedExecution(t, pool, db.ExecutionRow{
+		ID: f.otherExecID, TenantID: "tnt_opsdeck_other", ProjectID: "prj_other",
+		WorkerID: "wkr_other", WorkerVersion: 1, AdapterID: strptr("adp_ops"),
+		Status: domain.ExecutionRunning, HealthState: "healthy",
+		WorkflowRunID: "wfr_other_running", WorkflowStepID: "wsr_other_running",
 		StartedAt: timePtr(now.Add(-1 * time.Minute)),
 	})
 

@@ -10,6 +10,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
 	"github.com/beardedparrott/orchicon/internal/db"
@@ -430,7 +431,8 @@ func opsIncomingString(snap *apiv1.OpsSnapshot) string {
 func opsAttentionString(snap *apiv1.OpsSnapshot) string {
 	parts := make([]string, 0, len(snap.GetAttention()))
 	for _, a := range snap.GetAttention() {
-		parts = append(parts, a.GetKind()+"/"+a.GetStepRunId())
+		parts = append(parts, a.GetKind()+"/step="+a.GetStepRunId()+"/exec="+a.GetExecutionId()+
+			"/approval="+a.GetToolApprovalId()+"/project="+a.GetProjectId())
 	}
 	return strings.Join(parts, ", ")
 }
@@ -492,4 +494,138 @@ func TestOpsSnapshotProjectFilter(t *testing.T) {
 	if opsFindIncoming(snapB, f.scheduledItemID) != nil {
 		t.Errorf("AC9 the project-A scheduled item must NOT appear under the project-B filter")
 	}
+}
+
+// --- AC7 (tool-approval half) + AC9: Tier-2 tool approvals are tenant- and project-scoped ----
+
+// opsCallSnapshotWithApprovals drives the handler with the process-wide Tier-2 approval feed the
+// way ExecutionService wiring does (Service.SetPendingApprovals). The feed carries no tenant and no
+// project of its own — it is keyed by execution id alone — so the handler must resolve each row
+// through the execution/run chain before emitting it.
+func opsCallSnapshotWithApprovals(t *testing.T, pool *db.Pool, tenantID string,
+	req *apiv1.GetOpsSnapshotRequest, approvals []*apiv1.ApprovalRequest) *apiv1.OpsSnapshot {
+	t.Helper()
+	ctx := tenant.WithID(context.Background(), tenantID)
+	svc := New(pool, nil, nil)
+	svc.SetPendingApprovals(func() []*apiv1.ApprovalRequest { return approvals })
+	res, err := svc.GetOpsSnapshot(ctx, connect.NewRequest(req))
+	if err != nil {
+		t.Fatalf("GetOpsSnapshot (with approvals): %v", err)
+	}
+	return res.Msg.GetSnapshot()
+}
+
+// TestOpsSnapshotAttentionToolApproval pins the two things a Tier-2 tool approval must never get
+// wrong: it belongs to the caller's tenant, and it respects project_id. The approval rows here are
+// fed through the same process-wide store the real wiring uses, so a row naming another tenant's
+// execution is present in the input and must still be absent from the output.
+func TestOpsSnapshotAttentionToolApproval(t *testing.T) {
+	pool := opsTestPool(t)
+	f := seedOpsFixture(t, pool)
+
+	requestedAt := time.Now().Add(-3 * time.Minute).UTC()
+	approvals := []*apiv1.ApprovalRequest{
+		{
+			RequestId:    "apr_ops_own",
+			ExecutionId:  f.approvalExecID, // project B, caller's tenant
+			ToolCategory: "terminal",
+			RequestedAt:  timestamppb.New(requestedAt),
+		},
+		{
+			RequestId:    "apr_ops_other",
+			ExecutionId:  f.otherExecID, // SECOND tenant — must never surface
+			ToolCategory: "git",
+			RequestedAt:  timestamppb.New(requestedAt),
+		},
+		{
+			RequestId:    "apr_ops_orphan",
+			ExecutionId:  "exec_does_not_exist",
+			ToolCategory: "web_fetch",
+			RequestedAt:  timestamppb.New(requestedAt),
+		},
+	}
+
+	// Whole tenant: own approval present, other tenant's and the orphan absent.
+	snap := opsCallSnapshotWithApprovals(t, pool, f.tenantID,
+		&apiv1.GetOpsSnapshotRequest{}, approvals)
+
+	var own *apiv1.OpsAttention
+	for _, a := range snap.GetAttention() {
+		if a.GetKind() != "tool_approval" {
+			continue
+		}
+		switch a.GetToolApprovalId() {
+		case "apr_ops_own":
+			own = a
+		case "apr_ops_other":
+			t.Fatalf("AC7/AC9 the SECOND TENANT's tool approval leaked into the snapshot: "+
+				"tool_approval_id=%s project=%s; attention = %s",
+				a.GetToolApprovalId(), a.GetProjectId(), opsAttentionString(snap))
+		case "apr_ops_orphan":
+			t.Fatalf("AC7/AC9 an approval naming a nonexistent execution surfaced: %s",
+				a.GetToolApprovalId())
+		}
+	}
+	if own == nil {
+		t.Fatalf("AC7 the caller's own tool approval (execution %s) is missing; attention = %s",
+			f.approvalExecID, opsAttentionString(snap))
+	}
+	t.Logf("AC7 tool_approval: approval_id=%s execution_id=%s run=%s project=%s severity=%d breadcrumb=%s",
+		own.GetToolApprovalId(), own.GetExecutionId(), own.GetWorkflowRunId(),
+		own.GetProjectId(), own.GetSeverity(), opsCrumbString(own.GetBreadcrumb()))
+
+	if own.GetExecutionId() != f.approvalExecID {
+		t.Errorf("AC7 execution_id = %q, want %q", own.GetExecutionId(), f.approvalExecID)
+	}
+	if own.GetToolApprovalId() != "apr_ops_own" {
+		t.Errorf("AC7 tool_approval_id = %q, want apr_ops_own", own.GetToolApprovalId())
+	}
+	if own.GetWorkflowRunId() != f.runApprovalID {
+		t.Errorf("AC7 workflow_run_id = %q, want %q", own.GetWorkflowRunId(), f.runApprovalID)
+	}
+	if own.GetProjectId() != f.projectB {
+		t.Errorf("AC7 project_id = %q, want %q", own.GetProjectId(), f.projectB)
+	}
+	if own.GetSeverity() != 2 {
+		t.Errorf("AC7 severity = %d, want 2 (approvals)", own.GetSeverity())
+	}
+	// The approval step is bound to the feature work item, so the crumb chain is project > epic >
+	// feature.
+	gotCrumb := opsCrumbString(own.GetBreadcrumb())
+	wantCrumb := "project:Ops Project B > epic:Ops Epic > feature:Ops Feature"
+	if gotCrumb != wantCrumb {
+		t.Errorf("AC7 breadcrumb = %q, want %q", gotCrumb, wantCrumb)
+	}
+	if own.GetCreatedAt() == nil || !own.GetCreatedAt().AsTime().Equal(requestedAt) {
+		t.Errorf("AC7 created_at = %v, want requested_at %v", own.GetCreatedAt(), requestedAt)
+	}
+
+	// Project filter: the approval lives in project B. Filtering to project A must drop it, and
+	// filtering to project B must keep it.
+	snapA := opsCallSnapshotWithApprovals(t, pool, f.tenantID,
+		&apiv1.GetOpsSnapshotRequest{ProjectId: f.projectA}, approvals)
+	for _, a := range snapA.GetAttention() {
+		if a.GetKind() == "tool_approval" {
+			t.Errorf("AC9 filter=%s returned tool_approval %s from project %s — the project "+
+				"filter must apply to tool approvals; attention = %s",
+				f.projectA, a.GetToolApprovalId(), a.GetProjectId(),
+				opsAttentionString(snapA))
+		}
+	}
+	t.Logf("AC9 filter=%s attention = %s (no tool_approval)", f.projectA, opsAttentionString(snapA))
+
+	snapB := opsCallSnapshotWithApprovals(t, pool, f.tenantID,
+		&apiv1.GetOpsSnapshotRequest{ProjectId: f.projectB}, approvals)
+	foundB := false
+	for _, a := range snapB.GetAttention() {
+		if a.GetKind() == "tool_approval" && a.GetToolApprovalId() == "apr_ops_own" {
+			foundB = true
+		}
+	}
+	if !foundB {
+		t.Errorf("AC9 filter=%s dropped the project-B tool approval; attention = %s",
+			f.projectB, opsAttentionString(snapB))
+	}
+	t.Logf("AC9 filter=%s attention = %s (tool_approval present)", f.projectB,
+		opsAttentionString(snapB))
 }
