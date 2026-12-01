@@ -369,6 +369,21 @@ func TestAppendACReportCheck(t *testing.T) {
 			want: verify.VerdictUnsubstantiated,
 			why:  "a worker that could not establish a criterion has told the operator the step is not done",
 		},
+		{
+			// Run 01M8PWZSH4D98CRT03FG4S8EFC: every code criterion green, the standing PTY gate red on the
+			// untouched base too. Holding that against the change looped the run to death.
+			name: "PRE-EXISTING with base evidence does not fail the change",
+			output: "AC1: PASS — go test ./a → ok\n" +
+				"AC8: PRE-EXISTING — make tui-pty-gate fails TestPTYMouseGate on base 5ef97f31e and on HEAD, identical",
+			want: verify.VerdictVerified,
+			why:  "a failure reproduced without the change is not this change's failure",
+		},
+		{
+			name:   "PRE-EXISTING without base evidence counts as NOT VERIFIED",
+			output: "AC1: PASS — go test ./a → ok\nAC8: PRE-EXISTING — environment issue, not my change",
+			want:   verify.VerdictUnsubstantiated,
+			why:    "\"pre-existing\" with nothing reproduced on the base is the excuse the verdict replaces",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -797,5 +812,34 @@ func TestTheReviewSaysTheSectionIsAdvisory(t *testing.T) {
 	// And the count still distinguishes confirmed from everything else.
 	if !strings.Contains(got, "1 of 2 step(s) confirmed") {
 		t.Errorf("the confirmed count must not include an unsupported step:\n%s", got)
+	}
+}
+
+// A merge past an UNAVAILABLE CI job is FLAGGED, never failed: the step stays a success, the verdict
+// abstains, and the reason names the job so the operator sees it on the step.
+func TestCIUnavailableFlagsButNeverFails(t *testing.T) {
+	ok := verify.Result{}
+	ok.Add("work_present", verify.CheckPass, "1 commit(s)")
+	ok = ok.Conclude()
+
+	clean := appendCIUnavailableCheck(ok, "ORCHICON WORKER SUMMARY: success")
+	if clean.Verdict != verify.VerdictVerified || len(clean.Checks) != 1 {
+		t.Fatalf("no CI-UNAVAILABLE line must add no check: verdict %q, %d checks", clean.Verdict, len(clean.Checks))
+	}
+
+	got := appendCIUnavailableCheck(ok, "ORCHICON WORKER SUMMARY: success\n"+
+		"CI-UNAVAILABLE: platform tests (macos-latest) run 46519821535 sha 0b37ee67d")
+	if got.Verdict != verify.VerdictUnverified {
+		t.Fatalf("verdict = %q, want unverified (flagged, not contradicted)", got.Verdict)
+	}
+	if !strings.Contains(got.Reason, "platform tests (macos-latest) run 46519821535") {
+		t.Errorf("the reason must name the job the operator has to re-run: %q", got.Reason)
+	}
+	succeeded, notice := applyVerdict(true, got)
+	if !succeeded {
+		t.Fatal("a merge past an unavailable CI job must never turn the step into a failure")
+	}
+	if !strings.Contains(notice, "never ran") {
+		t.Errorf("the step's notice must carry the flag, got %q", notice)
 	}
 }

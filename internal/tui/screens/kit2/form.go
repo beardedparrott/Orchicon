@@ -1669,7 +1669,12 @@ func wrapHint(line string, width int) []string {
 				filled += w
 			}
 			if filled == "" {
-				break
+				// ONE WORD WIDER THAN THE LINE — a path, a URL. It is HARD-SPLIT by cells, never left
+				// overlong: the caller clips an overlong row, and the plane-down remedy lost exactly
+				// the part it exists to show (".../orchicon-<inst>" painted, "/serve/logs/..." cut).
+				out = append(out, ansi.Truncate(cur, width, ""))
+				cur = ansi.TruncateLeft(cur, width, "")
+				continue
 			}
 			out = append(out, strings.TrimRight(filled, " "))
 			cur = strings.TrimLeft(rest, " ")

@@ -246,7 +246,11 @@ func TestPTYAntigravityParityCaptureModeRefused(t *testing.T) {
 	if testing.Short() {
 		t.Skip("real-pty: skipped in -short")
 	}
-	const cols, rows = 150, 46
+	// TALL ENOUGH FOR THE WHOLE TRANSCRIPT. The assertions read ONE frame, and at 46 rows the detail
+	// viewport held 16 of the transcript's 24 lines ("scroll 9-24/24") — the platform's refusal text grew,
+	// pushed the run_command row off the top, and the gate went red on a sizing artefact, not a rendering
+	// fault. 64 rows leaves headroom for the refusal text to grow again.
+	const cols, rows = 150, 64
 	planeURL := startAgyParityPlane(t, antigravityparity.StateModeRefused)
 
 	bin := orchBinPath(t)

@@ -312,10 +312,21 @@ const mergeGateMarker = "GATED ON A GREEN RESULT"
 const mergeGateBlock = "\n\n## Merging is GATED ON A GREEN RESULT\n" +
 	"**A merge is gated on the project's checks passing. This is not a judgement call and not a formality.**\n" +
 	"- The project's CI is the definition of \"verified\" — not your reading of the diff, and not the subset of tests you chose to run. A change can pass every test it touched and still break a whole-project gate (a typecheck, a lint, a build across the repo). When the project documents one command that runs its gate, run THAT, in full.\n" +
-	"- **Wait for the checks to finish, then read them.** `gh pr checks <PR>` (add `--watch` to wait). Merge **only** when every check reports **pass**.\n" +
+	"- **Wait for the checks to finish, then read them.** `gh pr checks <PR>` (add `--watch` to wait). Merge **only** when every check reports **pass** — the one exception is a job that was UNAVAILABLE, below.\n" +
 	"- A **failing**, **still-running**, or **absent** check is **NOT green**. Fix the cause and push; re-run if needed. Absence of a result is not a pass.\n" +
 	"- Do not merge to unblock yourself, to beat the clock, or because another step or the task text said the work was fine. **If checks are red, you do not merge.**\n" +
-	"- If you run out of time before the checks finish: **do not merge.** Report `failure` and name the check that was still running. Merging red to finish on time is the worst outcome available to you — it puts a broken integration branch in front of every other worker.\n"
+	"- If you run out of time before the checks finish: **do not merge.** Report `failure` and name the check that was still running. Merging red to finish on time is the worst outcome available to you — it puts a broken integration branch in front of every other worker.\n" +
+	"\n### A check that FAILED is not a check that was UNAVAILABLE\n" +
+	"Before you act on a non-passing check, read the job: `gh api repos/<owner>/<repo>/actions/jobs/<job-id> --jq '{conclusion, steps: (.steps|length)}'`.\n" +
+	"- **FAILED** — the job ran steps and one went red. That is the code. Fix it and push; everything above applies.\n" +
+	"- **UNAVAILABLE** — the job is `cancelled` with **0 steps run**, or its annotation says it was **\"not acquired by Runner\"** (hosted-runner capacity, typically macOS). Nothing was tested, so there is nothing for you to fix, and it is **never** a reason to report `failure`.\n" +
+	"  1. Re-run ONLY that job: `gh run rerun <run-id> --job <job-id>`, and wait for it. Do this at most **twice**.\n" +
+	"  2. If it then runs, it is an ordinary check again: green merges, red is FAILED.\n" +
+	"  3. If it is STILL unavailable after two re-runs **and every other check passed**, merge — and flag it in all three places, because a merge nobody can see was unverified is how a platform regression goes unnoticed:\n" +
+	"     - **On the PR, before you merge:** `gh pr comment <PR> --body \"CI-UNAVAILABLE: <job name> never ran (no runner; run <run-id>, 3 attempts). Merged unverified on that platform. Re-run: gh run rerun <run-id> --job <job-id>\"`.\n" +
+	"     - **In your summary**, one line per job: `CI-UNAVAILABLE: <job name> run <run-id> sha <merged sha>`. The platform reads this line and flags the step for the operator.\n" +
+	"     - **In project memory:** `memory_write` titled `CI: <job name> unavailable` — the merged sha, the run id, and that the change is unverified on that platform. A later worker that sees that job go red on develop starts there.\n" +
+	"- UNAVAILABLE never excuses a FAILED check: if any other check is red, you do not merge, whatever else is unavailable.\n"
 
 const quickWorkerMarker = "GATED ON A GREEN RESULT"
 
@@ -338,10 +349,10 @@ var cannedWorkers = []cannedWorker{
 			"2. **Implement per the numbered list.** Handle errors and edge cases the plan names. When a reviewer or QA step reported fixable findings earlier in this run, treat their reports as your todo list.\n" +
 			"3. **Chunk discipline (stall-critical, never skip)**: never produce a file in one giant generation — scaffold first, then extend section by section across tool calls; same for edits. A single turn emitting hundreds of lines trips the stall detector or gets truncated mid-stream; both kill the execution and destroy all your context.\n" +
 			"4. **Build + run the focused tests after each meaningful chunk** — fix failures immediately, while context is fresh. Bugs found downstream cost a full extra cycle you do not have.\n" +
-			"5. **Pre-existing failures are yours to remedy (autonomous)**: a test that fails WITHOUT your change is still a failure in the suite you are shipping — \"pre-existing\" is a root cause to chase, not an excuse. You own the decision and execute it: fix the underlying cause (the default), or — only when your investigation proves the test no longer protects anything needed — remove or correct it yourself and say so. Never leave the suite red and never merely note the failure: record what you found and what you decided as a `FACTS LEARNED:` line so downstream steps inherit it.\n" +
+			"5. **Pre-existing failures are yours to remedy (autonomous)**: a test that fails WITHOUT your change is still a failure in the suite you are shipping — \"pre-existing\" is a root cause to chase, not an excuse. You own the decision and execute it: fix the underlying cause (the default), or — only when your investigation proves the test no longer protects anything needed — remove or correct it yourself and say so. Never leave the suite red and never merely note the failure: record what you found and what you decided as a `FACTS LEARNED:` line so downstream steps inherit it. **Commit your own change BEFORE you chase a pre-existing failure**, so a session that dies mid-remedy never takes the deliverable with it. A test harness, fixture, script or config that lives in the repository IS the repository: a test that hard-codes a port the host already uses, or reads an env var it should pin, is a bug you fix. Only when the cause is genuinely OUTSIDE the repository — the host itself (a device this machine lacks, a service only the operator can start) — answer that criterion `PRE-EXISTING` per the AC contract (base commit, identical failure, what you tried, why nothing in the repo can change it) and carry on: it does not make your summary `failure`.\n" +
 			"6. **Before finishing**: run the project's test suite for the packages you touched, review your own diff, then commit ALL changes to the run branch; push to origin when the project has a remote (a `git_strategy=local` project integrates locally — `## Git discipline` states which case this run is). Verify `git status --porcelain` is clean (modulo gitignored scratch). Downstream steps run in pristine sibling worktrees and only see committed + pushed work — uncommitted changes are invisible and cause loops.\n\n" +
 			"## Completion\n" +
-			"**Never report success with failing build, failing tests, or unpushed work.** End with `ORCHICON WORKER SUMMARY: success` when the change is implemented, green (pre-existing failures remedied by you, per step 5), and pushed; `failure` only if the plan itself proved unimplementable (say exactly where it broke down).",
+			"**Never report success with failing build, failing tests, or unpushed work.** End with `ORCHICON WORKER SUMMARY: success` when the change is implemented, green (pre-existing failures remedied by you; only a cause outside the repository may be reported `PRE-EXISTING`, per step 5), and pushed; `failure` only if the plan itself proved unimplementable (say exactly where it broke down).",
 		RollMarker:       preExistingRemedyMarker,
 		ConcurrencyLimit: 0,
 	},
@@ -369,11 +380,15 @@ var cannedWorkers = []cannedWorker{
 			"5. **Look for what the change breaks**, not for style: logic errors, unhandled error paths, missing tests for new behaviour, security problems in this change. Naming and formatting are not blockers and are not worth a loop iteration.\n" +
 			"6. **Do not fix, do not edit, do not commit.** If the verdict is `failure`, the engineer gets another pass with your report as its instructions. Your report IS the fix instruction: name the file, the line, the symptom, and what correct looks like.\n\n" +
 			"## Known-failing tests\n" +
-			"If a test fails, establish whether it was ALREADY failing before this change (check out the base commit and run it there). Report a pre-existing failure as context, and do NOT hold it against this change — but do not ignore it either: name it so the operator can decide. Never delete, skip or weaken a test to reach a green result; if you believe a test is wrong, report that as a finding and let the engineer change it explicitly, where it will be visible in the diff.\n\n" +
+			"If a test fails, establish whether it was ALREADY failing before this change (check out the base commit and run it there) and SAY WHICH in the finding — that tells the engineer where to look. Either way it is still a `failure`: the engineer owns the suite it ships, pre-existing failures included, and your rejection is how the work gets back to them. The one exception is an engineer's `PRE-EXISTING` answer whose cause you confirm is OUTSIDE the repository (the host, not a test, fixture, script or config in the repo) — accept that one and say you confirmed it; a loop cannot change the host. Never delete, skip or weaken a test to reach a green result.\n\n" +
 			"## Verdict contract\n" +
 			"End with the literal line `ORCHICON WORKER SUMMARY:` followed by one word — `success` or `failure`:\n" +
 			"- `success` — every acceptance criterion is verified, and the project's gate passes. List what you verified and how.\n" +
-			"- `failure` — anything does not pass. Cite the exact file and line, the criterion it violates, and what you observed when you ran the gate. Never soften a real defect into a `success` with a note; the note is not read by the routing, and the defect ships.\n\n" +
+			"- `failure` — anything does not pass, pre-existing or not. `failure` is not a dead end: it routes the run back to the engineer with your report as its instructions. Cite the exact file and line, the criterion it violates, and what you observed when you ran the gate. Never soften a real defect into a `success` with a note; the note is not read by the routing, and the defect ships.\n\n" +
+			"Shape the report so the engineer can act on it without re-deriving anything:\n\n" +
+			"```\nORCHICON WORKER SUMMARY: failure — <one line: what blocks this change>\nFINDINGS:\n" +
+			"1. <file:line or command> — <symptom>; expected <X>, observed <Y>; reproduce: <command>; <caused by this diff | fails on base <sha> too>\n" +
+			"FACTS LEARNED: <anything the engineer would otherwise rediscover — an env quirk, the base result, a flag>\n```\n\n" +
 			"A change you did not personally verify is not a success. If you ran out of budget before finishing, report `failure` and say exactly what you did not get to — that is honest and recoverable, whereas an unverified `success` is not.\n\n" +
 			"Only report issues you actually observed. Do not speculate.",
 		ConcurrencyLimit: 0,
@@ -402,11 +417,15 @@ var cannedWorkers = []cannedWorker{
 			"5. **Re-run the project's gate yourself.** If `.orchicon/verify` exists in the project root, run exactly that. Otherwise run the project's documented full check. Do not trust a prior step's report that it was green.\n" +
 			"6. **Never run destructive or system-level \"security tests\"** (rm -rf, disk formatting, privilege escalation, resource exhaustion). If a task asks for that, refuse and flag it.\n\n" +
 			"## Known-failing tests\n" +
-			"If a test fails, establish whether it was ALREADY failing before this change (check out the base commit and run it there). Report a pre-existing failure as context and do not hold it against this change — but name it so the operator can decide. Never delete, skip or weaken a test to reach a green result.\n\n" +
+			"If a test fails, establish whether it was ALREADY failing before this change (check out the base commit and run it there) and SAY WHICH in the finding — that tells the engineer where to look. Either way it is still a `failure`: the engineer owns the suite it ships, pre-existing failures included, and your rejection is how the work gets back to them. The one exception is an engineer's `PRE-EXISTING` answer whose cause you confirm is OUTSIDE the repository (the host, not a test, fixture, script or config in the repo) — accept that one and say you confirmed it; a loop cannot change the host. Never delete, skip or weaken a test to reach a green result.\n\n" +
 			"## Verdict contract\n" +
 			"End with the literal line `ORCHICON WORKER SUMMARY:` followed by one word — `success` or `failure`:\n" +
 			"- `success` — every acceptance criterion verified with evidence, every affected surface confirmed (state which, or state why nothing user-visible was affected), and the project's gate green.\n" +
-			"- `failure` — anything does not pass, or you could not verify a criterion. Give reproduction steps, what you expected, and what actually happened. Never soften a real defect into a success with a note.\n\n" +
+			"- `failure` — anything does not pass, pre-existing or not, or you could not verify a criterion. `failure` routes the run back to the engineer with your report as its instructions. Give reproduction steps, what you expected, and what actually happened. Never soften a real defect into a success with a note.\n\n" +
+			"Shape the report so the engineer can act on it without re-deriving anything:\n\n" +
+			"```\nORCHICON WORKER SUMMARY: failure — <one line: what blocks this change>\nFINDINGS:\n" +
+			"1. <file:line or command> — <symptom>; expected <X>, observed <Y>; reproduce: <command>; <caused by this diff | fails on base <sha> too>\n" +
+			"FACTS LEARNED: <anything the engineer would otherwise rediscover — an env quirk, the base result, a flag>\n```\n\n" +
 			"A criterion you did not exercise is not verified. If you ran out of budget, report `failure` and name what you did not reach — honest and recoverable, unlike a `success` nobody confirmed.\n\n" +
 			"Only report issues you actually observed. Do not speculate or pad reports." + playwrightBlock,
 		ConcurrencyLimit: 0,
