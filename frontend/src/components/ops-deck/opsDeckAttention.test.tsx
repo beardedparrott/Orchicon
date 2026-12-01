@@ -40,6 +40,8 @@ vi.mock("@/api/clients", () => {
             if (opts?.signal?.aborted) return resolve();
             opts?.signal?.addEventListener("abort", () => resolve());
           });
+          // Reached only after the abort above: end the stream without emitting.
+          yield undefined as never;
         })(),
       ),
     },
