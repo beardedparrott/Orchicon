@@ -1148,24 +1148,80 @@ function RolesTab() {
   );
 }
 
+function formatIdentityOption(i: {
+  id: string;
+  displayName?: string;
+  username?: string;
+  subject?: string;
+  identityType?: string;
+}) {
+  const handle = i.username ? `@${i.username}` : i.subject || i.id;
+  const label = i.displayName && i.displayName !== handle ? `${i.displayName} (${handle})` : handle;
+  return i.identityType === "service" ? `${label} [service]` : label;
+}
+
 function ApiKeysTab() {
-  const { data } = useListApiKeys();
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [includeAutomation, setIncludeAutomation] = useState(false);
+  const [pageStack, setPageStack] = useState<string[]>([""]);
+  const currentPageToken = pageStack[pageStack.length - 1] ?? "";
+
+  const { data, isLoading, error } = useListApiKeys({
+    search,
+    status: statusFilter,
+    includeAutomation,
+    pageToken: currentPageToken,
+    pageSize: 50,
+  });
+  const { data: identities } = useListIdentities();
+  const { data: roles } = useListRoles();
   const create = useCreateApiKey();
   const revoke = useRevokeApiKey();
   const rotate = useRotateApiKey();
   const toast = useToast();
+
   const [identityId, setIdentityId] = useState("");
   const [keyName, setKeyName] = useState("");
-  const [scopes, setScopes] = useState("project:read,project:write");
+  const [selectedRoleId, setSelectedRoleId] = useState("");
+  const [selectedScopes, setSelectedScopes] = useState<string[]>(["project:read", "project:write"]);
+  const [showScopePicker, setShowScopePicker] = useState(false);
   const [secret, setSecret] = useState("");
 
+  // Human users + non-automation service accounts for the identity selector.
+  const selectableIdentities = useMemo(() => {
+    const list = (identities ?? []).filter((i) => !(i.subject ?? "").startsWith("run:"));
+    return [...list].sort((a, b) => formatIdentityOption(a).localeCompare(formatIdentityOption(b)));
+  }, [identities]);
+
+  const identityLabel = useCallback(
+    (id: string) => {
+      const found = identities?.find((i) => i.id === id);
+      return found ? formatIdentityOption(found) : id;
+    },
+    [identities]
+  );
+
+  function resetPaging() {
+    setPageStack([""]);
+  }
+
+  function handleRolePresetChange(roleId: string) {
+    setSelectedRoleId(roleId);
+    if (!roleId) return;
+    const role = roles?.find((r) => r.id === roleId);
+    if (role) {
+      setSelectedScopes([...(role.entitlements ?? [])]);
+    }
+  }
+
   async function handleCreate() {
-    if (!identityId || !keyName) return;
+    if (!identityId || !keyName || selectedScopes.length === 0) return;
     try {
       const res = await create.mutateAsync({
         identityId,
         name: keyName,
-        scopes: scopes.split(",").map((s) => s.trim()).filter(Boolean),
+        scopes: selectedScopes,
       });
       toast.success(`API key "${keyName}" created.`);
       setSecret(res.secret?.key ?? "");
@@ -1196,18 +1252,97 @@ function ApiKeysTab() {
     }
   }
 
+  const keys = data?.apiKeys ?? [];
+  const nextPageToken = data?.nextPageToken ?? "";
+  const pageNumber = pageStack.length;
+
   return (
     <div className="space-y-6">
-      <div className="space-y-2">
+      <div className="space-y-3 rounded-xl border p-4">
         <h3 className="text-sm font-semibold">Create API key</h3>
-        <div className="grid gap-2 md:grid-cols-3">
-          <Input placeholder="identity id" value={identityId} onChange={(e) => setIdentityId(e.target.value)} />
-          <Input placeholder="key name" value={keyName} onChange={(e) => setKeyName(e.target.value)} />
-          <Input placeholder="scopes" value={scopes} onChange={(e) => setScopes(e.target.value)} />
+        <div className="grid gap-3 md:grid-cols-3">
+          <div className="space-y-1">
+            <Label htmlFor="apikey-identity" className="text-xs text-muted-foreground">
+              Identity
+            </Label>
+            <select
+              id="apikey-identity"
+              aria-label="Identity"
+              value={identityId}
+              onChange={(e) => setIdentityId(e.target.value)}
+              className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+            >
+              <option value="">Select user or service account…</option>
+              {selectableIdentities.map((i) => (
+                <option key={i.id} value={i.id}>
+                  {formatIdentityOption(i)}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="apikey-name" className="text-xs text-muted-foreground">
+              Key name
+            </Label>
+            <Input
+              id="apikey-name"
+              placeholder="e.g. prod-cli-key"
+              value={keyName}
+              onChange={(e) => setKeyName(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="apikey-role-preset" className="text-xs text-muted-foreground">
+              Role preset
+            </Label>
+            <select
+              id="apikey-role-preset"
+              aria-label="Role preset"
+              value={selectedRoleId}
+              onChange={(e) => handleRolePresetChange(e.target.value)}
+              className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+            >
+              <option value="">Custom scopes…</option>
+              {(roles ?? []).map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name} ({(r.entitlements ?? []).length} scope{(r.entitlements ?? []).length === 1 ? "" : "s"})
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
+
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-muted-foreground">Scopes:</span>
+              {entitlementChips(selectedScopes)}
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setShowScopePicker((v) => !v)}
+            >
+              {showScopePicker ? "Hide scope picker" : "Customize scopes"}
+            </Button>
+          </div>
+          {showScopePicker && (
+            <div className="rounded-lg border p-3">
+              <EntitlementPicker
+                value={selectedScopes}
+                onChange={(next) => {
+                  setSelectedRoleId("");
+                  setSelectedScopes(next);
+                }}
+              />
+            </div>
+          )}
+        </div>
+
         <Button
           onClick={handleCreate}
-          disabled={!identityId || !keyName || create.isPending}
+          disabled={!identityId || !keyName || selectedScopes.length === 0 || create.isPending}
         >
           {create.isPending ? "Creating…" : "Create"}
         </Button>
@@ -1223,24 +1358,87 @@ function ApiKeysTab() {
           </div>
         )}
       </div>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <Input
+          placeholder="Search keys by name or prefix…"
+          aria-label="Search API keys"
+          value={search}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            resetPaging();
+          }}
+          className="max-w-xs"
+        />
+        <select
+          aria-label="Filter by status"
+          value={statusFilter}
+          onChange={(e) => {
+            setStatusFilter(e.target.value);
+            resetPaging();
+          }}
+          className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+        >
+          <option value="">All statuses</option>
+          <option value="active">Active</option>
+          <option value="revoked">Revoked</option>
+        </select>
+        <label className="flex items-center gap-2 text-xs text-muted-foreground">
+          <input
+            type="checkbox"
+            checked={includeAutomation}
+            onChange={(e) => {
+              setIncludeAutomation(e.target.checked);
+              resetPaging();
+            }}
+            className="h-3.5 w-3.5 rounded border-input"
+          />
+          Show automation tokens
+        </label>
+      </div>
+
+      {error && (
+        <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
+          Failed to load API keys: {error instanceof Error ? error.message : String(error)}
+        </div>
+      )}
+
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b text-left text-muted-foreground">
               <th className="py-2 pr-4">Prefix</th>
               <th className="py-2 pr-4">Name</th>
+              <th className="py-2 pr-4">Identity</th>
               <th className="py-2 pr-4">Status</th>
               <th className="py-2 pr-4">Scopes</th>
               <th className="py-2 pr-4">Actions</th>
             </tr>
           </thead>
           <tbody>
-            {data?.map((k) => (
+            {isLoading && (
+              <tr>
+                <td colSpan={6} className="py-6 text-center text-xs text-muted-foreground">
+                  Loading API keys…
+                </td>
+              </tr>
+            )}
+            {!isLoading && keys.length === 0 && (
+              <tr>
+                <td colSpan={6} className="py-6 text-center text-xs text-muted-foreground">
+                  {search || statusFilter
+                    ? "No API keys match the current filters."
+                    : "No API keys yet."}
+                </td>
+              </tr>
+            )}
+            {keys.map((k) => (
               <tr key={k.id} className="border-b">
                 <td className="py-2 pr-4 font-mono text-xs">{k.prefix}…</td>
                 <td className="py-2 pr-4">{k.name}</td>
+                <td className="py-2 pr-4 text-xs text-muted-foreground">{identityLabel(k.identityId)}</td>
                 <td className="py-2 pr-4">{k.status}</td>
-                <td className="py-2 pr-4 font-mono text-xs">{(k.scopes ?? []).join(", ")}</td>
+                <td className="py-2 pr-4">{entitlementChips(k.scopes ?? [])}</td>
                 <td className="py-2 pr-4 space-x-2">
                   <Button
                     variant="outline"
@@ -1263,6 +1461,32 @@ function ApiKeysTab() {
             ))}
           </tbody>
         </table>
+      </div>
+
+      <div className="flex items-center justify-between text-xs text-muted-foreground">
+        <span>
+          Page {pageNumber} · Showing {keys.length} key{keys.length === 1 ? "" : "s"}
+        </span>
+        <div className="flex gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={pageStack.length <= 1 || isLoading}
+            onClick={() => setPageStack((s) => (s.length > 1 ? s.slice(0, -1) : s))}
+          >
+            Previous
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!nextPageToken || isLoading}
+            onClick={() => {
+              if (nextPageToken) setPageStack((s) => [...s, nextPageToken]);
+            }}
+          >
+            Next
+          </Button>
+        </div>
       </div>
     </div>
   );
