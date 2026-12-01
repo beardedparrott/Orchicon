@@ -1,0 +1,40 @@
+          F1·Ask Orchicon   F2·Overview   F3·Work   F4·Execution   F5·Automation   F6·Enforcement   F7·Control
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+┌─ Executions ──────────────────┐┌─ Detail ─────────────────────┐ ┊ ‹ tree  huge.txt                                   ✕
+│  exec-diff-e2e  running       ││Execution exec-diff-e2e       │ ┊ showing the first 2 MiB of 2.2 MiB                 █
+│1-1/1                          ││  id exec-diff-e2e            │ ┊ line 000001 padding-padding-padding-padding-padding│
+│                               ││  status running              │ ┊ line 000002 padding-padding-padding-padding-padding│
+│                               ││  tokens 0                    │ ┊ line 000003 padding-padding-padding-padding-padding│
+│                               ││  started —                   │ ┊ line 000004 padding-padding-padding-padding-padding│
+│                               ││  ended —                     │ ┊ line 000005 padding-padding-padding-padding-padding│
+│                               ││                              │ ┊ line 000006 padding-padding-padding-padding-padding│
+│                               ││message› Message the worker mi│ ┊ line 000007 padding-padding-padding-padding-padding│
+│                               ││                              │ ┊ line 000008 padding-padding-padding-padding-padding│
+│                               ││                              │ ┊ line 000009 padding-padding-padding-padding-padding│
+│                               ││                              │ ┊ line 000010 padding-padding-padding-padding-padding│
+│                               ││                              │ ┊ line 000011 padding-padding-padding-padding-padding│
+│                               ││                              │ ┊ line 000012 padding-padding-padding-padding-padding│
+│                               ││                              │ ┊ line 000013 padding-padding-padding-padding-padding│
+│                               ││                              │ ┊ line 000014 padding-padding-padding-padding-padding│
+│                               ││                              │ ┊ line 000015 padding-padding-padding-padding-padding│
+│                               ││                              │ ┊ line 000016 padding-padding-padding-padding-padding│
+│                               ││                              │ ┊ line 000017 padding-padding-padding-padding-padding│
+│                               ││                              │ ┊ line 000018 padding-padding-padding-padding-padding│
+│                               ││                              │ ┊ line 000019 padding-padding-padding-padding-padding│
+│                               ││                              │ ┊ line 000020 padding-padding-padding-padding-padding│
+│                               ││                              │ ┊ line 000021 padding-padding-padding-padding-padding│
+└───────────────────────────────┘└──────────────────────────────┘ ┊ line 000022 padding-padding-padding-padding-padding│
+╭────────────────────────────────────────────────────────────────╮┊ line 000023 padding-padding-padding-padding-padding│
+│  ❯                                                             │┊ line 000024 padding-padding-padding-padding-padding│
+│                                                                │┊ line 000025 padding-padding-padding-padding-padding│
+│                                                                │┊ line 000026 padding-padding-padding-padding-padding│
+│  session: unimplemented:                                       │┊ line 000027 padding-padding-padding-padding-padding│
+│  orchicon.api.v1.ExecutionService.GetExecutionSession is not   │┊ line 000028 padding-padding-padding-padding-padding│
+│  implemented                                                   │┊ line 000029 padding-padding-padding-padding-padding│
+│  ctrl+g text · ctrl+d diff · c: cancel (confirm)               │┊ line 000030 padding-padding-padding-padding-padding│
+│  · ctrl+x: delete (confirm) · i: interject                     │┊ line 000031 padding-padding-padding-padding-padding│
+│  · space: mark for bulk · enter: live session · ←/→: pane …    │┊ line 000032 padding-padding-padding-padding-padding│
+│                                                  [brainstorm]  │┊ line 000033 padding-padding-padding-padding-padding│
+╰────────────────────────────────────────────────────────────────╯┊ line 000034 padding-padding-padding-padding-padding│
+ ○ disconnected, retrying · ○ plane down · http://127.0.0.1:42223 · server v9.9.9-filee2e · identity: e2e · ctrl+g comp

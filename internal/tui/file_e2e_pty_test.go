@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/beardedparrott/orchicon/internal/tui/files"
 )
 
 // observeFileRail opens the rail from content focus and waits for the header + tree.
@@ -23,6 +25,25 @@ func observeFileRail(t *testing.T, s *ptySession, cols, rows int) *screen {
 	return fr
 }
 
+
+// railGripColumn returns the COLUMN of the file rail's resize grip — the rail's left-most cell, the
+// one the shell's divider hit-test claims. This is the rail's rendered left edge: it moves RIGHT when
+// the rail narrows and LEFT when it widens, so it is the measurement a resize assertion must use.
+//
+// It fails the test when the grip is not on screen, because a missing grip means the rail is not
+// painted at all and every width comparison after it would be meaningless.
+func railGripColumn(t *testing.T, scr *screen) int {
+	t.Helper()
+	// Search every row: the grip is painted per-row, but a row whose body is blank can be trimmed.
+	for r := 0; r < scr.rows; r++ {
+		if c := strings.Index(scr.row(r), files.GripGlyph); c >= 0 {
+			return c
+		}
+	}
+	t.Fatalf("the file rail's grip glyph %q is not on screen; the rail is not painted:\n%s",
+		files.GripGlyph, screenText(scr))
+	return -1
+}
 
 // tapKeys sends printable rail navigation one keystroke at a time with a short settle between them:
 // under a PTY, a batched multi-key write can arrive while the rail is mid-listing and lose steps, while
@@ -193,23 +214,29 @@ func TestFileRailE2EResizeScroll(t *testing.T) {
 	// The test launches with the rail CLOSED and opens it with the real chord (no unit shims),
 	// so the width measured below is the width a live operator gets.
 	fr := observeFileRail(t, s, cols, rows)
-	wide := fr.cols
+	wide := railGripColumn(t, fr)
 	fileE2EDump(t, t.Name()+"-wide", fr)
 
-	// Keyboard shrink: ctrl+shift+left narrows the rail (live columns move right).
+	// Keyboard shrink: ctrl+shift+left narrows the rail. The rail's LEFT EDGE (its grip cell) is the
+	// measured quantity — scr.cols is the TERMINAL width and never moves, so comparing it would be a
+	// vacuous assertion that passes whatever the chord does.
 	_, _ = s.tty.WriteString("\x1b[1;6D")
 	time.Sleep(1200 * time.Millisecond)
 	narrow := replay(t, s, cols, rows)
 	fileE2EDump(t, t.Name()+"-narrow", narrow)
-	if wide == narrow.cols {
-		t.Log("keyboard shrink chord produced no column change in this build — see the reset step below")
+	narrowGrip := railGripColumn(t, narrow)
+	if narrowGrip <= wide {
+		t.Fatalf("ctrl+shift+left did not narrow the rail: grip column stayed %d (want > %d)", narrowGrip, wide)
 	}
 
-	// Reset: ctrl+shift+down returns to auto.
+	// Reset: ctrl+shift+down returns to auto (the grip moves back LEFT of the narrowed position).
 	_, _ = s.tty.WriteString("\x1b[1;6B")
 	time.Sleep(1200 * time.Millisecond)
 	reset := replay(t, s, cols, rows)
 	fileE2EDump(t, t.Name()+"-reset", reset)
+	if got := railGripColumn(t, reset); got >= narrowGrip {
+		t.Fatalf("ctrl+shift+down did not reset the rail to auto: grip column %d, want < %d", got, narrowGrip)
+	}
 
 	// Wheel routing: inside the rail scrolls the rail; outside scrolls the transcript.
 	railX := cols - 6

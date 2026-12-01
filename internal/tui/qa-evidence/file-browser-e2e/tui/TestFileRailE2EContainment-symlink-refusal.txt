@@ -1,0 +1,40 @@
+          F1·Ask Orchicon   F2·Overview   F3·Work   F4·Execution   F5·Automation   F6·Enforcement   F7·Control
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+┌─ Executions ──────────────────┐┌─ Detail ─────────────────────┐ ┊ ‹ tree  escape-link.txt                            ✕
+│  exec-diff-e2e  running       ││Execution exec-diff-e2e       │ ┊ could not read escape-link.txt
+│1-1/1                          ││  id exec-diff-e2e            │ ┊
+│                               ││  status running              │ ┊ path is outside the project directory
+│                               ││  tokens 0                    │ ┊ ⟳ retry (r)
+│                               ││  started —                   │ ┊
+│                               ││  ended —                     │ ┊
+│                               ││                              │ ┊
+│                               ││message› Message the worker mi│ ┊
+│                               ││                              │ ┊
+│                               ││                              │ ┊
+│                               ││                              │ ┊
+│                               ││                              │ ┊
+│                               ││                              │ ┊
+│                               ││                              │ ┊
+│                               ││                              │ ┊
+│                               ││                              │ ┊
+│                               ││                              │ ┊
+│                               ││                              │ ┊
+│                               ││                              │ ┊
+│                               ││                              │ ┊
+╭────────────────────────────────────────────────────────────────╮┊
+│  ❯                                                             │┊
+│                                                                │┊
+│                                                                │┊
+│  execution-events: unimplemented:                              │┊
+│  orchicon.api.v1.ExecutionService.StreamExecutionEvents is     │┊
+│  not implemented — the plane for instance prod is down —       │┊
+│  /plane-start to start it, or read                             │┊
+│  /tmp/TestFileRailE2EContainment1188853776/003/.local/share/o  │┊
+│  rchicon-prod/serve/logs/orchicon.log                          │┊
+│  ctrl+g text · ctrl+d diff · c: cancel (confirm)               │┊
+│  · ctrl+x: delete (confirm) · i: interject                     │┊
+│  · space: mark for bulk · enter: live session · ←/→: pane …    │┊
+│                                                  [brainstorm]  │┊
+╰────────────────────────────────────────────────────────────────╯┊
+ ○ disconnected, retrying · ○ plane down · http://127.0.0.1:42399 · server v9.9.9-filee2e · identity: e2e · ctrl+g comp

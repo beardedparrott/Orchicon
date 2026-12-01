@@ -156,22 +156,38 @@ func (Ask) ListMessages(_ context.Context, req *connect.Request[v1.ListMessagesR
 	return connect.NewResponse(&v1.ListMessagesResponse{Messages: msgs}), nil
 }
 
-// Identities answers the tenant resolution probe so the shell settles without a prompt.
+// Identities answers the tenant resolution probes so the shell settles without a prompt.
+//
+// NOTE on the session: the SPA's own session is PLAIN HTTP (`/auth/session`, served in Mux below),
+// not a Connect RPC. AuthService.GetIdentity is the Connect read the admin/settings surfaces use,
+// so it is answered here with the same identity the /auth/session body reports.
 type Identities struct {
 	apiv1connect.UnimplementedAuthServiceHandler
 }
 
-func (Identities) GetSession(context.Context, *connect.Request[v1.GetSessionRequest]) (*connect.Response[v1.GetSessionResponse], error) {
-	return connect.NewResponse(&v1.GetSessionResponse{
-		Identity: &v1.Identity{Id: "id-fbe2e", Username: "fbe2e"},
-		TenantId: "tnt-fbe2e",
+func (Identities) GetIdentity(context.Context, *connect.Request[v1.GetIdentityRequest]) (*connect.Response[v1.GetIdentityResponse], error) {
+	return connect.NewResponse(&v1.GetIdentityResponse{
+		Identity: fixtureIdentity(),
 	}), nil
 }
 
 func (Identities) ListIdentities(context.Context, *connect.Request[v1.ListIdentitiesRequest]) (*connect.Response[v1.ListIdentitiesResponse], error) {
 	return connect.NewResponse(&v1.ListIdentitiesResponse{
-		Identities: []*v1.Identity{{Id: "id-fbe2e", Username: "fbe2e"}},
+		Identities: []*v1.Identity{fixtureIdentity()},
 	}), nil
+}
+
+// fixtureIdentity is the one identity in this tenant: the tenant_id lives on the Identity message
+// itself (there is no separate tenant_id field on the response).
+func fixtureIdentity() *v1.Identity {
+	return &v1.Identity{
+		Id:           "id-fbe2e",
+		TenantId:     "tnt-fbe2e",
+		Username:     "fbe2e",
+		DisplayName:  "fbe2e",
+		Status:       "active",
+		IdentityType: "user",
+	}
 }
 
 func msgID(i int) string { return "m" + pad(i) }
@@ -270,14 +286,27 @@ func withFallback(next http.Handler) http.Handler {
 }
 
 // probeRecorder notices whether the wrapped mux actually handled the request.
+//
+// "Handled" deliberately excludes Connect's 501 Unimplemented: every service registered above is
+// wired through the generated handler constructor, which answers unimplemented METHODS with 501.
+// Those are exactly the "an empty tenant" probes the file browser does not care about, so they are
+// swallowed and answered as a zero message instead — otherwise React Query surfaces the error, the
+// shell behind the rail never settles, and file-browser assertions fail for an unrelated reason.
 type probeRecorder struct {
 	http.ResponseWriter
-	code  int
-	wrote bool
+	code      int
+	wrote     bool
+	swallowed bool
 }
 
 func (p *probeRecorder) WriteHeader(code int) {
 	p.code = code
+	if code == http.StatusNotImplemented {
+		// Suppress the 501 entirely: nothing has been written downstream yet, so withFallback can
+		// still emit a clean 200 + `{}`.
+		p.swallowed = true
+		return
+	}
 	if code != http.StatusNotFound {
 		p.wrote = true
 	}
@@ -285,6 +314,9 @@ func (p *probeRecorder) WriteHeader(code int) {
 }
 
 func (p *probeRecorder) Write(b []byte) (int, error) {
+	if p.swallowed {
+		return len(b), nil
+	}
 	p.wrote = true
 	return p.ResponseWriter.Write(b)
 }

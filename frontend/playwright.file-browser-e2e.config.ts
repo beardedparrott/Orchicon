@@ -36,7 +36,17 @@ export default defineConfig({
     screenshot: "only-on-failure",
     trace: "retain-on-failure",
   },
-  projects: [{ name: "chromium-desktop", use: { ...devices["Desktop Chrome"] } }],
+  // The viewport is set PER PROJECT, not in `use` above: a project's `use` is merged OVER the
+  // top-level one, so `...devices["Desktop Chrome"]` (which pins 1280x720) silently discarded the
+  // 1600x900 declared at the top. That mattered twice — AC2's three-pane tier needs innerWidth
+  // >= 1280 (the device width sat exactly ON the breakpoint) and AC3's two-rail budget needs room
+  // for two rails PLUS the 288px conversations panel plus MIN_CHAT_WIDTH, which 1280 cannot pay.
+  projects: [
+    {
+      name: "chromium-desktop",
+      use: { ...devices["Desktop Chrome"], viewport: { width: 1600, height: 900 } },
+    },
+  ],
   webServer: [
     {
       // The fixture plane is built from THIS tree and serves the real containment code.

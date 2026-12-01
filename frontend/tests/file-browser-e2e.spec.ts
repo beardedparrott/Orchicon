@@ -21,8 +21,12 @@
  *   data-md-render="preview"             components/files/FileContent.tsx:147
  *   role="separator" + aria-label="Resize file rail"  lib/diff/useRailResize.ts:364-368
  */
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 
+// The picker's option VALUES are project IDs; the visible labels are project names. selectOption
+// matches by value, so the ids are what the tests must pass.
+const MAIN_PROJECT_ID = "p-main";
+const NODIR_PROJECT_ID = "p-nodir";
 const MAIN_PROJECT = "fbe2e-main";
 const NODIR_PROJECT = "fbe2e-nodir";
 const SHOTS = "../qa-evidence/file-browser-e2e";
@@ -43,8 +47,10 @@ function observeRPCs(page: Page): string[] {
   });
   page.on("response", async (res) => {
     if (!res.url().includes("/orchicon.api.v1.")) return;
-    const server = res.headers()["X-Plane"];
-    if (server !== "1") {
+    // Playwright lowercases response header names, so this must be read as `x-plane` (the wire
+    // form the server sets is `X-Plane`). The VALUE is the plane's own name, not a boolean flag.
+    const server = res.headers()["x-plane"];
+    if (server !== "fbe2e") {
       throw new Error(
         `UNREAL RPC RESPONSE: ${res.url()} was not served by the fixture plane ` +
           `(missing X-Plane header). This spec must talk to the real backend.`,
@@ -86,9 +92,40 @@ async function expandDir(page: Page, name: string) {
   await page.locator(`button[data-kind="dir"]`, { hasText: name }).first().click();
 }
 
-/** Select a file row in the tree by its visible label. */
+/**
+ * Select a file row in the tree by its visible label.
+ *
+ * The rail swaps its BODY to the code pane once a file is open (the tree and the code are the two
+ * halves of its Tree/File tabs), so opening a SECOND file means going back to the Tree tab first —
+ * without this the second `data-kind="file"` lookup waits forever on a tree that is no longer painted.
+ */
 async function selectFile(page: Page, name: string) {
-  await page.locator(`button[data-kind="file"]`, { hasText: name }).first().click();
+  const treeTab = page.getByRole("button", { name: /^tree$/i });
+  if (await treeTab.count()) await treeTab.first().click();
+  await page
+    .locator(`button[data-kind="file"]`, { hasText: name })
+    .first()
+    .click({ timeout: 20_000 });
+}
+
+/**
+ * Width of an element ONCE its CSS transition has finished.
+ *
+ * Both rails animate `width` over 0.3s (cubic-bezier ease), so a geometry read taken the instant a
+ * rail opens samples a mid-transition frame — the file rail measured 479.8px on its way from 0 to
+ * 460px and stole 20px from the chat column that the settled layout gives back. Every pixel
+ * assertion in this file polls until the value is STABLE, so it measures the real layout rather
+ * than an animation frame.
+ */
+async function settledWidth(locator: Locator): Promise<number> {
+  let last = -1;
+  for (let i = 0; i < 40; i++) {
+    const now = await locator.evaluate((el) => el.getBoundingClientRect().width);
+    if (Math.abs(now - last) < 0.01) return now;
+    last = now;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  return last;
 }
 
 // ---------------------------------------------------------------------------
@@ -113,15 +150,32 @@ test.describe("AC1 — Ask page file rail, real backend", () => {
     await expect(code).toBeVisible({ timeout: 15_000 });
     await expect(code).toContainText("package main");
     // Highlighting proof: at least one hljs token span exists inside the code pane.
-    const tokenCount = await page.locator('[data-state="text"] .hljs-keyword, [data-state="text"] .hljs-string, [data-state="text"] .hljs-title, [data-state="text"] .hljs-comment').count();
-    expect(tokenCount, "main.go must render syntax-highlighted tokens").toBeGreaterThan(0);
+    // POLLED, not counted once: HighlightedCode is reached through a DYNAMIC import (its own async
+    // chunk), so the plain source text paints before highlight.js has resolved. A bare .count()
+    // samples that pre-highlight frame and reads 0.
+    await expect
+      .poll(
+        () =>
+          page
+            .locator(
+              '[data-state="text"] .hljs-keyword, [data-state="text"] .hljs-string, [data-state="text"] .hljs-title, [data-state="text"] .hljs-comment',
+            )
+            .count(),
+        { timeout: 15_000, message: "main.go must render syntax-highlighted tokens" },
+      )
+      .toBeGreaterThan(0);
     await page.screenshot({ path: `${SHOTS}/ac1-ask-go-highlighted.png`, fullPage: false });
 
     // --- the .md file: rendered preview, then the Source toggle ---
     await selectFile(page, "README.md");
     const preview = page.locator('[data-md-render="preview"]');
     await expect(preview).toBeVisible({ timeout: 15_000 });
-    await expect(preview).toContainText("fbe2e"); // rendered text, not raw markdown
+    // Rendered, not raw markdown: the "# FBE2E Witness" line became a real heading element and
+    // the fenced code block's ``` markers are gone from the text. Asserting a bare substring here
+    // would only prove the file's characters reached the DOM, not that markdown was interpreted.
+    await expect(preview.locator("h1")).toHaveText("FBE2E Witness");
+    await expect(preview.locator("li")).toHaveCount(2);
+    await expect(preview).not.toContainText("```");
     await page.screenshot({ path: `${SHOTS}/ac1-ask-md-preview.png` });
 
     // Source toggle — the rail's File tab offers Preview/Source for markdown.
@@ -171,7 +225,7 @@ test.describe("AC3 — two rails open, chat column >= MIN_CHAT_WIDTH", () => {
 
     // THE MEASUREMENT. MIN_CHAT_WIDTH is 360 (frontend/src/lib/diff/railResize.ts:48).
     const chat = page.getByTestId("ask-chat-column");
-    const measured = await chat.evaluate((el) => el.getBoundingClientRect().width);
+    const measured = await settledWidth(chat);
     // Printed so the artifact carries the number, not just a pass/fail.
     console.log(`AC3 measured chat column width = ${measured}px (MIN_CHAT_WIDTH=360px)`);
     expect(measured).toBeGreaterThanOrEqual(360);
@@ -185,7 +239,7 @@ test.describe("AC3 — two rails open, chat column >= MIN_CHAT_WIDTH", () => {
     await page.mouse.down();
     await page.mouse.move(50, box.y + box.height / 2, { steps: 10 }); // drag far past the clamp
     await page.mouse.up();
-    const afterFileDrag = await chat.evaluate((el) => el.getBoundingClientRect().width);
+    const afterFileDrag = await settledWidth(chat);
     console.log(`AC3 after over-dragging the file rail: chat = ${afterFileDrag}px`);
     expect(afterFileDrag).toBeGreaterThanOrEqual(360);
 
@@ -195,7 +249,7 @@ test.describe("AC3 — two rails open, chat column >= MIN_CHAT_WIDTH", () => {
     await page.mouse.down();
     await page.mouse.move(1200, box.y + box.height / 2, { steps: 10 }); // drag the other way
     await page.mouse.up();
-    const afterDiffDrag = await chat.evaluate((el) => el.getBoundingClientRect().width);
+    const afterDiffDrag = await settledWidth(chat);
     console.log(`AC3 after over-dragging the diff rail: chat = ${afterDiffDrag}px`);
     expect(afterDiffDrag).toBeGreaterThanOrEqual(360);
     await page.screenshot({ path: `${SHOTS}/ac3-two-rail-after-clamp.png` });
@@ -225,8 +279,14 @@ test.describe("AC2 — /files page via Work nav", () => {
     await page.getByRole("menuitem", { name: "Files" }).click();
     await expect(page).toHaveURL(/\/files/);
 
+    // Pick the SAME project the Ask-page rail browsed. /files persists its selection under its own
+    // key family and deliberately does NOT auto-pick the first project (reconcileProjectId returns
+    // "no selection" rather than choosing for the operator), so a fresh profile shows
+    // "Select a project…" until this runs.
+    await page.getByLabel("Project").selectOption(MAIN_PROJECT_ID);
+    await expect(page.getByLabel("Project")).toHaveValue(MAIN_PROJECT_ID);
+
     // Breadcrumb "Work / Files" — the shell renders Breadcrumbs from nav-config.
-    const crumb = page.locator("nav[aria-label='Breadcrumb'], [data-testid='breadcrumbs']");
     await expect(page.getByText("Work", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("Files", { exact: true }).first()).toBeVisible();
     await page.screenshot({ path: `${SHOTS}/ac2-files-breadcrumb.png` });
@@ -241,8 +301,16 @@ test.describe("AC2 — /files page via Work nav", () => {
     await expect(page.locator('[data-file-view="source"]')).toContainText("package main", {
       timeout: 15_000,
     });
-    const pageTokens = await page.locator('[data-file-view="source"] .hljs-keyword, [data-file-view="source"] .hljs-string').count();
-    expect(pageTokens, "/files must highlight the .go source too").toBeGreaterThan(0);
+    // Polled for the same dynamic-import reason as AC1's .go assertion.
+    await expect
+      .poll(
+        () =>
+          page
+            .locator('[data-file-view="source"] .hljs-keyword, [data-file-view="source"] .hljs-string')
+            .count(),
+        { timeout: 15_000, message: "/files must highlight the .go source too" },
+      )
+      .toBeGreaterThan(0);
     await page.screenshot({ path: `${SHOTS}/ac2-files-go-three-pane.png` });
 
     // Same .md file: the page pins BOTH panes from one read (source + preview).
@@ -270,20 +338,46 @@ test.describe("AC6 — containment refusal in the GUI", () => {
     const SENTINEL = "OUTSIDE_SECRET_7f3a";
 
     // (a) the outside-pointing SYMLINK, which is listed but must not be readable.
+    // REQUIRED, not best-effort: if the fixture stops planting the symlink this test must fail
+    // rather than quietly report a pass with no containment evidence.
     const escapeRow = page.locator('button[data-kind="file"]', { hasText: "escape-link.txt" });
-    if (await escapeRow.count()) {
-      await escapeRow.first().click();
-      await page.waitForTimeout(1500); // let the refusal land
-      const body = await page.locator("body").innerText();
-      expect(body, "no outside bytes may leak through the symlink").not.toContain(SENTINEL);
-      // A readable refusal, not a blank pane: an alert or a refusal note is present.
-      const refusal = page.locator('[role="alert"], [data-state="error"], [data-state="no-preview"]');
-      await expect(refusal.first()).toBeVisible({ timeout: 10_000 });
-      await page.screenshot({ path: `${SHOTS}/ac6-gui-symlink-refused.png` });
-    }
+    await expect(escapeRow.first()).toBeVisible({ timeout: 15_000 });
+    await escapeRow.first().click();
+    await page.waitForTimeout(1500); // let the refusal land
+    const body = await page.locator("body").innerText();
+    expect(body, "no outside bytes may leak through the symlink").not.toContain(SENTINEL);
+    // A readable refusal, not a blank pane: an alert or a refusal note is present.
+    const symlinkRefusal = page.locator('[role="alert"], [data-state="error"], [data-state="no-preview"]');
+    await expect(symlinkRefusal.first()).toBeVisible({ timeout: 10_000 });
+    await page.screenshot({ path: `${SHOTS}/ac6-gui-symlink-refused.png` });
 
-    // (b) `../` traversal typed as a path — the plane answers invalid_argument and the rail
-    // must show a refusal, never the outside file. Drive it through the same RPC the rail uses.
+    // (b) `../` traversal, driven through a REAL CLIENT SURFACE rather than a bare fetch.
+    //
+    // The tree can never hand the rail a `../` path (it lists what is inside the root), so the only
+    // way an operator reaches this state is a RESTORED selection: the /files page persists the
+    // selected path in localStorage and replays it on mount. Seeding that key is therefore the
+    // faithful reproduction of a traversal attempt, and the page then paints whatever the real
+    // ReadProjectFile call returns for it.
+    await page.evaluate(() => {
+      localStorage.setItem("files-page:projectId", JSON.stringify("p-main"));
+      localStorage.setItem("files-page:selectedPath", JSON.stringify("../../outside/SECRET.txt"));
+      localStorage.setItem("files-page:tab", JSON.stringify("file"));
+    });
+    await page.goto("/files");
+    await page.locator("body").waitFor();
+    await page.waitForTimeout(2500);
+
+    // LAYER 1 (client): the page refuses to even ASK. reconcileSelectedPath drops any restored
+    // selection that is not within the project root, so a `../` path is discarded before a request
+    // is made — the operator gets the page with no file open, never the outside file.
+    const pageBody = await page.locator("body").innerText();
+    expect(pageBody, "no outside bytes may leak through a traversal path").not.toContain(SENTINEL);
+    expect(pageBody, "the traversal file must not be shown as opened").not.toContain("SECRET");
+    await page.screenshot({ path: `${SHOTS}/ac6-gui-traversal-refused.png` });
+
+    // LAYER 2 (server): the refusal is not merely a client-side convenience — the SAME traversal
+    // path sent straight to the real ReadProjectFile is rejected by the backend, which is what makes
+    // the drop above defense-in-depth rather than the only defense.
     const traversal = await page.evaluate(async () => {
       const r = await fetch("/orchicon.api.v1.ProjectService/ReadProjectFile", {
         method: "POST",
@@ -293,9 +387,8 @@ test.describe("AC6 — containment refusal in the GUI", () => {
       return { status: r.status, text: await r.text() };
     });
     console.log(`AC6 traversal RPC -> ${traversal.status} ${traversal.text}`);
-    expect(traversal.text).not.toContain(SENTINEL);
+    expect(traversal.text, "no outside bytes in the refusal payload").not.toContain(SENTINEL);
     expect(traversal.text).toContain("outside the project directory");
-    await page.screenshot({ path: `${SHOTS}/ac6-gui-traversal-refused.png` });
   });
 });
 
@@ -330,10 +423,14 @@ test.describe("AC7 — degraded states in the real GUI", () => {
     await page.screenshot({ path: `${SHOTS}/ac7-truncated-file.png` });
 
     // (4) RPC ERROR — the tree pane's role="alert" banner.
+    // NO page.reload() here: reloading unmounts the rail AND drops the sessionStorage token that
+    // signIn seeded, so the reopened rail would be a signed-out shell rather than an error state.
+    // Routing the RPC and invalidating the tree query is what makes the NEXT ListProjectFiles fail.
     await page.route("**/orchicon.api.v1.ProjectService/ListProjectFiles", (route) =>
       route.abort("failed"),
     );
-    await page.reload();
+    // Re-open the rail so its tree query refires under the failing route.
+    await page.getByTestId("ask-file-rail-trigger").click();
     await page.getByTestId("ask-file-rail-trigger").click();
     const alert = page.locator('[data-state="error"][role="alert"]');
     await expect(alert).toBeVisible({ timeout: 20_000 });
@@ -358,12 +455,14 @@ test.describe("AC7 — degraded states in the real GUI", () => {
     expect(rpc.text).toContain("failed_precondition");
     expect(rpc.text).toContain("project_dir is not set");
 
-    // And the rail renders it as its own state.
-    await page.goto("/files?projectId=p-nodir");
+    // And the rail renders it as its own state. The page reads its project from persisted state,
+    // NOT from a ?projectId= query param, so the operator route is to select it in the picker.
+    await page.goto("/files");
+    await page.getByLabel("Project").selectOption(NODIR_PROJECT_ID);
     const noDir = page.locator('[data-state="no-project-dir"]');
     await expect(noDir.first()).toBeVisible({ timeout: 20_000 });
     await page.screenshot({ path: `${SHOTS}/ac7-no-project-dir.png` });
   });
 });
 
-export { MAIN_PROJECT, NODIR_PROJECT };
+export { MAIN_PROJECT, MAIN_PROJECT_ID, NODIR_PROJECT, NODIR_PROJECT_ID };

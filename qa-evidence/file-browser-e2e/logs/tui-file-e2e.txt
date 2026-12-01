@@ -1,0 +1,12 @@
+=== RUN   TestFileRailE2EOpenClose
+--- PASS: TestFileRailE2EOpenClose (51.68s)
+=== RUN   TestFileRailE2EContainment
+    file_e2e_pty_test.go:166: cursor row before enter: 0
+    file_e2e_pty_test.go:176: refusal frame captured under qa-evidence/file-browser-e2e/tui
+--- PASS: TestFileRailE2EContainment (24.18s)
+=== RUN   TestFileRailE2EDegraded
+--- PASS: TestFileRailE2EDegraded (34.56s)
+=== RUN   TestFileRailE2EResizeScroll
+--- PASS: TestFileRailE2EResizeScroll (21.27s)
+PASS
+ok  	github.com/beardedparrott/orchicon/internal/tui	131.702s
