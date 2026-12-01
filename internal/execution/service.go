@@ -684,21 +684,32 @@ func (s *Service) recordApprovalAudit(ctx context.Context, tenantID string, appr
 	}
 }
 
-// ListPendingApprovals returns unresolved Tier 2 approval requests for
-// the tenant (optionally scoped to an execution).
-func (s *Service) ListPendingApprovals(ctx context.Context, req *connect.Request[apiv1.ListPendingApprovalsRequest]) (*connect.Response[apiv1.ListPendingApprovalsResponse], error) {
-	resp := &apiv1.ListPendingApprovalsResponse{}
+// PendingApprovalRequests returns the unresolved, unexpired Tier 2 approval requests the store is
+// holding, with no execution filter. GetOpsSnapshot consumes it through an injected function so the
+// Ops Deck sees the same pending approvals ExecutionService.ListPendingApprovals answers with.
+func (s *Service) PendingApprovalRequests() []*apiv1.ApprovalRequest {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	out := make([]*apiv1.ApprovalRequest, 0, len(s.approvals))
 	for _, p := range s.approvals {
-		if req.Msg.ExecutionId != nil && p.request.ExecutionId != *req.Msg.ExecutionId {
-			continue
-		}
 		// Expire stale approvals.
 		if time.Since(p.createdAt) > approvalTimeout {
 			continue
 		}
-		resp.Approvals = append(resp.Approvals, p.request)
+		out = append(out, p.request)
+	}
+	return out
+}
+
+// ListPendingApprovals returns unresolved Tier 2 approval requests for
+// the tenant (optionally scoped to an execution).
+func (s *Service) ListPendingApprovals(ctx context.Context, req *connect.Request[apiv1.ListPendingApprovalsRequest]) (*connect.Response[apiv1.ListPendingApprovalsResponse], error) {
+	resp := &apiv1.ListPendingApprovalsResponse{}
+	for _, r := range s.PendingApprovalRequests() {
+		if req.Msg.ExecutionId != nil && r.ExecutionId != *req.Msg.ExecutionId {
+			continue
+		}
+		resp.Approvals = append(resp.Approvals, r)
 	}
 	return connect.NewResponse(resp), nil
 }

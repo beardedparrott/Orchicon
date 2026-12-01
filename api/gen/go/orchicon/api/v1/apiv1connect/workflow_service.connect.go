@@ -104,6 +104,9 @@ const (
 	// WorkflowServiceGetWorkflowRunDiagnosisProcedure is the fully-qualified name of the
 	// WorkflowService's GetWorkflowRunDiagnosis RPC.
 	WorkflowServiceGetWorkflowRunDiagnosisProcedure = "/orchicon.api.v1.WorkflowService/GetWorkflowRunDiagnosis"
+	// WorkflowServiceGetOpsSnapshotProcedure is the fully-qualified name of the WorkflowService's
+	// GetOpsSnapshot RPC.
+	WorkflowServiceGetOpsSnapshotProcedure = "/orchicon.api.v1.WorkflowService/GetOpsSnapshot"
 	// WorkflowServiceForceProgressWorkflowRunProcedure is the fully-qualified name of the
 	// WorkflowService's ForceProgressWorkflowRun RPC.
 	WorkflowServiceForceProgressWorkflowRunProcedure = "/orchicon.api.v1.WorkflowService/ForceProgressWorkflowRun"
@@ -227,6 +230,10 @@ type WorkflowServiceClient interface {
 	// the liveness probe considers dead — the ones the operator can clear
 	// with ReleaseStuckExecutions. Read-only: it classifies, it never acts.
 	GetWorkflowRunDiagnosis(context.Context, *connect.Request[v1.GetWorkflowRunDiagnosisRequest]) (*connect.Response[v1.GetWorkflowRunDiagnosisResponse], error)
+	// GetOpsSnapshot returns the tenant-wide operations picture for the Ops Deck:
+	// every live run as a lane (with resolved names + breadcrumb), what is incoming
+	// within the look-ahead, what needs a human, and headline vitals. READ-ONLY.
+	GetOpsSnapshot(context.Context, *connect.Request[v1.GetOpsSnapshotRequest]) (*connect.Response[v1.GetOpsSnapshotResponse], error)
 	// ForceProgressWorkflowRun advances a stuck running WorkflowRun past its
 	// current in-flight step run(s) regardless of their previous status.
 	//
@@ -408,6 +415,12 @@ func NewWorkflowServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			connect.WithSchema(workflowServiceMethods.ByName("GetWorkflowRunDiagnosis")),
 			connect.WithClientOptions(opts...),
 		),
+		getOpsSnapshot: connect.NewClient[v1.GetOpsSnapshotRequest, v1.GetOpsSnapshotResponse](
+			httpClient,
+			baseURL+WorkflowServiceGetOpsSnapshotProcedure,
+			connect.WithSchema(workflowServiceMethods.ByName("GetOpsSnapshot")),
+			connect.WithClientOptions(opts...),
+		),
 		forceProgressWorkflowRun: connect.NewClient[v1.ForceProgressWorkflowRunRequest, v1.ForceProgressWorkflowRunResponse](
 			httpClient,
 			baseURL+WorkflowServiceForceProgressWorkflowRunProcedure,
@@ -480,6 +493,7 @@ type workflowServiceClient struct {
 	getWorkflowStepRuns      *connect.Client[v1.GetWorkflowStepRunsRequest, v1.GetWorkflowStepRunsResponse]
 	retryStepRun             *connect.Client[v1.RetryStepRunRequest, v1.RetryStepRunResponse]
 	getWorkflowRunDiagnosis  *connect.Client[v1.GetWorkflowRunDiagnosisRequest, v1.GetWorkflowRunDiagnosisResponse]
+	getOpsSnapshot           *connect.Client[v1.GetOpsSnapshotRequest, v1.GetOpsSnapshotResponse]
 	forceProgressWorkflowRun *connect.Client[v1.ForceProgressWorkflowRunRequest, v1.ForceProgressWorkflowRunResponse]
 	retryFailedWorkflowRun   *connect.Client[v1.RetryFailedWorkflowRunRequest, v1.RetryFailedWorkflowRunResponse]
 	deleteWorkflowRun        *connect.Client[v1.DeleteWorkflowRunRequest, v1.DeleteWorkflowRunResponse]
@@ -583,6 +597,11 @@ func (c *workflowServiceClient) RetryStepRun(ctx context.Context, req *connect.R
 // GetWorkflowRunDiagnosis calls orchicon.api.v1.WorkflowService.GetWorkflowRunDiagnosis.
 func (c *workflowServiceClient) GetWorkflowRunDiagnosis(ctx context.Context, req *connect.Request[v1.GetWorkflowRunDiagnosisRequest]) (*connect.Response[v1.GetWorkflowRunDiagnosisResponse], error) {
 	return c.getWorkflowRunDiagnosis.CallUnary(ctx, req)
+}
+
+// GetOpsSnapshot calls orchicon.api.v1.WorkflowService.GetOpsSnapshot.
+func (c *workflowServiceClient) GetOpsSnapshot(ctx context.Context, req *connect.Request[v1.GetOpsSnapshotRequest]) (*connect.Response[v1.GetOpsSnapshotResponse], error) {
+	return c.getOpsSnapshot.CallUnary(ctx, req)
 }
 
 // ForceProgressWorkflowRun calls orchicon.api.v1.WorkflowService.ForceProgressWorkflowRun.
@@ -722,6 +741,10 @@ type WorkflowServiceHandler interface {
 	// the liveness probe considers dead — the ones the operator can clear
 	// with ReleaseStuckExecutions. Read-only: it classifies, it never acts.
 	GetWorkflowRunDiagnosis(context.Context, *connect.Request[v1.GetWorkflowRunDiagnosisRequest]) (*connect.Response[v1.GetWorkflowRunDiagnosisResponse], error)
+	// GetOpsSnapshot returns the tenant-wide operations picture for the Ops Deck:
+	// every live run as a lane (with resolved names + breadcrumb), what is incoming
+	// within the look-ahead, what needs a human, and headline vitals. READ-ONLY.
+	GetOpsSnapshot(context.Context, *connect.Request[v1.GetOpsSnapshotRequest]) (*connect.Response[v1.GetOpsSnapshotResponse], error)
 	// ForceProgressWorkflowRun advances a stuck running WorkflowRun past its
 	// current in-flight step run(s) regardless of their previous status.
 	//
@@ -899,6 +922,12 @@ func NewWorkflowServiceHandler(svc WorkflowServiceHandler, opts ...connect.Handl
 		connect.WithSchema(workflowServiceMethods.ByName("GetWorkflowRunDiagnosis")),
 		connect.WithHandlerOptions(opts...),
 	)
+	workflowServiceGetOpsSnapshotHandler := connect.NewUnaryHandler(
+		WorkflowServiceGetOpsSnapshotProcedure,
+		svc.GetOpsSnapshot,
+		connect.WithSchema(workflowServiceMethods.ByName("GetOpsSnapshot")),
+		connect.WithHandlerOptions(opts...),
+	)
 	workflowServiceForceProgressWorkflowRunHandler := connect.NewUnaryHandler(
 		WorkflowServiceForceProgressWorkflowRunProcedure,
 		svc.ForceProgressWorkflowRun,
@@ -987,6 +1016,8 @@ func NewWorkflowServiceHandler(svc WorkflowServiceHandler, opts ...connect.Handl
 			workflowServiceRetryStepRunHandler.ServeHTTP(w, r)
 		case WorkflowServiceGetWorkflowRunDiagnosisProcedure:
 			workflowServiceGetWorkflowRunDiagnosisHandler.ServeHTTP(w, r)
+		case WorkflowServiceGetOpsSnapshotProcedure:
+			workflowServiceGetOpsSnapshotHandler.ServeHTTP(w, r)
 		case WorkflowServiceForceProgressWorkflowRunProcedure:
 			workflowServiceForceProgressWorkflowRunHandler.ServeHTTP(w, r)
 		case WorkflowServiceRetryFailedWorkflowRunProcedure:
@@ -1086,6 +1117,10 @@ func (UnimplementedWorkflowServiceHandler) RetryStepRun(context.Context, *connec
 
 func (UnimplementedWorkflowServiceHandler) GetWorkflowRunDiagnosis(context.Context, *connect.Request[v1.GetWorkflowRunDiagnosisRequest]) (*connect.Response[v1.GetWorkflowRunDiagnosisResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.WorkflowService.GetWorkflowRunDiagnosis is not implemented"))
+}
+
+func (UnimplementedWorkflowServiceHandler) GetOpsSnapshot(context.Context, *connect.Request[v1.GetOpsSnapshotRequest]) (*connect.Response[v1.GetOpsSnapshotResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.WorkflowService.GetOpsSnapshot is not implemented"))
 }
 
 func (UnimplementedWorkflowServiceHandler) ForceProgressWorkflowRun(context.Context, *connect.Request[v1.ForceProgressWorkflowRunRequest]) (*connect.Response[v1.ForceProgressWorkflowRunResponse], error) {

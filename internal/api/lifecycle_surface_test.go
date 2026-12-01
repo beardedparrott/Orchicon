@@ -12,7 +12,8 @@ import (
 )
 
 // generatedProcedures is the number of Connect procedures the generated clients declare.
-const generatedProcedures = 245
+// 246 = 245 (develop: Pause/Resume WorkflowRun et al.) + WorkflowService.GetOpsSnapshot (the Ops Deck read RPC).
+const generatedProcedures = 246
 
 // lifecycleName matches a procedure or RPC that would put plane lifecycle control on the API.
 var lifecycleName = regexp.MustCompile(`(?i)(start|stop|restart|shutdown|lifecycle|status).*(plane|instance)|(plane|instance).*(start|stop|restart|shutdown|lifecycle)`)

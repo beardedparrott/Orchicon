@@ -15,6 +15,7 @@ syntax = "proto3";
 
 package orchicon.api.v1;
 
+import "google/protobuf/timestamp.proto";
 import "orchicon/api/v1/workflow.proto";
 import "orchicon/api/v1/category.proto";
 import "orchicon/api/v1/project.proto";
@@ -134,6 +135,11 @@ service WorkflowService {
   // the liveness probe considers dead — the ones the operator can clear
   // with ReleaseStuckExecutions. Read-only: it classifies, it never acts.
   rpc GetWorkflowRunDiagnosis(GetWorkflowRunDiagnosisRequest) returns (GetWorkflowRunDiagnosisResponse);
+
+  // GetOpsSnapshot returns the tenant-wide operations picture for the Ops Deck:
+  // every live run as a lane (with resolved names + breadcrumb), what is incoming
+  // within the look-ahead, what needs a human, and headline vitals. READ-ONLY.
+  rpc GetOpsSnapshot(GetOpsSnapshotRequest) returns (GetOpsSnapshotResponse);
 
   // ForceProgressWorkflowRun advances a stuck running WorkflowRun past its
   // current in-flight step run(s) regardless of their previous status.
@@ -546,4 +552,75 @@ message GetWorkflowEditLockRequest {
 
 message GetWorkflowEditLockResponse {
   EditLock lock = 1; // empty if no lock held
+}
+
+// --- Ops Deck (tenant-wide live operations view) -------------------------
+//
+// The Ops Deck shows every live run as a lane, what is incoming within a
+// look-ahead window, and what needs a human. Assembling that client-side
+// meant N+1 calls per lane and two drifting implementations (GUI + TUI),
+// so the picture is built ONCE here, server-side, in one read.
+
+message GetOpsSnapshotRequest {
+  string project_id = 1;        // optional filter; empty = whole tenant
+  int64 lookahead_seconds = 2;  // Incoming window; 0 → 86400 (24h); clamp to [3600, 604800]
+}
+
+message GetOpsSnapshotResponse { OpsSnapshot snapshot = 1; }
+
+message OpsSnapshot {
+  google.protobuf.Timestamp generated_at = 1;
+  OpsVitals vitals = 2;
+  repeated OpsLane lanes = 3;          // live runs, ordered: needs-attention first, then started_at asc
+  repeated OpsIncoming incoming = 4;   // soonest first
+  repeated OpsAttention attention = 5; // most severe first, then oldest first
+  int64 lookahead_seconds = 6;         // the effective (clamped) window
+  bool truncated = 7;                  // true when the 200-row cap dropped rows
+}
+
+message OpsVitals {
+  int32 live_runs = 1; int32 executing_workers = 2; int32 queued = 3; int32 needs_attention = 4;
+  double spend_usd_last_hour = 5; int64 tokens_last_hour = 6;
+  repeated int64 tokens_per_bucket = 7; // 12 buckets × 5 min, oldest first
+}
+
+message OpsCrumb { string id = 1; string title = 2; string kind = 3; } // kind: project|epic|feature|task|subtask
+
+message OpsStepBead {
+  string step_id = 1; string name = 2; StepKind kind = 3; StepRunStatus status = 4;
+  int32 queue_index = 5;                // 1-based, same rule as headsUp.ts computeQueueOrder
+  string loop_outcome = 6;              // same rule as headsUp.ts loopOutcomeTag
+}
+
+message OpsActiveExecution {
+  string execution_id = 1; string step_run_id = 2; string worker_id = 3; string worker_name = 4;
+  int32 worker_version = 5; string status = 6; google.protobuf.Timestamp started_at = 7;
+  string last_activity = 8;             // durable last text block, ≤160 chars, "" if none (pulse supersedes in child 4)
+}
+
+message OpsLane {
+  WorkflowRun run = 1; string workflow_name = 2;
+  string project_id = 3; string project_name = 4;
+  repeated OpsCrumb breadcrumb = 5;     // root→leaf: project, then ancestors…, then the bound work item
+  repeated OpsStepBead steps = 6;
+  repeated OpsActiveExecution active = 7; // 0..n (parallel steps)
+  double cost_usd = 8; int64 total_tokens = 9;
+  string blockage_kind = 10; string blockage_detail = 11; // from RunDiagnosis; "" when not blocked
+}
+
+message OpsIncoming {
+  string kind = 1;                      // "queued" | "scheduled" | "recurring"
+  string work_item_id = 2; repeated OpsCrumb breadcrumb = 3;
+  string project_id = 4; string workflow_id = 5; string workflow_name = 6;
+  google.protobuf.Timestamp at = 7;     // queued: when it became ready; scheduled: scheduled_start_at; recurring: next_run_at
+  string wait_reason = 8;               // queued only: the `_dispatch_wait` note, "" if undiagnosed
+}
+
+message OpsAttention {
+  string kind = 1;     // "step_approval" | "tool_approval" | "stalled_execution" | "unhealthy_execution" | "blocked_run"
+  int32 severity = 2;  // 3 = blocked_run/unhealthy, 2 = approvals, 1 = stalled
+  repeated OpsCrumb breadcrumb = 3; string project_id = 4;
+  string workflow_run_id = 5; string step_run_id = 6; string execution_id = 7; string tool_approval_id = 8;
+  string detail = 9; google.protobuf.Timestamp created_at = 10;
+  bool clearable = 11; // blocked_run only: RunDiagnosis.clearable (ReleaseStuckExecutions has work to do)
 }
