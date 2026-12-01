@@ -298,6 +298,7 @@ export function FileRail({
         <div
           ref={railRef}
           data-layout="drawer"
+          data-testid="file-rail"
           data-side={side}
           className={cn(
             "absolute inset-y-0 flex w-[min(480px,88vw)] max-w-full shrink-0 flex-col overflow-hidden bg-background shadow-xl",
@@ -370,6 +371,7 @@ export function FileRail({
       ref={railRef}
       data-layout="rail"
       data-side={side}
+      data-testid="file-rail"
       data-dragging={dragging || undefined}
       // Marks this node as a RESIZABLE RAIL rather than a fixed sibling: the
       // diff rail's clamp measures this row's children, and counting this rail's
