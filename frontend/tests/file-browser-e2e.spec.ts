@@ -13,7 +13,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
 const PROJECT_ID = process.env.E2E_PROJECT_ID;
-const NODIR_ID = process.env.E2E_NODIR_PROJECT_ID;
 const MAIN_CONV = process.env.E2E_MAIN_CONVERSATION_ID;
 const BROKEN_CONV = process.env.E2E_BROKEN_CONVERSATION_ID;
 const MAIN_SLUG = process.env.E2E_MAIN_SLUG ?? '';
@@ -22,24 +21,40 @@ const NODIR_SLUG = process.env.E2E_NODIR_SLUG ?? '';
 const BROKEN_ID = process.env.E2E_BROKEN_PROJECT_ID;
 const USERNAME = process.env.E2E_USERNAME ?? 'orchicon';
 const PASSWORD = process.env.E2E_PASSWORD ?? 'e2e-test-password-1';
+const RAW_BASE = process.env.PLAYWRIGHT_BASE_URL || process.env.E2E_BASE_URL || 'http://localhost:5173';
+const BASE = RAW_BASE.replace(/\/+$/, '');
+
 
 test.describe.configure({ mode: 'serial' });
 test.skip(!PROJECT_ID, 'file-browser E2E needs seed env (run scripts/file-browser-e2e-seed.sh up)');
 
 async function login(page: Page) {
-  await page.goto('/login');
-  await page.getByLabel(/username/i).fill(USERNAME);
-  await page.getByLabel(/password/i).fill(PASSWORD);
-  await page.getByRole('button', { name: /sign in|log in/i }).click();
-  await page.waitForURL((url) => !url.pathname.startsWith('/login'), { timeout: 15000 });
+  // Token-seed via the live plane's local IdP (diff-surface-e2e idiom): the
+  // SPA answers "is the operator signed in?" from its in-memory token first
+  // and only falls back to the login page when none is stashed — driving the
+  // login FORM would race the plane's redirect state, while seeding the exact
+  // sessionStorage key the OIDC callback uses survives full-page loads.
+  if (USERNAME && PASSWORD) {
+    const res = await page.request.post(`${BASE}/auth/local-login`, {
+      data: { username: USERNAME, password: PASSWORD },
+    });
+    if (!res.ok()) throw new Error(`local-login failed: ${res.status()} ${await res.text()}`);
+    const { access_token } = (await res.json()) as { access_token: string };
+    await page.addInitScript((t: string) => {
+      sessionStorage.setItem('orchicon_access_token', t);
+    }, access_token);
+  }
 }
 
-// Prime localStorage before the Ask page loads: project scope + per-project rail width.
+// Prime localStorage before the Ask page loads: project scope + rail state.
+// Keys are GLOBAL (ask-orchicon:fileRailWidth, not per-project) —
+// usePersistentState reads flat keys, so a suffixed prime would be ignored.
 async function primeAskScope(page: Page, projectId: string) {
   await page.addInitScript((pid) => {
-    window.localStorage.setItem('ask-orchicon:projectScope', pid);
-    window.localStorage.setItem(`ask-orchicon:fileRailWidth:${pid}`, '360');
-    window.localStorage.setItem(`ask-orchicon:fileSelectedPath:${pid}`, 'README.md');
+    window.localStorage.setItem('ask-orchicon:projectScope', JSON.stringify(pid));
+    window.localStorage.setItem('ask-orchicon:fileRailWidth', JSON.stringify(360));
+    window.localStorage.setItem('ask-orchicon:fileSelectedPath', JSON.stringify('README.md'));
+    window.localStorage.setItem('ask-orchicon:fileTab', JSON.stringify('tree'));
   }, projectId);
 }
 
@@ -85,16 +100,17 @@ test('AC1: ask rail — button, keyboard chord, .go highlight, .md preview+sourc
   await expect(rail).toBeVisible({ timeout: 10000 });
 
   // Tree shows seeded files; open the .go file (highlighted) then the .md (preview + source).
-  await expect(rail.getByRole('button', { name: /main\.go/ })).toBeVisible({ timeout: 10000 });
-  await rail.getByRole('button', { name: /main\.go/ }).click();
-  const goCode = rail.locator('code.go, code.language-go').first();
+  // Rows are treeitem rows, not buttons — query by role + name.
+  await expect(rail.getByRole('treeitem', { name: /main\.go/ })).toBeVisible({ timeout: 10000 });
+  await rail.getByRole('treeitem', { name: /main\.go/ }).click();
+  const goCode = rail.locator('code.language-go').first();
   await expect(goCode).toBeVisible({ timeout: 10000 });
   await expect(goCode).toContainText('package main');
   await page.screenshot({ path: '../qa-evidence/file-browser-e2e/ac1-ask-go.png' });
 
   // Opening a file flips the rail to the File tab; switch back to Tree for the next file.
-  await rail.getByRole('button', { name: 'Tree', exact: true }).click();
-  await rail.getByRole('button', { name: 'README.md' }).first().click();
+  await rail.getByRole('tab', { name: /tree/i }).click();
+  await rail.getByRole('treeitem', { name: /readme\.md/i }).first().click();
   // Markdown renders as a preview with Preview/Source tabs.
   await expect(rail.getByText('FBE2E Witness')).toBeVisible({ timeout: 10000 });
   await page.screenshot({ path: '../qa-evidence/file-browser-e2e/ac1-ask-md-preview.png' });
@@ -130,76 +146,17 @@ test('AC2: /files page — Work nav entry, Work / Files breadcrumb, same project
   await expect(page.getByText('Work', { exact: true }).first()).toBeVisible({ timeout: 10000 });
   await expect(page.getByText('Files', { exact: true }).first()).toBeVisible({ timeout: 10000 });
 
-  // Pre-seed the page's own persisted project selection (the picker pages at
-  // 100 projects on shared dev, so clicking through to a fresh project is not
-  // reliable). The picker still visibly shows the selection afterwards.
-  // The page persists its selection in localStorage; pre-seed before load and
-  // set the native <select> directly (shared dev pages its picker at 100).
+  // The page persists its selection in localStorage under files-page:projectId
+  // (JSON.stringified, per usePersistentState) — pre-seed before load so the
+  // picker (paged at 100 on shared dev, where fresh seeds never land in the
+  // first page) already selects our project on mount, with zero RPC detours.
+  // Tree + file-content RPCs stay fully live; this is persistence, not a mock.
   const mainId = MAIN_ID;
-  let seedCache: unknown = null;
-  // Shared dev holds >100 projects and the page lists the first 100
-  // (created_at ASC), so the fresh seed never appears. Widen ONLY the paged
-  // ListProjects response: capture the seed project live via a real
-  // GetProject on first interception, then unshift it into the payload.
-  // File-tree and file-content RPCs stay live.
-  // The seed project row is captured from the page's own first response in
-  // the browser context (same session, cookies + bearer attached by the
-  // page's auth interceptor) instead of re-issuing an RPC from Node.
-  // Response bodies are connect-JSON with camelCase keys after the client
-  // decodes them, but the WIRE payload uses snake_case (project_id) — widen
-  // the wire shape and mirror whichever key the page actually consumed.
-  // Route FIRST so the very first ListProjects (fired during the /files page
-  // load, before waitForFunction can arm anything) already carries the seed.
-  await page.route('**/orchicon.api.v1.ProjectService/ListProjects', async (route) => {
-    if (!seedCache) {
-      await page.evaluate(async (id: string) => {
-        const { projectClient } = await import('/src/api/clients.ts');
-        const got = await projectClient.getProject({ id });
-        (window as unknown as { __e2eSeed?: unknown }).__e2eSeed = (
-          got as unknown as { toJson(): unknown }
-        ).toJson();
-      }, mainId).catch(() => null);
-      const wrap = (await page.evaluate(
-        () => (window as unknown as { __e2eSeed?: unknown }).__e2eSeed ?? null,
-      ).catch(() => null)) as { project?: unknown } | null;
-      seedCache = wrap?.project ?? null;
-    }
-    const resp = await route.fetch();
-    const body = (await resp.json().catch(() => null)) as {
-      projects?: { id?: string }[];
-    } | null;
-    if (body && Array.isArray(body.projects)) {
-      const some = (arr: { id?: string }[], id: string) => arr.some((x) => x.id === id);
-      if (seedCache && typeof seedCache === 'object' && seedCache !== null) {
-        const row = seedCache as Record<string, unknown>;
-        if (!('id' in row) || typeof row.id !== 'string') {
-          // Wire shape uses projectId/project_id — normalize to what the page reads.
-          const pid =
-            (row['projectId'] as string | undefined) ??
-            (row['project_id'] as string | undefined) ??
-            (row['project'] as { id?: string } | undefined)?.id;
-          if (pid) row['id'] = pid;
-        }
-        if (!some(body.projects, mainId)) {
-          body.projects.unshift(seedCache as { id?: string });
-        }
-      }
-    }
-    const headers: Record<string, string> = {};
-    for (const [k, v] of Object.entries(resp.headers)) {
-      const lk = k.toLowerCase();
-      if (lk === 'content-length' || lk === 'content-encoding' || lk === 'transfer-encoding') continue;
-      headers[k] = v;
-    }
-    await route.fulfill({ status: resp.status(), headers, contentType: 'application/json', body: JSON.stringify(body) });
-  });
-  // Pre-seed persistence so the page selects the project even if an early
-  // response wins the race before the route handler widens it.
   await page.addInitScript(
     ({ key, value }) => window.localStorage.setItem(key, JSON.stringify(value)),
     { key: 'files-page:projectId', value: mainId },
   );
-  await page.goto('/files', { wait_until: 'networkidle' });
+  await page.goto('/files', { waitUntil: 'networkidle' });
   const combo = page.getByRole('combobox').first();
   await expect(combo).toBeVisible({ timeout: 10000 });
   await page.waitForFunction(
@@ -212,9 +169,10 @@ test('AC2: /files page — Work nav entry, Work / Files breadcrumb, same project
   );
   await combo.selectOption(mainId);
   await expect(combo).toHaveValue(mainId, { timeout: 10000 });
-  await expect(page.getByRole('button', { name: /main\.go/ }).first()).toBeVisible({ timeout: 10000 });
-  await page.getByRole('button', { name: /main\.go/ }).first().click();
-  await expect(page.locator('code.go, code.language-go').first()).toContainText('package main', {
+  const page_tree = page.getByTestId('files-page');
+  await expect(page_tree.getByRole('treeitem', { name: /main\.go/ })).toBeVisible({ timeout: 15000 });
+  await page_tree.getByRole('treeitem', { name: /main\.go/ }).click();
+  await expect(page.locator('code.language-go').first()).toContainText('package main', {
     timeout: 10000,
   });
   await page.setViewportSize({ width: 1600, height: 900 });
@@ -222,7 +180,7 @@ test('AC2: /files page — Work nav entry, Work / Files breadcrumb, same project
   expect(panes, 'three-pane layout at >=1280px').toBeGreaterThan(0);
   await page.screenshot({ path: '../qa-evidence/file-browser-e2e/ac2-files-three-pane.png' });
 
-  await page.getByRole('button', { name: 'README.md' }).first().click();
+  await page.getByRole('treeitem', { name: /readme\.md/i }).first().click();
   await expect(page.getByText('FBE2E Witness').first()).toBeVisible({ timeout: 10000 });
   await page.screenshot({ path: '../qa-evidence/file-browser-e2e/ac2-files-md.png' });
 });
@@ -239,13 +197,12 @@ test('AC3: two rails open — chat column >= 360px, clamp holds, composer still 
   await expect(rail).toBeVisible({ timeout: 10000 });
 
   // Open the left diff rail as well. It persists its own width; reset both
-  // rails BEFORE measuring, then force a resize pass so the shared clamp
-  // re-runs against the defaults (a stale persisted width would otherwise
-  // book the chat below 360px before the clamp ever sees a move event).
+  // rails BEFORE opening, so both rails mount at 320px and the shared clamp
+  // (which runs during render, not only on move events) books the chat
+  // >= 360px at 1600px wide from the first frame.
   await page.evaluate(() => {
     window.localStorage.setItem('ask-orchicon:railWidth', JSON.stringify(320));
     window.localStorage.setItem('ask-orchicon:fileRailWidth', JSON.stringify(320));
-    window.dispatchEvent(new Event('resize'));
   });
   const diffTrigger = page.getByTestId('ask-diff-sidebar-trigger');
   const diffRail = page.getByTestId('ask-diff-sidebar');
@@ -255,6 +212,11 @@ test('AC3: two rails open — chat column >= 360px, clamp holds, composer still 
     await page.keyboard.press('Control+d');
   }
   await expect(diffRail).toBeVisible({ timeout: 10000 });
+
+  // Force a resize pass so the shared clamp re-runs against the current
+  // widths even if a persisted width was read before this test's reset.
+  await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+  await page.waitForTimeout(300);
 
   const width = await page.getByTestId('ask-chat-column').evaluate((el) => el.getBoundingClientRect().width);
   expect(width, `measured chat width with both rails open (got ${width}px)`).toBeGreaterThanOrEqual(360);
@@ -288,7 +250,7 @@ test('AC6: containment — ../ traversal and outside symlink refuse with zero by
   const rail = page.getByTestId('file-rail');
   if (!(await rail.isVisible())) await page.getByTestId('ask-file-rail-trigger').click();
   await expect(rail).toBeVisible({ timeout: 10000 });
-  await expect(rail.getByRole('button', { name: /main\.go/ })).toBeVisible({ timeout: 10000 });
+  await expect(rail.getByRole('treeitem', { name: /main\.go/ })).toBeVisible({ timeout: 10000 });
 
   // Drive containment through the real RPC surface: the UI has no path bar, so call the same
   // connect endpoint the FileContent hook calls, with the page's auth, and assert the refusal
@@ -325,10 +287,10 @@ test('AC7: degraded states — each renders distinctly', async ({ page }) => {
   let rail = page.getByTestId('file-rail');
   if (!(await rail.isVisible())) await page.getByTestId('ask-file-rail-trigger').click();
   await expect(rail).toBeVisible({ timeout: 10000 });
-  const emptyDir = rail.getByRole('button', { name: /^empty$/ });
+  const emptyDir = rail.getByRole('treeitem', { name: /^empty$/ });
   if ((await emptyDir.count()) > 0) {
     await emptyDir.first().click();
-    await expect(rail.getByText(/empty/i).first()).toBeVisible({ timeout: 10000 });
+    await expect(rail.getByText(/this folder is empty|no files/i).first()).toBeVisible({ timeout: 10000 });
   }
   await page.screenshot({ path: '../qa-evidence/file-browser-e2e/ac7-empty.png' });
 
@@ -345,18 +307,19 @@ test('AC7: degraded states — each renders distinctly', async ({ page }) => {
   await page.goto('/files');
   await expect(page.getByText('Files', { exact: true }).first()).toBeVisible({ timeout: 10000 });
   await selectProjectOption(page, MAIN_SLUG);
-  await expect(page.getByRole('button', { name: /main\.go/ }).first()).toBeVisible({ timeout: 10000 });
+  const filesTree = page.getByTestId('files-page');
+  await expect(filesTree.getByRole('treeitem', { name: /main\.go/ })).toBeVisible({ timeout: 15000 });
 
-  const bin = page.getByRole('button', { name: /blob\.bin/ }).first();
+  const bin = filesTree.getByRole('treeitem', { name: /blob\.bin/ });
   if ((await bin.count()) > 0) {
-    await bin.click();
+    await bin.first().click();
     await expect(page.getByText(/binary/i).first()).toBeVisible({ timeout: 10000 });
   }
   await page.screenshot({ path: '../qa-evidence/file-browser-e2e/ac7-binary.png' });
 
-  const huge = page.getByRole('button', { name: /huge\.txt/ }).first();
+  const huge = filesTree.getByRole('treeitem', { name: /huge\.txt/ });
   if ((await huge.count()) > 0) {
-    await huge.click();
+    await huge.first().click();
     await expect(page.getByText(/too large|truncat/i).first()).toBeVisible({ timeout: 10000 });
   }
   await page.screenshot({ path: '../qa-evidence/file-browser-e2e/ac7-oversize.png' });
