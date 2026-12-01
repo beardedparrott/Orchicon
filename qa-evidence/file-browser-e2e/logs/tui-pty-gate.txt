@@ -1,58 +1,60 @@
+$ make tui-pty-gate
 ORCH_PTY_SMOKE=1 go test ./internal/tui/ -run 'TestPTY' -count=1 -timeout 420s -v
 === RUN   TestPTYAntigravityParityCaptureLive
---- PASS: TestPTYAntigravityParityCaptureLive (21.35s)
+--- PASS: TestPTYAntigravityParityCaptureLive (21.89s)
 === RUN   TestPTYAntigravityParityCaptureLoading
---- PASS: TestPTYAntigravityParityCaptureLoading (21.33s)
+--- PASS: TestPTYAntigravityParityCaptureLoading (21.36s)
 === RUN   TestPTYAntigravityParityCaptureNotInstalled
---- PASS: TestPTYAntigravityParityCaptureNotInstalled (21.41s)
+--- PASS: TestPTYAntigravityParityCaptureNotInstalled (21.38s)
 === RUN   TestPTYAntigravityParityCaptureAuthError
---- PASS: TestPTYAntigravityParityCaptureAuthError (21.38s)
+--- PASS: TestPTYAntigravityParityCaptureAuthError (21.42s)
 === RUN   TestPTYAntigravityParityCaptureStale
---- PASS: TestPTYAntigravityParityCaptureStale (21.39s)
+--- PASS: TestPTYAntigravityParityCaptureStale (21.36s)
 === RUN   TestPTYAntigravityParityCaptureModeRefused
---- PASS: TestPTYAntigravityParityCaptureModeRefused (18.35s)
+--- PASS: TestPTYAntigravityParityCaptureModeRefused (18.45s)
 === RUN   TestPTYAntigravityParityCaptureAdapters
---- PASS: TestPTYAntigravityParityCaptureAdapters (7.98s)
+--- PASS: TestPTYAntigravityParityCaptureAdapters (8.05s)
 === RUN   TestPTYFileRailRealMouseAndKeys
 === RUN   TestPTYFileRailRealMouseAndKeys/80x24
 === RUN   TestPTYFileRailRealMouseAndKeys/120x40
---- PASS: TestPTYFileRailRealMouseAndKeys (30.88s)
-    --- PASS: TestPTYFileRailRealMouseAndKeys/80x24 (15.44s)
-    --- PASS: TestPTYFileRailRealMouseAndKeys/120x40 (15.44s)
+--- PASS: TestPTYFileRailRealMouseAndKeys (30.99s)
+    --- PASS: TestPTYFileRailRealMouseAndKeys/80x24 (15.49s)
+    --- PASS: TestPTYFileRailRealMouseAndKeys/120x40 (15.49s)
 === RUN   TestPTYConnectOverlayInPlaceReconnect
     orch_pty_connect_test.go:159: note: the URL field is pre-filled from the active profile
---- PASS: TestPTYConnectOverlayInPlaceReconnect (22.76s)
+--- PASS: TestPTYConnectOverlayInPlaceReconnect (22.79s)
 === RUN   TestPTYFindBoxOverARealConversation
     orch_pty_find_test.go:46: box on screen: │                       │find in transcript                                                    │                       │ | │                       │find >                                                                │                       │ | │                       │2 messages — type a term to filter                                    │                       │ | │                       │enter: keep searching · ↑/↓: step matches · esc: cancel               │                       │ | │  · find: type the term · ↑/↓: step matches · enter: keep searching …           ││                                    │
     orch_pty_find_test.go:62: after typing: │                       │find in transcript                                                    │                       │ | │                       │find > zzqqxx-not-in-this-conversation                                │                       │ | │                       │no matches in 2 messages                                              │                       │ | │                       │enter: keep searching · ↑/↓: step matches · esc: cancel               │                       │ | │search "zzqqxx-not-in-this-conversation" · no matches · esc clears              ││                                    │ | │  · find: type the term · ↑/↓: step matches · enter: keep searching …           ││                                    │
---- PASS: TestPTYFindBoxOverARealConversation (11.22s)
+--- PASS: TestPTYFindBoxOverARealConversation (11.27s)
 === RUN   TestPTYMouseGate
---- PASS: TestPTYMouseGate (32.68s)
+--- PASS: TestPTYMouseGate (32.75s)
 === RUN   TestPTYPhase3PaletteSubmenuConnectGate
---- PASS: TestPTYPhase3PaletteSubmenuConnectGate (21.06s)
+--- PASS: TestPTYPhase3PaletteSubmenuConnectGate (21.09s)
 === RUN   TestPTYPhase3SubmenuMouseGate
---- PASS: TestPTYPhase3SubmenuMouseGate (6.82s)
+--- PASS: TestPTYPhase3SubmenuMouseGate (6.79s)
 === RUN   TestPTYPlaneStateCommand
---- PASS: TestPTYPlaneStateCommand (11.78s)
+--- PASS: TestPTYPlaneStateCommand (11.80s)
 === RUN   TestPTYPlaneStopReachesTheMechanism
---- PASS: TestPTYPlaneStopReachesTheMechanism (9.79s)
+--- PASS: TestPTYPlaneStopReachesTheMechanism (9.84s)
 === RUN   TestPTYReconnectKeepsTheLaunchDirectoryWorkspace
---- PASS: TestPTYReconnectKeepsTheLaunchDirectoryWorkspace (4.78s)
+--- PASS: TestPTYReconnectKeepsTheLaunchDirectoryWorkspace (4.85s)
 === RUN   TestPTYReconnectFromAnUnattachedDirectoryAsksNothing
---- PASS: TestPTYReconnectFromAnUnattachedDirectoryAsksNothing (4.81s)
+--- PASS: TestPTYReconnectFromAnUnattachedDirectoryAsksNothing (4.86s)
 === RUN   TestPTYSmokeLaunchFullTakeoverComposerFocused
 === RUN   TestPTYSmokeLaunchFullTakeoverComposerFocused/size
 === RUN   TestPTYSmokeLaunchFullTakeoverComposerFocused/size#01
---- PASS: TestPTYSmokeLaunchFullTakeoverComposerFocused (15.53s)
-    --- PASS: TestPTYSmokeLaunchFullTakeoverComposerFocused/size (7.77s)
-    --- PASS: TestPTYSmokeLaunchFullTakeoverComposerFocused/size#01 (7.76s)
+--- PASS: TestPTYSmokeLaunchFullTakeoverComposerFocused (15.60s)
+    --- PASS: TestPTYSmokeLaunchFullTakeoverComposerFocused/size (7.78s)
+    --- PASS: TestPTYSmokeLaunchFullTakeoverComposerFocused/size#01 (7.82s)
 === RUN   TestPTYNoUnpaintedGaps
---- PASS: TestPTYNoUnpaintedGaps (7.81s)
+--- PASS: TestPTYNoUnpaintedGaps (7.79s)
 === RUN   TestPTYBottomRowPainted
---- PASS: TestPTYBottomRowPainted (6.74s)
+--- PASS: TestPTYBottomRowPainted (6.80s)
 === RUN   TestPTYSS3HomeEndReachesTheComposerAsRealKeys
 --- PASS: TestPTYSS3HomeEndReachesTheComposerAsRealKeys (13.02s)
 === RUN   TestPTYStopChordArrivesAndSaysWhyItDidNothing
---- PASS: TestPTYStopChordArrivesAndSaysWhyItDidNothing (5.37s)
+--- PASS: TestPTYStopChordArrivesAndSaysWhyItDidNothing (5.27s)
 PASS
-ok  	github.com/beardedparrott/orchicon/internal/tui	338.263s
+ok  	github.com/beardedparrott/orchicon/internal/tui	339.428s
+EXIT=0

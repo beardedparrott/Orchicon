@@ -110,7 +110,13 @@ func TestFileRailE2EWheelAndDragParity(t *testing.T) {
 	url := fileE2EPlane(t, map[string]string{
 		fileE2EMainID: projectDir, fileE2ENoDirID: "", fileE2EBrokenID: "/nonexistent-fbe2e",
 	})
-	const cols, rows = 120, 40
+	// WIDE ENOUGH FOR THE RAIL TO ACTUALLY MOVE. The rail's width is clamped to
+	// [FileRailMinWidth, avail/2], where avail is the terminal minus the conversations rail
+	// (ConversationsRailWidth = 38). At 120 cols that leaves avail = 82 and a cap of 41 — BELOW
+	// the 48-col floor — so the rail is pinned at its minimum and a "drag left to widen" assertion
+	// is unsatisfiable no matter how the gesture is driven. 180 cols gives avail = 142, a cap of
+	// 71 and an auto width of 63: 8 columns of headroom to widen into and 15 to narrow back out.
+	const cols, rows = 180, 40
 	s := fileE2ELaunch(t, url, projectDir, cols, rows)
 
 	// LAND ON THE ASK TAB WITH A CONVERSATION OPEN, and prove it.
@@ -323,8 +329,8 @@ func TestFileRailE2EWheelAndDragParity(t *testing.T) {
 			widthBefore, FileRailMinWidth)
 	}
 
-	// The rail ships at its MINIMUM width, so a drag to the RIGHT is clamped and cannot narrow it.
-	// Drag LEFT to widen — that is the direction this geometry actually permits.
+	// Drag LEFT to widen the right-docked rail. At this terminal width the rail starts at its
+	// proportional auto width, so BOTH directions are available: left widens, right narrows.
 	sendCell(s, 0, gripBefore, bodyTop+5, false) // press ON the grip/divider
 	time.Sleep(250 * time.Millisecond)
 	for i := 1; i <= 10; i++ {
@@ -342,8 +348,8 @@ func TestFileRailE2EWheelAndDragParity(t *testing.T) {
 			gripBefore, gripWide, screenText(dragged))
 	}
 	t.Logf("divider drag LEFT: grip col %d -> %d, rail width %d -> %d cols; composed content "+
-		"area WIDENED by %d cols", gripBefore, gripWide, widthBefore, widthWide,
-		widthBefore-widthWide)
+		"area NARROWED by %d cols (the rail took them)", gripBefore, gripWide, widthBefore, widthWide,
+		widthWide-widthBefore)
 
 	// ===== (a2) THE CLAMP: drag right far past the minimum and the rail stops at FileRailMinWidth =====
 	sendCell(s, 0, gripWide, bodyTop+5, false)
