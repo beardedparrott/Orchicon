@@ -83,8 +83,11 @@ type pulseState struct {
 	projectID string
 	status    string
 	buf       string // un-terminated text tail (kept ≤ opsPulseTextBufMax bytes)
-	activity  string // latest COMPLETE line, or "▸ <tool>"
-	toolName  string
+	// rbuf is the same for REASONING. It is a separate buffer because reasoning and answer text are two
+	// interleaved streams on one channel; joining them would splice a thought into the middle of a sentence.
+	rbuf     string
+	activity string // latest COMPLETE line, or "▸ <tool>"
+	toolName string
 	// recent is the last opsPulseRecentMax COMPLETE text lines, oldest first. A tool call never touches it,
 	// which is the point: `activity` is overwritten by every tool call, so a tool-heavy worker read "▸ bash"
 	// forever and the operator could not see what it was thinking.
@@ -170,7 +173,20 @@ func (a *pulseAggregator) ingest(data []byte) {
 
 	switch env.EventType {
 	case pulseEventText:
-		a.ingestText(st, env.Text)
+		// The text channel carries TWO payload shapes: plain answer text, and reasoning wrapped as
+		// {"kind":"reasoning","text":…,"seq":N} (internal/opencode/adapter.go emitReasoningChunked,
+		// internal/orchicon/loop.go ReasoningDelta). Treating the wrapper as text is what put raw
+		// `{"kind":"reasoning","text":" in"}{"kind":…` on the operator's lane. Unwrap exactly as the
+		// session pane does (SessionChatPane.tsx, TELEMETRY case).
+		chunk, reasoning := decodePulseText(env.Text)
+		if reasoning {
+			// A switch of stream ends the other stream's block.
+			st.promoteText()
+			a.ingestReasoning(st, chunk)
+		} else {
+			st.promoteReasoning()
+			a.ingestText(st, chunk)
+		}
 	case pulseEventToolCall:
 		// A tool call ENDS the current text block. Promote whatever partial text was pending before the tool
 		// line replaces it, so a poem-format worker whose text never ends in a newline still surfaces.
@@ -243,23 +259,76 @@ func (a *pulseAggregator) ingestText(st *pulseState, chunk string) {
 	}
 	// Bound the partial tail: keep the LAST bytes (the newest text), rune-safe so a multi-byte character is
 	// never split.
-	if len(st.buf) > opsPulseTextBufMax {
-		tail := st.buf[len(st.buf)-opsPulseTextBufMax:]
-		for len(tail) > 0 && !utf8.RuneStart(tail[0]) {
-			tail = tail[1:]
-		}
-		st.buf = tail
-	}
+	st.buf = boundTail(st.buf)
 }
 
-// promotePending surfaces the partial text as the activity line and clears the buffer. Called when a tool
-// call or a terminal status proves the text block is over.
+// promotePending surfaces BOTH partial buffers (text, then reasoning) and clears them. Called when a tool
+// call or a terminal status proves the current block is over.
 func (st *pulseState) promotePending() {
+	st.promoteText()
+	st.promoteReasoning()
+}
+
+// promoteText surfaces the partial answer text as the activity line and a recent line.
+func (st *pulseState) promoteText() {
 	if line := lastNonBlankLine(st.buf); line != "" {
 		st.activity = truncRunes(line, opsPulseActivityMax)
 		st.pushRecent(line)
 	}
 	st.buf = ""
+}
+
+// promoteReasoning surfaces the partial reasoning as a recent line. It does NOT set `activity`, whose
+// documented meaning is the latest line of answer text.
+func (st *pulseState) promoteReasoning() {
+	if line := lastNonBlankLine(st.rbuf); line != "" {
+		st.pushRecent(line)
+	}
+	st.rbuf = ""
+}
+
+// ingestReasoning appends a reasoning chunk; every COMPLETE line joins recent_text. Same bounding as text.
+func (a *pulseAggregator) ingestReasoning(st *pulseState, chunk string) {
+	if chunk == "" {
+		return
+	}
+	st.rbuf += chunk
+	if idx := strings.LastIndex(st.rbuf, "\n"); idx >= 0 {
+		head := st.rbuf[:idx]
+		st.rbuf = st.rbuf[idx+1:]
+		for _, l := range strings.Split(head, "\n") {
+			st.pushRecent(l)
+		}
+	}
+	st.rbuf = boundTail(st.rbuf)
+}
+
+// decodePulseText unwraps a reasoning envelope. Anything that is not exactly {"kind":"reasoning","text":…}
+// is plain text, returned untouched — the same rule the session pane applies.
+func decodePulseText(raw string) (text string, reasoning bool) {
+	if !strings.HasPrefix(raw, "{") {
+		return raw, false
+	}
+	var w struct {
+		Kind string  `json:"kind"`
+		Text *string `json:"text"`
+	}
+	if err := json.Unmarshal([]byte(raw), &w); err != nil || w.Kind != "reasoning" || w.Text == nil {
+		return raw, false
+	}
+	return *w.Text, true
+}
+
+// boundTail keeps the newest opsPulseTextBufMax bytes of a partial line, rune-safe.
+func boundTail(buf string) string {
+	if len(buf) <= opsPulseTextBufMax {
+		return buf
+	}
+	tail := buf[len(buf)-opsPulseTextBufMax:]
+	for len(tail) > 0 && !utf8.RuneStart(tail[0]) {
+		tail = tail[1:]
+	}
+	return tail
 }
 
 // pushRecent appends one complete text line to recent_text (blank lines skipped, each line capped like
