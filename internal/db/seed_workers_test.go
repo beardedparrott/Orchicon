@@ -1181,3 +1181,41 @@ func TestNoCannedWorkerCarriesABudget(t *testing.T) {
 		}
 	}
 }
+
+// TestSSEFenceReachesAnAlreadyPublishedVersion is the roll-forward proof: a published SSE version
+// holding the PRE-fence prompt is re-synced by the seeder and gains the PR/merge fence.
+func TestSSEFenceReachesAnAlreadyPublishedVersion(t *testing.T) {
+	pool := seedTestPool(t)
+	ctx := context.Background()
+	const id = "w_se_senior_software_engineer"
+	resetWorker(t, pool, id)
+
+	ttx, err := pool.BeginTenantTx(ctx, "tnt_dev")
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	defer ttx.Rollback(ctx)
+	// Model an install that predates the fence: cut the section and the fingerprint line.
+	if _, err := ttx.Exec(ctx, `UPDATE worker_versions
+		   SET agents_md = split_part(agents_md, E'\n\n## Hand-off boundary', 1)
+		 WHERE worker_id = $1 AND tenant_id = 'tnt_dev' AND status = 'published'`, id); err != nil {
+		t.Fatalf("simulate old version: %v", err)
+	}
+	if err := ttx.Commit(ctx); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	if err := db.SeedDevWorkers(ctx, pool, seedTenant); err != nil {
+		t.Fatalf("roll forward: %v", err)
+	}
+	var agents string
+	if err := pool.QueryRow(ctx, `SELECT agents_md FROM worker_versions
+		 WHERE worker_id = $1 AND tenant_id = 'tnt_dev' AND status = 'published'
+		 ORDER BY version DESC LIMIT 1`, id).Scan(&agents); err != nil {
+		t.Fatalf("query: %v", err)
+	}
+	for _, want := range []string{db.SSENoMergeMarker, "AGENTS.md", "gh pr merge"} {
+		if !strings.Contains(agents, want) {
+			t.Errorf("published SSE version lacks %q after roll-forward", want)
+		}
+	}
+}
