@@ -33,6 +33,11 @@ type Service struct {
 	// abortSession stops a terminated execution's live opencode session when a run is aborted (wired to
 	// the opencode adapter's AbortExecution).
 	abortSession func(ctx context.Context, execID, reason string) error
+
+	// pendingApprovals returns the Tier-2 tool approvals awaiting a human decision. Injected by
+	// api.go (execution.Service.PendingApprovalRequests) so GetOpsSnapshot can surface them without
+	// an import cycle; nil means "none" (CLI/tests), not an error.
+	pendingApprovals func() []*apiv1.ApprovalRequest
 }
 
 // Compile-time assertion that Service satisfies the handler interface.
@@ -46,6 +51,11 @@ func New(pool *db.Pool, log *slog.Logger, sub eventbus.Subscriber) *Service {
 // SetAbortExecution injects the live-session abort hook (the opencode adapter's AbortExecution).
 func (s *Service) SetAbortExecution(fn func(ctx context.Context, execID, reason string) error) {
 	s.abortSession = fn
+}
+
+// SetPendingApprovals injects the Tier-2 tool-approval feed used by GetOpsSnapshot's attention rows.
+func (s *Service) SetPendingApprovals(fn func() []*apiv1.ApprovalRequest) {
+	s.pendingApprovals = fn
 }
 
 // CreateWorkflow validates input, inserts the workflow header + its first draft version, and

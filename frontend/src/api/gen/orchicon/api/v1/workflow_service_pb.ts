@@ -18,9 +18,9 @@
 // @ts-nocheck
 
 import type { BinaryReadOptions, FieldList, JsonReadOptions, JsonValue, PartialMessage, PlainMessage } from "@bufbuild/protobuf";
-import { Message, proto3, protoInt64 } from "@bufbuild/protobuf";
+import { Message, proto3, protoInt64, Timestamp } from "@bufbuild/protobuf";
 import { GitStrategy } from "./project_pb.js";
-import { Workflow, WorkflowEvent, WorkflowRun, WorkflowRunStatus, WorkflowStatus, WorkflowStepRun, WorkflowVersion } from "./workflow_pb.js";
+import { StepKind, StepRunStatus, Workflow, WorkflowEvent, WorkflowRun, WorkflowRunStatus, WorkflowStatus, WorkflowStepRun, WorkflowVersion } from "./workflow_pb.js";
 import { Category, CategoryAssignment } from "./category_pb.js";
 import { EditLock } from "./worker_pb.js";
 
@@ -2471,6 +2471,740 @@ export class GetWorkflowEditLockResponse extends Message<GetWorkflowEditLockResp
 
   static equals(a: GetWorkflowEditLockResponse | PlainMessage<GetWorkflowEditLockResponse> | undefined, b: GetWorkflowEditLockResponse | PlainMessage<GetWorkflowEditLockResponse> | undefined): boolean {
     return proto3.util.equals(GetWorkflowEditLockResponse, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.GetOpsSnapshotRequest
+ */
+export class GetOpsSnapshotRequest extends Message<GetOpsSnapshotRequest> {
+  /**
+   * optional filter; empty = whole tenant
+   *
+   * @generated from field: string project_id = 1;
+   */
+  projectId = "";
+
+  /**
+   * Incoming window; 0 → 86400 (24h); clamp to [3600, 604800]
+   *
+   * @generated from field: int64 lookahead_seconds = 2;
+   */
+  lookaheadSeconds = protoInt64.zero;
+
+  constructor(data?: PartialMessage<GetOpsSnapshotRequest>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.GetOpsSnapshotRequest";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "project_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "lookahead_seconds", kind: "scalar", T: 3 /* ScalarType.INT64 */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): GetOpsSnapshotRequest {
+    return new GetOpsSnapshotRequest().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): GetOpsSnapshotRequest {
+    return new GetOpsSnapshotRequest().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): GetOpsSnapshotRequest {
+    return new GetOpsSnapshotRequest().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: GetOpsSnapshotRequest | PlainMessage<GetOpsSnapshotRequest> | undefined, b: GetOpsSnapshotRequest | PlainMessage<GetOpsSnapshotRequest> | undefined): boolean {
+    return proto3.util.equals(GetOpsSnapshotRequest, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.GetOpsSnapshotResponse
+ */
+export class GetOpsSnapshotResponse extends Message<GetOpsSnapshotResponse> {
+  /**
+   * @generated from field: orchicon.api.v1.OpsSnapshot snapshot = 1;
+   */
+  snapshot?: OpsSnapshot;
+
+  constructor(data?: PartialMessage<GetOpsSnapshotResponse>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.GetOpsSnapshotResponse";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "snapshot", kind: "message", T: OpsSnapshot },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): GetOpsSnapshotResponse {
+    return new GetOpsSnapshotResponse().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): GetOpsSnapshotResponse {
+    return new GetOpsSnapshotResponse().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): GetOpsSnapshotResponse {
+    return new GetOpsSnapshotResponse().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: GetOpsSnapshotResponse | PlainMessage<GetOpsSnapshotResponse> | undefined, b: GetOpsSnapshotResponse | PlainMessage<GetOpsSnapshotResponse> | undefined): boolean {
+    return proto3.util.equals(GetOpsSnapshotResponse, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.OpsSnapshot
+ */
+export class OpsSnapshot extends Message<OpsSnapshot> {
+  /**
+   * @generated from field: google.protobuf.Timestamp generated_at = 1;
+   */
+  generatedAt?: Timestamp;
+
+  /**
+   * @generated from field: orchicon.api.v1.OpsVitals vitals = 2;
+   */
+  vitals?: OpsVitals;
+
+  /**
+   * live runs, ordered: needs-attention first, then started_at asc
+   *
+   * @generated from field: repeated orchicon.api.v1.OpsLane lanes = 3;
+   */
+  lanes: OpsLane[] = [];
+
+  /**
+   * soonest first
+   *
+   * @generated from field: repeated orchicon.api.v1.OpsIncoming incoming = 4;
+   */
+  incoming: OpsIncoming[] = [];
+
+  /**
+   * most severe first, then oldest first
+   *
+   * @generated from field: repeated orchicon.api.v1.OpsAttention attention = 5;
+   */
+  attention: OpsAttention[] = [];
+
+  /**
+   * the effective (clamped) window
+   *
+   * @generated from field: int64 lookahead_seconds = 6;
+   */
+  lookaheadSeconds = protoInt64.zero;
+
+  /**
+   * true when the 200-row cap dropped rows
+   *
+   * @generated from field: bool truncated = 7;
+   */
+  truncated = false;
+
+  constructor(data?: PartialMessage<OpsSnapshot>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.OpsSnapshot";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "generated_at", kind: "message", T: Timestamp },
+    { no: 2, name: "vitals", kind: "message", T: OpsVitals },
+    { no: 3, name: "lanes", kind: "message", T: OpsLane, repeated: true },
+    { no: 4, name: "incoming", kind: "message", T: OpsIncoming, repeated: true },
+    { no: 5, name: "attention", kind: "message", T: OpsAttention, repeated: true },
+    { no: 6, name: "lookahead_seconds", kind: "scalar", T: 3 /* ScalarType.INT64 */ },
+    { no: 7, name: "truncated", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): OpsSnapshot {
+    return new OpsSnapshot().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): OpsSnapshot {
+    return new OpsSnapshot().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): OpsSnapshot {
+    return new OpsSnapshot().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: OpsSnapshot | PlainMessage<OpsSnapshot> | undefined, b: OpsSnapshot | PlainMessage<OpsSnapshot> | undefined): boolean {
+    return proto3.util.equals(OpsSnapshot, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.OpsVitals
+ */
+export class OpsVitals extends Message<OpsVitals> {
+  /**
+   * @generated from field: int32 live_runs = 1;
+   */
+  liveRuns = 0;
+
+  /**
+   * @generated from field: int32 executing_workers = 2;
+   */
+  executingWorkers = 0;
+
+  /**
+   * @generated from field: int32 queued = 3;
+   */
+  queued = 0;
+
+  /**
+   * @generated from field: int32 needs_attention = 4;
+   */
+  needsAttention = 0;
+
+  /**
+   * @generated from field: double spend_usd_last_hour = 5;
+   */
+  spendUsdLastHour = 0;
+
+  /**
+   * @generated from field: int64 tokens_last_hour = 6;
+   */
+  tokensLastHour = protoInt64.zero;
+
+  /**
+   * 12 buckets × 5 min, oldest first
+   *
+   * @generated from field: repeated int64 tokens_per_bucket = 7;
+   */
+  tokensPerBucket: bigint[] = [];
+
+  constructor(data?: PartialMessage<OpsVitals>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.OpsVitals";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "live_runs", kind: "scalar", T: 5 /* ScalarType.INT32 */ },
+    { no: 2, name: "executing_workers", kind: "scalar", T: 5 /* ScalarType.INT32 */ },
+    { no: 3, name: "queued", kind: "scalar", T: 5 /* ScalarType.INT32 */ },
+    { no: 4, name: "needs_attention", kind: "scalar", T: 5 /* ScalarType.INT32 */ },
+    { no: 5, name: "spend_usd_last_hour", kind: "scalar", T: 1 /* ScalarType.DOUBLE */ },
+    { no: 6, name: "tokens_last_hour", kind: "scalar", T: 3 /* ScalarType.INT64 */ },
+    { no: 7, name: "tokens_per_bucket", kind: "scalar", T: 3 /* ScalarType.INT64 */, repeated: true },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): OpsVitals {
+    return new OpsVitals().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): OpsVitals {
+    return new OpsVitals().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): OpsVitals {
+    return new OpsVitals().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: OpsVitals | PlainMessage<OpsVitals> | undefined, b: OpsVitals | PlainMessage<OpsVitals> | undefined): boolean {
+    return proto3.util.equals(OpsVitals, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.OpsCrumb
+ */
+export class OpsCrumb extends Message<OpsCrumb> {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id = "";
+
+  /**
+   * @generated from field: string title = 2;
+   */
+  title = "";
+
+  /**
+   * @generated from field: string kind = 3;
+   */
+  kind = "";
+
+  constructor(data?: PartialMessage<OpsCrumb>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.OpsCrumb";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "title", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 3, name: "kind", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): OpsCrumb {
+    return new OpsCrumb().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): OpsCrumb {
+    return new OpsCrumb().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): OpsCrumb {
+    return new OpsCrumb().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: OpsCrumb | PlainMessage<OpsCrumb> | undefined, b: OpsCrumb | PlainMessage<OpsCrumb> | undefined): boolean {
+    return proto3.util.equals(OpsCrumb, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.OpsStepBead
+ */
+export class OpsStepBead extends Message<OpsStepBead> {
+  /**
+   * @generated from field: string step_id = 1;
+   */
+  stepId = "";
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name = "";
+
+  /**
+   * @generated from field: orchicon.api.v1.StepKind kind = 3;
+   */
+  kind = StepKind.UNSPECIFIED;
+
+  /**
+   * @generated from field: orchicon.api.v1.StepRunStatus status = 4;
+   */
+  status = StepRunStatus.UNSPECIFIED;
+
+  /**
+   * 1-based, same rule as headsUp.ts computeQueueOrder
+   *
+   * @generated from field: int32 queue_index = 5;
+   */
+  queueIndex = 0;
+
+  /**
+   * same rule as headsUp.ts loopOutcomeTag
+   *
+   * @generated from field: string loop_outcome = 6;
+   */
+  loopOutcome = "";
+
+  constructor(data?: PartialMessage<OpsStepBead>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.OpsStepBead";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "step_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "name", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 3, name: "kind", kind: "enum", T: proto3.getEnumType(StepKind) },
+    { no: 4, name: "status", kind: "enum", T: proto3.getEnumType(StepRunStatus) },
+    { no: 5, name: "queue_index", kind: "scalar", T: 5 /* ScalarType.INT32 */ },
+    { no: 6, name: "loop_outcome", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): OpsStepBead {
+    return new OpsStepBead().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): OpsStepBead {
+    return new OpsStepBead().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): OpsStepBead {
+    return new OpsStepBead().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: OpsStepBead | PlainMessage<OpsStepBead> | undefined, b: OpsStepBead | PlainMessage<OpsStepBead> | undefined): boolean {
+    return proto3.util.equals(OpsStepBead, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.OpsActiveExecution
+ */
+export class OpsActiveExecution extends Message<OpsActiveExecution> {
+  /**
+   * @generated from field: string execution_id = 1;
+   */
+  executionId = "";
+
+  /**
+   * @generated from field: string step_run_id = 2;
+   */
+  stepRunId = "";
+
+  /**
+   * @generated from field: string worker_id = 3;
+   */
+  workerId = "";
+
+  /**
+   * @generated from field: string worker_name = 4;
+   */
+  workerName = "";
+
+  /**
+   * @generated from field: int32 worker_version = 5;
+   */
+  workerVersion = 0;
+
+  /**
+   * @generated from field: string status = 6;
+   */
+  status = "";
+
+  /**
+   * @generated from field: google.protobuf.Timestamp started_at = 7;
+   */
+  startedAt?: Timestamp;
+
+  /**
+   * durable last text block, ≤160 chars, "" if none (pulse supersedes in child 4)
+   *
+   * @generated from field: string last_activity = 8;
+   */
+  lastActivity = "";
+
+  constructor(data?: PartialMessage<OpsActiveExecution>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.OpsActiveExecution";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "execution_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "step_run_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 3, name: "worker_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 4, name: "worker_name", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 5, name: "worker_version", kind: "scalar", T: 5 /* ScalarType.INT32 */ },
+    { no: 6, name: "status", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 7, name: "started_at", kind: "message", T: Timestamp },
+    { no: 8, name: "last_activity", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): OpsActiveExecution {
+    return new OpsActiveExecution().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): OpsActiveExecution {
+    return new OpsActiveExecution().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): OpsActiveExecution {
+    return new OpsActiveExecution().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: OpsActiveExecution | PlainMessage<OpsActiveExecution> | undefined, b: OpsActiveExecution | PlainMessage<OpsActiveExecution> | undefined): boolean {
+    return proto3.util.equals(OpsActiveExecution, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.OpsLane
+ */
+export class OpsLane extends Message<OpsLane> {
+  /**
+   * @generated from field: orchicon.api.v1.WorkflowRun run = 1;
+   */
+  run?: WorkflowRun;
+
+  /**
+   * @generated from field: string workflow_name = 2;
+   */
+  workflowName = "";
+
+  /**
+   * @generated from field: string project_id = 3;
+   */
+  projectId = "";
+
+  /**
+   * @generated from field: string project_name = 4;
+   */
+  projectName = "";
+
+  /**
+   * root→leaf: project, then ancestors…, then the bound work item
+   *
+   * @generated from field: repeated orchicon.api.v1.OpsCrumb breadcrumb = 5;
+   */
+  breadcrumb: OpsCrumb[] = [];
+
+  /**
+   * @generated from field: repeated orchicon.api.v1.OpsStepBead steps = 6;
+   */
+  steps: OpsStepBead[] = [];
+
+  /**
+   * 0..n (parallel steps)
+   *
+   * @generated from field: repeated orchicon.api.v1.OpsActiveExecution active = 7;
+   */
+  active: OpsActiveExecution[] = [];
+
+  /**
+   * @generated from field: double cost_usd = 8;
+   */
+  costUsd = 0;
+
+  /**
+   * @generated from field: int64 total_tokens = 9;
+   */
+  totalTokens = protoInt64.zero;
+
+  /**
+   * @generated from field: string blockage_kind = 10;
+   */
+  blockageKind = "";
+
+  /**
+   * from RunDiagnosis; "" when not blocked
+   *
+   * @generated from field: string blockage_detail = 11;
+   */
+  blockageDetail = "";
+
+  constructor(data?: PartialMessage<OpsLane>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.OpsLane";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "run", kind: "message", T: WorkflowRun },
+    { no: 2, name: "workflow_name", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 3, name: "project_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 4, name: "project_name", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 5, name: "breadcrumb", kind: "message", T: OpsCrumb, repeated: true },
+    { no: 6, name: "steps", kind: "message", T: OpsStepBead, repeated: true },
+    { no: 7, name: "active", kind: "message", T: OpsActiveExecution, repeated: true },
+    { no: 8, name: "cost_usd", kind: "scalar", T: 1 /* ScalarType.DOUBLE */ },
+    { no: 9, name: "total_tokens", kind: "scalar", T: 3 /* ScalarType.INT64 */ },
+    { no: 10, name: "blockage_kind", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 11, name: "blockage_detail", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): OpsLane {
+    return new OpsLane().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): OpsLane {
+    return new OpsLane().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): OpsLane {
+    return new OpsLane().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: OpsLane | PlainMessage<OpsLane> | undefined, b: OpsLane | PlainMessage<OpsLane> | undefined): boolean {
+    return proto3.util.equals(OpsLane, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.OpsIncoming
+ */
+export class OpsIncoming extends Message<OpsIncoming> {
+  /**
+   * "queued" | "scheduled" | "recurring"
+   *
+   * @generated from field: string kind = 1;
+   */
+  kind = "";
+
+  /**
+   * @generated from field: string work_item_id = 2;
+   */
+  workItemId = "";
+
+  /**
+   * @generated from field: repeated orchicon.api.v1.OpsCrumb breadcrumb = 3;
+   */
+  breadcrumb: OpsCrumb[] = [];
+
+  /**
+   * @generated from field: string project_id = 4;
+   */
+  projectId = "";
+
+  /**
+   * @generated from field: string workflow_id = 5;
+   */
+  workflowId = "";
+
+  /**
+   * @generated from field: string workflow_name = 6;
+   */
+  workflowName = "";
+
+  /**
+   * queued: when it became ready; scheduled: scheduled_start_at; recurring: next_run_at
+   *
+   * @generated from field: google.protobuf.Timestamp at = 7;
+   */
+  at?: Timestamp;
+
+  /**
+   * queued only: the `_dispatch_wait` note, "" if undiagnosed
+   *
+   * @generated from field: string wait_reason = 8;
+   */
+  waitReason = "";
+
+  constructor(data?: PartialMessage<OpsIncoming>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.OpsIncoming";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "kind", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "work_item_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 3, name: "breadcrumb", kind: "message", T: OpsCrumb, repeated: true },
+    { no: 4, name: "project_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 5, name: "workflow_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 6, name: "workflow_name", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 7, name: "at", kind: "message", T: Timestamp },
+    { no: 8, name: "wait_reason", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): OpsIncoming {
+    return new OpsIncoming().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): OpsIncoming {
+    return new OpsIncoming().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): OpsIncoming {
+    return new OpsIncoming().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: OpsIncoming | PlainMessage<OpsIncoming> | undefined, b: OpsIncoming | PlainMessage<OpsIncoming> | undefined): boolean {
+    return proto3.util.equals(OpsIncoming, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.OpsAttention
+ */
+export class OpsAttention extends Message<OpsAttention> {
+  /**
+   * "step_approval" | "tool_approval" | "stalled_execution" | "unhealthy_execution" | "blocked_run"
+   *
+   * @generated from field: string kind = 1;
+   */
+  kind = "";
+
+  /**
+   * 3 = blocked_run/unhealthy, 2 = approvals, 1 = stalled
+   *
+   * @generated from field: int32 severity = 2;
+   */
+  severity = 0;
+
+  /**
+   * @generated from field: repeated orchicon.api.v1.OpsCrumb breadcrumb = 3;
+   */
+  breadcrumb: OpsCrumb[] = [];
+
+  /**
+   * @generated from field: string project_id = 4;
+   */
+  projectId = "";
+
+  /**
+   * @generated from field: string workflow_run_id = 5;
+   */
+  workflowRunId = "";
+
+  /**
+   * @generated from field: string step_run_id = 6;
+   */
+  stepRunId = "";
+
+  /**
+   * @generated from field: string execution_id = 7;
+   */
+  executionId = "";
+
+  /**
+   * @generated from field: string tool_approval_id = 8;
+   */
+  toolApprovalId = "";
+
+  /**
+   * @generated from field: string detail = 9;
+   */
+  detail = "";
+
+  /**
+   * @generated from field: google.protobuf.Timestamp created_at = 10;
+   */
+  createdAt?: Timestamp;
+
+  /**
+   * blocked_run only: RunDiagnosis.clearable (ReleaseStuckExecutions has work to do)
+   *
+   * @generated from field: bool clearable = 11;
+   */
+  clearable = false;
+
+  constructor(data?: PartialMessage<OpsAttention>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.OpsAttention";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "kind", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "severity", kind: "scalar", T: 5 /* ScalarType.INT32 */ },
+    { no: 3, name: "breadcrumb", kind: "message", T: OpsCrumb, repeated: true },
+    { no: 4, name: "project_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 5, name: "workflow_run_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 6, name: "step_run_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 7, name: "execution_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 8, name: "tool_approval_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 9, name: "detail", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 10, name: "created_at", kind: "message", T: Timestamp },
+    { no: 11, name: "clearable", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): OpsAttention {
+    return new OpsAttention().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): OpsAttention {
+    return new OpsAttention().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): OpsAttention {
+    return new OpsAttention().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: OpsAttention | PlainMessage<OpsAttention> | undefined, b: OpsAttention | PlainMessage<OpsAttention> | undefined): boolean {
+    return proto3.util.equals(OpsAttention, a, b);
   }
 }
 

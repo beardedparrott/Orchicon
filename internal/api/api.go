@@ -246,6 +246,10 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 	if deps.ReleaseStuckExecutions != nil {
 		execSvc.SetReleaseStuckExecutions(deps.ReleaseStuckExecutions)
 	}
+	// GetOpsSnapshot surfaces pending Tier-2 tool approvals born in the execution service's in-memory
+	// store; the feed is injected here (the workflow service is built earlier) rather than widening
+	// the workflow package's dependency graph.
+	workflowSvc.SetPendingApprovals(execSvc.PendingApprovalRequests)
 
 	mux.Handle(apiv1connect.NewExecutionServiceHandler(execSvc, interceptorOpt))
 	// FileEditService (docs/07 §3.8 diff pipeline): the standalone fetch +
