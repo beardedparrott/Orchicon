@@ -158,6 +158,14 @@ func (r *Registry) ReportStatusForTest(name, status string) {
 	r.mu.Unlock()
 }
 
+// PokeEventForTest delivers an event poke for a name as if its stream had produced one, so a test can
+// assert the overflow-dropping fan-out without a plane. The creating EventPokeChan call guarantees the
+// channel exists, so the poke is never dropped on a nil channel.
+func (r *Registry) PokeEventForTest(name string) {
+	r.EventPokeChan(name)
+	r.pokeEvent(name)(nil)
+}
+
 // notifyErr records a stream's last error (see Registry.latestErr).
 func (r *Registry) notifyErr(name string) func(error) {
 	return func(err error) {

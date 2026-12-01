@@ -9,8 +9,6 @@ import (
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
 )
 
-
-
 // THE NATIVE ENGINE'S OWN PAYLOAD: it names what it evicted and the spend that fired the trigger.
 func TestHistoryItemsRendersANativeCompactionAsANotice(t *testing.T) {
 	items := HistoryItems([]*apiv1.ExecutionSessionPart{
@@ -41,8 +39,8 @@ func TestHistoryItemsRendersANativeCompactionAsANotice(t *testing.T) {
 // and drew nowhere. Fixing only the native writer would leave two adapters still silent.
 func TestHistoryItemsRendersOpencodeAndClaudeCompactions(t *testing.T) {
 	cases := map[string]string{
-		"opencode": `{"step":12,"reason":"window_pressure","provider":"opencode-go","model":"deepseek-v4.1-flash"}`,
-		"claude":   `{"step":4,"reason":"manual","provider":"anthropic","model":"claude-sonnet-4","scope":"session"}`,
+		"opencode":    `{"step":12,"reason":"window_pressure","provider":"opencode-go","model":"deepseek-v4.1-flash"}`,
+		"claude":      `{"step":4,"reason":"manual","provider":"anthropic","model":"claude-sonnet-4","scope":"session"}`,
 		"claude auto": `{"source":"claude_auto_compact"}`,
 	}
 	for name, payload := range cases {

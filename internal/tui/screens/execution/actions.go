@@ -65,7 +65,7 @@ const (
 	// the non-destructive one must not hide behind it.
 	keyPauseRun  = "P"
 	keyResumeRun = "R"
-	keySetModel = "m"
+	keySetModel  = "m"
 	// keyBulkSetModel sets the model for EVERY marked worker at once — the TUI's counterpart to the
 	// GUI's BulkChangeWorkerModelDialog.
 	keyBulkSetModel = "M"
