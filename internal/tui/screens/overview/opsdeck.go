@@ -22,6 +22,7 @@ import (
 
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
 	"github.com/beardedparrott/orchicon/internal/tui/screens/kit2"
+	"github.com/beardedparrott/orchicon/internal/tui/stream"
 	"github.com/beardedparrott/orchicon/internal/tui/screens/screenkit"
 	"github.com/beardedparrott/orchicon/internal/tui/theme"
 )
@@ -108,6 +109,18 @@ type opsState struct {
 	rpcProjects func(ctx context.Context) ([]opsProject, error)
 
 	now func() time.Time // time.Now; tests pin it
+
+	// pulse holds the OpsPulse stream's latest activity per EXECUTION id — the deck's LIVE "doing now".
+	// It is fed by subs.OpsPulse's callback (one stream for the whole deck, see subs.OpsPulse) and read
+	// by laneLines, so a pulse repaints the row WITHOUT a snapshot refetch. Terminal pulses are removed
+	// here: the run is over, and the snapshot is about to say so.
+	pulse map[string]*apiv1.OpsPulse
+	// pulseSub is the live feed. Held so Close() can release it; nil until the screen arms it.
+	pulseSub *stream.Sub[*apiv1.StreamOpsPulseResponse]
+	// pulseTerminal is set by the stream goroutine when a terminal pulse arrived, and consumed once on
+	// the tea loop (which is the only place a tea.Cmd can be returned). Coalesced: N completions in one
+	// turn cost ONE refetch, which is the same bargain the workflow-event pokes make.
+	pulseTerminal bool
 }
 
 // opsTickMsg is the 5s fallback refresh while the Ops Deck source is focused. gen cancels a tick that
@@ -300,7 +313,7 @@ func (m *Model) opsItems(w int) []kit2.Item {
 		folder := screenkit.GroupRowID(grpLive)
 		items = append(items, kit2.Item{ID: folder, Title: "LIVE", Meta: strconv.Itoa(len(lanes)), HasChildren: true})
 		for _, l := range lanes {
-			l1, l2 := laneLines(l, m.projectColor(l.GetProjectId()), w, now)
+			l1, l2 := m.laneLines(l, m.projectColor(l.GetProjectId()), w, now)
 			items = append(items,
 				kit2.Item{ID: lanePrefix + l.GetRun().GetId(), Title: l1, Depth: 1, Parent: folder},
 				kit2.Item{ID: lanePrefix + l.GetRun().GetId() + "#2", Title: l2, Depth: 1, Parent: folder},
@@ -416,7 +429,7 @@ func attentionRow(a *apiv1.OpsAttention, w int) string {
 // laneLines renders a LIVE lane's two rows (breadcrumb/elapsed, then bead chain/worker/activity).
 // Narrow terminals drop the right-aligned elapsed and the activity tail BEFORE the breadcrumb is
 // elided (D-G).
-func laneLines(l *apiv1.OpsLane, accent lipgloss.Color, w int, now time.Time) (string, string) {
+func (m *Model) laneLines(l *apiv1.OpsLane, accent lipgloss.Color, w int, now time.Time) (string, string) {
 	cw := w - 4 // depth-1 indent + marker
 
 	bar := lipgloss.NewStyle().Foreground(accent).Render("┃")
@@ -450,7 +463,7 @@ func laneLines(l *apiv1.OpsLane, accent lipgloss.Color, w int, now time.Time) (s
 	}
 	line2 := "  " + chain + "  " + worker
 	// The activity tail is the LAST thing to claim space: it is only appended with room to spare.
-	if la := lastActivity(l); la != "" {
+	if la := m.lastActivity(l); la != "" {
 		if room := cw - fitWidth(line2) - fitWidth("  › "); room >= 8 {
 			line2 += "  › " + truncEllipsis(la, room)
 		}
@@ -458,8 +471,24 @@ func laneLines(l *apiv1.OpsLane, accent lipgloss.Color, w int, now time.Time) (s
 	return line1, line2
 }
 
-// lastActivity is the most recent active execution's activity line (child 4 feeds this from the pulse).
-func lastActivity(l *apiv1.OpsLane) string {
+// lastActivity is the LIVE "doing now" line for a lane, if the pulse feed has one for its active
+// execution, otherwise the SNAPSHOT's last_activity.
+//
+// The order matters: a pulse is at most a second old and carries the latest complete text line, while
+// last_activity is up to 5s old and only the last DURABLE block — so the pulse wins whenever it has text
+// for this lane. The snapshot is the fallback (first paint, and any lane the feed has not touched yet).
+func (m *Model) lastActivity(l *apiv1.OpsLane) string {
+	for _, a := range l.GetActive() {
+		if p := m.pulseFor(a.GetExecutionId()); p != nil && p.GetActivity() != "" {
+			return strings.ReplaceAll(p.GetActivity(), "\n", " ")
+		}
+	}
+	return snapshotActivity(l)
+}
+
+// snapshotActivity is the snapshot's own last_activity — lastActivity's fallback, and the function the
+// pre-pulse deck used, kept so the fallback path stays one obvious read.
+func snapshotActivity(l *apiv1.OpsLane) string {
 	for _, a := range l.GetActive() {
 		if s := a.GetLastActivity(); s != "" {
 			return strings.ReplaceAll(s, "\n", " ")
@@ -467,6 +496,50 @@ func lastActivity(l *apiv1.OpsLane) string {
 	}
 	return ""
 }
+
+// pulseFor reads the pulse map under its lock (the callback writes it from a stream goroutine).
+func (m *Model) pulseFor(execID string) *apiv1.OpsPulse {
+	if execID == "" {
+		return nil
+	}
+	m.ops.mu.Lock()
+	defer m.ops.mu.Unlock()
+	return m.ops.pulse[execID]
+}
+
+// ingestOpsPulse folds one batched pulse response into the deck's map. Runs on the STREAM goroutine, so it
+// takes the lock and does nothing else — no fetch, no Cmd, no model mutation beyond the map.
+//
+// It deliberately does NOT arm anything: the callback cannot return a tea.Cmd, and a terminal pulse is the
+// only pulse worth an RPC. A terminal one is recorded in `pulseTerminal` for the screen's Update (on the
+// tea loop) to act on exactly once.
+func (m *Model) ingestOpsPulse(resp *apiv1.StreamOpsPulseResponse) {
+	if resp == nil {
+		return
+	}
+	m.ops.mu.Lock()
+	defer m.ops.mu.Unlock()
+	if m.ops.pulse == nil {
+		m.ops.pulse = make(map[string]*apiv1.OpsPulse, len(resp.GetPulses()))
+	}
+	for _, p := range resp.GetPulses() {
+		id := p.GetExecutionId()
+		if id == "" {
+			continue
+		}
+		if p.GetTerminal() {
+			// The execution is over: drop its live text so the next paint falls back to the snapshot
+			// (which is what will actually render) and mark one refetch.
+			delete(m.ops.pulse, id)
+			m.ops.pulseTerminal = true
+			continue
+		}
+		m.ops.pulse[id] = p
+	}
+}
+
+// pulseLaneActivity is the test/repaint seam: the activity string a lane's tail would show.
+func (m *Model) pulseLaneActivity(l *apiv1.OpsLane) string { return m.lastActivity(l) }
 
 // noteStyle dims secondary text without inventing a new palette.
 func noteStyle() lipgloss.Style { return lipgloss.NewStyle().Faint(true) }
@@ -1043,4 +1116,17 @@ func (m *Model) opsSelectedAttention() (*apiv1.OpsAttention, bool) {
 		return nil, false
 	}
 	return m.opsAttention(id)
+}
+
+// takeOpsPulseTerminal consumes the "a terminal pulse arrived" flag exactly once, so the refetch it
+// schedules happens on the tea loop (where a Cmd can be returned) and not on the stream goroutine (where
+// it cannot).
+func (m *Model) takeOpsPulseTerminal() bool {
+	m.ops.mu.Lock()
+	defer m.ops.mu.Unlock()
+	if !m.ops.pulseTerminal {
+		return false
+	}
+	m.ops.pulseTerminal = false
+	return true
 }

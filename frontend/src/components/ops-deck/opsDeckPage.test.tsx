@@ -68,7 +68,6 @@ import { executionClient, projectClient, workflowClient } from "@/api/clients";
 
 const mockedWorkflow = vi.mocked(workflowClient, true);
 const mockedProject = vi.mocked(projectClient, true);
-const mockedExecution = vi.mocked(executionClient, true);
 
 function renderPage(search: { project: string; ahead: "6h" | "24h" | "7d" } = { project: "", ahead: "24h" }) {
   const queryClient = makeTestQueryClient();
