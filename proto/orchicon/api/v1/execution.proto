@@ -353,3 +353,28 @@ message GetExecutionTodosRequest {
 message GetExecutionTodosResponse {
   repeated TodoItem todos = 1;
 }
+
+// StreamOpsPulseRequest scopes the live pulse feed.
+message StreamOpsPulseRequest {
+  string project_id = 1; // optional filter; empty = whole tenant
+}
+
+// StreamOpsPulseResponse is one flush window's batch: only executions that
+// changed since the previous tick appear.
+message StreamOpsPulseResponse {
+  repeated OpsPulse pulses = 1;
+}
+
+// OpsPulse is what one execution is doing now, coalesced from the execution
+// event firehose (text chunks, tool calls, status changes).
+message OpsPulse {
+  string execution_id = 1;
+  string workflow_run_id = 2;
+  string project_id = 3;
+  string status = 4;      // execution status after this window
+  string activity = 5;    // ≤160 chars: the latest COMPLETE text line, else "▸ <tool_name>"
+  string tool_name = 6;   // current/last tool call in the window, "" if none
+  int64 tokens_delta = 7; // tokens observed in this window, 0 if unknown
+  google.protobuf.Timestamp at = 8;
+  bool terminal = 9;      // execution reached a terminal status in this window
+}

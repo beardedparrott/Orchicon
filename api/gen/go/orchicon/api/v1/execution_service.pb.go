@@ -30,11 +30,12 @@ var File_orchicon_api_v1_execution_service_proto protoreflect.FileDescriptor
 
 const file_orchicon_api_v1_execution_service_proto_rawDesc = "" +
 	"\n" +
-	"'orchicon/api/v1/execution_service.proto\x12\x0forchicon.api.v1\x1a\x1forchicon/api/v1/execution.proto2\xe1\x0e\n" +
+	"'orchicon/api/v1/execution_service.proto\x12\x0forchicon.api.v1\x1a\x1forchicon/api/v1/execution.proto2\xc6\x0f\n" +
 	"\x10ExecutionService\x12[\n" +
 	"\fGetExecution\x12$.orchicon.api.v1.GetExecutionRequest\x1a%.orchicon.api.v1.GetExecutionResponse\x12a\n" +
 	"\x0eListExecutions\x12&.orchicon.api.v1.ListExecutionsRequest\x1a'.orchicon.api.v1.ListExecutionsResponse\x12x\n" +
-	"\x15StreamExecutionEvents\x12-.orchicon.api.v1.StreamExecutionEventsRequest\x1a..orchicon.api.v1.StreamExecutionEventsResponse0\x01\x12a\n" +
+	"\x15StreamExecutionEvents\x12-.orchicon.api.v1.StreamExecutionEventsRequest\x1a..orchicon.api.v1.StreamExecutionEventsResponse0\x01\x12c\n" +
+	"\x0eStreamOpsPulse\x12&.orchicon.api.v1.StreamOpsPulseRequest\x1a'.orchicon.api.v1.StreamOpsPulseResponse0\x01\x12a\n" +
 	"\x0ePauseExecution\x12&.orchicon.api.v1.PauseExecutionRequest\x1a'.orchicon.api.v1.PauseExecutionResponse\x12d\n" +
 	"\x0fResumeExecution\x12'.orchicon.api.v1.ResumeExecutionRequest\x1a(.orchicon.api.v1.ResumeExecutionResponse\x12d\n" +
 	"\x0fCancelExecution\x12'.orchicon.api.v1.CancelExecutionRequest\x1a(.orchicon.api.v1.CancelExecutionResponse\x12y\n" +
@@ -55,75 +56,79 @@ var file_orchicon_api_v1_execution_service_proto_goTypes = []any{
 	(*GetExecutionRequest)(nil),              // 0: orchicon.api.v1.GetExecutionRequest
 	(*ListExecutionsRequest)(nil),            // 1: orchicon.api.v1.ListExecutionsRequest
 	(*StreamExecutionEventsRequest)(nil),     // 2: orchicon.api.v1.StreamExecutionEventsRequest
-	(*PauseExecutionRequest)(nil),            // 3: orchicon.api.v1.PauseExecutionRequest
-	(*ResumeExecutionRequest)(nil),           // 4: orchicon.api.v1.ResumeExecutionRequest
-	(*CancelExecutionRequest)(nil),           // 5: orchicon.api.v1.CancelExecutionRequest
-	(*ReleaseStuckExecutionsRequest)(nil),    // 6: orchicon.api.v1.ReleaseStuckExecutionsRequest
-	(*CheckpointNowRequest)(nil),             // 7: orchicon.api.v1.CheckpointNowRequest
-	(*ApproveToolCallRequest)(nil),           // 8: orchicon.api.v1.ApproveToolCallRequest
-	(*ListPendingApprovalsRequest)(nil),      // 9: orchicon.api.v1.ListPendingApprovalsRequest
-	(*DeleteExecutionRequest)(nil),           // 10: orchicon.api.v1.DeleteExecutionRequest
-	(*BatchDeleteExecutionsRequest)(nil),     // 11: orchicon.api.v1.BatchDeleteExecutionsRequest
-	(*CreateFollowUpExecutionRequest)(nil),   // 12: orchicon.api.v1.CreateFollowUpExecutionRequest
-	(*SendExecutionMessageRequest)(nil),      // 13: orchicon.api.v1.SendExecutionMessageRequest
-	(*GetExecutionSessionRequest)(nil),       // 14: orchicon.api.v1.GetExecutionSessionRequest
-	(*ContinueExecutionSessionRequest)(nil),  // 15: orchicon.api.v1.ContinueExecutionSessionRequest
-	(*GetExecutionTodosRequest)(nil),         // 16: orchicon.api.v1.GetExecutionTodosRequest
-	(*GetExecutionResponse)(nil),             // 17: orchicon.api.v1.GetExecutionResponse
-	(*ListExecutionsResponse)(nil),           // 18: orchicon.api.v1.ListExecutionsResponse
-	(*StreamExecutionEventsResponse)(nil),    // 19: orchicon.api.v1.StreamExecutionEventsResponse
-	(*PauseExecutionResponse)(nil),           // 20: orchicon.api.v1.PauseExecutionResponse
-	(*ResumeExecutionResponse)(nil),          // 21: orchicon.api.v1.ResumeExecutionResponse
-	(*CancelExecutionResponse)(nil),          // 22: orchicon.api.v1.CancelExecutionResponse
-	(*ReleaseStuckExecutionsResponse)(nil),   // 23: orchicon.api.v1.ReleaseStuckExecutionsResponse
-	(*CheckpointNowResponse)(nil),            // 24: orchicon.api.v1.CheckpointNowResponse
-	(*ApproveToolCallResponse)(nil),          // 25: orchicon.api.v1.ApproveToolCallResponse
-	(*ListPendingApprovalsResponse)(nil),     // 26: orchicon.api.v1.ListPendingApprovalsResponse
-	(*DeleteExecutionResponse)(nil),          // 27: orchicon.api.v1.DeleteExecutionResponse
-	(*BatchDeleteExecutionsResponse)(nil),    // 28: orchicon.api.v1.BatchDeleteExecutionsResponse
-	(*CreateFollowUpExecutionResponse)(nil),  // 29: orchicon.api.v1.CreateFollowUpExecutionResponse
-	(*SendExecutionMessageResponse)(nil),     // 30: orchicon.api.v1.SendExecutionMessageResponse
-	(*GetExecutionSessionResponse)(nil),      // 31: orchicon.api.v1.GetExecutionSessionResponse
-	(*ContinueExecutionSessionResponse)(nil), // 32: orchicon.api.v1.ContinueExecutionSessionResponse
-	(*GetExecutionTodosResponse)(nil),        // 33: orchicon.api.v1.GetExecutionTodosResponse
+	(*StreamOpsPulseRequest)(nil),            // 3: orchicon.api.v1.StreamOpsPulseRequest
+	(*PauseExecutionRequest)(nil),            // 4: orchicon.api.v1.PauseExecutionRequest
+	(*ResumeExecutionRequest)(nil),           // 5: orchicon.api.v1.ResumeExecutionRequest
+	(*CancelExecutionRequest)(nil),           // 6: orchicon.api.v1.CancelExecutionRequest
+	(*ReleaseStuckExecutionsRequest)(nil),    // 7: orchicon.api.v1.ReleaseStuckExecutionsRequest
+	(*CheckpointNowRequest)(nil),             // 8: orchicon.api.v1.CheckpointNowRequest
+	(*ApproveToolCallRequest)(nil),           // 9: orchicon.api.v1.ApproveToolCallRequest
+	(*ListPendingApprovalsRequest)(nil),      // 10: orchicon.api.v1.ListPendingApprovalsRequest
+	(*DeleteExecutionRequest)(nil),           // 11: orchicon.api.v1.DeleteExecutionRequest
+	(*BatchDeleteExecutionsRequest)(nil),     // 12: orchicon.api.v1.BatchDeleteExecutionsRequest
+	(*CreateFollowUpExecutionRequest)(nil),   // 13: orchicon.api.v1.CreateFollowUpExecutionRequest
+	(*SendExecutionMessageRequest)(nil),      // 14: orchicon.api.v1.SendExecutionMessageRequest
+	(*GetExecutionSessionRequest)(nil),       // 15: orchicon.api.v1.GetExecutionSessionRequest
+	(*ContinueExecutionSessionRequest)(nil),  // 16: orchicon.api.v1.ContinueExecutionSessionRequest
+	(*GetExecutionTodosRequest)(nil),         // 17: orchicon.api.v1.GetExecutionTodosRequest
+	(*GetExecutionResponse)(nil),             // 18: orchicon.api.v1.GetExecutionResponse
+	(*ListExecutionsResponse)(nil),           // 19: orchicon.api.v1.ListExecutionsResponse
+	(*StreamExecutionEventsResponse)(nil),    // 20: orchicon.api.v1.StreamExecutionEventsResponse
+	(*StreamOpsPulseResponse)(nil),           // 21: orchicon.api.v1.StreamOpsPulseResponse
+	(*PauseExecutionResponse)(nil),           // 22: orchicon.api.v1.PauseExecutionResponse
+	(*ResumeExecutionResponse)(nil),          // 23: orchicon.api.v1.ResumeExecutionResponse
+	(*CancelExecutionResponse)(nil),          // 24: orchicon.api.v1.CancelExecutionResponse
+	(*ReleaseStuckExecutionsResponse)(nil),   // 25: orchicon.api.v1.ReleaseStuckExecutionsResponse
+	(*CheckpointNowResponse)(nil),            // 26: orchicon.api.v1.CheckpointNowResponse
+	(*ApproveToolCallResponse)(nil),          // 27: orchicon.api.v1.ApproveToolCallResponse
+	(*ListPendingApprovalsResponse)(nil),     // 28: orchicon.api.v1.ListPendingApprovalsResponse
+	(*DeleteExecutionResponse)(nil),          // 29: orchicon.api.v1.DeleteExecutionResponse
+	(*BatchDeleteExecutionsResponse)(nil),    // 30: orchicon.api.v1.BatchDeleteExecutionsResponse
+	(*CreateFollowUpExecutionResponse)(nil),  // 31: orchicon.api.v1.CreateFollowUpExecutionResponse
+	(*SendExecutionMessageResponse)(nil),     // 32: orchicon.api.v1.SendExecutionMessageResponse
+	(*GetExecutionSessionResponse)(nil),      // 33: orchicon.api.v1.GetExecutionSessionResponse
+	(*ContinueExecutionSessionResponse)(nil), // 34: orchicon.api.v1.ContinueExecutionSessionResponse
+	(*GetExecutionTodosResponse)(nil),        // 35: orchicon.api.v1.GetExecutionTodosResponse
 }
 var file_orchicon_api_v1_execution_service_proto_depIdxs = []int32{
 	0,  // 0: orchicon.api.v1.ExecutionService.GetExecution:input_type -> orchicon.api.v1.GetExecutionRequest
 	1,  // 1: orchicon.api.v1.ExecutionService.ListExecutions:input_type -> orchicon.api.v1.ListExecutionsRequest
 	2,  // 2: orchicon.api.v1.ExecutionService.StreamExecutionEvents:input_type -> orchicon.api.v1.StreamExecutionEventsRequest
-	3,  // 3: orchicon.api.v1.ExecutionService.PauseExecution:input_type -> orchicon.api.v1.PauseExecutionRequest
-	4,  // 4: orchicon.api.v1.ExecutionService.ResumeExecution:input_type -> orchicon.api.v1.ResumeExecutionRequest
-	5,  // 5: orchicon.api.v1.ExecutionService.CancelExecution:input_type -> orchicon.api.v1.CancelExecutionRequest
-	6,  // 6: orchicon.api.v1.ExecutionService.ReleaseStuckExecutions:input_type -> orchicon.api.v1.ReleaseStuckExecutionsRequest
-	7,  // 7: orchicon.api.v1.ExecutionService.CheckpointNow:input_type -> orchicon.api.v1.CheckpointNowRequest
-	8,  // 8: orchicon.api.v1.ExecutionService.ApproveToolCall:input_type -> orchicon.api.v1.ApproveToolCallRequest
-	9,  // 9: orchicon.api.v1.ExecutionService.ListPendingApprovals:input_type -> orchicon.api.v1.ListPendingApprovalsRequest
-	10, // 10: orchicon.api.v1.ExecutionService.DeleteExecution:input_type -> orchicon.api.v1.DeleteExecutionRequest
-	11, // 11: orchicon.api.v1.ExecutionService.BatchDeleteExecutions:input_type -> orchicon.api.v1.BatchDeleteExecutionsRequest
-	12, // 12: orchicon.api.v1.ExecutionService.CreateFollowUpExecution:input_type -> orchicon.api.v1.CreateFollowUpExecutionRequest
-	13, // 13: orchicon.api.v1.ExecutionService.SendExecutionMessage:input_type -> orchicon.api.v1.SendExecutionMessageRequest
-	14, // 14: orchicon.api.v1.ExecutionService.GetExecutionSession:input_type -> orchicon.api.v1.GetExecutionSessionRequest
-	15, // 15: orchicon.api.v1.ExecutionService.ContinueExecutionSession:input_type -> orchicon.api.v1.ContinueExecutionSessionRequest
-	16, // 16: orchicon.api.v1.ExecutionService.GetExecutionTodos:input_type -> orchicon.api.v1.GetExecutionTodosRequest
-	17, // 17: orchicon.api.v1.ExecutionService.GetExecution:output_type -> orchicon.api.v1.GetExecutionResponse
-	18, // 18: orchicon.api.v1.ExecutionService.ListExecutions:output_type -> orchicon.api.v1.ListExecutionsResponse
-	19, // 19: orchicon.api.v1.ExecutionService.StreamExecutionEvents:output_type -> orchicon.api.v1.StreamExecutionEventsResponse
-	20, // 20: orchicon.api.v1.ExecutionService.PauseExecution:output_type -> orchicon.api.v1.PauseExecutionResponse
-	21, // 21: orchicon.api.v1.ExecutionService.ResumeExecution:output_type -> orchicon.api.v1.ResumeExecutionResponse
-	22, // 22: orchicon.api.v1.ExecutionService.CancelExecution:output_type -> orchicon.api.v1.CancelExecutionResponse
-	23, // 23: orchicon.api.v1.ExecutionService.ReleaseStuckExecutions:output_type -> orchicon.api.v1.ReleaseStuckExecutionsResponse
-	24, // 24: orchicon.api.v1.ExecutionService.CheckpointNow:output_type -> orchicon.api.v1.CheckpointNowResponse
-	25, // 25: orchicon.api.v1.ExecutionService.ApproveToolCall:output_type -> orchicon.api.v1.ApproveToolCallResponse
-	26, // 26: orchicon.api.v1.ExecutionService.ListPendingApprovals:output_type -> orchicon.api.v1.ListPendingApprovalsResponse
-	27, // 27: orchicon.api.v1.ExecutionService.DeleteExecution:output_type -> orchicon.api.v1.DeleteExecutionResponse
-	28, // 28: orchicon.api.v1.ExecutionService.BatchDeleteExecutions:output_type -> orchicon.api.v1.BatchDeleteExecutionsResponse
-	29, // 29: orchicon.api.v1.ExecutionService.CreateFollowUpExecution:output_type -> orchicon.api.v1.CreateFollowUpExecutionResponse
-	30, // 30: orchicon.api.v1.ExecutionService.SendExecutionMessage:output_type -> orchicon.api.v1.SendExecutionMessageResponse
-	31, // 31: orchicon.api.v1.ExecutionService.GetExecutionSession:output_type -> orchicon.api.v1.GetExecutionSessionResponse
-	32, // 32: orchicon.api.v1.ExecutionService.ContinueExecutionSession:output_type -> orchicon.api.v1.ContinueExecutionSessionResponse
-	33, // 33: orchicon.api.v1.ExecutionService.GetExecutionTodos:output_type -> orchicon.api.v1.GetExecutionTodosResponse
-	17, // [17:34] is the sub-list for method output_type
-	0,  // [0:17] is the sub-list for method input_type
+	3,  // 3: orchicon.api.v1.ExecutionService.StreamOpsPulse:input_type -> orchicon.api.v1.StreamOpsPulseRequest
+	4,  // 4: orchicon.api.v1.ExecutionService.PauseExecution:input_type -> orchicon.api.v1.PauseExecutionRequest
+	5,  // 5: orchicon.api.v1.ExecutionService.ResumeExecution:input_type -> orchicon.api.v1.ResumeExecutionRequest
+	6,  // 6: orchicon.api.v1.ExecutionService.CancelExecution:input_type -> orchicon.api.v1.CancelExecutionRequest
+	7,  // 7: orchicon.api.v1.ExecutionService.ReleaseStuckExecutions:input_type -> orchicon.api.v1.ReleaseStuckExecutionsRequest
+	8,  // 8: orchicon.api.v1.ExecutionService.CheckpointNow:input_type -> orchicon.api.v1.CheckpointNowRequest
+	9,  // 9: orchicon.api.v1.ExecutionService.ApproveToolCall:input_type -> orchicon.api.v1.ApproveToolCallRequest
+	10, // 10: orchicon.api.v1.ExecutionService.ListPendingApprovals:input_type -> orchicon.api.v1.ListPendingApprovalsRequest
+	11, // 11: orchicon.api.v1.ExecutionService.DeleteExecution:input_type -> orchicon.api.v1.DeleteExecutionRequest
+	12, // 12: orchicon.api.v1.ExecutionService.BatchDeleteExecutions:input_type -> orchicon.api.v1.BatchDeleteExecutionsRequest
+	13, // 13: orchicon.api.v1.ExecutionService.CreateFollowUpExecution:input_type -> orchicon.api.v1.CreateFollowUpExecutionRequest
+	14, // 14: orchicon.api.v1.ExecutionService.SendExecutionMessage:input_type -> orchicon.api.v1.SendExecutionMessageRequest
+	15, // 15: orchicon.api.v1.ExecutionService.GetExecutionSession:input_type -> orchicon.api.v1.GetExecutionSessionRequest
+	16, // 16: orchicon.api.v1.ExecutionService.ContinueExecutionSession:input_type -> orchicon.api.v1.ContinueExecutionSessionRequest
+	17, // 17: orchicon.api.v1.ExecutionService.GetExecutionTodos:input_type -> orchicon.api.v1.GetExecutionTodosRequest
+	18, // 18: orchicon.api.v1.ExecutionService.GetExecution:output_type -> orchicon.api.v1.GetExecutionResponse
+	19, // 19: orchicon.api.v1.ExecutionService.ListExecutions:output_type -> orchicon.api.v1.ListExecutionsResponse
+	20, // 20: orchicon.api.v1.ExecutionService.StreamExecutionEvents:output_type -> orchicon.api.v1.StreamExecutionEventsResponse
+	21, // 21: orchicon.api.v1.ExecutionService.StreamOpsPulse:output_type -> orchicon.api.v1.StreamOpsPulseResponse
+	22, // 22: orchicon.api.v1.ExecutionService.PauseExecution:output_type -> orchicon.api.v1.PauseExecutionResponse
+	23, // 23: orchicon.api.v1.ExecutionService.ResumeExecution:output_type -> orchicon.api.v1.ResumeExecutionResponse
+	24, // 24: orchicon.api.v1.ExecutionService.CancelExecution:output_type -> orchicon.api.v1.CancelExecutionResponse
+	25, // 25: orchicon.api.v1.ExecutionService.ReleaseStuckExecutions:output_type -> orchicon.api.v1.ReleaseStuckExecutionsResponse
+	26, // 26: orchicon.api.v1.ExecutionService.CheckpointNow:output_type -> orchicon.api.v1.CheckpointNowResponse
+	27, // 27: orchicon.api.v1.ExecutionService.ApproveToolCall:output_type -> orchicon.api.v1.ApproveToolCallResponse
+	28, // 28: orchicon.api.v1.ExecutionService.ListPendingApprovals:output_type -> orchicon.api.v1.ListPendingApprovalsResponse
+	29, // 29: orchicon.api.v1.ExecutionService.DeleteExecution:output_type -> orchicon.api.v1.DeleteExecutionResponse
+	30, // 30: orchicon.api.v1.ExecutionService.BatchDeleteExecutions:output_type -> orchicon.api.v1.BatchDeleteExecutionsResponse
+	31, // 31: orchicon.api.v1.ExecutionService.CreateFollowUpExecution:output_type -> orchicon.api.v1.CreateFollowUpExecutionResponse
+	32, // 32: orchicon.api.v1.ExecutionService.SendExecutionMessage:output_type -> orchicon.api.v1.SendExecutionMessageResponse
+	33, // 33: orchicon.api.v1.ExecutionService.GetExecutionSession:output_type -> orchicon.api.v1.GetExecutionSessionResponse
+	34, // 34: orchicon.api.v1.ExecutionService.ContinueExecutionSession:output_type -> orchicon.api.v1.ContinueExecutionSessionResponse
+	35, // 35: orchicon.api.v1.ExecutionService.GetExecutionTodos:output_type -> orchicon.api.v1.GetExecutionTodosResponse
+	18, // [18:36] is the sub-list for method output_type
+	0,  // [0:18] is the sub-list for method input_type
 	0,  // [0:0] is the sub-list for extension type_name
 	0,  // [0:0] is the sub-list for extension extendee
 	0,  // [0:0] is the sub-list for field type_name

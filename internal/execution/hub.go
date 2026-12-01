@@ -364,7 +364,14 @@ func terminalExecutionEvent(data []byte) bool {
 	if err := json.Unmarshal(data, &env); err != nil {
 		return false
 	}
-	switch env.Status {
+	return isTerminalExecutionStatus(env.Status)
+}
+
+// isTerminalExecutionStatus is the ONE definition of "this execution is over", shared by the hub (which
+// retires the execution's state and returns every watching RPC) and the Ops Deck pulse feed (which emits a
+// final terminal pulse and drops the execution's accumulated state).
+func isTerminalExecutionStatus(status string) bool {
+	switch status {
 	case domain.ExecutionSucceeded, domain.ExecutionFailed, domain.ExecutionTerminated,
 		domain.ExecutionFailedToStart:
 		return true

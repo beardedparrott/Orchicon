@@ -2251,3 +2251,182 @@ export class GetExecutionTodosResponse extends Message<GetExecutionTodosResponse
   }
 }
 
+/**
+ * StreamOpsPulseRequest scopes the live pulse feed.
+ *
+ * @generated from message orchicon.api.v1.StreamOpsPulseRequest
+ */
+export class StreamOpsPulseRequest extends Message<StreamOpsPulseRequest> {
+  /**
+   * optional filter; empty = whole tenant
+   *
+   * @generated from field: string project_id = 1;
+   */
+  projectId = "";
+
+  constructor(data?: PartialMessage<StreamOpsPulseRequest>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.StreamOpsPulseRequest";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "project_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): StreamOpsPulseRequest {
+    return new StreamOpsPulseRequest().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): StreamOpsPulseRequest {
+    return new StreamOpsPulseRequest().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): StreamOpsPulseRequest {
+    return new StreamOpsPulseRequest().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: StreamOpsPulseRequest | PlainMessage<StreamOpsPulseRequest> | undefined, b: StreamOpsPulseRequest | PlainMessage<StreamOpsPulseRequest> | undefined): boolean {
+    return proto3.util.equals(StreamOpsPulseRequest, a, b);
+  }
+}
+
+/**
+ * StreamOpsPulseResponse is one flush window's batch: only executions that
+ * changed since the previous tick appear.
+ *
+ * @generated from message orchicon.api.v1.StreamOpsPulseResponse
+ */
+export class StreamOpsPulseResponse extends Message<StreamOpsPulseResponse> {
+  /**
+   * @generated from field: repeated orchicon.api.v1.OpsPulse pulses = 1;
+   */
+  pulses: OpsPulse[] = [];
+
+  constructor(data?: PartialMessage<StreamOpsPulseResponse>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.StreamOpsPulseResponse";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "pulses", kind: "message", T: OpsPulse, repeated: true },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): StreamOpsPulseResponse {
+    return new StreamOpsPulseResponse().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): StreamOpsPulseResponse {
+    return new StreamOpsPulseResponse().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): StreamOpsPulseResponse {
+    return new StreamOpsPulseResponse().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: StreamOpsPulseResponse | PlainMessage<StreamOpsPulseResponse> | undefined, b: StreamOpsPulseResponse | PlainMessage<StreamOpsPulseResponse> | undefined): boolean {
+    return proto3.util.equals(StreamOpsPulseResponse, a, b);
+  }
+}
+
+/**
+ * OpsPulse is what one execution is doing now, coalesced from the execution
+ * event firehose (text chunks, tool calls, status changes).
+ *
+ * @generated from message orchicon.api.v1.OpsPulse
+ */
+export class OpsPulse extends Message<OpsPulse> {
+  /**
+   * @generated from field: string execution_id = 1;
+   */
+  executionId = "";
+
+  /**
+   * @generated from field: string workflow_run_id = 2;
+   */
+  workflowRunId = "";
+
+  /**
+   * @generated from field: string project_id = 3;
+   */
+  projectId = "";
+
+  /**
+   * execution status after this window
+   *
+   * @generated from field: string status = 4;
+   */
+  status = "";
+
+  /**
+   * ≤160 chars: the latest COMPLETE text line, else "▸ <tool_name>"
+   *
+   * @generated from field: string activity = 5;
+   */
+  activity = "";
+
+  /**
+   * current/last tool call in the window, "" if none
+   *
+   * @generated from field: string tool_name = 6;
+   */
+  toolName = "";
+
+  /**
+   * tokens observed in this window, 0 if unknown
+   *
+   * @generated from field: int64 tokens_delta = 7;
+   */
+  tokensDelta = protoInt64.zero;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp at = 8;
+   */
+  at?: Timestamp;
+
+  /**
+   * execution reached a terminal status in this window
+   *
+   * @generated from field: bool terminal = 9;
+   */
+  terminal = false;
+
+  constructor(data?: PartialMessage<OpsPulse>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.OpsPulse";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "execution_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "workflow_run_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 3, name: "project_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 4, name: "status", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 5, name: "activity", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 6, name: "tool_name", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 7, name: "tokens_delta", kind: "scalar", T: 3 /* ScalarType.INT64 */ },
+    { no: 8, name: "at", kind: "message", T: Timestamp },
+    { no: 9, name: "terminal", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): OpsPulse {
+    return new OpsPulse().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): OpsPulse {
+    return new OpsPulse().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): OpsPulse {
+    return new OpsPulse().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: OpsPulse | PlainMessage<OpsPulse> | undefined, b: OpsPulse | PlainMessage<OpsPulse> | undefined): boolean {
+    return proto3.util.equals(OpsPulse, a, b);
+  }
+}
+

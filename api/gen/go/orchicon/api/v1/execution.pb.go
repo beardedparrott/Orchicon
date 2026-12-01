@@ -2669,6 +2669,207 @@ func (x *GetExecutionTodosResponse) GetTodos() []*TodoItem {
 	return nil
 }
 
+// StreamOpsPulseRequest scopes the live pulse feed.
+type StreamOpsPulseRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"` // optional filter; empty = whole tenant
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StreamOpsPulseRequest) Reset() {
+	*x = StreamOpsPulseRequest{}
+	mi := &file_orchicon_api_v1_execution_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StreamOpsPulseRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StreamOpsPulseRequest) ProtoMessage() {}
+
+func (x *StreamOpsPulseRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orchicon_api_v1_execution_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StreamOpsPulseRequest.ProtoReflect.Descriptor instead.
+func (*StreamOpsPulseRequest) Descriptor() ([]byte, []int) {
+	return file_orchicon_api_v1_execution_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *StreamOpsPulseRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+// StreamOpsPulseResponse is one flush window's batch: only executions that
+// changed since the previous tick appear.
+type StreamOpsPulseResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Pulses        []*OpsPulse            `protobuf:"bytes,1,rep,name=pulses,proto3" json:"pulses,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StreamOpsPulseResponse) Reset() {
+	*x = StreamOpsPulseResponse{}
+	mi := &file_orchicon_api_v1_execution_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StreamOpsPulseResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StreamOpsPulseResponse) ProtoMessage() {}
+
+func (x *StreamOpsPulseResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_orchicon_api_v1_execution_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StreamOpsPulseResponse.ProtoReflect.Descriptor instead.
+func (*StreamOpsPulseResponse) Descriptor() ([]byte, []int) {
+	return file_orchicon_api_v1_execution_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *StreamOpsPulseResponse) GetPulses() []*OpsPulse {
+	if x != nil {
+		return x.Pulses
+	}
+	return nil
+}
+
+// OpsPulse is what one execution is doing now, coalesced from the execution
+// event firehose (text chunks, tool calls, status changes).
+type OpsPulse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ExecutionId   string                 `protobuf:"bytes,1,opt,name=execution_id,json=executionId,proto3" json:"execution_id,omitempty"`
+	WorkflowRunId string                 `protobuf:"bytes,2,opt,name=workflow_run_id,json=workflowRunId,proto3" json:"workflow_run_id,omitempty"`
+	ProjectId     string                 `protobuf:"bytes,3,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	Status        string                 `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`                               // execution status after this window
+	Activity      string                 `protobuf:"bytes,5,opt,name=activity,proto3" json:"activity,omitempty"`                           // ≤160 chars: the latest COMPLETE text line, else "▸ <tool_name>"
+	ToolName      string                 `protobuf:"bytes,6,opt,name=tool_name,json=toolName,proto3" json:"tool_name,omitempty"`           // current/last tool call in the window, "" if none
+	TokensDelta   int64                  `protobuf:"varint,7,opt,name=tokens_delta,json=tokensDelta,proto3" json:"tokens_delta,omitempty"` // tokens observed in this window, 0 if unknown
+	At            *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=at,proto3" json:"at,omitempty"`
+	Terminal      bool                   `protobuf:"varint,9,opt,name=terminal,proto3" json:"terminal,omitempty"` // execution reached a terminal status in this window
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OpsPulse) Reset() {
+	*x = OpsPulse{}
+	mi := &file_orchicon_api_v1_execution_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpsPulse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpsPulse) ProtoMessage() {}
+
+func (x *OpsPulse) ProtoReflect() protoreflect.Message {
+	mi := &file_orchicon_api_v1_execution_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpsPulse.ProtoReflect.Descriptor instead.
+func (*OpsPulse) Descriptor() ([]byte, []int) {
+	return file_orchicon_api_v1_execution_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *OpsPulse) GetExecutionId() string {
+	if x != nil {
+		return x.ExecutionId
+	}
+	return ""
+}
+
+func (x *OpsPulse) GetWorkflowRunId() string {
+	if x != nil {
+		return x.WorkflowRunId
+	}
+	return ""
+}
+
+func (x *OpsPulse) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *OpsPulse) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *OpsPulse) GetActivity() string {
+	if x != nil {
+		return x.Activity
+	}
+	return ""
+}
+
+func (x *OpsPulse) GetToolName() string {
+	if x != nil {
+		return x.ToolName
+	}
+	return ""
+}
+
+func (x *OpsPulse) GetTokensDelta() int64 {
+	if x != nil {
+		return x.TokensDelta
+	}
+	return 0
+}
+
+func (x *OpsPulse) GetAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.At
+	}
+	return nil
+}
+
+func (x *OpsPulse) GetTerminal() bool {
+	if x != nil {
+		return x.Terminal
+	}
+	return false
+}
+
 var File_orchicon_api_v1_execution_proto protoreflect.FileDescriptor
 
 const file_orchicon_api_v1_execution_proto_rawDesc = "" +
@@ -2846,7 +3047,23 @@ const file_orchicon_api_v1_execution_proto_rawDesc = "" +
 	"\x18GetExecutionTodosRequest\x12!\n" +
 	"\fexecution_id\x18\x01 \x01(\tR\vexecutionId\"L\n" +
 	"\x19GetExecutionTodosResponse\x12/\n" +
-	"\x05todos\x18\x01 \x03(\v2\x19.orchicon.api.v1.TodoItemR\x05todos*\xf5\x02\n" +
+	"\x05todos\x18\x01 \x03(\v2\x19.orchicon.api.v1.TodoItemR\x05todos\"6\n" +
+	"\x15StreamOpsPulseRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\"K\n" +
+	"\x16StreamOpsPulseResponse\x121\n" +
+	"\x06pulses\x18\x01 \x03(\v2\x19.orchicon.api.v1.OpsPulseR\x06pulses\"\xb0\x02\n" +
+	"\bOpsPulse\x12!\n" +
+	"\fexecution_id\x18\x01 \x01(\tR\vexecutionId\x12&\n" +
+	"\x0fworkflow_run_id\x18\x02 \x01(\tR\rworkflowRunId\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x03 \x01(\tR\tprojectId\x12\x16\n" +
+	"\x06status\x18\x04 \x01(\tR\x06status\x12\x1a\n" +
+	"\bactivity\x18\x05 \x01(\tR\bactivity\x12\x1b\n" +
+	"\ttool_name\x18\x06 \x01(\tR\btoolName\x12!\n" +
+	"\ftokens_delta\x18\a \x01(\x03R\vtokensDelta\x12*\n" +
+	"\x02at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x1a\n" +
+	"\bterminal\x18\t \x01(\bR\bterminal*\xf5\x02\n" +
 	"\x0fExecutionStatus\x12 \n" +
 	"\x1cEXECUTION_STATUS_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cEXECUTION_STATUS_DISPATCHING\x10\x01\x12\x1c\n" +
@@ -2906,7 +3123,7 @@ func file_orchicon_api_v1_execution_proto_rawDescGZIP() []byte {
 }
 
 var file_orchicon_api_v1_execution_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_orchicon_api_v1_execution_proto_msgTypes = make([]protoimpl.MessageInfo, 39)
+var file_orchicon_api_v1_execution_proto_msgTypes = make([]protoimpl.MessageInfo, 42)
 var file_orchicon_api_v1_execution_proto_goTypes = []any{
 	(ExecutionStatus)(0),                     // 0: orchicon.api.v1.ExecutionStatus
 	(HealthState)(0),                         // 1: orchicon.api.v1.HealthState
@@ -2952,16 +3169,19 @@ var file_orchicon_api_v1_execution_proto_goTypes = []any{
 	(*TodoItem)(nil),                         // 41: orchicon.api.v1.TodoItem
 	(*GetExecutionTodosRequest)(nil),         // 42: orchicon.api.v1.GetExecutionTodosRequest
 	(*GetExecutionTodosResponse)(nil),        // 43: orchicon.api.v1.GetExecutionTodosResponse
-	(*timestamppb.Timestamp)(nil),            // 44: google.protobuf.Timestamp
+	(*StreamOpsPulseRequest)(nil),            // 44: orchicon.api.v1.StreamOpsPulseRequest
+	(*StreamOpsPulseResponse)(nil),           // 45: orchicon.api.v1.StreamOpsPulseResponse
+	(*OpsPulse)(nil),                         // 46: orchicon.api.v1.OpsPulse
+	(*timestamppb.Timestamp)(nil),            // 47: google.protobuf.Timestamp
 }
 var file_orchicon_api_v1_execution_proto_depIdxs = []int32{
 	0,  // 0: orchicon.api.v1.WorkerExecution.status:type_name -> orchicon.api.v1.ExecutionStatus
 	1,  // 1: orchicon.api.v1.WorkerExecution.health_state:type_name -> orchicon.api.v1.HealthState
-	44, // 2: orchicon.api.v1.WorkerExecution.started_at:type_name -> google.protobuf.Timestamp
-	44, // 3: orchicon.api.v1.WorkerExecution.ended_at:type_name -> google.protobuf.Timestamp
+	47, // 2: orchicon.api.v1.WorkerExecution.started_at:type_name -> google.protobuf.Timestamp
+	47, // 3: orchicon.api.v1.WorkerExecution.ended_at:type_name -> google.protobuf.Timestamp
 	2,  // 4: orchicon.api.v1.ExecutionEvent.event_type:type_name -> orchicon.api.v1.ExecutionEventType
-	44, // 5: orchicon.api.v1.ExecutionEvent.occurred_at:type_name -> google.protobuf.Timestamp
-	44, // 6: orchicon.api.v1.ApprovalRequest.requested_at:type_name -> google.protobuf.Timestamp
+	47, // 5: orchicon.api.v1.ExecutionEvent.occurred_at:type_name -> google.protobuf.Timestamp
+	47, // 6: orchicon.api.v1.ApprovalRequest.requested_at:type_name -> google.protobuf.Timestamp
 	5,  // 7: orchicon.api.v1.GetExecutionResponse.execution:type_name -> orchicon.api.v1.WorkerExecution
 	0,  // 8: orchicon.api.v1.ListExecutionsRequest.status:type_name -> orchicon.api.v1.ExecutionStatus
 	5,  // 9: orchicon.api.v1.ListExecutionsResponse.executions:type_name -> orchicon.api.v1.WorkerExecution
@@ -2972,16 +3192,18 @@ var file_orchicon_api_v1_execution_proto_depIdxs = []int32{
 	5,  // 14: orchicon.api.v1.CheckpointNowResponse.execution:type_name -> orchicon.api.v1.WorkerExecution
 	7,  // 15: orchicon.api.v1.ApproveToolCallResponse.approval:type_name -> orchicon.api.v1.ApprovalRequest
 	7,  // 16: orchicon.api.v1.ListPendingApprovalsResponse.approvals:type_name -> orchicon.api.v1.ApprovalRequest
-	44, // 17: orchicon.api.v1.ExecutionSessionPart.created_at:type_name -> google.protobuf.Timestamp
+	47, // 17: orchicon.api.v1.ExecutionSessionPart.created_at:type_name -> google.protobuf.Timestamp
 	36, // 18: orchicon.api.v1.GetExecutionSessionResponse.parts:type_name -> orchicon.api.v1.ExecutionSessionPart
 	3,  // 19: orchicon.api.v1.TodoItem.status:type_name -> orchicon.api.v1.TodoStatus
 	4,  // 20: orchicon.api.v1.TodoItem.priority:type_name -> orchicon.api.v1.TodoPriority
 	41, // 21: orchicon.api.v1.GetExecutionTodosResponse.todos:type_name -> orchicon.api.v1.TodoItem
-	22, // [22:22] is the sub-list for method output_type
-	22, // [22:22] is the sub-list for method input_type
-	22, // [22:22] is the sub-list for extension type_name
-	22, // [22:22] is the sub-list for extension extendee
-	0,  // [0:22] is the sub-list for field type_name
+	46, // 22: orchicon.api.v1.StreamOpsPulseResponse.pulses:type_name -> orchicon.api.v1.OpsPulse
+	47, // 23: orchicon.api.v1.OpsPulse.at:type_name -> google.protobuf.Timestamp
+	24, // [24:24] is the sub-list for method output_type
+	24, // [24:24] is the sub-list for method input_type
+	24, // [24:24] is the sub-list for extension type_name
+	24, // [24:24] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_orchicon_api_v1_execution_proto_init() }
@@ -2998,7 +3220,7 @@ func file_orchicon_api_v1_execution_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_orchicon_api_v1_execution_proto_rawDesc), len(file_orchicon_api_v1_execution_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   39,
+			NumMessages:   42,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
