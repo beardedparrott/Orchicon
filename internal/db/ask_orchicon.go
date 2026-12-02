@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/beardedparrott/orchicon/internal/textutil"
 )
 
 // ConversationRow is the in-memory representation of an ask_orchicon_conversations row.
@@ -506,10 +508,10 @@ func LastMessagePreview(ctx context.Context, tx pgx.Tx, tenantID, conversationID
 		if err := row.Scan(&content); err != nil {
 			return "", err
 		}
-		if len(content) > 120 {
-			content = content[:120]
-		}
-		return content, nil
+		// RUNE-SAFE, NOT content[:120]: a byte cut inside a multibyte glyph yields invalid UTF-8,
+		// and protobuf refuses to marshal the whole ListConversations response over it — every
+		// conversation vanishes from the rail instead of one preview looking odd.
+		return textutil.TruncateUTF8(content, 120), nil
 	}
 	return "", nil
 }
