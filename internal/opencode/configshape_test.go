@@ -8,10 +8,26 @@ import (
 	"testing"
 )
 
-// TestMain PINS THE CONFIG SHAPE to v1 for every test in this package that does not say otherwise.
+// TestMain PINS THE CONFIG SHAPE to v1 for every test in this package that does not say otherwise, and
+// CLEARS XDG_DATA_HOME so the credential-store cases model the host they describe.
+//
+// The store probe resolves its location from HOME plus XDG_DATA_HOME (production: servehost.go exports
+// the serve's own data dir). On a host that exports XDG_DATA_HOME for unrelated reasons — this platform
+// gives every run a session dir — the "no store on this host" cases found the REAL opencode store and
+// asserted against live operator state, so TestNoStoreMeansNothingChanged,
+// TestTheStoreClockIsTheNewestFileInIt, TestTheHostServeFindsTheStoreFromHomeNotFromTheDataDir and
+// TestTheStoreProbeSeesBothShapes all failed with a store they never created.
 func TestMain(m *testing.M) {
 	SetConfigShapeResolver(func(*slog.Logger) ConfigShape { return ConfigShapeV1 })
-	os.Exit(m.Run())
+	xdg, had := os.LookupEnv("XDG_DATA_HOME")
+	if err := os.Unsetenv("XDG_DATA_HOME"); err != nil {
+		panic("opencode tests: cannot clear XDG_DATA_HOME: " + err.Error())
+	}
+	code := m.Run()
+	if had {
+		_ = os.Setenv("XDG_DATA_HOME", xdg)
+	}
+	os.Exit(code)
 }
 
 // withShape pins the config-shape resolver for one test and restores the package
