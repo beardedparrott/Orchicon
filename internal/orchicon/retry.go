@@ -3,8 +3,10 @@ package orchicon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/rand"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 )
@@ -83,6 +85,44 @@ func isConnectionErr(err error) bool {
 		}
 	}
 	return false
+}
+
+// isHeaderTimeoutErr reports whether err is a net/http pre-header response timeout.
+func isHeaderTimeoutErr(err error) bool {
+	return err != nil && containsFoldString(err.Error(), "timeout awaiting response headers")
+}
+
+// HeaderTimeoutError surfaces a provider pre-header timeout with URL and attempt context.
+type HeaderTimeoutError struct {
+	URL         string
+	Attempt     int
+	MaxAttempts int
+	Err         error
+}
+
+func (e *HeaderTimeoutError) Error() string {
+	return fmt.Sprintf(
+		"provider did not send response headers for POST %s within the header timeout (attempt %d/%d, pre-header timeouts are not retried; ORCHICON_PROVIDER_HEADER_TIMEOUT): %v",
+		e.URL, e.Attempt, e.MaxAttempts, e.Err,
+	)
+}
+
+func (e *HeaderTimeoutError) Unwrap() error {
+	return e.Err
+}
+
+func newHeaderTimeoutError(err error, attempt, max int) *HeaderTimeoutError {
+	targetURL := "<unknown URL>"
+	var ue *url.Error
+	if errors.As(err, &ue) && ue.URL != "" {
+		targetURL = ue.URL
+	}
+	return &HeaderTimeoutError{
+		URL:         targetURL,
+		Attempt:     attempt + 1,
+		MaxAttempts: max,
+		Err:         err,
+	}
 }
 
 func containsFoldString(s, sub string) bool {
