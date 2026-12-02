@@ -239,6 +239,10 @@ func (s *session) run(ctx context.Context) error {
 	// The goal is the FIRST turn. A resumed follow-up's goal is the follow-up message itself, so the same
 	// composition works for both.
 	first := queuedTurn{text: composeGoalPrompt(s.manifest), kind: "goal"}
+	// THE WALL-CLOCK BUDGET IS ARMED HERE, as an absolute instant derived from wall_clock_seconds. Each
+	// turn's prompt is then bounded by that same instant (s.promptContext) — agy honours a cancelled prompt
+	// context with `session/cancel`, which is the only lever able to stop a single over-long turn.
+	s.armWallClock()
 	err = s.driveTurns(ctx, conv, first)
 
 	// Closing the session ends the events channel, so the pump always terminates; wait for it so no update
@@ -323,7 +327,15 @@ func (s *session) driveTurns(ctx context.Context, conv *acp.Session, first queue
 			return nil
 		}
 
-		res, err := conv.Prompt(ctx, []acp.ContentBlock{acp.TextBlock(turn.text)})
+		// EVERY TURN'S PROMPT IS BOUNDED BY THE ONE WALL-CLOCK DEADLINE, derived fresh here so turn N is
+		// bounded by the same instant as turn 1 rather than by a deadline that resets each turn.
+		promptCtx, cancelPrompt := s.promptContext(ctx)
+		res, err := conv.Prompt(promptCtx, []acp.ContentBlock{acp.TextBlock(turn.text)})
+		// CAPTURE THE EXPIRY BEFORE RELEASING THE CONTEXT: cancelPrompt() sets context.Canceled, which erases
+		// the DeadlineExceeded evidence, and a budget expiry reported as a plain cancellation is exactly the
+		// failure mode this whole path exists to avoid.
+		wallExpired := s.wallClockExpired(promptCtx)
+		cancelPrompt()
 		// THE TURN IS ONLY OVER ONCE THE STREAM IS. `session/prompt` returning means agy answered; the
 		// updates for that turn travelled AHEAD of the answer on the wire, but the acp client delivers them
 		// through a queue pump and this session maps them on its own goroutine. Recording the turn before
@@ -334,12 +346,13 @@ func (s *session) driveTurns(ctx context.Context, conv *acp.Session, first queue
 		s.mapper.RecordTurn(ctx, res)
 
 		if err != nil {
-			if ctx.Err() != nil {
-				// The caller's context ended: a deadline and a cancel mean different things to whoever reads
-				// the execution, and a deadline reported as "cancelled" hides a wall-clock gate.
-				reason := endReason(ctx)
-				s.finish(ctx, false, reason, ctx.Err())
-				return ctx.Err()
+			// A WALL-CLOCK EXPIRY IS CHECKED FIRST, from the value captured while the prompt context was still live.
+			// Reading only ctx here would report every budget expiry as a plain cancellation
+			// (ctx is still live), hiding the fact that the platform's own wall clock ended the run.
+			if wallExpired || ctx.Err() != nil {
+				reason := s.endReason(ctx, wallExpired)
+				s.finish(ctx, false, reason, promptErr(ctx, err))
+				return promptErr(ctx, err)
 			}
 			if s.isAborted() {
 				s.finishCancelled(ctx)
@@ -374,14 +387,25 @@ func (s *session) driveTurns(ctx context.Context, conv *acp.Session, first queue
 			return errors.New(msg)
 		}
 
+		// THE TURN BOUNDARY IS WHERE THE LADDER IS EVALUATED, and it is the only place it CAN be: agy
+		// reports a turn's billed usage together with its stopReason, so before this point no token or cost
+		// figure exists. observeTurnBudget folds that usage into the shared accumulator and walks all four
+		// dimensions; an abort is terminal, while a warning or a compaction has already been queued into
+		// s.turns and is therefore delivered by the popTurn below.
+		if reason := s.observeTurnBudget(ctx); reason != "" {
+			s.recordError(reason)
+			s.finish(ctx, false, reason, errors.New(reason))
+			return errors.New(reason)
+		}
+
 		// THE TURN BOUNDARY IS WHERE AN INJECTED MESSAGE LANDS: agy defines no way to add one to a running
 		// turn, so the queue is read exactly here. Nothing queued means the execution is done.
 		next, ok := s.popTurn()
 		if !ok {
-			if ctx.Err() != nil {
-				reason := endReason(ctx)
-				s.finish(ctx, false, reason, ctx.Err())
-				return ctx.Err()
+			if due := s.wallClockDue(); due || ctx.Err() != nil {
+				reason := s.endReason(ctx, due)
+				s.finish(ctx, false, reason, promptErr(ctx, nil))
+				return promptErr(ctx, nil)
 			}
 			if s.isAborted() {
 				s.finishCancelled(ctx)
@@ -421,7 +445,6 @@ func (s *session) driveTurns(ctx context.Context, conv *acp.Session, first queue
 			return nil
 		}
 		turn = next
-		_ = ctx
 	}
 }
 
@@ -480,14 +503,17 @@ func availableModels(state *acp.SessionState) string {
 	return strings.Join(ids, ", ")
 }
 
-// endReason names WHY the session context ended. A deadline and a cancellation both land on ctx.Done(),
-// but they mean opposite things to whoever reads the execution: one is "the platform ran out of the time it
-// allowed you", the other is "somebody stopped this".
-func endReason(ctx context.Context) string {
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return "wall_clock_timeout"
+// promptErr picks the error to report for a turn that ended early: the caller's context error when it has
+// one, and otherwise whatever the prompt itself returned.
+//
+// The prompt's own context is deliberately NOT consulted here — it was released the moment the prompt
+// returned, so its error is always context.Canceled and would mask the real cause. The budget's wall-clock
+// expiry is tracked separately (wallClockExpired/wallClockDue) since it is the only thing that needs naming.
+func promptErr(ctx context.Context, fallback error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
-	return "execution cancelled"
+	return fallback
 }
 
 // settleUpdateQuiesce is how long an idle stream must stay idle before the turn is treated as fully mapped.

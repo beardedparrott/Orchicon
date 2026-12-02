@@ -1235,3 +1235,39 @@ func (p *fakeACP) sessionNewCalls() int {
 	defer p.mu.Unlock()
 	return p.newCalls
 }
+
+// sawCancel reports whether any fake child received a session/cancel. It is how a test proves an abort was
+// DELIVERED to agy rather than merely recorded on the session.
+func (h *harness) sawCancel() bool {
+	h.mu.Lock()
+	procs := append([]*fakeACP(nil), h.procs...)
+	h.mu.Unlock()
+	for _, p := range procs {
+		p.mu.Lock()
+		seen := p.cancelSeen
+		p.mu.Unlock()
+		if seen {
+			return true
+		}
+	}
+	return false
+}
+
+// promptSeen reports whether any prompt sent to any fake child contains sub. It is how the budget tests
+// prove an injected turn (a ladder warning, a /compact) actually reached agy instead of only being queued.
+func (h *harness) promptSeen(sub string) bool {
+	h.mu.Lock()
+	procs := append([]*fakeACP(nil), h.procs...)
+	h.mu.Unlock()
+	for _, p := range procs {
+		p.mu.Lock()
+		prompts := append([]promptRecord(nil), p.prompts...)
+		p.mu.Unlock()
+		for _, pr := range prompts {
+			if strings.Contains(pr.Text, sub) {
+				return true
+			}
+		}
+	}
+	return false
+}

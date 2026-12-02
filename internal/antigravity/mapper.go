@@ -74,7 +74,11 @@ type MapperDeps struct {
 	// OnViolation reports a tool call that escaped the permission policy (agy may auto-approve in its
 	// default mode when its own settings allow it). The session turns this into a cancel + failure.
 	OnViolation func(tool, reason string)
-	Log         *slog.Logger
+	// OnToolCall fires once for EVERY distinct tool call agy emits, the moment the update pump sees it.
+	// It is the budget ladder's live hook: agy defines no way to inject into a running turn, so a
+	// tool-call allowance can only be enforced by cancelling MID-TURN. nil = not observed.
+	OnToolCall func()
+	Log        *slog.Logger
 }
 
 // toolCallState remembers what one in-flight agy tool call was, so the terminal update can drive the
@@ -116,6 +120,16 @@ type Mapper struct {
 	violations int
 	// lastViolation is the human-readable reason of the most recent one.
 	lastViolation string
+
+	// counted holds the tool-call ids the OnToolCall hook has already fired for. agy can announce a call
+	// either as a fresh `tool_call` or (on a reconnect) only as an update to one it never showed us, so
+	// the hook keys on the ID: counting by update would let one call consume several allowances.
+	counted map[string]bool
+	// turnUsage/turnCost/turnUsageOK expose the usage the LAST completed turn was billed for, which is
+	// what the session folds into the budget ladder at the turn boundary (claude's turnUsageInfo).
+	turnUsage   acp.Usage
+	turnCost    float64
+	turnUsageOK bool
 }
 
 // NewMapper builds a Mapper for one execution.
@@ -130,6 +144,7 @@ func NewMapper(execID string, cbs scheduler.ExecutionCallbacks, deps MapperDeps)
 		tools:    make(map[string]toolCallState),
 		fileSet:  make(map[string]bool),
 		recorded: make(map[string]struct{}),
+		counted:  make(map[string]bool),
 	}
 }
 
@@ -146,6 +161,36 @@ func (m *Mapper) ContextGauge() (used, size int64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.ctxUsed, m.ctxSize
+}
+
+// TurnUsage reports the usage and priced cost of the last completed turn (ok=false until one has been
+// recorded, and for a turn agy reported no figures for — a cancelled turn's all-zero usage object is "no
+// figure", not "a free turn").
+//
+// It is the budget ladder's turn-boundary input, and it deliberately reports the SAME numbers the usage
+// row recorded, so the ladder can never charge a budget for tokens the usage ledger did not see.
+func (m *Mapper) TurnUsage() (acp.Usage, float64, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.turnUsage, m.turnCost, m.turnUsageOK
+}
+
+// noteToolCall advances the live tool-call counter exactly once per distinct tool call.
+func (m *Mapper) noteToolCall(id string) {
+	if id == "" || m.deps.OnToolCall == nil {
+		return
+	}
+	m.mu.Lock()
+	if m.counted == nil {
+		m.counted = make(map[string]bool)
+	}
+	if m.counted[id] {
+		m.mu.Unlock()
+		return
+	}
+	m.counted[id] = true
+	m.mu.Unlock()
+	m.deps.OnToolCall()
 }
 
 // Violations reports how many tool calls escaped the permission policy, and the last reason.
@@ -353,6 +398,18 @@ func (m *Mapper) recordUsage(ctx context.Context, res *acp.PromptResult) {
 		return
 	}
 
+	// THE TURN'S USAGE IS PUBLISHED FOR THE BUDGET LADDER. It is the SAME numbers this row records, so
+	// the ladder can only ever charge the budget for tokens the usage ledger also saw — a second,
+	// independently-parsed figure is how a budget and a bill drift apart. agy reports no money figure
+	// (docs §8 row 8), so the cost contribution is 0: on plan quota there is no per-token price to add,
+	// and on a metered key the usage layer prices the row from the catalog. Reporting 0 here is honest
+	// rather than invented.
+	m.mu.Lock()
+	m.turnUsage = u
+	m.turnCost = 0
+	m.turnUsageOK = true
+	m.mu.Unlock()
+
 	// THE CONTEXT GAUGE is read first: it rides the usage row (ContextTokens) AND the step_finish part.
 	used, size := m.ContextGauge()
 
@@ -512,6 +569,10 @@ func (m *Mapper) handleToolCall(ctx context.Context, info acp.ToolCallInfo) {
 	if canonical == "" {
 		return
 	}
+	// THE BUDGET HOOK FIRES HERE, on the first sighting, BEFORE the side effects: a tool call agy has
+	// emitted has already been spent, and cancelling one instruction earlier is the difference between a
+	// worker that overran its allowance by one call and one that overruns it by a whole turn.
+	m.noteToolCall(info.ToolCallID)
 	input := agyInput(info.RawInput, info.Args)
 	m.mu.Lock()
 	m.tools[info.ToolCallID] = toolCallState{
@@ -533,6 +594,9 @@ func (m *Mapper) handleToolUpdate(ctx context.Context, info acp.ToolCallInfo) {
 	if canonical == "" {
 		return
 	}
+	// An update for a call the pump never saw announced still costs an allowance, so the hook is keyed on
+	// the id and fires here too — once, because noteToolCall latches.
+	m.noteToolCall(info.ToolCallID)
 	m.mu.Lock()
 	state, ok := m.tools[info.ToolCallID]
 	m.mu.Unlock()
@@ -671,6 +735,15 @@ func (m *Mapper) emitPlan(ctx context.Context, entries []acp.PlanEntry) {
 func (m *Mapper) RecordTurn(ctx context.Context, res *acp.PromptResult) {
 	m.flushReasoning(ctx)
 	m.flushText(ctx)
+	// THE PREVIOUS TURN'S FIGURES ARE CLEARED FIRST, so TurnUsage only ever reports THIS turn. A turn that
+	// reports no usage (a /compact turn, or one agy cancelled) must report ok=false rather than repeating
+	// the last turn's tokens — otherwise the budget ladder would charge the same tokens twice and abort a
+	// session that had barely spent anything.
+	m.mu.Lock()
+	m.turnUsage = acp.Usage{}
+	m.turnCost = 0
+	m.turnUsageOK = false
+	m.mu.Unlock()
 	if res != nil {
 		m.recordUsage(ctx, res)
 	}
