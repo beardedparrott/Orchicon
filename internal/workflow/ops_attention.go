@@ -338,10 +338,10 @@ func sequenceParentMidFlight(parentID *string, st *opsState) bool {
 // opsBuildVitals derives the headline numbers from the assembled snapshot.
 func opsBuildVitals(snap *apiv1.OpsSnapshot, st *opsState) *apiv1.OpsVitals {
 	v := &apiv1.OpsVitals{
-		LiveRuns:           int32(len(snap.Lanes)),
-		NeedsAttention:     int32(len(snap.Attention)),
-		SpendUsdLastHour:   st.costUSD,
-		TokensPerBucket:    st.tokens,
+		LiveRuns:         int32(len(snap.Lanes)),
+		NeedsAttention:   int32(len(snap.Attention)),
+		SpendUsdLastHour: st.costUSD,
+		TokensPerBucket:  st.tokens,
 	}
 
 	// Distinct workers, not distinct executions: two parallel steps on one worker are one worker.
