@@ -64,8 +64,12 @@ type compactState struct {
 	hint            ContextWindowHint
 	budget          *opencode.BudgetLadder
 	spend           *opencode.BudgetSpend
-	lastBand        int    // last fired window-pressure band
-	lastBudgetTier  string // last fired budget tier (dim:tier)
+	lastBand int // last fired window-pressure band
+	// firedWarn is the one-shot latch per (dimension, tier) — opencode's firedWarn parity. A single
+	// string latch thrashed: with two dimensions above a tier at once each overwrote the other and the
+	// warning re-fired every turn. Lazily initialised in evaluateBudgetLadder so zero-value
+	// compactState{} literals stay valid.
+	firedWarn map[string]bool
 }
 
 // MemoryPolicy is the session's memory settings (D3/D4).
@@ -138,12 +142,85 @@ func policyFromSettings(budgetJSON []byte) (CompactPolicy, MemoryPolicy) {
 	return cp, mp
 }
 
-// maybeCompact evaluates the three guarded triggers at a quiet boundary (after a completed turn)
-// and fires compactPolicy when a trigger is armed.
+// budgetDims is every dimension of the shared budget ladder (opencode's dimFromName parity). The
+// native engine evaluates ALL of them: warnings are advisory and independent of the compaction
+// policy, so omitting one silently disabled its 50/75/90% warnings and its abort.
+var budgetDims = []string{"tokens", "cost_usd", "tool_call_count", "wall_clock_seconds"}
+
+// evaluateBudgetLadder runs the budget ladder over all four dimensions, INDEPENDENT of the
+// compaction policy. It returns abort="budget_abort:<dim>" on the first terminal tier; otherwise it
+// queues each newly crossed warn/escalate/final tier's configured BudgetLadder.Message text once per
+// (dimension, tier) and returns the first tier eligible to compact.
+//
+// The message text is never written here: it is read from the ladder (one source of truth shared with
+// opencode) and queued as an injected user turn with source "budget_warning".
+// Caller holds s.cs.mu.
+func (s *Session) evaluateBudgetLadder() (abort, compactKey string) {
+	elapsed := time.Since(s.startedAt)
+	for _, dim := range budgetDims {
+		frac := s.cs.spend.Fraction(s.cs.budget, dim, elapsed, s.toolUses)
+		if frac < 0 {
+			continue // no effective limit on this dimension
+		}
+		lvl := s.cs.budget.LevelName(dim, frac)
+		if lvl == "abort" {
+			// Abort is terminal and independent of the compaction policy: once crossed the session ends,
+			// and no earlier dimension's compaction may mask it.
+			return "budget_abort:" + dim, ""
+		}
+		switch lvl {
+		case "warn", "escalate", "final":
+		default:
+			continue
+		}
+		key := dim + ":" + lvl
+		if s.cs.firedWarn == nil {
+			s.cs.firedWarn = map[string]bool{}
+		}
+		if s.cs.firedWarn[key] {
+			continue // already fired on this (dimension, tier)
+		}
+		s.cs.firedWarn[key] = true
+		if msg := s.cs.budget.Message(dim, frac); msg != "" {
+			s.log.Warn("budget warning queued", "execution", s.id, "dimension", dim, "tier", lvl, "fraction", frac)
+			s.queueInjectedWithSource(msg, injectSourceBudgetWarning)
+		}
+		if compactKey == "" && s.cs.budget.CompactsDim(dim) && s.cs.budget.CompactsAt(lvl) {
+			compactKey = key
+		}
+	}
+	return "", compactKey
+}
+
+// maybeCompact evaluates the budget ladder and then the three compaction triggers at a quiet
+// boundary (after a completed turn) and fires compactPolicy when a trigger is armed.
+//
+// Phase 1 — the budget ladder — always runs whenever the session carries a budget, and the spend
+// accumulator counts EVERY turn. It is deliberately decoupled from the compaction policy: disabling
+// context_compaction, reaching ORCHICON_COMPACT_MAX, or a turn with no resolvable context window
+// must not suppress budget warnings or the terminal budget_abort (opencode parity).
+//
+// Phase 2 — compaction — keeps its guards unchanged.
 func (s *Session) maybeCompact(ctx context.Context, step int, usage Usage) string {
 	s.cs.mu.Lock()
 	defer s.cs.mu.Unlock()
-	if !s.cp.Enabled || s.cs.budget == nil {
+	if s.cs.budget == nil {
+		return ""
+	}
+
+	// Live usage only: fold this turn's REAL provider-reported usage into the shared accumulator (never
+	// an estimate). Every turn counts — including step 1 and every turn past the compaction cap — or the
+	// tokens/cost dimensions would under-report and their abort could never fire.
+	s.cs.spend.AddFromUsage(usage.InputTokens, usage.OutputTokens, usage.ReasoningTokens, usage.CacheReadTokens, usage.CostUSD)
+
+	// Phase 1: the budget ladder across all four dimensions. Never gated by the compaction policy.
+	abort, budgetKey := s.evaluateBudgetLadder()
+	if abort != "" {
+		return abort
+	}
+
+	// Phase 2: compaction. The guards below gate COMPACTION ONLY.
+	if !s.cp.Enabled {
 		return ""
 	}
 	if step < 2 {
@@ -153,10 +230,6 @@ func (s *Session) maybeCompact(ctx context.Context, step int, usage Usage) strin
 	if maxC == 0 || s.cs.compactions >= maxC {
 		return "" // per-execution cap reached
 	}
-
-	// Live usage only: fold this turn's REAL provider-reported usage into the shared accumulator (never
-	// an estimate).
-	s.cs.spend.AddFromUsage(usage.InputTokens, usage.OutputTokens, usage.ReasoningTokens, usage.CacheReadTokens, usage.CostUSD)
 
 	// Trigger (a): true context-window pressure (armed only when a live hint resolved — no hint means
 	// the window trigger is inert).
@@ -180,49 +253,14 @@ func (s *Session) maybeCompact(ctx context.Context, step int, usage Usage) strin
 		}
 	}
 
-	// Trigger (b): the budget gate (shared ladder over the merged JSON).
-	for _, dim := range []string{"tokens", "cost_usd", "tool_call_count"} {
-		frac := s.cs.spend.Fraction(s.cs.budget, dim, time.Since(s.startedAt), s.toolUses)
-		if frac < 0 {
-			continue // no effective limit on this dimension
+	// Trigger (b): the budget gate. Phase 1 already latched every newly crossed tier and reported the
+	// FIRST tier (across all dimensions) whose dimension+tier is eligible to compact — so an earlier
+	// dimension's compaction can no longer mask a later dimension's warning or abort.
+	if budgetKey != "" {
+		if s.doCompact(step, "budget:"+budgetKey) {
+			return "compacted:budget:" + budgetKey
 		}
-		// Abort tier (checked FIRST — terminal and independent of the compaction policy): once crossed, the
-		// session ends; the accumulator is cumulative so the breach latches itself.
-		lvl := s.cs.budget.LevelName(dim, frac)
-		if lvl == "abort" {
-			return "budget_abort:" + dim
-		}
-		if !s.cs.budget.CompactsDim(dim) {
-			// Opted out of compaction (tool_call_count by default): latch warn-tier crossings with a one-shot
-			// warn log and keep going — never collapse context on tool pressure (opencode parity.
-			if lvl == "warn" || lvl == "escalate" || lvl == "final" {
-				key := dim + ":" + lvl
-				if s.cs.lastBudgetTier != key {
-					s.cs.lastBudgetTier = key
-					s.log.Warn("budget tier crossed without compaction (dimension opted out of compact_dims)",
-						"execution", s.id, "dimension", dim, "tier", lvl)
-				}
-			}
-			continue
-		}
-		for _, tier := range []string{"escalate", "final"} {
-			if !s.cs.budget.CompactsAt(tier) {
-				continue
-			}
-			lvl := s.cs.budget.LevelName(dim, frac)
-			if lvl != tier {
-				continue
-			}
-			key := dim + ":" + tier
-			if s.cs.lastBudgetTier == key {
-				continue // already fired on this tier
-			}
-			s.cs.lastBudgetTier = key
-			if s.doCompact(step, "budget:"+key) {
-				return "compacted:budget:" + key
-			}
-			return ""
-		}
+		return "" // an attempted budget compaction ends this evaluation, as before
 	}
 
 	// Trigger (c): the turn-count context-hygiene gate (compact_max_turns.
