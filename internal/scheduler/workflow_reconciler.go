@@ -4039,10 +4039,11 @@ func (r *WorkflowReconciler) pollTaskStep(ctx context.Context, tx pgx.Tx, tenant
 				PromptContext:      wi.PromptContext,
 				// A retry is the SAME job, so the replacement ticket must carry the input material the original was
 				// dispatched with.
-				Ephemeral:    wi.Ephemeral,
-				RuntimeImage: wi.RuntimeImage,
-				ContextFiles: wi.ContextFiles,
-				SecretIDs:    wi.SecretIDs,
+				Ephemeral:          wi.Ephemeral,
+				RuntimeImage:       wi.RuntimeImage,
+				ContextFiles:       wi.ContextFiles,
+				SecretIDs:          wi.SecretIDs,
+				DisabledMCPServers: wi.DisabledMCPServers,
 			}
 			if _, err := db.CreateWorkItem(ctx, tx, fresh); err != nil {
 				return false, false, fmt.Errorf("create retry work item: %w", err)

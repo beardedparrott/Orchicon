@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -70,6 +71,8 @@ type WorkItemRow struct {
 	// that produced this work item (empty = not an automation spawn).
 	SpawnedByRunID *string
 	SecretIDs      []byte // jsonb array of secret IDs to inject at dispatch (max 10)
+	// DisabledMCPServers is a jsonb array of MCP server names/ids excluded from this item's executions.
+	DisabledMCPServers []byte
 	// SequenceAttempts is the start-failure count for this item as a leaf child (P1 backoff+cap).
 	SequenceAttempts int
 	// SequenceLastAttemptAt is the last start attempt wall time (for backoff gating).
@@ -81,6 +84,18 @@ type WorkItemRow struct {
 	Version                int
 	CreatedAt              time.Time
 	UpdatedAt              time.Time
+}
+
+// DisabledMCPServerList decodes DisabledMCPServers; nil on error or an empty list.
+func (w WorkItemRow) DisabledMCPServerList() []string {
+	if len(w.DisabledMCPServers) == 0 {
+		return nil
+	}
+	var out []string
+	if err := json.Unmarshal(w.DisabledMCPServers, &out); err != nil || len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // CreateWorkItem inserts a new work item within the given tenant transaction.
@@ -96,6 +111,9 @@ func CreateWorkItem(ctx context.Context, tx pgx.Tx, w WorkItemRow) (WorkItemRow,
 	}
 	if w.SecretIDs == nil {
 		w.SecretIDs = []byte("[]")
+	}
+	if w.DisabledMCPServers == nil {
+		w.DisabledMCPServers = []byte("[]")
 	}
 	// New items always start recurrence-enabled: nothing in the create path
 	// represents "create already-paused" — pause is a later UpdateWorkItem.
@@ -119,8 +137,8 @@ func CreateWorkItem(ctx context.Context, tx pgx.Tx, w WorkItemRow) (WorkItemRow,
 		 priority, budgets, context_window, results, prompt_context,
 		 scheduled_start_at, auto_start_workflow, runtime_image, execution_mode, context_files,
 		 recurring_schedule, next_run_at, recurring_enabled, spawned_by_work_item_id, spawned_by_run_id, secret_ids,
-		 ephemeral)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)
+		 disabled_mcp_servers, ephemeral)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)
 		RETURNING ` + WorkItemSelectCols
 	row := w
 	err := tx.QueryRow(ctx, q,
@@ -131,7 +149,7 @@ func CreateWorkItem(ctx context.Context, tx pgx.Tx, w WorkItemRow) (WorkItemRow,
 		w.ScheduledStartAt, w.AutoStartWorkflow, w.RuntimeImage, w.ExecutionMode, w.ContextFiles,
 		w.RecurringSchedule, w.NextRunAt, w.RecurringEnabled,
 		w.SpawnedByWorkItemID, w.SpawnedByRunID, w.SecretIDs,
-		w.Ephemeral,
+		w.DisabledMCPServers, w.Ephemeral,
 	).Scan(WorkItemScanPtrs(&row)...)
 	if err != nil {
 		return WorkItemRow{}, fmt.Errorf("db: create work item: %w", err)
@@ -139,7 +157,7 @@ func CreateWorkItem(ctx context.Context, tx pgx.Tx, w WorkItemRow) (WorkItemRow,
 	return row, nil
 }
 
-// WorkItemSelectCols is the canonical 31-column SELECT / RETURNING list shared by every query that
+// WorkItemSelectCols is the canonical 32-column SELECT / RETURNING list shared by every query that
 // reads a full WorkItemRow.
 const WorkItemSelectCols = `id, tenant_id, project_id, parent_id, kind, title, description,
 	acceptance_criteria, acceptance_review, status, assigned_worker_ref, workflow_id,
@@ -149,7 +167,7 @@ const WorkItemSelectCols = `id, tenant_id, project_id, parent_id, kind, title, d
 	recurring_schedule, next_run_at, recurring_enabled,
 	archived_at, archived_from_status, ephemeral,
 	sequence_attempts, sequence_last_attempt_at, sequence_consecutive_scan_errors, sequence_last_progress_at,
-	spawned_by_work_item_id, spawned_by_run_id, secret_ids,
+	spawned_by_work_item_id, spawned_by_run_id, secret_ids, disabled_mcp_servers,
 	version, created_at, updated_at`
 
 // WorkItemScanPtrs returns a slice of Scan pointers matching WorkItemSelectCols for the given
@@ -165,7 +183,7 @@ func WorkItemScanPtrs(w *WorkItemRow) []any {
 		&w.RecurringSchedule, &w.NextRunAt, &w.RecurringEnabled,
 		&w.ArchivedAt, &w.ArchivedFromStatus, &w.Ephemeral,
 		&w.SequenceAttempts, &w.SequenceLastAttemptAt, &w.SequenceConsecutiveScanErrors, &w.SequenceLastProgressAt,
-		&w.SpawnedByWorkItemID, &w.SpawnedByRunID, &w.SecretIDs,
+		&w.SpawnedByWorkItemID, &w.SpawnedByRunID, &w.SecretIDs, &w.DisabledMCPServers,
 		&w.Version, &w.CreatedAt, &w.UpdatedAt,
 	}
 }
@@ -507,6 +525,7 @@ type UpdateWorkItemFields struct {
 	SpawnedByWorkItemID *string
 	SpawnedByRunID      *string
 	SecretIDs           *[]byte
+	DisabledMCPServers  *[]byte
 }
 
 // UpdateWorkItem applies a partial update with optimistic concurrency.
@@ -681,6 +700,11 @@ func UpdateWorkItem(ctx context.Context, tx pgx.Tx, tenantID, id string, expecte
 	if f.SecretIDs != nil {
 		q += fmt.Sprintf(`, secret_ids = $%d`, setIdx)
 		args = append(args, *f.SecretIDs)
+		setIdx++
+	}
+	if f.DisabledMCPServers != nil {
+		q += fmt.Sprintf(`, disabled_mcp_servers = $%d`, setIdx)
+		args = append(args, *f.DisabledMCPServers)
 		setIdx++
 	}
 	q += ` WHERE tenant_id = $1 AND id = $2 AND version = $3`

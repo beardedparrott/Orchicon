@@ -163,6 +163,15 @@ func (s *Service) CreateWorkItem(ctx context.Context, req *connect.Request[apiv1
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 
+	disabledMCP, err := ValidateDisabledMCPServers(msg.DisabledMcpServers)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	disabledMCPJSON := []byte("[]")
+	if len(disabledMCP) > 0 {
+		disabledMCPJSON, _ = json.Marshal(disabledMCP)
+	}
+
 	var secretIDsJSON []byte
 	if len(msg.SecretIds) > 0 {
 		if err := ValidateSecretIDs(msg.SecretIds); err != nil {
@@ -287,6 +296,7 @@ func (s *Service) CreateWorkItem(ctx context.Context, req *connect.Request[apiv1
 		ContextFiles:       contextFiles,
 		RecurringSchedule:  recurringSchedule,
 		SecretIDs:          secretIDsJSON,
+		DisabledMCPServers: disabledMCPJSON,
 		NextRunAt:          nextRunAt,
 	}
 	// Stamp automation provenance (feature 4.1, AC2): when this create runs inside a recurring fire's
@@ -841,6 +851,17 @@ func (s *Service) UpdateWorkItem(ctx context.Context, req *connect.Request[apiv1
 		}
 		b, _ := json.Marshal(msg.SecretIds.Ids)
 		fields.SecretIDs = &b
+	}
+	if msg.DisabledMcpServers != nil {
+		v, err := ValidateDisabledMCPServers(msg.DisabledMcpServers.Names)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
+		b := []byte("[]")
+		if len(v) > 0 {
+			b, _ = json.Marshal(v)
+		}
+		fields.DisabledMCPServers = &b
 	}
 
 	if msg.AutoStartWorkflow != nil {
@@ -2739,6 +2760,7 @@ func rowToProto(w db.WorkItemRow) *apiv1.WorkItem {
 			p.SecretIds = ids
 		}
 	}
+	p.DisabledMcpServers = w.DisabledMCPServerList()
 	return p
 }
 
