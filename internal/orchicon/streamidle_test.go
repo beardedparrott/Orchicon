@@ -166,3 +166,20 @@ func TestStreamIdleTimeoutEnv(t *testing.T) {
 		t.Fatalf("garbage → %v, want default", got)
 	}
 }
+
+// TestIdleWatchBodyIdleAbortsBeforeFirstByte proves the watchdog covers the pre-first-byte window: a
+// 200 OK whose body never delivers a byte (closableBody with chunks=0 blocks in Read until closed) must
+// abort with ErrStreamIdle, not hang until the 600s stall monitor fires.
+func TestIdleWatchBodyIdleAbortsBeforeFirstByte(t *testing.T) {
+	w := newIdleWatchBody(newClosableBody(0, 0), 80*time.Millisecond)
+	defer w.Close()
+
+	start := time.Now()
+	buf := make([]byte, 64)
+	if _, err := w.Read(buf); !errors.Is(err, ErrStreamIdle) {
+		t.Fatalf("first read err = %v, want ErrStreamIdle", err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("pre-first-byte abort took %v — watchdog not armed on construction", d)
+	}
+}
