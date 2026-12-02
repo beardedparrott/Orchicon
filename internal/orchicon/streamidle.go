@@ -14,7 +14,7 @@ import (
 const defaultStreamIdleTimeout = 5 * time.Minute
 
 // ErrStreamIdle is the typed error surfaced when the stream body stays
-// silent past the idle budget (post-first-byte).
+// silent past the idle budget (from construction, and per chunk afterwards).
 var ErrStreamIdle = errors.New("orchicon: stream idle timeout (no bytes from the provider within the idle budget)")
 
 // streamIdleTimeout reads ORCHICON_STREAM_IDLE_TIMEOUT (Go duration).
@@ -54,7 +54,10 @@ type idleRead struct {
 }
 
 // newIdleWatchBody arms the watchdog when idle > 0; idle == 0 returns the
-// body unchanged (watchdog disabled).
+// body unchanged (watchdog disabled). The timer is armed HERE, before any byte
+// arrives, so an upstream that sends 200 OK headers and then goes silent (which
+// already satisfies ResponseHeaderTimeout) aborts with ErrStreamIdle instead of
+// hanging until the stall monitor fires.
 func newIdleWatchBody(rc io.ReadCloser, idle time.Duration) io.ReadCloser {
 	if idle <= 0 {
 		return rc
@@ -70,6 +73,10 @@ func newIdleWatchBody(rc io.ReadCloser, idle time.Duration) io.ReadCloser {
 		pumpDone: make(chan struct{}),
 		stopped:  make(chan struct{}),
 	}
+	// Prime the watchdog for the pre-first-byte window: headers are already received, so the connect and
+	// ResponseHeaderTimeout guards no longer cover a silent upstream. arm() bumps gen to 1, so the first
+	// chunk's arm() in Read (gen 2) supersedes this timer and per-chunk semantics are unchanged.
+	w.arm()
 	go w.pump()
 	return w
 }
