@@ -140,6 +140,11 @@ type fakeACP struct {
 	order []string
 	// newParams records every session/new params object verbatim, for the MCP assertion.
 	newParams []json.RawMessage
+	// resumeParams and loadParams record every session/resume and session/load params object verbatim. The
+	// Ask addendum rides `systemPrompt.append` on ALL THREE attach paths, so a test that only inspected
+	// session/new would stay green while a resumed conversation lost its turn-lifecycle rules.
+	resumeParams []json.RawMessage
+	loadParams   []json.RawMessage
 	// permRequests counts permission requests the fake ASKED.
 	permAsked []acp.ToolCallInfo
 	// pendingRelease unblocks a hanging prompt. It is closed by session/cancel or by release().
@@ -299,6 +304,15 @@ func (p *fakeACP) handle(doc c2s) {
 			SessionID string `json:"sessionId"`
 		}
 		_ = json.Unmarshal(doc.Params, &prm)
+		// THE PARAMS ARE RECORDED BEFORE THE REFUSAL: a build that rejects session/resume must still leave
+		// evidence of what was asked for, and the load fallback's own params are what the test asserts on.
+		p.mu.Lock()
+		if doc.Method == "session/resume" {
+			p.resumeParams = append(p.resumeParams, append(json.RawMessage(nil), doc.Params...))
+		} else {
+			p.loadParams = append(p.loadParams, append(json.RawMessage(nil), doc.Params...))
+		}
+		p.mu.Unlock()
 		if p.script.resumeError && doc.Method == "session/resume" {
 			p.emit(errorDoc(doc.ID, acp.CodeInvalidRequest, "session/resume is not supported by this build"))
 			return
@@ -1075,6 +1089,20 @@ func (p *fakeACP) sessionNewParams() []json.RawMessage {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return append([]json.RawMessage(nil), p.newParams...)
+}
+
+// sessionResumeParams returns every session/resume params object, verbatim.
+func (p *fakeACP) sessionResumeParams() []json.RawMessage {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]json.RawMessage(nil), p.resumeParams...)
+}
+
+// sessionLoadParams returns every session/load params object, verbatim.
+func (p *fakeACP) sessionLoadParams() []json.RawMessage {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]json.RawMessage(nil), p.loadParams...)
 }
 
 // procOrNil returns the first fake child, or nil before one is spawned — the form a waitFor predicate needs,

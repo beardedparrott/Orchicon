@@ -765,13 +765,40 @@ func (s *askSession) queueNotice(text string) {
 	s.mu.Unlock()
 }
 
-// pendingSystemPrompt is what goes on `session/new`/`resume`.
+// antigravityAskAddendum is appended to every ASK conversation's system prompt via
+// `_meta.antigravity.systemPrompt.append` on `session/new`, `session/resume`, and `session/load`.
 //
-// IT IS EMPTY ON PURPOSE, and the reason is worth stating: the platform's system prompt arrives per TURN
+// IT EXISTS BECAUSE agy's built-in system prompt tells the model to launch a subagent or a background task
+// and then "simply stop calling tools and the system will notify you". That is true for agy's own GUI and
+// FALSE over ACP: the Orchicon side does not auto-wake a session after `end_turn`, so a model that follows
+// the built-in instruction ends the turn while its research subagent is still running, and
+// `askSession.awaitTurn` publishes `idle` and closes the operator's answer on the floor.
+//
+// It is the Ask counterpart of `antigravityWorkerAddendum` (sessionrun.go), which solves the same agy
+// behaviour for WORKER executions. The two are deliberately separate: that one is built out of worker
+// machinery — a summary marker, a verdict continuation, commit/ship rules, the todos sidecar — none of
+// which applies to a conversation with an operator. Nothing here may leak those directives into Ask.
+const antigravityAskAddendum = `## Antigravity Ask turn rules (Orchicon — these override any built-in guidance to "end your turn to wait for notifications")
+- Orchicon ACP Ask turns do NOT auto-wake after end_turn. Ending your turn closes your response to the operator immediately; nothing will resume you.
+- NEVER end your turn while waiting on a background task, a background run_command process, or a subagent. If one is running, wait for it and check its completion before sending your final response.
+- Prefer direct, synchronous tool calls (reads, searches, lookups) in the same turn over delegating to a background task or subagent. If you do delegate, stay in the turn until the delegate has finished and you have its result.
+- Do not narrate a plan and stop: either call the tools that answer the question and then reply, or ask the operator a clarifying question.
+- Exception: when you call mcp_orchicon_ask_user to ask the operator a question, stop and end your turn so they can answer.`
+
+// pendingSystemPrompt is what goes on `session/new`/`resume`/`load` as `systemPrompt.append`.
+//
+// THE PLATFORM'S OWN SYSTEM PROMPT IS NOT HERE, and the reason is worth stating: it arrives per TURN
 // (SendTurnMessage's `system`), not at spawn, so at spawn time this bridge does not have it. It is
 // prepended to the first turn's prompt instead (composePromptBlocks), which is the same content one
-// message later — and the agy preamble rides with it.
-func (s *askSession) pendingSystemPrompt() string { return "" }
+// message later.
+//
+// THE ASK ADDENDUM IS DIFFERENT AND MUST BE HERE RATHER THAN ON THE FIRST TURN: it describes the turn
+// lifecycle of THIS session, so it has to be in force from the moment the session opens and it has to
+// survive a re-attach (`session/resume`, or `session/load` on a build without resume) — a first-turn text
+// block is replayed by `session/load` as history the model may or may not weigh, whereas the meta block is
+// part of the attached session's configuration. It is also sent exactly once per session open, never per
+// turn, so it cannot accumulate in the model's context.
+func (s *askSession) pendingSystemPrompt() string { return antigravityAskAddendum }
 
 // busEmit publishes to the conversation's current bus, if any.
 func (s *askSession) busEmit(evt scheduler.SessionEvent) {
