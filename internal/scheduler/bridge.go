@@ -33,6 +33,9 @@ type ExecutionManifest struct {
 	ContextSources []byte // jsonb
 	Budgets        []byte // jsonb
 	Permissions    []byte // jsonb
+	// DisabledMCPServers is the work item's MCP denylist (work_items.disabled_mcp_servers): servers whose
+	// id or name is listed are dropped from the execution's resolved MCP set.
+	DisabledMCPServers []string
 	// ProjectDir is the project root: the container bind-mount source and
 	// the daemon-level guard/serve boundary. Always the true project dir.
 	ProjectDir string
@@ -381,6 +384,8 @@ type ContinueSessionOpts struct {
 	Goal               string // the ORIGINAL execution goal (context, not the follow-up question)
 	AcceptanceCriteria string
 	ContextWindow      int64
+	// DisabledMCPServers is the work item's MCP denylist, carried into the follow-up session.
+	DisabledMCPServers []string
 }
 
 // UsageRecord is the usage sample a bridge emits on step_finish (docs/04 §6.1 step_finish carries

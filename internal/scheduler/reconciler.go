@@ -938,6 +938,7 @@ func (r *TaskReconciler) startExecution(ctx context.Context, exec db.ExecutionRo
 	budgetsJSON := mergeBudgets(defaultBudgetOverrides, version.BudgetOverrides)
 
 	manifest := ExecutionManifest{
+		DisabledMCPServers:           task.DisabledMCPServerList(),
 		ExecutionID:                  exec.ID,
 		TaskID:                       exec.TaskID,
 		ProjectID:                    exec.ProjectID,

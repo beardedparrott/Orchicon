@@ -252,3 +252,50 @@ func TestPublishedVersionInlineSpecsAreImmutable(t *testing.T) {
 		t.Fatalf("published inline specs = %v, want exactly [%s]", got, fixtureVersionSrv)
 	}
 }
+
+// Per-work-item denylist: a listed server (by name, case-insensitive, or by id) is omitted, the rest
+// stay, and an exclusion never surfaces as Missing.
+func TestResolveWorkerExcludesDisabledServers(t *testing.T) {
+	dsn := os.Getenv("ORCHICON_TEST_DSN")
+	if dsn == "" {
+		t.Skip("ORCHICON_TEST_DSN not set; skipping DB-backed denylist test")
+	}
+	ctx := context.Background()
+	pool, err := db.Open(ctx, dsn)
+	if err != nil {
+		t.Fatalf("open test pool: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	if err := migrate.Run(ctx, pool, assets.MigrationsFS, assets.MigrationsDir); err != nil {
+		t.Fatalf("apply migrations: %v", err)
+	}
+	f := seedWorkerUnion(t, ctx, pool)
+	resolve := func(deny ...string) mcpclient.Resolution {
+		res, err := mcpsettings.NewResolver(pool).ResolveScope(tenant.WithID(ctx, f.tenantID), mcpclient.ScopeRef{
+			Kind: mcpclient.ScopeWorker, ProjectID: f.projectID, WorkerID: f.workerID, Version: 1,
+			OwnPermissions: f.perms, DisabledMCPServers: deny,
+		})
+		if err != nil {
+			t.Fatalf("ResolveScope: %v", err)
+		}
+		if len(res.Missing) != 0 {
+			t.Fatalf("exclusion produced Missing: %v", res.Missing)
+		}
+		return res
+	}
+	if res := resolve("PROJ-SRV"); func() bool { _, ok := findServer(res, fixtureProjectSrv); return ok }() ||
+		func() bool { _, ok := findServer(res, fixtureVersionSrv); return !ok }() || len(res.Excluded) != 1 {
+		t.Errorf("name match: %+v excluded=%v", idsOf(res), res.Excluded)
+	}
+	if res := resolve(f.versionSrvID); func() bool { _, ok := findServer(res, fixtureVersionSrv); return ok }() ||
+		func() bool { _, ok := findServer(res, fixtureProjectSrv); return !ok }() {
+		t.Errorf("inline id match: %+v", idsOf(res))
+	}
+	if res := resolve(f.projectSrvID); func() bool { _, ok := findServer(res, fixtureProjectSrv); return ok }() {
+		t.Errorf("row id match left the server: %+v", idsOf(res))
+	}
+	base, stale := resolve(), resolve("no-such-server")
+	if len(base.Servers) != len(stale.Servers) || len(stale.Excluded) != 0 {
+		t.Errorf("stale entry changed the set: %v vs %v", idsOf(base), idsOf(stale))
+	}
+}

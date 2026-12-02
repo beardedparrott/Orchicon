@@ -175,3 +175,18 @@ func TestMCPSecretFailureNamesServerAndScope(t *testing.T) {
 		t.Errorf("the failure does not name the scope: %v", msg)
 	}
 }
+
+// The work item's denylist rides the manifest into the resolver's ScopeRef.
+func TestResolveExecutionMCPForwardsDisabledMCPServers(t *testing.T) {
+	stub := &stubScopeResolver{res: nativeWorkerResolution()}
+	b := NewBridge(nil, t.TempDir(), slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
+	b.SetScopeResolver(stub)
+	exec := db.ExecutionRow{ID: "exec-1", TenantID: "tnt_native", ProjectID: "p1", WorkerID: "w1"}
+	manifest := scheduler.ExecutionManifest{WorkerVersion: 3, DisabledMCPServers: []string{"aseprite", "pixellab"}}
+	if _, err := b.ResolveExecutionMCP(context.Background(), exec, manifest); err != nil {
+		t.Fatalf("ResolveExecutionMCP: %v", err)
+	}
+	if got := stub.got.DisabledMCPServers; len(got) != 2 || got[0] != "aseprite" || got[1] != "pixellab" {
+		t.Fatalf("DisabledMCPServers not forwarded: %v", got)
+	}
+}

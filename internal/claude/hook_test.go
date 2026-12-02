@@ -149,7 +149,12 @@ func TestRunHookProtocol(t *testing.T) {
 		"cwd":             project,
 	})
 	out.Reset()
-	if code := RunHook(bytes.NewReader(payload), &out, nil); code != 0 {
+	if code := RunHook(bytes.NewReader(payload), &out, func(k string) string {
+		if k == ProjectDirEnv {
+			return project
+		}
+		return ""
+	}); code != 0 {
 		t.Fatalf("RunHook exit = %d, want 0", code)
 	}
 	if !strings.Contains(out.String(), `"permissionDecision":"allow"`) {
