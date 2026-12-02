@@ -283,15 +283,15 @@ func TestResolveWorkerExcludesDisabledServers(t *testing.T) {
 		}
 		return res
 	}
-	if res := resolve("PROJ-SRV"); func() bool { _, ok := findServer(res, fixtureProjectSrv); return ok }() ||
+	if res := resolve("PROJ-SRV"); func() bool { _, ok := findServer(res, f.projectSrvID); return ok }() ||
 		func() bool { _, ok := findServer(res, fixtureVersionSrv); return !ok }() || len(res.Excluded) != 1 {
 		t.Errorf("name match: %+v excluded=%v", idsOf(res), res.Excluded)
 	}
 	if res := resolve(f.versionSrvID); func() bool { _, ok := findServer(res, fixtureVersionSrv); return ok }() ||
-		func() bool { _, ok := findServer(res, fixtureProjectSrv); return !ok }() {
+		func() bool { _, ok := findServer(res, f.projectSrvID); return !ok }() {
 		t.Errorf("inline id match: %+v", idsOf(res))
 	}
-	if res := resolve(f.projectSrvID); func() bool { _, ok := findServer(res, fixtureProjectSrv); return ok }() {
+	if res := resolve(f.projectSrvID); func() bool { _, ok := findServer(res, f.projectSrvID); return ok }() {
 		t.Errorf("row id match left the server: %+v", idsOf(res))
 	}
 	base, stale := resolve(), resolve("no-such-server")

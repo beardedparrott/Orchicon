@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/beardedparrott/orchicon/internal/db"
+	"github.com/beardedparrott/orchicon/internal/tenant"
 )
 
 // Work-item drafting guidance tells Ask to check the project's MCP servers and suggest a denylist.
@@ -40,7 +41,7 @@ func TestWorkItemToolsExposeDisabledMCPServers(t *testing.T) {
 // DB-backed: create stores a validated list; update replaces, clears, and leaves unchanged.
 func TestCreateAndUpdateWorkItemDisabledMCPServersRoundTrip(t *testing.T) {
 	pool := workItemKindTestPool(t)
-	ctx := context.Background()
+	ctx := tenant.WithID(context.Background(), workItemKindTestTenant)
 	projectID := createProjectForTest(t, ctx, pool)
 	create, _ := json.Marshal(map[string]any{
 		"project_id": projectID, "title": "mcp deny", "kind": "epic",
