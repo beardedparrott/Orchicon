@@ -11,6 +11,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/beardedparrott/orchicon/internal/tui/chat"
+	"github.com/beardedparrott/orchicon/internal/tui/files"
 	"github.com/beardedparrott/orchicon/internal/tui/modelpick"
 )
 
@@ -158,6 +159,44 @@ func GlobalKeyRoutes(tabs []Tab) []KeyRoute {
 			},
 		},
 		{
+			// THE RIGHT FILE RAIL'S TOGGLE: `f` / `shift+f` from CONTENT FOCUS.
+			//
+			// `f` is a PRINTABLE character, so it is deliberately NOT in composerBypassKeys: while the
+			// composer holds the focus, `f` must reach the textarea as text. The composer branch consumes it
+			// there and never reaches this route, and the explicit focus guard below makes that independent
+			// of the branch order — a printable chord must never be able to steal typing.
+			Name: "toggle file rail", Keys: "f", Scope: "global",
+			Match: func(msg tea.Msg) bool {
+				k, ok := msg.(tea.KeyMsg)
+				return ok && (k.String() == "f" || k.String() == "F" || k.String() == "shift+f")
+			},
+			Handle: func(m *App, _ tea.Msg) bool {
+				if m.chatFocus == focusComposer {
+					return false // `f` is TEXT while composing — the composer already has it
+				}
+				_ = m.toggleFileRail()
+				return true
+			},
+		},
+		// THE FILE RAIL'S RESIZE CHORDS. ctrl+left/ctrl+right/ctrl+down stay EXACTLY as they are — they
+		// drive the diff rail and the screen splits — so the file rail gets its OWN non-text chords. The
+		// shift modifier is what keeps the two rails independently resizable when BOTH are open.
+		{
+			Name: "widen the file rail", Keys: "ctrl+shift+right", Scope: "global",
+			Match:  keyMatcher("ctrl+shift+right"),
+			Handle: func(m *App, _ tea.Msg) bool { return m.fileRailWidthStep(+1) },
+		},
+		{
+			Name: "narrow the file rail", Keys: "ctrl+shift+left", Scope: "global",
+			Match:  keyMatcher("ctrl+shift+left"),
+			Handle: func(m *App, _ tea.Msg) bool { return m.fileRailWidthStep(-1) },
+		},
+		{
+			Name: "reset the file rail width", Keys: "ctrl+shift+down", Scope: "global",
+			Match:  keyMatcher("ctrl+shift+down"),
+			Handle: func(m *App, _ tea.Msg) bool { return m.fileRailWidthReset() },
+		},
+		{
 			Name: "copy diff (OSC 52)", Keys: "y", Scope: "global",
 			Match: func(msg tea.Msg) bool {
 				k, ok := msg.(tea.KeyMsg)
@@ -272,6 +311,9 @@ var composerBypassKeys = map[string]bool{
 	// THE DIFF RAIL'S RESIZE CHORDS are here for the same structural reason: they must work while the
 	// composer holds the focus, because that is where the operator is typing.
 	"ctrl+left": true, "ctrl+right": true, "ctrl+down": true,
+	// THE FILE RAIL'S RESIZE CHORDS, same reason, same non-text guarantee. NOTE what is NOT here: `f` and
+	// `shift+f`. They are PRINTABLE, and listing them would break typing "f" in the composer.
+	"ctrl+shift+left": true, "ctrl+shift+right": true, "ctrl+shift+down": true,
 }
 
 // The tab chords are ADDED from the SAME source the tab bar draws from.
@@ -592,6 +634,16 @@ func (m *App) dispatch(msg tea.Msg) (*App, tea.Cmd) {
 			return m, nil
 		}
 	}
+	// THE FILE RAIL CLAIMS ITS OWN KEYS FIRST — above the tab-dropdown, the screen-claims gate and the
+	// composer branch, because the rail is a focus surface and j/k must scroll IT rather than the
+	// transcript behind it. A key it does not claim falls straight through, so f, /, ? and the ctrl
+	// chords keep working from the rail.
+	if isKey {
+		if handled, cmd := m.fileRailKey(k); handled {
+			m.refreshStreamStatus()
+			return m, cmd
+		}
+	}
 	// ONLY while no submenu is open: with one up, Enter belongs to it (it SELECTS the highlighted
 	// entry) and reopening here would reset the selection to the first row every press.
 	if isKey && m.chatFocus == focusTabs && m.TabMenu() == nil {
@@ -874,6 +926,15 @@ func (m *App) dispatchMouse(mo tea.MouseMsg) (*App, tea.Cmd) {
 		}
 		// Any other action while dragging (e.g. a wheel) falls through to normal handling.
 	}
+	// THE FILE RAIL'S OWN MOUSE — DIVIDER DRAG, SCROLLBAR, THEN THE PANE. Resolved before the clipboard
+	// block for the same reason the diff rail's is: a press on its divider must resize, never begin a
+	// selection or leak a click into the tree.
+	if m.fileRailOwnsX(mo.X) || m.fileResizing || m.fileScrollDragging {
+		if handled, cmd := m.fileRailMouse(mo); handled {
+			m.refreshStreamStatus()
+			return m, cmd
+		}
+	}
 	// SELECT AND COPY runs ahead of everything else, because it has to work over EVERYTHING: the tab
 	// bar, the dropdown, the rails, a pane, the transcript.
 	if m.clip != nil {
@@ -996,7 +1057,7 @@ func (m *App) dispatchMouse(mo tea.MouseMsg) (*App, tea.Cmd) {
 		}
 	}
 	// THE DIFF RAIL OWNS THE WHEEL IN ITS OWN COLUMNS.
-	if (mo.Button == tea.MouseButtonWheelUp || mo.Button == tea.MouseButtonWheelDown) && m.active == TabAsk && m.chatConvID != "" && !m.diffRailOwnsX(mo.X) {
+	if (mo.Button == tea.MouseButtonWheelUp || mo.Button == tea.MouseButtonWheelDown) && m.active == TabAsk && m.chatConvID != "" && !m.diffRailOwnsX(mo.X) && !m.fileRailOwnsX(mo.X) {
 		delta := -3
 		if mo.Button == tea.MouseButtonWheelDown {
 			delta = 3
@@ -1072,6 +1133,11 @@ func (m *App) dispatchMouse(mo tea.MouseMsg) (*App, tea.Cmd) {
 // detail loads, and the ctrl+g focus chord (content → composer).
 func (m *App) appMsg(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
+	case files.ListDoneMsg, files.ReadDoneMsg:
+		// The file rail's RPC results land in the one message funnel and are forwarded to the rail, which
+		// owns the tree and the file viewport.
+		_, cmd := m.fileMsg(msg)
+		return cmd
 	case chatWakeMsg:
 		return tea.Batch(m.onChatWake(), m.waitChat())
 	case attachResultMsg:
@@ -1164,7 +1230,17 @@ func (m *App) appMsg(msg tea.Msg) tea.Cmd {
 		// AND THE RAIL IS REFRESHED AT ONCE, so the row marks the conversation it just started.
 		return tea.Batch(m.reloadConversations(), m.waitChat())
 	case chat.TurnResolvedMsg:
-		return m.waitChat()
+		// THE COMPLETION AUTHORITY HAS SPOKEN: a turn this client was streaming — including one it
+		// re-attached to after answering an ask — is over and its durable reply has been read. The
+		// slot is already cleared by the controller, so the composer's stop affordance and the
+		// activity line have to be re-derived and the transcript repainted, or the finished reply
+		// would sit above an "Orchicon is …" line that never clears.
+		m.refreshComposerHint()
+		m.dock.SettleSendingAck()
+		// AND THE RAIL IS RE-READ, because the activity line's other half is the SERVER's turn flag: the
+		// row still says turn_in_flight until it is polled again, and on a re-attached turn nobody else
+		// is going to refresh it (the 5s tick is the only other reader).
+		return tea.Batch(m.onChatWake(), m.chat.LoadConversations(), m.waitChat())
 	case chat.StreamDoneMsg:
 		return tea.Batch(m.onStreamDone(msg), m.waitChat())
 	// NO ConsentAskMsg / ConsentResolvedMsg CASES: an ask and its resolution now reach the store
@@ -1174,6 +1250,33 @@ func (m *App) appMsg(msg tea.Msg) tea.Cmd {
 		// refreshed list in BOTH cases, so this client never keeps its own copy to drift.
 		return tea.Batch(m.applyConsentGrants(msg), m.waitChat())
 	case chat.ConsentRepliedMsg:
+		// A RECORDED CLARIFYING-QUESTION CARD IS SETTLED FROM THE REPLY ITSELF.
+		//
+		// Its state is DERIVED from the transcript (ParsedAsk.Answered), and the transcript is only
+		// re-read on open and while a turn is STREAMING. A recorded ask's turn has ENDED by the time the
+		// operator answers, so nothing re-read it and the card stayed drawn open and clickable until the
+		// operator left the conversation and came back — the reported symptom. The server's verdict on
+		// the reply is the authority on what was answered; settling here, and polling the durable
+		// transcript in the same batch, lets the answer and the model's continuation land without a
+		// re-entry.
+		if m.chatStore.askExistsByID(msg.ConvID, msg.AskID) {
+			switch {
+			case msg.Err != "":
+				// THE CARD STAYS ANSWERABLE. A reply that failed answered nothing, and settling on a
+				// transport error would close a question the operator still has to answer.
+				m.dock.SetNotice("answer failed: " + msg.Err)
+				return tea.Batch(m.onChatWake(), m.waitChat())
+			case msg.Expired || !msg.Applied:
+				// NO LONGER ANSWERABLE — and the card is settled so it stops offering rows the server
+				// will refuse.
+				m.chatStore.settleAskByID(msg.ConvID, msg.AskID, "")
+				m.dock.SetNotice("that question is no longer open — nothing was sent")
+			default:
+				m.chatStore.settleAskByID(msg.ConvID, msg.AskID, msg.Answer)
+				m.dock.SetNotice("answer sent")
+			}
+			return tea.Batch(m.attachAnsweredTurn(msg), m.chat.Poll(msg.ConvID), m.onChatWake(), m.waitChat())
+		}
 		// The SERVER's verdict on a decision we sent.
 		switch {
 		case msg.Err != "":

@@ -18,6 +18,16 @@ const decisionMarker = "ORCHICON WORKER SUMMARY:"
 // completionProbeMaxTurns bounds the completion-probe budget.
 const completionProbeMaxTurns = 2
 
+// completionWorkingMaxTurns bounds consecutive WORKING probe answers with zero tool calls in
+// between so a stuck model that only ever echoes WORKING cannot loop forever.
+const completionWorkingMaxTurns = 3
+
+// completionWorkingAckText is the continuation prompt sent after a model obeys the completion probe
+// and replies WORKING: instead of re-sending the probe (which asks for WORKING again), acknowledge
+// it and instruct the model to resume tool execution.
+const completionWorkingAckText = "Acknowledged — continue your work now with your next tool call(s). " +
+	"Emit ORCHICON WORKER SUMMARY: success — <summary> (or failure — <reason>) only when all work and verification are complete."
+
 // probeReplyKind classifies the model's reply to a completion probe.
 const (
 	// probeReplyNone — no answer to the probe in the output.
@@ -188,5 +198,35 @@ func (s *Session) runCompletionProbe(ctx context.Context, callbacks scheduler.Ex
 	}
 	s.log.Info("native session settled without decision marker — sending completion probe",
 		"execution", s.id, "probe", s.completionProbesSent, "max", completionProbeMaxTurns)
+	return true
+}
+
+// handleWorkingProbeReply acknowledges a model's WORKING reply to a completion probe and prompts
+// it to continue its tool work instead of re-firing the completion probe (which told the model to
+// reply "the single word WORKING (nothing else)" and therefore caused a WORKING→probe→WORKING loop).
+func (s *Session) handleWorkingProbeReply(ctx context.Context, callbacks scheduler.ExecutionCallbacks) bool {
+	s.consecutiveWorkingReplies++
+	if s.consecutiveWorkingReplies > completionWorkingMaxTurns {
+		msg := "stalled:missing_decision_signal:working_without_progress"
+		_ = s.transcript.Append(TransError, map[string]any{"error": msg})
+		_ = s.markState(ctx, "failed")
+		s.log.Warn("native session replied WORKING repeatedly without making tool calls — failing",
+			"execution", s.id, "consecutive_working", s.consecutiveWorkingReplies, "max", completionWorkingMaxTurns)
+		s.fireTerminalOnce(callbacks, s.id, false, msg)
+		s.markNudgeFinished()
+		s.closeDoneCh()
+		return false
+	}
+	s.appendUser(TransUserMessage, completionWorkingAckText, "completion_probe_continue")
+	if err := s.transcript.Append(TransUserMessage, map[string]any{"text": completionWorkingAckText, "source": "nudge"}); err != nil {
+		msg := fmt.Sprintf("completion probe continue transcript append failed: %v", err)
+		_ = s.markState(ctx, "failed")
+		s.fireTerminalOnce(callbacks, s.id, false, msg)
+		s.markNudgeFinished()
+		s.closeDoneCh()
+		return false
+	}
+	s.log.Info("native completion probe acknowledged WORKING — continuing work",
+		"execution", s.id, "consecutive_working", s.consecutiveWorkingReplies, "max", completionWorkingMaxTurns)
 	return true
 }

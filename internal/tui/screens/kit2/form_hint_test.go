@@ -48,3 +48,22 @@ func TestWrapHintHardWrapsAnOversizedSegment(t *testing.T) {
 		}
 	}
 }
+
+// A WORD WIDER THAN THE LINE IS HARD-SPLIT, NOT CLIPPED. The plane-down remedy ends in a log path
+// longer than the composer; it used to come back overlong, the dock clipped it, and the operator
+// never saw "/serve/logs/..." — the one part of the remedy that says where to look.
+func TestWrapHintHardSplitsAnOverlongWord(t *testing.T) {
+	path := "/tmp/TestX992173630/002/.local/share/orchicon-ptygate/serve/logs/orchicon.log"
+	line := "the plane for instance ptygate is down — /plane-start to start it, or read " + path
+	for _, width := range []int{72, 40, 20} {
+		rows := wrapHint(line, width)
+		for _, r := range rows {
+			if w := len([]rune(r)); w > width {
+				t.Errorf("width %d: row %q is %d cells — the caller will clip it", width, r, w)
+			}
+		}
+		if joined := strings.Join(rows, ""); !strings.Contains(joined, path) {
+			t.Errorf("width %d: the path must survive intact across rows:\n%s", width, strings.Join(rows, "\n"))
+		}
+	}
+}

@@ -24,10 +24,12 @@ import { Route as RecoveryRouteImport } from './routes/recovery'
 import { Route as ProjectsRouteImport } from './routes/projects'
 import { Route as PoliciesRouteImport } from './routes/policies'
 import { Route as OverviewRouteImport } from './routes/overview'
+import { Route as OpsDeckRouteImport } from './routes/ops-deck'
 import { Route as ManageServerRouteImport } from './routes/manage-server'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as IdeaCloudRouteImport } from './routes/idea-cloud'
 import { Route as HomeRouteImport } from './routes/home'
+import { Route as FilesRouteImport } from './routes/files'
 import { Route as ExecutionsRouteImport } from './routes/executions'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as CostExplorerRouteImport } from './routes/cost-explorer'
@@ -131,6 +133,11 @@ const OverviewRoute = OverviewRouteImport.update({
   path: '/overview',
   getParentRoute: () => rootRouteImport,
 } as any)
+const OpsDeckRoute = OpsDeckRouteImport.update({
+  id: '/ops-deck',
+  path: '/ops-deck',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ManageServerRoute = ManageServerRouteImport.update({
   id: '/manage-server',
   path: '/manage-server',
@@ -149,6 +156,11 @@ const IdeaCloudRoute = IdeaCloudRouteImport.update({
 const HomeRoute = HomeRouteImport.update({
   id: '/home',
   path: '/home',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FilesRoute = FilesRouteImport.update({
+  id: '/files',
+  path: '/files',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ExecutionsRoute = ExecutionsRouteImport.update({
@@ -297,10 +309,12 @@ export interface FileRoutesByFullPath {
   '/cost-explorer': typeof CostExplorerRoute
   '/dashboard': typeof DashboardRoute
   '/executions': typeof ExecutionsRoute
+  '/files': typeof FilesRoute
   '/home': typeof HomeRoute
   '/idea-cloud': typeof IdeaCloudRoute
   '/login': typeof LoginRoute
   '/manage-server': typeof ManageServerRoute
+  '/ops-deck': typeof OpsDeckRoute
   '/overview': typeof OverviewRoute
   '/policies': typeof PoliciesRoute
   '/projects': typeof ProjectsRoute
@@ -345,10 +359,12 @@ export interface FileRoutesByTo {
   '/cost-explorer': typeof CostExplorerRoute
   '/dashboard': typeof DashboardRoute
   '/executions': typeof ExecutionsRoute
+  '/files': typeof FilesRoute
   '/home': typeof HomeRoute
   '/idea-cloud': typeof IdeaCloudRoute
   '/login': typeof LoginRoute
   '/manage-server': typeof ManageServerRoute
+  '/ops-deck': typeof OpsDeckRoute
   '/overview': typeof OverviewRoute
   '/policies': typeof PoliciesRoute
   '/projects': typeof ProjectsRoute
@@ -394,10 +410,12 @@ export interface FileRoutesById {
   '/cost-explorer': typeof CostExplorerRoute
   '/dashboard': typeof DashboardRoute
   '/executions': typeof ExecutionsRoute
+  '/files': typeof FilesRoute
   '/home': typeof HomeRoute
   '/idea-cloud': typeof IdeaCloudRoute
   '/login': typeof LoginRoute
   '/manage-server': typeof ManageServerRoute
+  '/ops-deck': typeof OpsDeckRoute
   '/overview': typeof OverviewRoute
   '/policies': typeof PoliciesRoute
   '/projects': typeof ProjectsRoute
@@ -444,10 +462,12 @@ export interface FileRouteTypes {
     | '/cost-explorer'
     | '/dashboard'
     | '/executions'
+    | '/files'
     | '/home'
     | '/idea-cloud'
     | '/login'
     | '/manage-server'
+    | '/ops-deck'
     | '/overview'
     | '/policies'
     | '/projects'
@@ -492,10 +512,12 @@ export interface FileRouteTypes {
     | '/cost-explorer'
     | '/dashboard'
     | '/executions'
+    | '/files'
     | '/home'
     | '/idea-cloud'
     | '/login'
     | '/manage-server'
+    | '/ops-deck'
     | '/overview'
     | '/policies'
     | '/projects'
@@ -540,10 +562,12 @@ export interface FileRouteTypes {
     | '/cost-explorer'
     | '/dashboard'
     | '/executions'
+    | '/files'
     | '/home'
     | '/idea-cloud'
     | '/login'
     | '/manage-server'
+    | '/ops-deck'
     | '/overview'
     | '/policies'
     | '/projects'
@@ -589,10 +613,12 @@ export interface RootRouteChildren {
   CostExplorerRoute: typeof CostExplorerRoute
   DashboardRoute: typeof DashboardRoute
   ExecutionsRoute: typeof ExecutionsRoute
+  FilesRoute: typeof FilesRoute
   HomeRoute: typeof HomeRoute
   IdeaCloudRoute: typeof IdeaCloudRoute
   LoginRoute: typeof LoginRoute
   ManageServerRoute: typeof ManageServerRoute
+  OpsDeckRoute: typeof OpsDeckRoute
   OverviewRoute: typeof OverviewRoute
   PoliciesRoute: typeof PoliciesRoute
   ProjectsRoute: typeof ProjectsRoute
@@ -735,6 +761,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OverviewRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/ops-deck': {
+      id: '/ops-deck'
+      path: '/ops-deck'
+      fullPath: '/ops-deck'
+      preLoaderRoute: typeof OpsDeckRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/manage-server': {
       id: '/manage-server'
       path: '/manage-server'
@@ -761,6 +794,13 @@ declare module '@tanstack/react-router' {
       path: '/home'
       fullPath: '/home'
       preLoaderRoute: typeof HomeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/files': {
+      id: '/files'
+      path: '/files'
+      fullPath: '/files'
+      preLoaderRoute: typeof FilesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/executions': {
@@ -965,10 +1005,12 @@ const rootRouteChildren: RootRouteChildren = {
   CostExplorerRoute: CostExplorerRoute,
   DashboardRoute: DashboardRoute,
   ExecutionsRoute: ExecutionsRoute,
+  FilesRoute: FilesRoute,
   HomeRoute: HomeRoute,
   IdeaCloudRoute: IdeaCloudRoute,
   LoginRoute: LoginRoute,
   ManageServerRoute: ManageServerRoute,
+  OpsDeckRoute: OpsDeckRoute,
   OverviewRoute: OverviewRoute,
   PoliciesRoute: PoliciesRoute,
   ProjectsRoute: ProjectsRoute,

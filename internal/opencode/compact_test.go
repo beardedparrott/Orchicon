@@ -170,8 +170,8 @@ func TestParseBudgetSpecWarnings(t *testing.T) {
 	if spec.warnFracs[dimTools][1] != 0.5 {
 		t.Fatalf("tools escalate fraction = %v, want 0.5", spec.warnFracs[dimTools][1])
 	}
-	if spec.warnFracs[dimCost][0] != 0.25 {
-		t.Fatalf("cost warn fraction = %v, want default 0.25", spec.warnFracs[dimCost][0])
+	if spec.warnFracs[dimCost][0] != 0.5 {
+		t.Fatalf("cost warn fraction = %v, want default 0.5", spec.warnFracs[dimCost][0])
 	}
 	// messages override for tokens; cost falls back to built-in.
 	if spec.warnMsgs[dimTokens][0] != "warn" || spec.warnMsgs[dimTokens][2] != "final" {
@@ -185,10 +185,10 @@ func TestParseBudgetSpecWarnings(t *testing.T) {
 // TestParseBudgetSpecCompactTiers verifies the optional `compact_tiers` [warn, escalate, final]
 // policy is parsed, defaulting to the built-in {false, true.
 func TestParseBudgetSpecCompactTiers(t *testing.T) {
-	// Absent → built-in default: warn off, escalate + final on.
+	// Absent → built-in default: warn + escalate off, final on.
 	def := parseBudgetSpec([]byte(`{"tokens":1000}`))
-	if def.compactTiers != [3]bool{false, true, true} {
-		t.Fatalf("default compactTiers = %v, want [false true true]", def.compactTiers)
+	if def.compactTiers != [3]bool{false, false, true} {
+		t.Fatalf("default compactTiers = %v, want [false false true]", def.compactTiers)
 	}
 	// Explicit override honored.
 	spec := parseBudgetSpec([]byte(`{"tokens":1000,"compact_tiers":[true,false,true]}`))
@@ -236,18 +236,18 @@ func TestParseBudgetSpecCompactDims(t *testing.T) {
 // TestLevelForAndMessage verifies the ladder tier computation and the
 // built-in message copy with {pct} substitution.
 func TestLevelForAndMessage(t *testing.T) {
-	spec := parseBudgetSpec(nil) // default thresholds 0.25/0.5/0.75
-	if lvl := spec.levelFor(dimTokens, 0.24); lvl != levelNone {
-		t.Fatalf("0.24 frac → %d, want levelNone", lvl)
+	spec := parseBudgetSpec(nil) // default thresholds 0.5/0.75/0.9
+	if lvl := spec.levelFor(dimTokens, 0.49); lvl != levelNone {
+		t.Fatalf("0.49 frac → %d, want levelNone", lvl)
 	}
-	if lvl := spec.levelFor(dimTokens, 0.25); lvl != levelWarn {
-		t.Fatalf("0.25 frac → %d, want levelWarn", lvl)
+	if lvl := spec.levelFor(dimTokens, 0.5); lvl != levelWarn {
+		t.Fatalf("0.5 frac → %d, want levelWarn", lvl)
 	}
-	if lvl := spec.levelFor(dimTokens, 0.5); lvl != levelEscalate {
-		t.Fatalf("0.5 frac → %d, want levelEscalate", lvl)
+	if lvl := spec.levelFor(dimTokens, 0.75); lvl != levelEscalate {
+		t.Fatalf("0.75 frac → %d, want levelEscalate", lvl)
 	}
-	if lvl := spec.levelFor(dimTokens, 0.75); lvl != levelFinal {
-		t.Fatalf("0.75 frac → %d, want levelFinal", lvl)
+	if lvl := spec.levelFor(dimTokens, 0.9); lvl != levelFinal {
+		t.Fatalf("0.9 frac → %d, want levelFinal", lvl)
 	}
 	if lvl := spec.levelFor(dimTokens, 1.0); lvl != levelAbort {
 		t.Fatalf("1.0 frac → %d, want levelAbort", lvl)
@@ -744,8 +744,8 @@ func TestLadderTokenTiersGatedByCompactPolicy(t *testing.T) {
 	t.Setenv("ORCHICON_COMPACT_MIN_TURNS", "1")
 	t.Setenv("ORCHICON_COMPACT_MAX", "3")
 
-	// 25% → warn: injects a message but does NOT compact (default warn off).
-	r.budget.prompt = 250
+	// 50% → warn: injects a message but does NOT compact (default warn off).
+	r.budget.prompt = 500
 	r.maybeEnforceLadder(dimTokens)
 	if rec.summarizeCount() != 0 {
 		t.Fatalf("warn tier must NOT compact by default, summarize=%d", rec.summarizeCount())
@@ -760,20 +760,23 @@ func TestLadderTokenTiersGatedByCompactPolicy(t *testing.T) {
 		t.Fatalf("warn should latch (no re-send), calls %d->%d", before, rec.count())
 	}
 
-	// 50% → escalate: inject + compact (#1).
-	r.budget.prompt = 500
+	// 75% → escalate: injects a message but does NOT compact (default [false, false, true]).
+	r.budget.prompt = 750
 	r.budget.steps = 1
 	r.maybeEnforceLadder(dimTokens)
-	if rec.summarizeCount() != 1 {
-		t.Fatalf("escalate tier should compact, summarize=%d", rec.summarizeCount())
+	if rec.summarizeCount() != 0 {
+		t.Fatalf("escalate tier must NOT compact by default, summarize=%d", rec.summarizeCount())
+	}
+	if rec.count() != 2 {
+		t.Fatalf("escalate tier should inject a warning message, calls=%d", rec.count())
 	}
 
-	// 75% → final: inject + compact (#2) after the re-arm window.
-	r.budget.prompt = 750
+	// 90% → final: inject + compact (#1).
+	r.budget.prompt = 900
 	r.budget.steps = 2
 	r.maybeEnforceLadder(dimTokens)
-	if rec.summarizeCount() != 2 {
-		t.Fatalf("final tier should compact again, summarize=%d", rec.summarizeCount())
+	if rec.summarizeCount() != 1 {
+		t.Fatalf("final tier should compact by default, summarize=%d", rec.summarizeCount())
 	}
 }
 
@@ -800,12 +803,12 @@ func TestLadderCompactTiersAllOff(t *testing.T) {
 	t.Setenv("ORCHICON_COMPACT_MAX", "3")
 
 	// Cross every non-abort tier; compaction must stay zero while warnings fire.
-	r.budget.prompt = 250
-	r.maybeEnforceLadder(dimTokens) // warn
 	r.budget.prompt = 500
+	r.maybeEnforceLadder(dimTokens) // warn
+	r.budget.prompt = 750
 	r.budget.steps = 1
 	r.maybeEnforceLadder(dimTokens) // escalate
-	r.budget.prompt = 750
+	r.budget.prompt = 900
 	r.budget.steps = 2
 	r.maybeEnforceLadder(dimTokens) // final
 	if rec.summarizeCount() != 0 {

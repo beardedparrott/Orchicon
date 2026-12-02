@@ -30,9 +30,9 @@ type askMCPToolsView struct {
 
 // askMCPToolsServer is one mounted server.
 type askMCPToolsServer struct {
-	// ID is the server's identity AND the prefix of every tool name it supplies (mcp__<id>__<tool>), which is
-	// what lets a model map a tool back to the server that owns it.
+	// ID is the server's stable identity (mcp_servers.id or inline id).
 	ID         string `json:"id"`
+	Name       string `json:"name,omitempty"`
 	Provenance string `json:"provenance,omitempty"`
 	// Tools is how many of this server's tools were discovered — 0 means it connected and advertised nothing,
 	// which is a different problem from not connecting at all.
@@ -64,12 +64,17 @@ func toolAskMCPTools(ctx context.Context, svc *Service) (json.RawMessage, error)
 		return json.Marshal(view)
 	}
 
-	// COUNT PER SERVER from the discovered names. The names are mcp__<server>__<tool>, and ToolName owns that
-	// grammar, so this counts by PREFIX rather than parsing the string itself.
+	// COUNT PER SERVER from the discovered defs: prefer the explicit ServerID carried by mcpclient.ToolDef
+	// (accurate even when wire names use a sanitized Name or hash-capped prefix), falling back to prefix match
+	// for test doubles that populate only Name.
 	perServer := map[string]int{}
 	var all []string
 	for _, d := range entry.mgr.Defs() {
 		all = append(all, d.Name)
+		if d.ServerID != "" {
+			perServer[d.ServerID]++
+			continue
+		}
 		for _, s := range entry.servers {
 			if hasToolPrefix(d.Name, s.Spec.ID) {
 				perServer[s.Spec.ID]++
@@ -80,6 +85,7 @@ func toolAskMCPTools(ctx context.Context, svc *Service) (json.RawMessage, error)
 	for _, s := range entry.servers {
 		view.Servers = append(view.Servers, askMCPToolsServer{
 			ID:         s.Spec.ID,
+			Name:       s.Spec.Name,
 			Provenance: s.FromID,
 			Tools:      perServer[s.Spec.ID],
 		})

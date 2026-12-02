@@ -62,7 +62,7 @@ type fakePlane struct {
 	assigned    []*apiv1.AssignWorkerRequest
 	// cancelled records CancelExecution ids, so a test can prove "stop the run"
 	// reaches the EXECUTION and not merely the work item's status.
-	cancelled []string
+	cancelled   []string
 	unassigned  []string
 	projCreated []*apiv1.CreateProjectRequest
 	projUpdated []*apiv1.UpdateProjectRequest

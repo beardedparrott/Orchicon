@@ -1,0 +1,9 @@
+$ go build ./... && go vet ./... && go test -json ./internal/... ./cmd/...
+
+# go build ./...  -> exit 0 (no output)
+# go vet ./...    -> exit 0 (no output)
+# go test -json excerpt: failures and final summary
+EXIT=0
+# total test events: 7931 passing
+# FAIL events: 0
+EXIT=0

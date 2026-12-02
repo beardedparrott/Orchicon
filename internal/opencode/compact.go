@@ -350,10 +350,10 @@ func budgetBreached(spec budgetSpec, acc *budgetAccumulator) bool {
 // defaultWarnFracs returns the built-in ladder thresholds.
 func defaultWarnFracs() [dimCount][3]float64 {
 	return [dimCount][3]float64{
-		{0.25, 0.5, 0.75}, // tokens
-		{0.25, 0.5, 0.75}, // cost
-		{0.25, 0.5, 0.75}, // tools
-		{0.25, 0.5, 0.75}, // time
+		{0.5, 0.75, 0.9}, // tokens
+		{0.5, 0.75, 0.9}, // cost
+		{0.5, 0.75, 0.9}, // tools
+		{0.5, 0.75, 0.9}, // time
 	}
 }
 
@@ -387,9 +387,9 @@ func defaultWarnMsgs() [dimCount][3]string {
 	}
 }
 
-// defaultCompactTiers returns the built-in per-tier compaction policy: warn does NOT compact (the
-// earliest tier — the worker is only ~25% in and can still correct course without a destructive.
-func defaultCompactTiers() [3]bool { return [3]bool{false, true, true} }
+// defaultCompactTiers returns the built-in per-tier compaction policy: warn and escalate inject
+// warnings without a lossy collapse; only final compacts right before the hard abort.
+func defaultCompactTiers() [3]bool { return [3]bool{false, false, true} }
 
 // Compaction is a lossy, mid-flight-interrupting collapse that buys headroom ONLY on a dimension
 // driven by re-sent context — cost and fresh tokens.

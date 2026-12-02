@@ -339,3 +339,15 @@ export function sortUsageRecords(
           (usageRecordWhenMs(a) ?? 0) - (usageRecordWhenMs(b) ?? 0);
   });
 }
+
+// --- Plan-quota formatting ---------------------------------------------------
+
+// PlanQuotaLabel is what the cost explorer shows in place of a dollar amount when a
+// group's cost is covered by a subscription plan. It mirrors the backend's
+// "zero is not free" language (orchicon.BillingDisclaimer,
+// internal/orchicon/catalog_data.go): a plan-quota run costs $0 because the
+// operator's plan already paid for it, which is a DIFFERENT claim from "free".
+//
+// The rendering lives in lib/plan-quota-cost.ts — the ONE implementation the cost explorer and
+// the Ask composer stat strip share — and is re-exported here so existing imports keep working.
+export { PlanQuotaLabel, formatPlanQuotaCost as formatCostCell } from "@/lib/plan-quota-cost";

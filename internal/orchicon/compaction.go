@@ -64,7 +64,7 @@ type compactState struct {
 	hint            ContextWindowHint
 	budget          *opencode.BudgetLadder
 	spend           *opencode.BudgetSpend
-	lastBand int // last fired window-pressure band
+	lastBand        int // last fired window-pressure band
 	// firedWarn is the one-shot latch per (dimension, tier) — opencode's firedWarn parity. A single
 	// string latch thrashed: with two dimensions above a tier at once each overwrote the other and the
 	// warning re-fired every turn. Lazily initialised in evaluateBudgetLadder so zero-value

@@ -24,9 +24,15 @@ func TestFullsendStoreIsPerConversationAndFailsClosed(t *testing.T) {
 	if st.Enabled("c1") {
 		t.Fatal("a fresh store reported fullsend ON — fullsend must never be the default")
 	}
+	if on, known := st.Lookup("c1"); on || known {
+		t.Fatalf("fresh Lookup = (%v, %v), want (false, false)", on, known)
+	}
 	st.Set("c1", true)
 	if !st.Enabled("c1") {
 		t.Fatal("Set(true) did not take")
+	}
+	if on, known := st.Lookup("c1"); !on || !known {
+		t.Fatalf("Lookup after Set(true) = (%v, %v), want (true, true)", on, known)
 	}
 	// PER CONVERSATION, not per plane: arming one chat must not arm the next.
 	if st.Enabled("c2") {
@@ -36,10 +42,16 @@ func TestFullsendStoreIsPerConversationAndFailsClosed(t *testing.T) {
 	if st.Enabled("c1") {
 		t.Fatal("Set(false) did not turn the mode off — turning it off must be immediate")
 	}
+	if on, known := st.Lookup("c1"); on || !known {
+		t.Fatalf("Lookup after Set(false) = (%v, %v), want (false, true) so cache misses do not re-query DB", on, known)
+	}
 	st.Set("c1", true)
 	st.ClearConversation("c1")
 	if st.Enabled("c1") {
 		t.Fatal("ClearConversation left the mode on")
+	}
+	if on, known := st.Lookup("c1"); on || known {
+		t.Fatalf("Lookup after ClearConversation = (%v, %v), want (false, false)", on, known)
 	}
 	// An EMPTY id is a no-op rather than a wildcard: a caller that lost the conversation
 	// id must not arm every conversation.

@@ -386,6 +386,18 @@ export class UpdateSettingsRequest extends Message<UpdateSettingsRequest> {
    */
   settings?: TenantSettings;
 
+  /**
+   * Optional list of nullable field names (snake_case, e.g. "stall_tool_hang_seconds",
+   * "max_tool_output_bytes", "context_editing_keep_tool_calls", "execution_retention_keep")
+   * that a full-form save explicitly cleared to blank (NULL = built-in default).
+   * Omitting a nullable field from both `settings` and `clear_fields` leaves the stored
+   * value untouched so partial saves (e.g. the Backups or Session tabs) never wipe fields
+   * they do not render.
+   *
+   * @generated from field: repeated string clear_fields = 2;
+   */
+  clearFields: string[] = [];
+
   constructor(data?: PartialMessage<UpdateSettingsRequest>) {
     super();
     proto3.util.initPartial(data, this);
@@ -395,6 +407,7 @@ export class UpdateSettingsRequest extends Message<UpdateSettingsRequest> {
   static readonly typeName = "orchicon.api.v1.UpdateSettingsRequest";
   static readonly fields: FieldList = proto3.util.newFieldList(() => [
     { no: 1, name: "settings", kind: "message", T: TenantSettings },
+    { no: 2, name: "clear_fields", kind: "scalar", T: 9 /* ScalarType.STRING */, repeated: true },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): UpdateSettingsRequest {

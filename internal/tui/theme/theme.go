@@ -265,6 +265,8 @@ func Use(name string) bool {
 	md.SetCodeBlock(string(t.Text), string(t.SurfaceAlt))
 	// AND THE SEARCH MATCH BAND.
 	md.SetSearchHighlight(string(t.Text), string(t.Warn), string(t.Text), string(t.SurfaceAlt))
+	// AND THE SYNTAX TOKENS for the file rail's highlighted code (see syntax.go).
+	pushSyntaxColors()
 	return true
 }
 

@@ -89,15 +89,18 @@ func CreateRecoveryExecution(ctx context.Context, tx pgx.Tx, r RecoveryExecution
 	if r.MaxRetries <= 0 {
 		r.MaxRetries = 5
 	}
+	if r.Strategy == "" {
+		r.Strategy = "summarize_restart"
+	}
 	q := `INSERT INTO recovery_executions
 		(id, tenant_id, project_id, task_id, failed_execution_id,
-		 recovery_workflow_id, trigger_reason, level, status, current_step,
+		 recovery_workflow_id, trigger_reason, level, status, current_step, strategy,
 		 resumption_path, budget_tokens_limit, budget_tokens_used,
 		 budget_cost_limit_usd, budget_cost_used_usd, budget_relax_fraction,
 		 needs_human_approval, continuation_plan_id, reviewer_worker_id,
 		 max_retries, summary, triggered_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-		 $15, $16, $17, $18, $19, $20, $21, $22)
+		 $15, $16, $17, $18, $19, $20, $21, $22, $23)
 		RETURNING ` + recoveryExecutionCols
 	row := r
 	if row.TriggeredAt.IsZero() {
@@ -106,7 +109,7 @@ func CreateRecoveryExecution(ctx context.Context, tx pgx.Tx, r RecoveryExecution
 	if err := scanRecoveryExecution(&row, tx.QueryRow(ctx, q,
 		row.ID, row.TenantID, row.ProjectID, row.TaskID, row.FailedExecutionID,
 		row.RecoveryWorkflowID, row.TriggerReason, row.Level, row.Status,
-		row.CurrentStep, row.ResumptionPath, row.BudgetTokensLimit,
+		row.CurrentStep, row.Strategy, row.ResumptionPath, row.BudgetTokensLimit,
 		row.BudgetTokensUsed, row.BudgetCostLimitUSD, row.BudgetCostUsedUSD,
 		row.BudgetRelaxFraction, row.NeedsHumanApproval,
 		row.ContinuationPlanID, row.ReviewerWorkerID,

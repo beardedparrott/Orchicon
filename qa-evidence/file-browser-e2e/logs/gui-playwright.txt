@@ -1,0 +1,41 @@
+$ cd frontend && npx playwright test --config playwright.file-browser-e2e.config.ts
+npm notice run orchicon-frontend@0.0.0 npx
+npm notice run 'playwright' test --config playwright.file-browser-e2e.config.ts
+[WebServer] 2026/12/01 03:46:13 filebrowsere2e: listening on 127.0.0.1:18081 (main=/tmp/orchicon/fbe2e/project)
+[WebServer] npm notice run orchicon-frontend@0.0.0 npx
+[WebServer] npm notice run 'vite' --config vite.file-browser-e2e.config.ts --port 5175 --strictPort
+[WebServer] Warning: Route file "$REPO/frontend/src/routes/manage-server.stability.test.ts" does not export a Route. This file will not be included in the route tree.
+[WebServer] 
+[WebServer] If this file is not intended to be a route, you can exclude it using one of these options:
+[WebServer]   1. Rename the file to "$REPO/frontend/src/routes/-manage-server.stability.test.ts" (prefix with "-")
+[WebServer]   2. Use 'routeFileIgnorePattern' in your config to match this file
+[WebServer] 
+[WebServer] Current configuration:
+[WebServer]   routeFileIgnorePrefix: "-"
+[WebServer]   routeFileIgnorePattern: undefined
+[WebServer] Warning: Route file "$REPO/frontend/src/routes/settings.contextEditingSave.test.ts" does not export a Route. This file will not be included in the route tree.
+[WebServer] 
+[WebServer] If this file is not intended to be a route, you can exclude it using one of these options:
+[WebServer]   1. Rename the file to "$REPO/frontend/src/routes/-settings.contextEditingSave.test.ts" (prefix with "-")
+[WebServer]   2. Use 'routeFileIgnorePattern' in your config to match this file
+[WebServer] 
+[WebServer] Current configuration:
+[WebServer]   routeFileIgnorePrefix: "-"
+[WebServer]   routeFileIgnorePattern: undefined
+
+Running 6 tests using 1 worker
+
+  ✓  1 [chromium-desktop] › tests/file-browser-e2e.spec.ts:136:3 › AC1 — Ask page file rail, real backend › opens by button and by chord, browses, renders .go + .md, resizes, closes (8.6s)
+AC3 measured chat column width = 360px (MIN_CHAT_WIDTH=360px)
+AC3 after over-dragging the file rail: chat = 361px
+AC3 after over-dragging the diff rail: chat = 361px
+  ✓  2 [chromium-desktop] › tests/file-browser-e2e.spec.ts:216:3 › AC3 — two rails open, chat column >= MIN_CHAT_WIDTH › both rails open simultaneously keep the chat column >= 360px (6.1s)
+  ✓  3 [chromium-desktop] › tests/file-browser-e2e.spec.ts:270:3 › AC2 — /files page via Work nav › Work nav -> /files, breadcrumb, three-pane desktop layout, same .go and .md (4.4s)
+AC6 traversal RPC -> 400 {"code":"invalid_argument","message":"path is outside the project directory"}
+  ✓  4 [chromium-desktop] › tests/file-browser-e2e.spec.ts:328:3 › AC6 — containment refusal in the GUI › ../ traversal and an outside-pointing symlink are refused with zero leaked bytes (8.8s)
+  ✓  5 [chromium-desktop] › tests/file-browser-e2e.spec.ts:399:3 › AC7 — degraded states in the real GUI › empty dir, binary, oversize/truncated, RPC error, no project_dir each render distinctly (11.9s)
+AC7 no-project_dir RPC -> 400 {"code":"failed_precondition","message":"project_dir is not set on this project"}
+  ✓  6 [chromium-desktop] › tests/file-browser-e2e.spec.ts:441:3 › AC7 — degraded states in the real GUI › a project with no project_dir renders the failed-precondition state (3.3s)
+
+  6 passed (47.5s)
+EXIT=0

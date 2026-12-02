@@ -196,10 +196,43 @@ export function useRevokeRole() {
   });
 }
 
-export function useListApiKeys() {
+export interface ListApiKeysParams {
+  identityId?: string;
+  search?: string;
+  status?: string;
+  includeAutomation?: boolean;
+  pageToken?: string;
+  pageSize?: number;
+}
+
+export function useListApiKeys(params: ListApiKeysParams = {}) {
+  const {
+    identityId = "",
+    search = "",
+    status = "",
+    includeAutomation = false,
+    pageToken = "",
+    pageSize = 50,
+  } = params;
   return useQuery({
-    queryKey: authKeys.apiKeys(),
-    queryFn: async () => (await authClient.listApiKeys({ pageSize: 100 })).apiKeys ?? [],
+    queryKey: [
+      ...authKeys.apiKeys(),
+      { identityId, search, status, includeAutomation, pageToken, pageSize },
+    ],
+    queryFn: async () => {
+      const res = await authClient.listApiKeys({
+        identityId,
+        search,
+        status,
+        includeAutomation,
+        pageToken,
+        pageSize,
+      });
+      return {
+        apiKeys: res.apiKeys ?? [],
+        nextPageToken: res.nextPageToken ?? "",
+      };
+    },
   });
 }
 

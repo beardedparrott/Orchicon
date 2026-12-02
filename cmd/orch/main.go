@@ -12,8 +12,9 @@
 //	orch version            print the client version (same as orchicon version)
 //	orch --url URL --token KEY / --insecure   flag overrides (env wins)
 //
-// Credentials persist in ~/.orchicon/config (0600). ORCHICON_URL and
-// ORCHICON_TOKEN override the config file and are never persisted.
+// Profiles persist in ~/.orchicon/config (0600); tokens are stored in the OS keyring when available
+// (set ORCHICON_KEYRING=file|keyring|auto to override). ORCHICON_URL and ORCHICON_TOKEN override
+// the config file and are never persisted.
 //
 // ORCHICON_PROFILE selects a NAMED profile for THIS PROCESS without changing which
 // profile a bare `orch` uses, so several orch processes can talk to several instances
@@ -132,8 +133,8 @@ Usage:
   orch version           print the client version
   orch --url URL --token oc_... [--insecure]
 
-Credentials persist in ~/.orchicon/config (0600).
-ORCHICON_URL / ORCHICON_TOKEN override the config file.
+Profiles persist in ~/.orchicon/config (0600); tokens are stored in the OS keyring when available
+(ORCHICON_KEYRING=auto|keyring|file). ORCHICON_URL / ORCHICON_TOKEN override the config file.
 --instance resolves through the shared control-port table, so dev/prod/test mean the
 same thing here as in the desktop app and the installer. It also sets
 ORCHICON_INSTANCE for this process, so /plane start|stop|restart act on the instance

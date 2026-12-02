@@ -3,6 +3,8 @@ package tui
 // THIS IS A TUI-ONLY PREFERENCE, DELIBERATELY (criterion 10).
 
 import (
+	"github.com/charmbracelet/lipgloss"
+
 	"github.com/beardedparrott/orchicon/internal/tui/config"
 	"github.com/beardedparrott/orchicon/internal/tui/theme"
 )
@@ -171,6 +173,21 @@ func (m *App) UnbindProjectTheme() (label string, ok bool) {
 	delete(m.projectThemes, pid)
 	m.persistProjectThemes()
 	return m.scopeLabel(), true
+}
+
+// ProjectAccent is the accent colour of the palette BOUND to a project — the Ops Deck lane bar's
+// colour. It goes through the same project→palette map the theme binding writes, so there is no second
+// palette: an unbound project (or an unknown name) falls back to the active theme's accent, which is
+// what an unbound pane already looks like.
+func (m *App) ProjectAccent(projectID string) (lipgloss.Color, bool) {
+	if projectID != "" {
+		if name := m.projectThemes[projectID]; name != "" {
+			if t := theme.Lookup(name); t != nil {
+				return t.Accent, true
+			}
+		}
+	}
+	return theme.Active().Accent, false
 }
 
 // CurrentProjectTheme reports the active scope's project label and whatever palette name is bound

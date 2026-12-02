@@ -124,10 +124,36 @@ func TestDefaults(t *testing.T) {
 	if c.DeploymentTenantID != "tnt_dev" {
 		t.Fatalf("DeploymentTenantID defaults to %q, want %q", c.DeploymentTenantID, "tnt_dev")
 	}
+	if c.TLS.Mode != "auto" {
+		t.Fatalf("TLS.Mode defaults to %q, want %q", c.TLS.Mode, "auto")
+	}
+	if !c.TLS.RedirectHTTP {
+		t.Fatal("TLS.RedirectHTTP defaults to false; want true")
+	}
 	// The default config is still valid: the embedded OP satisfies the
 	// all-modes issuer requirement.
 	if err := c.Validate(); err != nil {
 		t.Fatalf("Default() does not pass Validate(): %v", err)
+	}
+}
+
+func TestTLSConfigValidation(t *testing.T) {
+	for _, mode := range []string{"", "auto", "on", "off"} {
+		c := baseConfig()
+		c.TLS.Mode = mode
+		if err := c.Validate(); err != nil {
+			t.Errorf("TLS.Mode=%q: unexpected error %v", mode, err)
+		}
+	}
+	c := baseConfig()
+	c.TLS.Mode = "bogus"
+	if err := c.Validate(); err == nil {
+		t.Fatal("expected error for invalid ORCHICON_TLS_MODE")
+	}
+	c2 := baseConfig()
+	c2.TLS.CertFile = "/tmp/cert.pem"
+	if err := c2.Validate(); err == nil {
+		t.Fatal("expected error when CertFile is set without KeyFile")
 	}
 }
 

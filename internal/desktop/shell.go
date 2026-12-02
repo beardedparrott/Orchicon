@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"io/fs"
 	"net"
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/beardedparrott/orchicon/internal/localtls"
 	"github.com/beardedparrott/orchicon/internal/version"
 )
 
@@ -37,6 +39,14 @@ type Config struct {
 	// PrefsPath is where the chosen instance is remembered. Empty means "do not
 	// persist" (tests, and a host with no config dir).
 	PrefsPath string
+	// TLSConfig optionally enables HTTPS + HTTP/2 (ALPN "h2") on the shell's
+	// loopback origin so embedded webviews multiplex over HTTP/2 when the local
+	// Root CA is trusted by the OS webview store.
+	TLSConfig *tls.Config
+	// ProxyTransport optionally overrides the reverse proxy's RoundTripper.
+	// When nil, defaults to an HTTP/2-capable transport trusting Orchicon's
+	// local Root CA.
+	ProxyTransport http.RoundTripper
 }
 
 // Shell owns the loopback origin server: the embedded SPA plus the plane proxy.
@@ -46,10 +56,12 @@ type Shell struct {
 	spaFS     fs.FS
 	indexHTML []byte
 
-	mu   sync.Mutex
-	ln   net.Listener
-	addr string
-	srv  *http.Server
+	mu             sync.Mutex
+	ln             net.Listener
+	addr           string
+	srv            *http.Server
+	tlsCfg         *tls.Config
+	proxyTransport http.RoundTripper
 
 	// appTag is this binary's own version, captured at New so UsePlane can
 	// rebuild Info without re-reading the (unchanging) build metadata.
@@ -98,14 +110,16 @@ func New(cfg Config) (*Shell, error) {
 	}
 
 	return &Shell{
-		planeURL:     planeURL,
-		info:         info,
-		appTag:       version.Current().Tag,
-		spaFS:        spaFS,
-		indexHTML:    indexHTML,
-		controlToken: cfg.ControlToken,
-		prefsPath:    cfg.PrefsPath,
-		logf:         logf,
+		planeURL:       planeURL,
+		info:           info,
+		appTag:         version.Current().Tag,
+		spaFS:          spaFS,
+		indexHTML:      indexHTML,
+		controlToken:   cfg.ControlToken,
+		prefsPath:      cfg.PrefsPath,
+		tlsCfg:         cfg.TLSConfig,
+		proxyTransport: cfg.ProxyTransport,
+		logf:           logf,
 	}, nil
 }
 
@@ -122,9 +136,15 @@ func (s *Shell) Start() error {
 		return errors.New(noFrontendMessage)
 	}
 	// LOOPBACK ONLY, unconditionally.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	rawLn, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return err
+	}
+	ln := rawLn
+	scheme := "http"
+	if s.tlsCfg != nil {
+		ln = tls.NewListener(rawLn, s.tlsCfg)
+		scheme = "https"
 	}
 	mux := http.NewServeMux()
 	spa := s.spaHandler()
@@ -140,20 +160,25 @@ func (s *Shell) Start() error {
 		}
 		spa.ServeHTTP(w, r)
 	})
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	protocols.SetHTTP2(true)
+	protocols.SetUnencryptedHTTP2(true)
 	s.srv = &http.Server{
 		Handler:           mux,
+		Protocols:         protocols,
 		ReadHeaderTimeout: 10 * time.Second,
 		WriteTimeout:      0, // see above: streaming must not be truncated
 		IdleTimeout:       120 * time.Second,
 	}
 	s.ln = ln
-	s.addr = ln.Addr().String()
+	s.addr = rawLn.Addr().String()
 	go func() {
 		if err := s.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			s.logMessage("desktop: origin server stopped: %v", err)
 		}
 	}()
-	s.logMessage("desktop: SPA origin http://%s → plane %s", s.addr, s.planeURL)
+	s.logMessage("desktop: SPA origin %s://%s → plane %s", scheme, s.addr, s.planeURL)
 	return nil
 }
 
@@ -167,11 +192,23 @@ func (s *Shell) Addr() string {
 // It is the ONLY origin the SPA ever sees: window.location.origin in the app is this address, which
 // is why frontend/src/api/clients.ts needs no change.
 func (s *Shell) OriginURL() string {
-	addr := s.Addr()
+	s.mu.Lock()
+	addr := s.addr
+	useTLS := s.tlsCfg != nil
+	s.mu.Unlock()
 	if addr == "" {
 		return ""
 	}
+	if useTLS {
+		return "https://" + addr
+	}
 	return "http://" + addr
+}
+
+// DefaultProxyTransport returns the HTTP/2-capable RoundTripper used when
+// Config.ProxyTransport is nil (trusts system roots + Orchicon's local Root CA).
+func DefaultProxyTransport() http.RoundTripper {
+	return localtls.HTTPTransport("", false)
 }
 
 // binaryTag is this binary's own version, as captured at New.

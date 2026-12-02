@@ -1,17 +1,23 @@
 package protectedpath
 
+// main_test.go — hermetic environment for this package's tests.
+//
+// THE HAZARD. `StateRoots(home)` derives the plane's state directories from `$XDG_DATA_HOME` when it
+// is set, and only falls back to `<home>/.local/share/orchicon`. `Roots` includes those state roots.
+// That is correct product behaviour, but it makes the assertions in
+// TestMachineRootsRefuseEqualityAndContainment — which reason about a PINNED home, `/home/ops` —
+// depend on the ambient environment: with an exported XDG_DATA_HOME, `Roots("/home/ops")` carries the
+// ambient state root instead of `/home/ops/.local/share/orchicon`, and the equality case fails.
+//
+// A worker session exports XDG_DATA_HOME=/tmp/orchicon/sessions/<id>/xdg, so this package went red
+// under the worker harness while passing in a bare shell. Scrub it for the package; the tests that
+// care about XDG set it explicitly with t.Setenv, which restores by itself.
+
 import (
 	"os"
 	"testing"
 )
 
-// Roots() derives the machine-root ladder from an explicit home PLUS the process's own
-// XDG_DATA_HOME (production honours it on purpose — a container may relocate the data dir). On a host
-// that exports XDG_DATA_HOME for unrelated reasons (this platform's per-run session dir) that ambient
-// value leaked into every test here, so an assertion about a machine root was evaluated against a
-// ladder built from the sandbox home and failed for a reason unrelated to the rule it guards.
-//
-// Clearing it package-wide makes each case depend only on the home it names.
 func TestMain(m *testing.M) {
 	xdg, had := os.LookupEnv("XDG_DATA_HOME")
 	if err := os.Unsetenv("XDG_DATA_HOME"); err != nil {

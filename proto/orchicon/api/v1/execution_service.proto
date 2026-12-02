@@ -22,6 +22,13 @@ service ExecutionService {
   // NATS to connected clients (docs/07 §4, docs/10 §4).
   rpc StreamExecutionEvents(StreamExecutionEventsRequest) returns (stream StreamExecutionEventsResponse);
 
+  // StreamOpsPulse is the Ops Deck's single live feed: a coalesced heartbeat
+  // per live execution (at most one per execution per flush window, 1s)
+  // carrying what the worker is doing now. ONE stream per client for the
+  // whole tenant — never one per execution. Tenant-isolated on the event
+  // envelope's tenant_id.
+  rpc StreamOpsPulse(StreamOpsPulseRequest) returns (stream StreamOpsPulseResponse);
+
   // PauseExecution transitions a running execution to checkpointing
   // (docs/03 §6). Best-effort in v0.1 CLI mode (docs/04 §6.1).
   rpc PauseExecution(PauseExecutionRequest) returns (PauseExecutionResponse);

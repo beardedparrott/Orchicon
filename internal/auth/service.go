@@ -192,26 +192,42 @@ func (s *Service) RotateApiKey(ctx context.Context, req *connect.Request[apiv1.R
 	}), nil
 }
 
-// ListApiKeys returns a page of API keys.
+// ListApiKeys returns a page of API keys, excluding machine-minted automation:run:* keys unless
+// include_automation is true.
 func (s *Service) ListApiKeys(ctx context.Context, req *connect.Request[apiv1.ListApiKeysRequest]) (*connect.Response[apiv1.ListApiKeysResponse], error) {
 	tenantID, err := requireTenant(ctx)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	pageSize := int(req.Msg.PageSize)
+	if pageSize <= 0 || pageSize > 1000 {
+		pageSize = 100
 	}
 	ttx, err := s.pool.BeginTenantTx(ctx, tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	defer ttx.Rollback(ctx)
-	rows, err := db.ListApiKeys(ctx, ttx.Tx, tenantID, req.Msg.IdentityId, int(req.Msg.PageSize), req.Msg.PageToken)
+	filter := db.ListApiKeysFilter{
+		IdentityID:        strings.TrimSpace(req.Msg.IdentityId),
+		Search:            strings.TrimSpace(req.Msg.Search),
+		Status:            strings.TrimSpace(req.Msg.Status),
+		IncludeAutomation: req.Msg.IncludeAutomation,
+	}
+	// Request pageSize+1 rows so NextPageToken is populated ONLY when another page exists.
+	rows, err := db.ListApiKeysFiltered(ctx, ttx.Tx, tenantID, filter, pageSize+1, req.Msg.PageToken)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	hasMore := len(rows) > pageSize
+	if hasMore {
+		rows = rows[:pageSize]
 	}
 	resp := &apiv1.ListApiKeysResponse{}
 	for _, r := range rows {
 		resp.ApiKeys = append(resp.ApiKeys, apiKeyRowToProto(r))
 	}
-	if len(rows) > 0 {
+	if hasMore && len(rows) > 0 {
 		resp.NextPageToken = rows[len(rows)-1].ID
 	}
 	return connect.NewResponse(resp), nil

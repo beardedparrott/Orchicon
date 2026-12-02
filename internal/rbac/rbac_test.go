@@ -10,6 +10,8 @@ func TestEntitlementForReadAndWrite(t *testing.T) {
 		{"/orchicon.api.v1.ProjectService/CreateProject", "project:write"},
 		{"/orchicon.api.v1.ProjectService/GetProject", "project:read"},
 		{"/orchicon.api.v1.ProjectService/ListProjects", "project:read"},
+		{"/orchicon.api.v1.ProjectService/ListProjectFiles", "project:read"},
+		{"/orchicon.api.v1.ProjectService/ReadProjectFile", "project:read"},
 		{"/orchicon.api.v1.WorkerService/PublishWorkerVersion", "worker:publish"},
 		{"/orchicon.api.v1.PolicyService/SupersedePolicy", "policy:supersede"},
 		{"/orchicon.api.v1.WebhookService/ListSubscriptions", "webhook:read"},
@@ -41,4 +43,27 @@ func TestHas(t *testing.T) {
 	if !Has([]string{"*"}, "anything:whatever") {
 		t.Fatal("wildcard should pass")
 	}
+}
+
+// TestOpsSnapshotEntitlement pins AC2's first half: the Ops Deck's read RPC must require exactly
+// workflow:read. It is NOT a write, and it must not fall through to an empty requirement (an empty
+// requirement is granted unconditionally by Has, which would ship the RPC unauthenticated).
+func TestOpsSnapshotEntitlement(t *testing.T) {
+	const procedure = "/orchicon.api.v1.WorkflowService/GetOpsSnapshot"
+	got := EntitlementFor(procedure)
+	if got != "workflow:read" {
+		t.Fatalf("EntitlementFor(%q) = %q, want %q", procedure, got, "workflow:read")
+	}
+	if got == "" {
+		t.Fatalf("EntitlementFor(%q) is empty — that would be granted unconditionally", procedure)
+	}
+	// A caller WITHOUT the entitlement must be refused, and one WITH it allowed.
+	if Has([]string{"project:read", "worker:write"}, got) {
+		t.Errorf("a caller without workflow:read must not be granted %q", got)
+	}
+	if !Has([]string{"workflow:read"}, got) {
+		t.Errorf("a caller with workflow:read must be granted %q", got)
+	}
+	t.Logf("AC2 RBAC: %s -> %q (denied for project:read+worker:write, allowed for workflow:read)",
+		procedure, got)
 }
