@@ -192,6 +192,13 @@ type WorkItemCrumbRow struct {
 	ParentID  string
 	Kind      string
 	Title     string
+	// Status is the item's own status. It rides the ancestry row so a reader that needs the PARENT's
+	// state (the Ops Deck's incoming classifier asks whether a pending child's parent is a sequence
+	// mid-flight) can answer it from the one recursive query already being issued, instead of a
+	// second read or a stale lane-derived guess.
+	Status string
+	// WorkflowRunID is "" for a parent that is a sequence container rather than an ordinary lane.
+	WorkflowRunID string
 }
 
 // ListWorkItemAncestry returns the given work items AND their ancestor chain in one recursive
@@ -202,13 +209,15 @@ func ListWorkItemAncestry(ctx context.Context, tx pgx.Tx, tenantID string, ids [
 		return out, nil
 	}
 	const q = `WITH RECURSIVE chain AS (
-			SELECT id, project_id, COALESCE(parent_id, '') AS parent_id, kind, title, 0 AS depth
+			SELECT id, project_id, COALESCE(parent_id, '') AS parent_id, kind, title, status,
+			       COALESCE(workflow_run_id, '') AS workflow_run_id, 0 AS depth
 			  FROM work_items WHERE tenant_id = $1 AND id = ANY($2)
 			UNION
-			SELECT p.id, p.project_id, COALESCE(p.parent_id, ''), p.kind, p.title, c.depth + 1
+			SELECT p.id, p.project_id, COALESCE(p.parent_id, ''), p.kind, p.title, p.status,
+			       COALESCE(p.workflow_run_id, ''), c.depth + 1
 			  FROM work_items p JOIN chain c ON p.id = c.parent_id
 			 WHERE p.tenant_id = $1 AND c.depth < 5)
-		SELECT DISTINCT ON (id) id, project_id, parent_id, kind, title
+		SELECT DISTINCT ON (id) id, project_id, parent_id, kind, title, status, workflow_run_id
 		  FROM chain ORDER BY id, depth`
 	rows, err := tx.Query(ctx, q, tenantID, ids)
 	if err != nil {
@@ -217,7 +226,7 @@ func ListWorkItemAncestry(ctx context.Context, tx pgx.Tx, tenantID string, ids [
 	defer rows.Close()
 	for rows.Next() {
 		var r WorkItemCrumbRow
-		if err := rows.Scan(&r.ID, &r.ProjectID, &r.ParentID, &r.Kind, &r.Title); err != nil {
+		if err := rows.Scan(&r.ID, &r.ProjectID, &r.ParentID, &r.Kind, &r.Title, &r.Status, &r.WorkflowRunID); err != nil {
 			return nil, fmt.Errorf("db: scan work item crumb: %w", err)
 		}
 		out[r.ID] = r
@@ -326,28 +335,44 @@ func ListStuckExecutionsForProjects(ctx context.Context, tx pgx.Tx, tenantID str
 }
 
 // ListIncomingWorkItems returns the work items that will come due inside [now, until]: scheduled
-// items, recurring items whose next_run_at falls in the window, and ready items with no run yet.
-// Ephemeral (Quick Work) items, archived items and ideas are excluded — they are not Ops Deck
-// work. Classification into scheduled/recurring/queued happens in Go.
+// items, recurring items whose next_run_at falls in the window, ready items with no run yet, and
+// the QUEUED CHILDREN of a sequence that is mid-flight. Ephemeral (Quick Work) items, archived
+// items and ideas are excluded — they are not Ops Deck work. Classification into
+// scheduled/recurring/queued happens in Go.
+//
+// THE QUEUED-CHILDREN BRANCH IS A MEMBERSHIP SOURCE, not an optimization. A sequence parent fans
+// out to per-child workflows and only the PARENT carries anything clock-shaped
+// (scheduled_start_at / next_run_at); the engine resets the children to PENDING and arms one at a
+// time. So without this branch a mid-flight chain's remaining children match NONE of the other
+// three predicates, and the deck reported "0 incoming / 0 queued" on a tenant whose Schedules page
+// listed them — the Schedules page derives them client-side (queuedSequenceChildren,
+// frontend/src/lib/schedules-model.ts:80 and internal/tui/screens/execution/schedules.go:641).
+// This predicate is that derivation in SQL, so the two surfaces agree by construction.
 func ListIncomingWorkItems(ctx context.Context, tx pgx.Tx, tenantID, projectID string, now, until time.Time, limit int) ([]WorkItemRow, error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 201
 	}
 	q := `SELECT ` + WorkItemSelectCols + `
-		FROM work_items
-		WHERE tenant_id = $1 AND archived_at IS NULL AND ephemeral = false AND status <> 'idea'
+		FROM work_items w
+		WHERE w.tenant_id = $1 AND w.archived_at IS NULL AND w.ephemeral = false AND w.status <> 'idea'
 		  AND (
-		    (recurring_enabled AND next_run_at IS NOT NULL AND next_run_at >= $2 AND next_run_at <= $3)
-		    OR (scheduled_start_at IS NOT NULL AND scheduled_start_at >= $2 AND scheduled_start_at <= $3)
-		    OR (status = 'ready' AND COALESCE(workflow_run_id, '') = '' AND recurring_schedule IS NULL
-		        AND (scheduled_start_at IS NULL OR scheduled_start_at <= $2))
+		    (w.recurring_enabled AND w.next_run_at IS NOT NULL AND w.next_run_at >= $2 AND w.next_run_at <= $3)
+		    OR (w.scheduled_start_at IS NOT NULL AND w.scheduled_start_at >= $2 AND w.scheduled_start_at <= $3)
+		    OR (w.status = 'ready' AND COALESCE(w.workflow_run_id, '') = '' AND w.recurring_schedule IS NULL
+		        AND (w.scheduled_start_at IS NULL OR w.scheduled_start_at <= $2))
+		    OR (w.status = 'pending' AND COALESCE(w.workflow_run_id, '') = ''
+		        AND EXISTS (
+		          SELECT 1 FROM work_items p
+		          WHERE p.tenant_id = $1 AND p.id = w.parent_id
+		            AND p.status IN ('running', 'checkpointing', 'recovering')
+		            AND COALESCE(p.workflow_run_id, '') = ''))
 		  )`
 	args := []any{tenantID, now, until}
 	if projectID != "" {
-		q += fmt.Sprintf(` AND project_id = $%d`, len(args)+1)
+		q += fmt.Sprintf(` AND w.project_id = $%d`, len(args)+1)
 		args = append(args, projectID)
 	}
-	q += fmt.Sprintf(` ORDER BY COALESCE(next_run_at, scheduled_start_at, updated_at) ASC, id ASC LIMIT $%d`, len(args)+1)
+	q += fmt.Sprintf(` ORDER BY COALESCE(w.next_run_at, w.scheduled_start_at, w.updated_at) ASC, w.id ASC LIMIT $%d`, len(args)+1)
 	args = append(args, limit)
 
 	rows, err := tx.Query(ctx, q, args...)
