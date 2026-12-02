@@ -732,40 +732,51 @@ func (m *Model) statLine(inner int) string {
 	}
 	// THE LAYOUT MATHS RUNS ON PLAIN STRINGS, and the styled form is assembled at the very end from the
 	// same pieces.
-	keep := ""
-	if m.Fullsend != "" {
-		keep = m.Fullsend
-	}
+	badge := m.Fullsend
+	keep := badge
 	if mode != "" {
 		if keep != "" {
 			keep += "  "
 		}
 		keep += mode
 	}
-	right := m.Stats
-	if keep != "" {
-		if right != "" {
-			right += "  "
+	// IF EVEN THE CONTROLS DO NOT FIT, the MODE PILL gives way before the badge: the badge is the
+	// safety signal, and the pill only names the mode that is already implied by it being on.
+	if lipgloss.Width(keep) > inner {
+		keep, mode = badge, ""
+		if inner > 0 && lipgloss.Width(keep) > inner {
+			badge = ansi.Truncate(badge, inner, "")
+			keep = badge
 		}
-		right += keep
 	}
+	// statRight joins the (possibly shortened) stats to the controls.
+	statRight := func(stats string) string {
+		if keep == "" {
+			return stats
+		}
+		if stats == "" {
+			return keep
+		}
+		return stats + "  " + keep
+	}
+	stats := m.Stats
+	right := statRight(stats)
 	if right == "" && m.Model == "" {
 		return ""
 	}
 	// Keep the right-hand group whole where the pane allows: trim the STATS first, never the pill or
-	// the FULLSEND badge.
-	if lipgloss.Width(right) > inner {
+	// the FULLSEND badge. The assembly below appends THESE pieces — using the full m.Stats here while
+	// reserving room from a truncated copy is what pushed the badge past the box edge and let `fit`
+	// cut it away.
+	if stats != "" && lipgloss.Width(right) > inner {
 		avail := inner - lipgloss.Width(keep) - 2
-		if avail < 4 {
-			avail = 4
+		if avail >= 4 {
+			stats = ansi.Truncate(stats, avail, "…")
+		} else {
+			// The controls own this row; the numbers go rather than being cut to noise.
+			stats = ""
 		}
-		right = ansi.Truncate(m.Stats, avail, "…")
-		if keep != "" {
-			if right != "" {
-				right += "  "
-			}
-			right += keep
-		}
+		right = statRight(stats)
 	}
 	// Then the model ref: truncate it, and drop it entirely if even that will not
 	// fit — the numbers must never be pushed off the edge to make room for a name.
@@ -789,15 +800,16 @@ func (m *Model) statLine(inner int) string {
 	if pad < 0 {
 		pad = 0
 	}
-	// THE ASSEMBLY.
-	if m.Fullsend == "" {
+	// THE ASSEMBLY — from the SAME pieces `right` was measured from, so the row is exactly `inner`
+	// wide and `fit` has nothing left to cut.
+	if badge == "" {
 		return theme.ListMeta.Render(left + strings.Repeat(" ", pad) + right)
 	}
 	headed := left + strings.Repeat(" ", pad)
-	if m.Stats != "" {
-		headed += m.Stats + "  "
+	if stats != "" {
+		headed += stats + "  "
 	}
-	line := theme.ListMeta.Render(headed) + theme.FullsendBadge.Render(m.Fullsend)
+	line := theme.ListMeta.Render(headed) + theme.FullsendBadge.Render(badge)
 	if mode != "" {
 		line += theme.ListMeta.Render("  " + mode)
 	}
