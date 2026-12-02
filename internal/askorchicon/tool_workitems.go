@@ -198,6 +198,8 @@ func toolCreateWorkItem(ctx context.Context, pool *db.Pool, args json.RawMessage
 		AutoStartWorkflow  bool     `json:"auto_start_workflow"`
 		RuntimeImage       string   `json:"runtime_image"`
 		ContextFiles       []string `json:"context_files"`
+		// DisabledMCPServers is the per-item MCP denylist (names or ids of project servers to exclude).
+		DisabledMCPServers []string `json:"disabled_mcp_servers"`
 		// run_context is the calling workflow run's run_context JSONB (feature 4.1, AC2): a recurring fire
 		// writes the provenance block into it.
 		RunContext string `json:"run_context"`
@@ -355,7 +357,16 @@ func toolCreateWorkItem(ctx context.Context, pool *db.Pool, args json.RawMessage
 	if executionMode != "" {
 		executionModePtr = &executionMode
 	}
+	disabledMCP, err := workitem.ValidateDisabledMCPServers(params.DisabledMCPServers)
+	if err != nil {
+		return nil, err
+	}
+	disabledMCPJSON := []byte("[]")
+	if len(disabledMCP) > 0 {
+		disabledMCPJSON, _ = json.Marshal(disabledMCP)
+	}
 	row := db.WorkItemRow{
+		DisabledMCPServers: disabledMCPJSON,
 		ID:                 db.NewID(),
 		TenantID:           tenantID,
 		ProjectID:          params.ProjectID,
@@ -457,6 +468,8 @@ func toolUpdateWorkItem(ctx context.Context, pool *db.Pool, args json.RawMessage
 		ClearExecutionMode *bool     `json:"clear_execution_mode"`
 		Kind               *string   `json:"kind"`
 		ContextFiles       *[]string `json:"context_files"`
+		// DisabledMCPServers replaces the denylist (empty clears; omitted leaves unchanged).
+		DisabledMCPServers *[]string `json:"disabled_mcp_servers"`
 		// Recurrence sets or REPLACES this item's recurrence. Omitted = leave unchanged.
 		Recurrence *recurrenceArg `json:"recurrence"`
 		// ClearRecurrence turns the item back into a one-shot. An explicit flag rather than "send an
@@ -638,6 +651,17 @@ func toolUpdateWorkItem(ctx context.Context, pool *db.Pool, args json.RawMessage
 			return nil, err
 		}
 		update.ContextFiles = &cfJSON
+	}
+	if params.DisabledMCPServers != nil {
+		v, err := workitem.ValidateDisabledMCPServers(*params.DisabledMCPServers)
+		if err != nil {
+			return nil, err
+		}
+		b := []byte("[]")
+		if len(v) > 0 {
+			b, _ = json.Marshal(v)
+		}
+		update.DisabledMCPServers = &b
 	}
 	// Kind switch uses the SAME shared resolution as the Connect Update path (AGENTS.md: the tool and
 	// the service cannot drift) — parent walk-up, child reparenting.
