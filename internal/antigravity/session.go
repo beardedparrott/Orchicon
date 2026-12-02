@@ -41,6 +41,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/adapter"
 	"github.com/beardedparrott/orchicon/internal/antigravity/acp"
 	"github.com/beardedparrott/orchicon/internal/db"
+	"github.com/beardedparrott/orchicon/internal/opencode"
 	"github.com/beardedparrott/orchicon/internal/scheduler"
 )
 
@@ -101,6 +102,31 @@ type session struct {
 	// sessionID is the agy conversation id once known.
 	sessionID string
 
+	// --- budget ladder (primary worker sessions only; see budget.go) -------------------------------
+	// ladder is the parsed budget ladder from the SAME merged budget JSON opencode reads. Nil means
+	// the execution is unbudgeted (an Ask/ContinueSession Q&A, or a tenant with no budget at all).
+	ladder *opencode.BudgetLadder
+	// spend is the shared cumulative spend accumulator the ladder is evaluated against.
+	spend *opencode.BudgetSpend
+	// startedAt is when the budget was armed; wall_clock_seconds is measured from here.
+	startedAt time.Time
+	// wallClockArmed records that wall_clock_seconds configured a deadline for this execution, so
+	// endReason can tell the ladder's own expiry apart from a deadline the caller set.
+	wallClockArmed bool
+	// wallDeadline is the ABSOLUTE instant the execution's wall clock runs out (zero = unbounded), so
+	// every turn's prompt is bounded by the same deadline rather than restarting it.
+	wallDeadline time.Time
+	// toolUses counts tool calls the update pump has seen, for the tool_call_count dimension. It is
+	// advanced MID-TURN (budget.go observeToolCall), which is the only way that abort can be live.
+	toolUses int
+	// step counts completed turns (claude's `step`): the turn-count hygiene gate's unit.
+	step int
+	// compactions/lastCompactStep enforce the per-execution cap and the min-turn floor between them.
+	compactions     int
+	lastCompactStep int
+	// tierLatch is the one-shot per (dimension, tier) latch, so a single warning tier fires once.
+	tierLatch map[string]bool
+
 	// wake releases the run loop when a turn is enqueued while it is idle.
 	wake chan struct{}
 	// handled counts the updates the pump has finished mapping. It is the barrier's other half: an empty
@@ -126,6 +152,9 @@ func newSession(b *Bridge, execID, tenantID string, manifest scheduler.Execution
 	if _, ok := s.cbs.(*followUpCallbacks); ok {
 		s.followUp = true
 	}
+	// THE BUDGET IS ARMED BEFORE ANYTHING RUNS, and only for a primary worker session: a follow-up Q&A is
+	// an interactive conversation whose spend is the human's question, not a worker allowance (budget.go).
+	s.armBudget()
 	s.policy = &PolicyHandler{
 		ProjectDir:  manifest.ProjectDir,
 		WorktreeDir: manifest.WorktreePath,
@@ -146,7 +175,10 @@ func newSession(b *Bridge, execID, tenantID string, manifest scheduler.Execution
 		BindSession:   s.bindSession,
 		Record:        s.recordPart,
 		OnViolation:   s.onMapperViolation,
-		Log:           b.log,
+		// OnToolCall advances the live tool-call counter so the tool_call_count budget can abort the
+		// turn MID-FLIGHT (agy injects nothing into a running turn, so the abort is the only lever).
+		OnToolCall: s.observeToolCall,
+		Log:        b.log,
 	})
 	return s
 }
