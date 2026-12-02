@@ -9,6 +9,7 @@ import { useListWorkItems } from "@/api/workItems";
 import { protoToExecutionMode, useListProjects } from "@/api/projects";
 import { FileBrowser } from "@/components/FileBrowser";
 import { SecretsPicker } from "@/components/SecretsPicker";
+import { MCPServerDenyPicker } from "@/components/MCPServerDenyPicker";
 import { RuntimeImageSelect } from "@/components/RuntimeImageSelect";
 import { LocalModeDisclosure } from "@/components/LocalModeDisclosure";
 import {
@@ -120,6 +121,7 @@ function NewWorkItemPage() {
   // item -> project -> tenant default, resolved server-side).
   const [executionMode, setExecutionMode] = useState<ExecutionModeChoice>("inherit");
   const [secretIds, setSecretIds] = useState<string[]>([]);
+  const [disabledMcpServers, setDisabledMcpServers] = useState<string[]>([]);
   const [contextFiles, setContextFiles] = useState<string[]>([]);
   const selectedProject = projects?.find((p) => p.id === selectedProjectId);
 
@@ -157,6 +159,7 @@ function NewWorkItemPage() {
       runtimeImage: runtimeImage || undefined,
       executionMode: executionModeToProto(executionMode),
       secretIds: secretIds.length > 0 ? secretIds : undefined,
+      disabledMcpServers: disabledMcpServers.length > 0 ? disabledMcpServers : undefined,
       contextFiles: contextFiles.length > 0 ? contextFiles : undefined,
     });
     navigate({
@@ -191,7 +194,10 @@ function NewWorkItemPage() {
                 id="project"
                 className="flex h-11 sm:h-9 min-h-[44px] w-full rounded-xl glass-input px-3 py-1 text-sm"
                 value={selectedProjectId}
-                onChange={(e) => setSelectedProjectId(e.target.value)}
+                onChange={(e) => {
+                  setSelectedProjectId(e.target.value);
+                  setDisabledMcpServers([]);
+                }}
               >
                 <option value="">— Select project —</option>
                 {(projects ?? []).map((p) => (
@@ -279,6 +285,8 @@ function NewWorkItemPage() {
             )}
 
             <SecretsPicker value={secretIds} onChange={setSecretIds} />
+
+            <MCPServerDenyPicker projectId={selectedProjectId} value={disabledMcpServers} onChange={setDisabledMcpServers} />
 
             <ExecutionModeSelect
               value={executionMode}
