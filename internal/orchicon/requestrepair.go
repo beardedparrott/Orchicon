@@ -245,6 +245,7 @@ func sendWithRepair(
 	req *TurnRequest,
 	onRepair func(RepairKind) (changed bool),
 ) (*http.Response, error) {
+	maxAttempts := p.withDefaults().MaxAttempts
 	for repair := 0; ; repair++ {
 		body, merr := marshal()
 		if merr != nil {
@@ -254,6 +255,11 @@ func sendWithRepair(
 		err := doWithRetries(ctx, p, func(attempt int) (bool, error, time.Duration) {
 			r, err2 := post(ctx, body)
 			if err2 != nil {
+				if isHeaderTimeoutErr(err2) {
+					// A pre-header hang is NOT retried: N× the header window would outlast the stall monitor
+					// and be masked as stalled:no_progress. Fail now, naming the URL.
+					return false, newHeaderTimeoutError(err2, attempt, maxAttempts), 0
+				}
 				return isConnectionErr(err2), err2, 0
 			}
 			if r.StatusCode >= 200 && r.StatusCode < 300 {

@@ -3,6 +3,7 @@ package orchicon
 import (
 	"context"
 	"errors"
+	"net/url"
 	"testing"
 	"time"
 )
@@ -102,5 +103,29 @@ func TestIsConnectionErr(t *testing.T) {
 	}
 	if isConnectionErr(context.Canceled) {
 		t.Fatal("cancellation is not a connection error")
+	}
+}
+
+func TestIsHeaderTimeoutErr(t *testing.T) {
+	hdrErr := &url.Error{
+		Op:  "Post",
+		URL: "https://x/v1/chat/completions",
+		Err: errors.New("net/http: timeout awaiting response headers"),
+	}
+	if !isHeaderTimeoutErr(hdrErr) {
+		t.Fatal("net/http header timeout must be detected by isHeaderTimeoutErr")
+	}
+	for _, other := range []error{
+		errors.New("i/o timeout"),
+		errors.New("connection refused"),
+		nil,
+		context.Canceled,
+	} {
+		if isHeaderTimeoutErr(other) {
+			t.Fatalf("%v must NOT be detected as header timeout", other)
+		}
+	}
+	if !isConnectionErr(errors.New("i/o timeout")) {
+		t.Fatal("i/o timeout must still classify as connection error")
 	}
 }
