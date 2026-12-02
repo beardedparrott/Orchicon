@@ -9,7 +9,7 @@ import { useListWorkItems } from "@/api/workItems";
 import { protoToExecutionMode, useListProjects } from "@/api/projects";
 import { FileBrowser } from "@/components/FileBrowser";
 import { SecretsPicker } from "@/components/SecretsPicker";
-import { MCPServerDenyPicker } from "@/components/MCPServerDenyPicker";
+import { MCPServerDenyPicker } from "@/components/DisabledServerPicker";
 import { RuntimeImageSelect } from "@/components/RuntimeImageSelect";
 import { LocalModeDisclosure } from "@/components/LocalModeDisclosure";
 import {

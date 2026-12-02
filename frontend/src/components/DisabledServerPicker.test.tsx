@@ -13,7 +13,7 @@ vi.mock("@/api/mcpServers", () => ({
   }),
 }));
 
-import { MCPServerDenyPicker } from "./MCPServerDenyPicker";
+import { MCPServerDenyPicker } from "./DisabledServerPicker";
 
 const render = (value: string[]) =>
   renderToStaticMarkup(createElement(MCPServerDenyPicker, { projectId: "p1", value, onChange: () => {} }));

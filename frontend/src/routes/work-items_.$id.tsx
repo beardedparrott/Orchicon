@@ -21,7 +21,7 @@ import { EntityYamlView } from "@/components/EntityYamlView";
 import { FileBrowser } from "@/components/FileBrowser";
 import { Markdown } from "@/components/markdown";
 import { SecretsPicker } from "@/components/SecretsPicker";
-import { MCPServerDenyPicker } from "@/components/MCPServerDenyPicker";
+import { MCPServerDenyPicker } from "@/components/DisabledServerPicker";
 import { RuntimeImageSelect } from "@/components/RuntimeImageSelect";
 import {
   ExecutionModeSelect,

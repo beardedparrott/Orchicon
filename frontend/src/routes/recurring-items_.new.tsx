@@ -16,7 +16,7 @@ import { protoToExecutionMode, useListProjects } from "@/api/projects";
 import { useListWorkflows } from "@/api/workflows";
 import { FileBrowser } from "@/components/FileBrowser";
 import { SecretsPicker } from "@/components/SecretsPicker";
-import { MCPServerDenyPicker } from "@/components/MCPServerDenyPicker";
+import { MCPServerDenyPicker } from "@/components/DisabledServerPicker";
 import {
   ExecutionModeSelect,
   executionModeToProto,
