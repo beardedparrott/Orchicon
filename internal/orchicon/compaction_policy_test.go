@@ -614,10 +614,15 @@ func TestCompactionBudgetGateFiresOnceMidRunAndSessionContinues(t *testing.T) {
 	man := testManifest("orchicon/mockprov/deepseek-v4-flash")
 	man.Budgets = []byte(`{"tokens":200,"compact_tiers":[false,true,true],"context_compaction":{"recent_turns":2}}`)
 	prov := &ctxModelProvider{ctxTokens: 0}
+	// Every turn's usage counts toward the cumulative spend — including step 1, which the pre-fix
+	// ladder dropped by folding usage in only after the `step < 2` compaction floor. These per-turn
+	// figures are sized for the CORRECT cumulative sum: 20 → 100 (0.50 warn) → 160 (0.80 escalate,
+	// compacts once) → 170 (0.85, already latched). The previous 60/80/80/10 summed to 220 and blew
+	// through the 200-token gate into a legitimate terminal budget_abort:tokens.
 	prov.turns = []scriptedTurn{
-		{events: []Event{ToolCallStart{Index: 0, ToolCallID: "t1", Name: "noop"}, ToolCallDelta{Index: 0, ArgsJSONDelta: `{"a":1}`}, ToolCallEnd{Index: 0}}, finish: StopToolUse, usage: Usage{InputTokens: 60}},
+		{events: []Event{ToolCallStart{Index: 0, ToolCallID: "t1", Name: "noop"}, ToolCallDelta{Index: 0, ArgsJSONDelta: `{"a":1}`}, ToolCallEnd{Index: 0}}, finish: StopToolUse, usage: Usage{InputTokens: 20}},
 		{events: []Event{ToolCallStart{Index: 0, ToolCallID: "t2", Name: "noop"}, ToolCallDelta{Index: 0, ArgsJSONDelta: `{"a":2}`}, ToolCallEnd{Index: 0}}, finish: StopToolUse, usage: Usage{InputTokens: 80}},
-		{events: []Event{ToolCallStart{Index: 0, ToolCallID: "t3", Name: "noop"}, ToolCallDelta{Index: 0, ArgsJSONDelta: `{"a":3}`}, ToolCallEnd{Index: 0}}, finish: StopToolUse, usage: Usage{InputTokens: 80}},
+		{events: []Event{ToolCallStart{Index: 0, ToolCallID: "t3", Name: "noop"}, ToolCallDelta{Index: 0, ArgsJSONDelta: `{"a":3}`}, ToolCallEnd{Index: 0}}, finish: StopToolUse, usage: Usage{InputTokens: 60}},
 		{events: []Event{TextDelta{Text: "Done after compaction."}}, finish: StopStop, usage: Usage{InputTokens: 10}},
 	}
 	s, err := NewSession(SessionConfig{ExecRow: testExecRow("exec_e2e"), Manifest: man, ProjectDir: dir, Provider: prov, MemoryStore: ms})
