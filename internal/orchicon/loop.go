@@ -435,10 +435,17 @@ func (s *Session) Run(ctx context.Context, callbacks scheduler.ExecutionCallback
 			// Injection drain at EVERY turn boundary (not just tool rounds): a queued human nudge must be
 			// delivered even when the model just produced a text-only turn.
 			if msgs := s.drainInjectedAll(ctx); len(msgs) > 0 {
-				if err := s.appendInjected(msgs); err != nil {
-					return err
+				if onlyBudgetWarnings(msgs) && !s.followUp && s.decisionMarkerPresent() {
+					// The worker already signed off: an ADVISORY budget warning must not re-open a finished
+					// turn (it would burn budget answering a warning about budget). Drop it and settle.
+					s.log.Info("budget warning(s) discarded — worker already signed off",
+						"execution", s.id, "count", len(msgs))
+				} else {
+					if err := s.appendInjected(msgs); err != nil {
+						return err
+					}
+					continue
 				}
-				continue
 			}
 			// We still fire the terminal OnResult to the follow-up callbacks so the bridge's reply/empty checks
 			// work — but this is a no-op callback that NEVER re-terminals the execution row (the execution.
@@ -613,7 +620,7 @@ func (s *Session) handleStallSignal(callbacks scheduler.ExecutionCallbacks, exec
 	}
 	s.log.Info("native session: advisory stall — nudging live session",
 		"execution", execID, "reason", reason, "nudge", s.nudgesSent, "max", s.nudgeMaxVal)
-	s.queueInjected(msg)
+	s.queueInjectedRecorded(msg, injectSourceNudge)
 	s.noteMu.Lock()
 	s.nudgePending = true
 	s.noteMu.Unlock()
@@ -1106,24 +1113,61 @@ func (s *Session) replay(evs []replayEvent) {
 
 // --- injection queue -----------------------------------------------------
 
-// injected holds queued mid-run user turns (SendExecutionMessage).
-type injected struct {
-	mu   sync.Mutex
-	msgs []string
+// Injection sources. Every queued mid-run user turn carries the origin it is mirrored with into the
+// transcript (and, through sessionPartsRecorder, into db.SessionPartUserMessage): the clients render
+// "budget_warning" the same way the opencode adapter's parts do.
+const (
+	injectSourceHuman         = "human"
+	injectSourceBudgetWarning = "budget_warning"
+	injectSourceNudge         = "nudge"
+)
+
+// injectedMsg is one queued mid-run user turn.
+//
+// recorded=true means the transcript part was already written at QUEUE time (the stall nudge, which
+// operators must see immediately): the drain then appends to history only and never writes a second
+// part. Budget warnings are recorded=false so their TransUserMessage lands at DRAIN time — after
+// appendToolResults — which keeps both live history and the resumed replay at
+// assistant(tool_use) → tool(tool_result) → user(budget_warning).
+type injectedMsg struct {
+	text, source string
+	recorded     bool
 }
 
+// injected holds queued mid-run user turns (SendExecutionMessage + budget warnings + stall nudges).
+type injected struct {
+	mu   sync.Mutex
+	msgs []injectedMsg
+}
+
+// queueInjected queues a mid-run human message (SendExecutionMessage).
 func (s *Session) queueInjected(msg string) {
+	s.enqueueInjected(injectedMsg{text: msg, source: injectSourceHuman})
+}
+
+// queueInjectedWithSource queues a message to be recorded in the transcript with the given source at
+// drain time.
+func (s *Session) queueInjectedWithSource(msg, source string) {
+	s.enqueueInjected(injectedMsg{text: msg, source: source})
+}
+
+// queueInjectedRecorded queues a message whose transcript part was ALREADY written at queue time.
+func (s *Session) queueInjectedRecorded(msg, source string) {
+	s.enqueueInjected(injectedMsg{text: msg, source: source, recorded: true})
+}
+
+func (s *Session) enqueueInjected(m injectedMsg) {
 	if s.inj == nil {
 		s.inj = &injected{}
 	}
 	s.inj.mu.Lock()
-	s.inj.msgs = append(s.inj.msgs, msg)
+	s.inj.msgs = append(s.inj.msgs, m)
 	s.inj.mu.Unlock()
 }
 
 // drainInjectedAll pops ALL queued injected messages in order (called at every turn boundary and
 // terminal path — a burst is delivered together, never one per round).
-func (s *Session) drainInjectedAll(ctx context.Context) []string {
+func (s *Session) drainInjectedAll(ctx context.Context) []injectedMsg {
 	if s.inj == nil {
 		return nil
 	}
@@ -1137,22 +1181,46 @@ func (s *Session) drainInjectedAll(ctx context.Context) []string {
 	return msgs
 }
 
-// appendInjected appends each queued human message to history AND the transcript (source "human")
-// in order.
-func (s *Session) appendInjected(msgs []string) error {
-	for _, msg := range msgs {
-		s.appendUser(TransUserMessage, msg, "human")
-		if err := s.transcript.Append(TransUserMessage, map[string]any{"text": msg, "source": "human"}); err != nil {
+// appendInjected appends each queued message to history AND (unless its part was already written at
+// queue time) to the transcript, carrying its own source.
+func (s *Session) appendInjected(msgs []injectedMsg) error {
+	for _, m := range msgs {
+		s.appendUser(TransUserMessage, m.text, m.source)
+		if m.recorded {
+			continue // the transcript part was written when the message was queued
+		}
+		if err := s.transcript.Append(TransUserMessage, map[string]any{"text": m.text, "source": m.source}); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// onlyBudgetWarnings reports whether every queued entry is an advisory budget warning (and there is
+// at least one). Used on StopStop to decide whether a finished worker must be re-opened.
+func onlyBudgetWarnings(msgs []injectedMsg) bool {
+	for _, m := range msgs {
+		if m.source != injectSourceBudgetWarning {
+			return false
+		}
+	}
+	return len(msgs) > 0
+}
+
 // recordUndeliveredNudges drains any still-queued nudges on a terminal exit path and records a
 // VISIBLE error transcript part naming the dropped message(s).
+//
+// Budget warnings are filtered out: a warning queued on the turn that ended the session is advisory,
+// and reporting it as a dropped nudge would tell the operator something false.
 func (s *Session) recordUndeliveredNudges() []string {
-	msgs := s.drainInjectedAll(context.Background())
+	drained := s.drainInjectedAll(context.Background())
+	msgs := make([]string, 0, len(drained))
+	for _, m := range drained {
+		if m.source == injectSourceBudgetWarning {
+			continue
+		}
+		msgs = append(msgs, m.text)
+	}
 	if len(msgs) == 0 {
 		return nil
 	}
