@@ -281,6 +281,16 @@ func opsClassifyIncoming(w db.WorkItemRow, now, until time.Time, st *opsState) *
 		row.At = timestamppb.New(*w.ScheduledStartAt)
 		return row
 	}
+	// Queued: waiting for the sequence in front of it. A sequence parent fans out to per-child
+	// workflows and only the PARENT is clock-shaped, so a mid-flight chain's remaining children carry
+	// neither scheduled_start_at nor next_run_at — they are PENDING under a running parent, and the
+	// engine arms one at a time. This is the same membership the Schedules page derives client-side
+	// (queuedSequenceChildren), which is why the deck and that page now agree on the number.
+	if w.Status == domain.WorkItemPending && w.WorkflowRunID == "" && sequenceParentMidFlight(w.ParentID, st) {
+		row.Kind = opsIncomingQueued
+		row.At = timestamppb.New(w.UpdatedAt)
+		return row
+	}
 	// Queued: ready to go with no run attached yet.
 	if w.Status == domain.WorkItemReady && w.WorkflowRunID == "" {
 		row.Kind = opsIncomingQueued
@@ -295,13 +305,43 @@ func opsClassifyIncoming(w db.WorkItemRow, now, until time.Time, st *opsState) *
 	return nil
 }
 
+// opsSequenceParentStatuses are the statuses in which a sequence parent is IN FLIGHT: the chain is
+// alive and its pending children are queued behind the child being executed.
+//
+// This set is duplicated on purpose in the other two readers — ListIncomingWorkItems
+// (internal/db/ops_snapshot.go, the SQL EXISTS branch) and the Schedules pane's
+// activeRunStatuses (internal/tui/screens/execution/schedules.go, which mirrors
+// frontend/src/lib/schedules-model.ts ACTIVE_RUNNING_STATUSES). Go cannot share a set with SQL or
+// with TypeScript, so a change here must be mirrored there; TestOpsIncomingQueuedSequenceChildren
+// pins the agreement, and the TUI's queued-child fixtures pin the TUI half.
+var opsSequenceParentStatuses = map[string]bool{
+	domain.WorkItemRunning:       true,
+	domain.WorkItemCheckpointing: true,
+	domain.WorkItemRecovering:    true,
+}
+
+// sequenceParentMidFlight reports whether a work item's PARENT is a sequence currently in flight:
+// a parent in an active status with NO bound run of its own (a parent that carries a run is an
+// ordinary lane, not a chain). It reads st.crumbs, the ancestry map the assembly already loaded and
+// which covers every parent of an incoming row by construction, so no extra query is issued.
+func sequenceParentMidFlight(parentID *string, st *opsState) bool {
+	if parentID == nil || *parentID == "" {
+		return false
+	}
+	p, ok := st.crumbs[*parentID]
+	if !ok {
+		return false
+	}
+	return p.WorkflowRunID == "" && opsSequenceParentStatuses[p.Status]
+}
+
 // opsBuildVitals derives the headline numbers from the assembled snapshot.
 func opsBuildVitals(snap *apiv1.OpsSnapshot, st *opsState) *apiv1.OpsVitals {
 	v := &apiv1.OpsVitals{
-		LiveRuns:           int32(len(snap.Lanes)),
-		NeedsAttention:     int32(len(snap.Attention)),
-		SpendUsdLastHour:   st.costUSD,
-		TokensPerBucket:    st.tokens,
+		LiveRuns:         int32(len(snap.Lanes)),
+		NeedsAttention:   int32(len(snap.Attention)),
+		SpendUsdLastHour: st.costUSD,
+		TokensPerBucket:  st.tokens,
 	}
 
 	// Distinct workers, not distinct executions: two parallel steps on one worker are one worker.
