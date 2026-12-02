@@ -188,6 +188,8 @@ message CreateWorkItemRequest {
   // create there is no prior value, so "absent" needs no separate meaning.
   // Resolution order: item -> project -> tenant default.
   ExecutionMode execution_mode = 21;
+  // disabled_mcp_servers: MCP servers (name or id) to exclude from this item's executions.
+  repeated string disabled_mcp_servers = 22;
 }
 
 message CreateWorkItemResponse {
@@ -298,6 +300,8 @@ message UpdateWorkItemRequest {
   // clear_scheduled_start_at above: the explicit removal is the more specific
   // intent, and leaving both applied would be contradictory).
   bool clear_execution_mode = 30;
+  // disabled_mcp_servers replaces the denylist (set-replace): empty clears, absent leaves unchanged.
+  optional MCPServerNames disabled_mcp_servers = 31;
 }
 
 // DependencyIds is a set of dependency target work item IDs. Used for
@@ -305,6 +309,10 @@ message UpdateWorkItemRequest {
 // "clear all" (empty ids) are distinguishable.
 message SecretIds {
   repeated string ids = 1;
+}
+
+message MCPServerNames {
+  repeated string names = 1;
 }
 
 message DependencyIds {

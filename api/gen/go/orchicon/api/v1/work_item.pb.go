@@ -395,8 +395,12 @@ type WorkItem struct {
 	// derives it from the item override plus its project, so the hot list path
 	// takes no per-row project read.
 	EffectiveExecutionMode ExecutionMode `protobuf:"varint,41,opt,name=effective_execution_mode,json=effectiveExecutionMode,proto3,enum=orchicon.api.v1.ExecutionMode" json:"effective_execution_mode,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// disabled_mcp_servers is a per-item MCP denylist: names (or ids, matched
+	// case-insensitively) of project-owned or worker-inline MCP servers that this
+	// item's executions must NOT get. Stored as JSONB; empty = all servers.
+	DisabledMcpServers []string `protobuf:"bytes,42,rep,name=disabled_mcp_servers,json=disabledMcpServers,proto3" json:"disabled_mcp_servers,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *WorkItem) Reset() {
@@ -707,6 +711,13 @@ func (x *WorkItem) GetEffectiveExecutionMode() ExecutionMode {
 		return x.EffectiveExecutionMode
 	}
 	return ExecutionMode_EXECUTION_MODE_UNSPECIFIED
+}
+
+func (x *WorkItem) GetDisabledMcpServers() []string {
+	if x != nil {
+		return x.DisabledMcpServers
+	}
+	return nil
 }
 
 // WorkItemBlocker is one upstream dependency edge that keeps its dependent
@@ -1077,7 +1088,7 @@ var File_orchicon_api_v1_work_item_proto protoreflect.FileDescriptor
 
 const file_orchicon_api_v1_work_item_proto_rawDesc = "" +
 	"\n" +
-	"\x1forchicon/api/v1/work_item.proto\x12\x0forchicon.api.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dorchicon/api/v1/project.proto\"\xb9\x0e\n" +
+	"\x1forchicon/api/v1/work_item.proto\x12\x0forchicon.api.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dorchicon/api/v1/project.proto\"\xeb\x0e\n" +
 	"\bWorkItem\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x1d\n" +
@@ -1129,7 +1140,8 @@ const file_orchicon_api_v1_work_item_proto_rawDesc = "" +
 	"\n" +
 	"secret_ids\x18' \x03(\tR\tsecretIds\x12J\n" +
 	"\x0eexecution_mode\x18( \x01(\x0e2\x1e.orchicon.api.v1.ExecutionModeH\x02R\rexecutionMode\x88\x01\x01\x12X\n" +
-	"\x18effective_execution_mode\x18) \x01(\x0e2\x1e.orchicon.api.v1.ExecutionModeR\x16effectiveExecutionModeB\x16\n" +
+	"\x18effective_execution_mode\x18) \x01(\x0e2\x1e.orchicon.api.v1.ExecutionModeR\x16effectiveExecutionMode\x120\n" +
+	"\x14disabled_mcp_servers\x18* \x03(\tR\x12disabledMcpServersB\x16\n" +
 	"\x14_auto_start_workflowB\x15\n" +
 	"\x13_recurring_scheduleB\x11\n" +
 	"\x0f_execution_mode\"O\n" +
