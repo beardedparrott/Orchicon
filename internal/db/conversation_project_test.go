@@ -10,14 +10,17 @@ import (
 // THE PROJECT COLUMN IS IN THE SHARED LIST. If it were dropped, every conversation would come back unassigned
 // and both clients' grouping would silently flatten.
 func TestConversationColumnsIncludeTheProject(t *testing.T) {
-	found := false
-	for _, c := range conversationCols {
-		if c == "project_id" {
-			found = true
+	for _, want := range []string{"project_id", "fullsend"} {
+		found := false
+		for _, c := range conversationCols {
+			if c == want {
+				found = true
+				break
+			}
 		}
-	}
-	if !found {
-		t.Errorf("conversationCols has no project_id: %v", conversationCols)
+		if !found {
+			t.Errorf("conversationCols has no %s: %v", want, conversationCols)
+		}
 	}
 }
 

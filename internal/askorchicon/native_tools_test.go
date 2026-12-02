@@ -103,7 +103,7 @@ func TestNativeAskDefsExposeHostSuite(t *testing.T) {
 	// One-grammar check: bash's ParamsJSON must match the worker path's
 	// definition verbatim (same definition source).
 	var workerDefs string
-	for _, d := range askHostToolsForRoot(nil, AskFileScope{}, "").Defs() {
+	for _, d := range askHostToolsForRoot(context.Background(), nil, AskFileScope{}, "").Defs() {
 		if d.Name == "bash" {
 			workerDefs = d.ParamsJSON
 		}
@@ -292,7 +292,7 @@ func TestHostSuiteSplitAgreesWithAskmode(t *testing.T) {
 			}
 		}
 	}
-	// Iteration denies the plan tools, which are disjoint from the host suite.
+	// Iteration denies nothing, so every host-suite tool is allowed there.
 	for _, n := range hostSuiteToolNames {
 		if !askmode.Allows(askmode.Iteration, n) {
 			t.Errorf("Iteration mode denies host-suite tool %q — the gate-set and read-set must stay disjoint", n)
@@ -302,7 +302,7 @@ func TestHostSuiteSplitAgreesWithAskmode(t *testing.T) {
 	// Drift guard on the suite list itself: the defs the suite advertises and
 	// the dispatch list cannot diverge.
 	defs := map[string]bool{}
-	for _, d := range askHostToolsForRoot(nil, AskFileScope{}, "").Defs() {
+	for _, d := range askHostToolsForRoot(context.Background(), nil, AskFileScope{}, "").Defs() {
 		defs[d.Name] = true
 	}
 	for _, n := range hostSuiteToolNames {

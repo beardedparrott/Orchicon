@@ -54,7 +54,7 @@ func TestOverviewNavEntries(t *testing.T) {
 	for _, e := range m.navEntries(TabOverview) {
 		got[e.Cmd] = true
 	}
-	for _, want := range []string{"dashboard", "telemetry", "cost-explorer", "usage"} {
+	for _, want := range []string{"dashboard", "ops-deck", "telemetry", "cost-explorer", "usage"} {
 		if !got[want] {
 			t.Errorf("nav entry %q missing from the Overview tab: %v", want, got)
 		}
@@ -62,7 +62,9 @@ func TestOverviewNavEntries(t *testing.T) {
 }
 
 // TestOverviewTabDropdown pins the dropdown: it is built from the same nav
-// registry as the slash commands (no drift) and carries all four rows.
+// registry as the slash commands (no drift) and carries every Overview source,
+// including the Ops Deck (added second, after Dashboard, to keep the existing
+// muscle memory of "dashboard is first").
 func TestOverviewTabDropdown(t *testing.T) {
 	m := newTestApp()
 	m.openTabMenu(TabOverview)
@@ -70,7 +72,7 @@ func TestOverviewTabDropdown(t *testing.T) {
 	if tm == nil {
 		t.Fatal("the Overview tab's dropdown must open")
 	}
-	want := []string{"dashboard", "telemetry", "cost-explorer", "usage"}
+	want := []string{"dashboard", "ops-deck", "telemetry", "cost-explorer", "usage"}
 	if len(tm.Entries) != len(want) {
 		t.Fatalf("dropdown entries = %d, want %d (%+v)", len(tm.Entries), len(want), tm.Entries)
 	}

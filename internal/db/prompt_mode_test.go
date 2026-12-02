@@ -77,3 +77,25 @@ func TestTheSeedPromptsDoNotClaimDirectoriesAreGitignored(t *testing.T) {
 		}
 	}
 }
+
+// TestEveryStrategyStatesItselfExplicitly — the worker role text says "the Git discipline block states which
+// shape applies". For `pr` it did not, so a worker guessed `local`, ended with AWAITING PLATFORM INTEGRATION,
+// and never pushed or opened the PR (exec 01M8MCVX70A426WTDHQQKRY69K).
+func TestEveryStrategyStatesItselfExplicitly(t *testing.T) {
+	cases := map[string]string{"local": "git_strategy=local", "pr": "git_strategy=pr"}
+	for strategy, want := range cases {
+		block := GitGuidanceBlock(domain.WorktreeReady, "run-branch", "/proj", strategy)
+		if !strings.Contains(block, want) {
+			t.Errorf("%s: the guidance never names %q; got:\n%s", strategy, want, block)
+		}
+	}
+	pr := GitGuidanceBlock(domain.WorktreeReady, "run-branch", "/proj", "pr")
+	for _, want := range []string{"push the run branch to origin", "open the PR into `develop`", "AWAITING PLATFORM INTEGRATION"} {
+		if !strings.Contains(pr, want) {
+			t.Errorf("pr guidance missing %q; got:\n%s", want, pr)
+		}
+	}
+	if strings.Contains(GitGuidanceBlock(domain.WorktreeReady, "run-branch", "/proj", "local"), "git_strategy=pr") {
+		t.Error("local guidance claims git_strategy=pr")
+	}
+}

@@ -174,8 +174,8 @@ func TestToolHangManifestBranch(t *testing.T) {
 	t.Setenv("ORCHICON_TOOL_HANG_WINDOW", "")
 
 	// BLANK (nil) — the tenant left it unset, so the built-in default applies.
-	if w := stallWindowsFromManifest(scheduler.ExecutionManifest{}); w.toolHang != 600*time.Second {
-		t.Fatalf("blank -> %v, want the 600s default", w.toolHang)
+	if w := stallWindowsFromManifest(scheduler.ExecutionManifest{}); w.toolHang != 900*time.Second {
+		t.Fatalf("blank -> %v, want the 900s default", w.toolHang)
 	}
 	// An explicit positive value overrides the default.
 	if w := stallWindowsFromManifest(newToolHangManifest(90)); w.toolHang != 90*time.Second {

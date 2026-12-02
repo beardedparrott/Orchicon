@@ -295,5 +295,65 @@ func TestStallSettingsSurviveASaveThatDoesNotMentionThem(t *testing.T) {
 	}
 }
 
+// TestClearFieldsResetsNullableSettingsToNil verifies that full-form clients (Web DefaultsTab, TUI
+// Settings form) can clear a previously-set (or 0-disabled) stall/cap/retention field back to NULL
+// (built-in default) via clear_fields, while fields omitted from both settings and clear_fields are
+// still preserved.
+func TestClearFieldsResetsNullableSettingsToNil(t *testing.T) {
+	cur := db.TenantSettingsRow{
+		StallNoProgressWindowSeconds: i64p(1500),
+		StallToolHangSeconds:         i64p(0), // previously disabled
+		StallNudgeMax:                i32p(0),
+		MaxToolOutputBytes:           i64p(65536),
+		ContextEditingKeepToolCalls:  i32p(20),
+		ExecutionRetentionKeep:       i64p(50),
+	}
+	want := &apiv1.TenantSettings{
+		StallNoProgressWindowSeconds: i64p(1500),
+	}
+	inRow := settingsProtoToRow(want)
+	mergeStallSettingsFromCurrent(&inRow, want, cur,
+		"stall_tool_hang_seconds",
+		"stall_nudge_max",
+		"context_editing_keep_tool_calls",
+		"execution_retention_keep",
+	)
+
+	if inRow.StallNoProgressWindowSeconds == nil || *inRow.StallNoProgressWindowSeconds != 1500 {
+		t.Errorf("no-progress = %v, want 1500", inRow.StallNoProgressWindowSeconds)
+	}
+	if inRow.StallToolHangSeconds != nil {
+		t.Errorf("tool-hang = %d, want nil (cleared to default)", *inRow.StallToolHangSeconds)
+	}
+	if inRow.StallNudgeMax != nil {
+		t.Errorf("nudge-max = %d, want nil (cleared to default)", *inRow.StallNudgeMax)
+	}
+	if inRow.ContextEditingKeepToolCalls != nil {
+		t.Errorf("context_editing_keep_tool_calls = %d, want nil (cleared)", *inRow.ContextEditingKeepToolCalls)
+	}
+	if inRow.ExecutionRetentionKeep != nil {
+		t.Errorf("execution_retention_keep = %d, want nil (cleared to default 150)", *inRow.ExecutionRetentionKeep)
+	}
+	// Not in clearFields and nil in want → preserved from cur.
+	if inRow.MaxToolOutputBytes == nil || *inRow.MaxToolOutputBytes != 65536 {
+		t.Errorf("max_tool_output_bytes = %v, want 65536 preserved", inRow.MaxToolOutputBytes)
+	}
+}
+
+func TestValidateStallSettingsRejectsNegatives(t *testing.T) {
+	if err := validateStallSettings(&apiv1.TenantSettings{StallToolHangSeconds: i64p(-1)}); err == nil {
+		t.Error("expected error for negative stall_tool_hang_seconds")
+	}
+	if err := validateStallSettings(&apiv1.TenantSettings{ContextEditingKeepToolCalls: i32p(-1)}); err == nil {
+		t.Error("expected error for negative context_editing_keep_tool_calls")
+	}
+	if err := validateStallSettings(&apiv1.TenantSettings{
+		StallToolHangSeconds:        i64p(0),
+		ContextEditingKeepToolCalls: i32p(0),
+	}); err != nil {
+		t.Errorf("0 (disabled) must be accepted, got %v", err)
+	}
+}
+
 func i64p(v int64) *int64 { return &v }
 func i32p(v int32) *int32 { return &v }

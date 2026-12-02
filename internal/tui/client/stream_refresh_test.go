@@ -226,6 +226,7 @@ func TestEveryStreamTheTUIDialsHasAReDial(t *testing.T) {
 		"project events":   {Procedure: apiv1connect.ProjectServiceStreamProjectEventsProcedure},
 		"execution events": {Procedure: apiv1connect.ExecutionServiceStreamExecutionEventsProcedure},
 		"workflow events":  {Procedure: apiv1connect.WorkflowServiceStreamWorkflowEventsProcedure},
+		"ops pulse":        {Procedure: apiv1connect.ExecutionServiceStreamOpsPulseProcedure},
 		"recovery events":  {Procedure: apiv1connect.RecoveryServiceStreamRecoveryEventsProcedure},
 		"telemetry":        {Procedure: apiv1connect.TelemetryServiceStreamTelemetryProcedure},
 		"file edits":       {Procedure: apiv1connect.FileEditServiceStreamFileEditsProcedure},

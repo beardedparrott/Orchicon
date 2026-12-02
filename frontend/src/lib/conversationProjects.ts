@@ -242,6 +242,66 @@ export function effectiveComposerProject(
   return (projects ?? []).some((p) => p.id === candidate) ? candidate : "";
 }
 
+export interface ComposerProjectForViewInput {
+  activeConvId: string | null;
+  activeConvProjectId: string;
+  pickedProjectId: string | null;
+  scopeProjectId: string;
+  projects: readonly ScopedProject[] | undefined;
+}
+
+/**
+ * composerProjectForView resolves the project the composer pill displays and submits.
+ *
+ * ACTIVE CONVERSATION vs. HERO:
+ * - When a conversation is open (`activeConvId !== null`), the composer belongs to THAT conversation, so
+ *   it shows `pickedProjectId` (if an optimistic pick is in flight) or `activeConvProjectId`, and NEVER
+ *   falls back to the sidebar's `scopeProjectId`.
+ * - On the hero (`activeConvId === null`), it delegates to `effectiveComposerProject` so a new chat
+ *   inherits the sidebar's workspace unless explicitly overridden (preserving `""` as "No project").
+ */
+export function composerProjectForView({
+  activeConvId,
+  activeConvProjectId,
+  pickedProjectId,
+  scopeProjectId,
+  projects,
+}: ComposerProjectForViewInput): string {
+  if (activeConvId) {
+    return pickedProjectId !== null ? pickedProjectId : activeConvProjectId;
+  }
+  return effectiveComposerProject(pickedProjectId, scopeProjectId, projects);
+}
+
+/**
+ * resolveRememberedScope reconciles a localStorage-persisted sidebar project scope against the live
+ * option list (All projects, every project, orphaned conversation project IDs, and No project).
+ *
+ * Keeps `saved` when it is `ALL_PROJECTS` or matches a live option (including `""` for "No project"),
+ * and falls back to `ALL_PROJECTS` when a remembered project was deleted and holds no conversations.
+ */
+export function resolveRememberedScope(
+  saved: string,
+  options: readonly ScopeOption[],
+): string {
+  if (saved === ALL_PROJECTS) return ALL_PROJECTS;
+  return options.some((o) => o.value === saved) ? saved : ALL_PROJECTS;
+}
+
+/**
+ * activeConversationFullsend resolves FULLSEND from the freshest server source: `useListConversations`
+ * polls and refetches on focus, whereas `useGetConversation` does not, so the list row prevents a
+ * stale detail cache from showing fullsend ON after a plane restart or TUI `/fullsend` toggle.
+ */
+export function activeConversationFullsend(
+  activeConvId: string | null,
+  conversations: readonly { id: string; fullsend?: boolean }[] | undefined,
+  activeConv: { fullsend?: boolean } | undefined,
+): boolean {
+  if (!activeConvId) return false;
+  return conversations?.find((c) => c.id === activeConvId)?.fullsend ?? activeConv?.fullsend ?? false;
+}
+
 // ---------------------------------------------------------------------------
 // Text search over the conversations rail.
 // ---------------------------------------------------------------------------

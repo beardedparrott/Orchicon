@@ -94,6 +94,13 @@ func (m *App) selectionRegionAt(x, y int) (clipRegion, bool) {
 	if m.railVisible() && x >= w-ConversationsRailWidth {
 		return clipRegion{w - ConversationsRailWidth, top, w - 1, bottom}, true
 	}
+	// THE FILE RAIL CLAIMS ITS COLUMNS, which is what keeps a divider drag on its edge from starting a
+	// clipboard selection instead of resizing (the shell resolves the divider first, but the region must
+	// also be right so a drag that STARTS in the rail stays in the rail).
+	if m.fileRailOpen() && m.fileRailOwnsX(x) {
+		left := m.fileRailLeft()
+		return clipRegion{left, top, left + m.filePaneWidth() - 1, bottom}, true
+	}
 	left := 0
 	if m.diffOpen && m.diffPane != nil {
 		if x < m.diffPaneWidth() {

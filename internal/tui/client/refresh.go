@@ -19,6 +19,7 @@ import (
 
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
 	apiv1connect "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1/apiv1connect"
+	"github.com/beardedparrott/orchicon/internal/localtls"
 )
 
 // SessionClient carries refreshable password-mode state.
@@ -97,7 +98,7 @@ type RefreshResponse struct {
 }
 
 func tlsConfig(insecure bool) *tls.Config {
-	return &tls.Config{InsecureSkipVerify: insecure}
+	return localtls.ClientTLSConfig("", insecure)
 }
 
 // refreshTransports holds ONE transport per TLS mode, shared by every refresh attempt.
@@ -113,7 +114,8 @@ func refreshTransportFor(insecure bool) *http.Transport {
 		return tr
 	}
 	tr := &http.Transport{
-		TLSClientConfig: tlsConfig(insecure),
+		TLSClientConfig:   tlsConfig(insecure),
+		ForceAttemptHTTP2: true,
 		// BOUNDED, because this client is long-lived.
 		MaxIdleConns:        4,
 		MaxIdleConnsPerHost: 2,
@@ -261,6 +263,14 @@ func (c *Clients) wireStreamReDial() {
 			return st.Conn()
 		case apiv1connect.ExecutionServiceStreamExecutionEventsProcedure:
 			st, err := c.Executions.StreamExecutionEvents(ctx, connect.NewRequest(&apiv1.StreamExecutionEventsRequest{}))
+			if err != nil {
+				return nil, err
+			}
+			return st.Conn()
+		case apiv1connect.ExecutionServiceStreamOpsPulseProcedure:
+			// The Ops Deck's live pulse feed. Needs its own arm: without one, a 401 on this stream can
+			// never recover and the deck's "doing now" line dies silently for the session.
+			st, err := c.Executions.StreamOpsPulse(ctx, connect.NewRequest(&apiv1.StreamOpsPulseRequest{}))
 			if err != nil {
 				return nil, err
 			}

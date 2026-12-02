@@ -66,6 +66,25 @@ const (
 		"The usual recovery instruction not to redo completed work does NOT apply here: what was delivered was examined and refused, so leaving it unchanged will produce the identical rejection. " +
 		"Read the reason above, change the work accordingly, then report."
 
+	// recoveryInterruptedNotRejected is the OPPOSITE correction, and it is the one a LIVENESS failure
+	// needs. A stall, a tool hang, a timeout or a kill says nothing at all about the work: the worker
+	// was stopped for being slow or quiet, and whatever it had already done is still on the branch.
+	//
+	// APPLYING THE "REJECTED - REDO IT" TEXT TO ONE OF THESE IS WHAT MADE EVERY RECOVERY START OVER.
+	// The correction above was emitted on ANY non-empty failure reason, so a `stalled:no_progress`
+	// resume was explicitly told that its work had been refused and that not redoing it would produce
+	// an identical rejection. Auto-commit had already preserved the worktree ("checkpoint: work in
+	// progress preserved (stalled)" on run 01M8FE5CWEZ9WP7QXQREDJDM9D), so the resumed session then
+	// re-ran a build and test sweep FROM SCRATCH on top of work that was already finished: 33.5M then
+	// 3.7M then 16.2M tokens across three attempts at the same step, and the third was still booting a
+	// disposable plane when it was killed.
+	//
+	// A liveness stop is an INTERRUPTION. The resume must CONTINUE, not restart, and must be TOLD which
+	// it is - guessing either way is what costs the work or the tokens.
+	recoveryInterruptedNotRejected = "**The last attempt was INTERRUPTED, not rejected - nothing judged the work.** " +
+		"It was stopped for a LIVENESS reason (it stalled, hung, or ran out of time), which says nothing about whether the work was correct. " +
+		"Do NOT start over, and do NOT redo work that is already done. First establish what is already done - check the branch, the working tree and the todo list - then continue from there and finish only what remains."
+
 	// recoveryTailSectionHeading is the heading of the transcript section inside the seed file.
 	recoveryTailSectionHeading = "## Dead session transcript (tail)"
 
@@ -86,6 +105,57 @@ type recoverySeed struct {
 	// FailureReason is WHY the dead execution failed, verbatim from its execution row's error_message —
 	// the one thing the resumed agent needs in order to behave differently this time.
 	FailureReason string
+	// Resumed marks a seed that came from a RETRY-RESUMED run rather than a recovery: there is no
+	// failed execution to gate on, and no recovery file is written. The summary still travels.
+	Resumed bool
+}
+
+// resumeCarriedSeed turns a RETRY-RESUMED step run's carried context into a seed.
+//
+// THE GAP THIS CLOSES. A resumed RUN (RetryFailedWorkflowRun) re-arms the failed step with the dead
+// attempt's summary under `_prior_*` keys — but the recovery-seed path only ever looked for
+// `_recovery_*`, which the recovery ENGINE writes during an in-flight recovery. A retried run has no
+// recovery row, so the carried summary sat in the row unread and the step restarted blind: the exact
+// waste the carry was meant to stop.
+//
+// A retry resume is not a recovery resume, so the two identifiers a recovery read REQUIRES (failed
+// execution id + worker id) are deliberately empty here. Consumers treat means "inform, do not
+// gate" — the summary is stated, and no recovery gate is implied.
+func resumeCarriedSeed(runResult, wiResults []byte) *recoverySeed {
+	read := func(raw []byte) *recoverySeed {
+		var m map[string]any
+		if len(raw) == 0 || json.Unmarshal(raw, &m) != nil {
+			return nil
+		}
+		summary, _ := m["_prior_recovery_summary"].(string)
+		if summary == "" {
+			summary, _ = m["_prior_summary"].(string)
+		}
+		output, _ := m["_prior_output"].(string)
+		if summary == "" && output == "" {
+			return nil
+		}
+		if summary == "" {
+			// A previous attempt that reported but left no summary: the report itself is the thing to
+			// read, trimmed so it cannot swallow the prompt.
+			summary = trimForSeed(output)
+		}
+		return &recoverySeed{Summary: summary, Resumed: true}
+	}
+	if seed := read(runResult); seed != nil {
+		return seed
+	}
+	return read(wiResults)
+}
+
+// trimForSeed caps a carried report at a size that informs without dominating the prompt.
+func trimForSeed(s string) string {
+	const cap = 4000
+	s = strings.TrimSpace(s)
+	if len(s) <= cap {
+		return s
+	}
+	return s[:cap] + "\n\n(truncated; the full prior report is on the work item)"
 }
 
 // recoverySeedFor returns the recovery seed for a dispatch, or nil when this dispatch is NOT a
@@ -158,6 +228,11 @@ func resolveRecoverySeed(ctx context.Context, tx pgx.Tx, tenantID, taskID string
 	if seed := recoverySeedFor(runResult, wiResults, workerID); seed != nil {
 		return seed
 	}
+	// A RETRY-RESUMED step has no recovery row and no failed-execution identity, but it DOES have a
+	// prior attempt's account of itself. Without this, the carried summary never reaches the prompt.
+	if seed := resumeCarriedSeed(runResult, wiResults); seed != nil {
+		return seed
+	}
 	return recoverySeedFromRow(ctx, tx, tenantID, taskID, runResult, wiResults, workerID)
 }
 
@@ -189,6 +264,48 @@ func recoverySeedFromRow(ctx context.Context, tx pgx.Tx, tenantID, taskID string
 	}
 }
 
+// recoveryLivenessPrefixes are the failure-reason families that describe a LIVENESS stop, matched as
+// LOWERCASED PREFIXES of the recorded error_message. These are exactly the strings the adapters emit:
+// `stalled:no_progress` and `stalled:tool_hang:<tool>` (opencode + native monitors), the completion-probe
+// and nudge-window variants that share the `stalled:` family, and the context terminations
+// `wall_clock_timeout` / `cancelled`. A NEW liveness verdict must be added here, or a resume of that
+// failure will be told its work was rejected and will start over.
+var recoveryLivenessPrefixes = []string{
+	"stalled:",
+	"wall_clock_timeout",
+	"cancelled",
+	"timeout",
+}
+
+// isLivenessFailureReason reports whether a failure reason describes a LIVENESS stop (stalled, hung,
+// timed out, killed) rather than a judgement on the delivered work.
+//
+// The distinction decides what a resume is TOLD to do, so it is a predicate rather than an inlined
+// string match: an interruption must CONTINUE, a rejection must CHANGE THE WORK, and telling a resumed
+// worker the wrong one either throws away finished work or re-produces an identical rejection.
+func isLivenessFailureReason(reason string) bool {
+	low := strings.ToLower(strings.TrimSpace(reason))
+	if low == "" {
+		return false
+	}
+	for _, p := range recoveryLivenessPrefixes {
+		if strings.HasPrefix(low, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// recoveryRedoCorrection returns the correction text that belongs with this failure reason: the
+// "interrupted, continue" note for a liveness stop, and the "rejected, change it" note for anything
+// else that actually judged the work.
+func recoveryRedoCorrection(reason string) string {
+	if isLivenessFailureReason(reason) {
+		return recoveryInterruptedNotRejected
+	}
+	return recoveryRedoSupersedesAlreadyDone
+}
+
 // recoveryFileReferenceBlock is the ## Recovery prompt block that tells a recovery-resumed worker
 // to read the seed file.
 func recoveryFileReferenceBlock(seed *recoverySeed) string {
@@ -203,7 +320,7 @@ func recoveryFileReferenceBlock(seed *recoverySeed) string {
 	if seed != nil && strings.TrimSpace(seed.FailureReason) != "" {
 		sb.WriteString("\n" + recoveryReasonSectionHeading + "\n\n")
 		sb.WriteString(strings.TrimSpace(seed.FailureReason) + "\n\n")
-		sb.WriteString(recoveryRedoSupersedesAlreadyDone + "\n")
+		sb.WriteString(recoveryRedoCorrection(seed.FailureReason) + "\n")
 	} else {
 		// No reason available. Say so, so the agent knows it is resuming BLIND rather than assuming the
 		// silence means nothing was wrong.
@@ -246,7 +363,7 @@ func buildRecoveryFileContent(workerName string, seed *recoverySeed, tail string
 	if strings.TrimSpace(seed.FailureReason) != "" {
 		sb.WriteString(recoveryReasonSectionHeading + "\n\n")
 		sb.WriteString(strings.TrimSpace(seed.FailureReason) + "\n\n")
-		sb.WriteString(recoveryRedoSupersedesAlreadyDone + "\n\n")
+		sb.WriteString(recoveryRedoCorrection(seed.FailureReason) + "\n\n")
 	}
 	sb.WriteString(recoveryDirective + "\n")
 	if tail != "" {
@@ -279,6 +396,22 @@ func (r *TaskReconciler) seedRecoveryFile(ctx context.Context, exec db.Execution
 	}
 	if seed == nil {
 		return systemPrompt, nil
+	}
+
+	// A RETRY-RESUMED seed has NO dead execution to read and writes NO recovery file: it exists to
+	// state what the previous attempt learned. Reaching the file-writing path with empty identifiers
+	// would write a file pointing at nothing and gate the dispatch on it, so it stops here.
+	if seed.Resumed {
+		var sb strings.Builder
+		sb.WriteString(systemPrompt)
+		if systemPrompt != "" && !strings.HasSuffix(systemPrompt, "\n") {
+			sb.WriteString("\n")
+		}
+		sb.WriteString("\n## Resumed attempt\n\n")
+		sb.WriteString("This step has been attempted before and the run was resumed. This is NOT the first attempt at this work. " +
+			"Prior conclusions are stated below — treat them as settled unless you can prove otherwise, and do not re-derive them.\n\n")
+		sb.WriteString(seed.Summary + "\n")
+		return sb.String(), nil
 	}
 
 	// Fetch the failed worker's display name (header) + the dead session's transcript tail, all in one

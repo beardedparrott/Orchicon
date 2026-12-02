@@ -202,8 +202,12 @@ func AskFileRoot(ctx context.Context, pool *db.Pool) (string, error) {
 
 // askHostToolsForRoot builds the file/shell suite for an Ask turn: the suite is UNCONFINED (the
 // interactive boundary — any absolute path the operator can reach).
-func askHostToolsForRoot(svc *Service, scope AskFileScope, convID string) *orchicon.HostTools {
+func askHostToolsForRoot(ctx context.Context, svc *Service, scope AskFileScope, convID string) *orchicon.HostTools {
 	h := orchicon.NewHostToolsUnrestricted(scope.Dir)
+	// ONE scratch per conversation, not per call: a suite is rebuilt for every tool call, but a `podman build`
+	// in one call must still be there for the next. It is removed by the server's idle sweep (a conversation
+	// has no end event).
+	h.SetScratchSession("ask-" + convID)
 	// The session's WORKTREE is an additional default root alongside the project dir, restored if this
 	// conversation already rebound via set_workdir. ADDITIVE: worktree.Base.ExtraRoots is consulted only
 	// under AllowAnyPath (the interactive path), so the confined worker suite that uses NewHostTools is
@@ -212,7 +216,7 @@ func askHostToolsForRoot(svc *Service, scope AskFileScope, convID string) *orchi
 	root, extra := askWorkdirFor(convID, scope.Dir)
 	h.SetExtraRoots(extra)
 	h.SetWorkdir(root)
-	h.SetBashEnviron(svc.askGuardEnviron(scope, convID))
+	h.SetBashEnviron(svc.askGuardEnvironWithContext(ctx, scope, convID))
 	// The operator's DURABLE permission policy, consulted through the ONE shared accessor
 	// (permpolicy.Store) before any call in the suite is dispatched.
 	h.SetPathPolicy(askPermissionPolicy().HostSuiteGuard())
@@ -272,7 +276,7 @@ func (a *nativeAskTools) AskToolDefs(ctx context.Context) []orchicon.ToolDef {
 	}
 	// Host suite defs: the SAME definitions the worker path serves
 	// (orchicon.HostTools.Defs(), arg shapes and all — one grammar).
-	for _, d := range askHostToolsForRoot(a.service, AskFileScope{}, askConversationFromContext(ctx)).Defs() {
+	for _, d := range askHostToolsForRoot(ctx, a.service, AskFileScope{}, askConversationFromContext(ctx)).Defs() {
 		if have[d.Name] {
 			continue
 		}
@@ -375,7 +379,7 @@ func (a *nativeAskTools) ExecuteAskTool(ctx context.Context, name, argsJSON stri
 			argsJSON = "{}"
 		}
 		convID := askConversationFromContext(ctx)
-		host := askHostToolsForRoot(a.service, scope, convID)
+		host := askHostToolsForRoot(ctx, a.service, scope, convID)
 		out, err := host.Execute(ctx, name, argsJSON)
 		// PERSIST a rebind. The suite is rebuilt on the next call, so without this the anchor would
 		// silently revert to the project dir one call after set_workdir reported success — the worst

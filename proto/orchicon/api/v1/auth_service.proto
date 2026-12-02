@@ -81,6 +81,9 @@ message ListApiKeysRequest {
   string identity_id = 2; // optional filter
   string page_token = 3;
   int32 page_size = 4;
+  string search = 5; // optional case-insensitive substring match on name or key_prefix
+  string status = 6; // optional filter: "active" | "revoked"
+  bool include_automation = 7; // default false: hides machine-minted automation:run:* keys
 }
 message ListApiKeysResponse {
   repeated ApiKey api_keys = 1;

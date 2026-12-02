@@ -72,7 +72,7 @@ export function useStreamFileEdits(opts: {
   };
   return useStream({
     name: "file-edits",
-    stream: (req) => fileEditClient.streamFileEdits(req),
+    stream: (req, opts) => fileEditClient.streamFileEdits(req, opts),
     request,
     getEventId: (resp: StreamFileEditsResponse) => resp.eventId,
     getSequence: (resp: StreamFileEditsResponse) => resp.sequence,
@@ -139,6 +139,7 @@ export function useSessionFileEdits(
   ownerKind: string,
   ownerId: string,
   isLive: boolean,
+  enabled = true,
 ): {
   edits: FileEdit[];
   status: string;
@@ -149,7 +150,7 @@ export function useSessionFileEdits(
   const [liveEdits, setLiveEdits] = useState<FileEdit[]>([]);
 
   const { data, isLoading, isFetching, error: queryError } =
-    useGetSessionFileEdits(ownerKind, ownerId, true);
+    useGetSessionFileEdits(ownerKind, ownerId, enabled);
   const durable = useMemo(() => data?.edits ?? [], [data]);
 
   const onEvent = useCallback((edit: FileEdit) => {
@@ -169,7 +170,7 @@ export function useSessionFileEdits(
   const { status: streamStatus, error: streamError } = useStreamFileEdits({
     ownerKind,
     ownerId,
-    enabled: isLive && Boolean(ownerId),
+    enabled: enabled && isLive && Boolean(ownerId),
     onEvent,
   });
 

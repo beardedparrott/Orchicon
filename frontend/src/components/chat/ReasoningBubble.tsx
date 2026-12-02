@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   keyReleasesStick,
   metricsOf,
@@ -13,7 +13,7 @@ interface ReasoningBubbleProps {
   className?: string;
 }
 
-export function ReasoningBubble({
+export const ReasoningBubble = memo(function ReasoningBubble({
   text,
   streaming = false,
   className,
@@ -128,4 +128,4 @@ export function ReasoningBubble({
       </div>
     </div>
   );
-}
+});

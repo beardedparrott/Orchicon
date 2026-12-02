@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/beardedparrott/orchicon/internal/tui/config"
 )
 
 // useTempConfigDir points the config at a temp dir for the duration of the test, so a test never
@@ -113,8 +115,15 @@ func TestCollapsingOnePageDoesNotClobberAnother(t *testing.T) {
 	if !strings.Contains(got, `"conversations:cat-c"`) {
 		t.Errorf("the conversation fold was not written:\n%s", got)
 	}
-	if !strings.Contains(got, "oc_keepme") {
-		t.Errorf("the credential was lost by a preference write:\n%s", got)
+	loaded, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	if loaded.Profiles["default"] == nil || loaded.Profiles["default"].Token != "oc_keepme" {
+		t.Errorf("the credential was lost by a preference write: %+v", loaded.Profiles["default"])
+	}
+	if strings.Contains(got, "oc_keepme") {
+		t.Errorf("plaintext credential leaked into config file after Save:\n%s", got)
 	}
 }
 

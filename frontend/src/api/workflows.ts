@@ -11,6 +11,7 @@
 // stored in workflow_versions.steps.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Code, ConnectError } from "@connectrpc/connect";
 
 import { workflowClient } from "@/api/clients";
 import type { Workflow } from "@/api/gen/orchicon/api/v1/workflow_pb";
@@ -20,6 +21,7 @@ import type { WorkflowStepRun } from "@/api/gen/orchicon/api/v1/workflow_pb";
 import type { WorkflowStatus } from "@/api/gen/orchicon/api/v1/workflow_pb";
 import type { WorkflowRunStatus } from "@/api/gen/orchicon/api/v1/workflow_pb";
 import type { CreateWorkflowRequest, CreateWorkflowVersionRequest,
+  OpsSnapshot,
   RunDiagnosis,
 } from "@/api/gen/orchicon/api/v1/workflow_service_pb";
 import type { UpdateWorkflowRequest, UpdateWorkflowVersionRequest } from "@/api/gen/orchicon/api/v1/workflow_service_pb";
@@ -47,6 +49,13 @@ export const workflowKeys = {
   run: (id: string) => [...workflowKeys.all, "run", id] as const,
   runDiagnosis: (runId: string) => [...workflowKeys.all, "run-diagnosis", runId] as const,
   stepRuns: (runId: string) => [...workflowKeys.all, "step-runs", runId] as const,
+  // The Ops Deck snapshot (feature: Ops Deck, child 2). `opsSnapshotAll` is the
+  // PREFIX key: stream-driven invalidation invalidates every project/look-ahead
+  // combination at once, and the guard test asserts exactly ONE active query sits
+  // under it on the page.
+  opsSnapshotAll: () => [...workflowKeys.all, "ops-snapshot"] as const,
+  opsSnapshot: (projectId: string, lookaheadSeconds: number) =>
+    [...workflowKeys.all, "ops-snapshot", projectId, lookaheadSeconds] as const,
 };
 
 // useListWorkflows fetches a page of workflows, optionally scoped to a
@@ -67,6 +76,38 @@ export function useListWorkflows(opts?: { projectId?: string; status?: WorkflowS
       return res.workflows as Workflow[];
     },
     refetchInterval: 5_000,
+  });
+}
+
+// useGetOpsSnapshot fetches the tenant-wide live-operations snapshot for the
+// Ops Deck page (feature: Ops Deck, child 2).
+//
+// THIS IS THE PAGE'S ONLY POLL. Liveness for the whole Ops Deck lives here and in
+// one page-level workflow-event stream — the presentational lane/rail/queue/vitals
+// components never poll (see components/ops-deck/opsDeckStatic.test.ts, which is the
+// guard for that rule). 5 s matches the polling convention in this file.
+//
+// React Query v5 keeps the last successful `data` when a refetch errors, which is
+// exactly the "stale snapshot" the page shows beside a stale-since chip rather than
+// blanking a view of live operations on one transient failure.
+//
+// PermissionDenied is NOT retried: retrying a missing permission just burns the
+// operator's request budget and delays the "you need workflow:read" state.
+export function useGetOpsSnapshot(opts: { projectId: string; lookaheadSeconds: number }) {
+  const { projectId, lookaheadSeconds } = opts;
+  return useQuery({
+    queryKey: workflowKeys.opsSnapshot(projectId, lookaheadSeconds),
+    queryFn: async () => {
+      const res = await workflowClient.getOpsSnapshot({
+        projectId,
+        lookaheadSeconds: BigInt(lookaheadSeconds),
+      });
+      return res.snapshot as OpsSnapshot;
+    },
+    refetchInterval: 5_000,
+    retry: (failureCount, err) =>
+      !(err instanceof ConnectError && err.code === Code.PermissionDenied) && failureCount < 2,
+    retryDelay: 500,
   });
 }
 
@@ -365,6 +406,47 @@ export function useRetryFailedWorkflowRun() {
   });
 }
 
+// usePauseWorkflowRun stops a run at a resumable point.
+//
+// THE NON-DESTRUCTIVE STOP. Abort was the only stop the run page offered, so "stop this for now"
+// and "throw this away" were the same button. This one keeps the worktree, the branch and every
+// succeeded step, so resume continues instead of restarting.
+export function usePauseWorkflowRun() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { runId: string; reason?: string }) => {
+      const res = await workflowClient.pauseWorkflowRun(input);
+      return res.run as WorkflowRun;
+    },
+    onSuccess: (run) => {
+      qc.invalidateQueries({ queryKey: workflowKeys.run(run.id) });
+      qc.invalidateQueries({ queryKey: workflowKeys.runs(run.workflowId) });
+      qc.invalidateQueries({ queryKey: workflowKeys.stepRuns(run.id) });
+      qc.invalidateQueries({ queryKey: [...workflowKeys.all, "runs-list"] });
+      qc.invalidateQueries({ queryKey: workflowKeys.opsSnapshotAll() });
+    },
+  });
+}
+
+// useResumeWorkflowRun continues a PAUSED run in place: back to running on the same worktree and
+// branch, the DAG resuming from the current step. Nothing is replayed.
+export function useResumeWorkflowRun() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { runId: string }) => {
+      const res = await workflowClient.resumeWorkflowRun({ runId: input.runId });
+      return res.run as WorkflowRun;
+    },
+    onSuccess: (run) => {
+      qc.invalidateQueries({ queryKey: workflowKeys.run(run.id) });
+      qc.invalidateQueries({ queryKey: workflowKeys.runs(run.workflowId) });
+      qc.invalidateQueries({ queryKey: workflowKeys.stepRuns(run.id) });
+      qc.invalidateQueries({ queryKey: [...workflowKeys.all, "runs-list"] });
+      qc.invalidateQueries({ queryKey: workflowKeys.opsSnapshotAll() });
+    },
+  });
+}
+
 // useGetWorkflowRun fetches a single workflow run by id.
 export function useGetWorkflowRun(id: string) {
   return useQuery({
@@ -420,7 +502,7 @@ export function useListWorkflowRuns(opts?: {
 
 // useGetWorkflowStepRuns fetches all step runs for a workflow run. Used
 // by the run view to overlay live step transitions on the canvas.
-export function useGetWorkflowStepRuns(runId: string) {
+export function useGetWorkflowStepRuns(runId: string, opts?: { pollMs?: number | false }) {
   return useQuery({
     queryKey: workflowKeys.stepRuns(runId),
     queryFn: async () => {
@@ -428,8 +510,9 @@ export function useGetWorkflowStepRuns(runId: string) {
       return res.stepRuns as WorkflowStepRun[];
     },
     enabled: !!runId,
-    // Poll every 2s so step transitions refresh even without the stream.
-    refetchInterval: 2_000,
+    // Poll every 2s while live so step transitions refresh even without the stream;
+    // callers pass pollMs: false once the run is terminal.
+    refetchInterval: opts?.pollMs !== undefined ? opts.pollMs : 2_000,
   });
 }
 

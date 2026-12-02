@@ -405,9 +405,13 @@ func (r *TaskReconciler) reconcileOne(ctx context.Context, taskID, stepRunID str
 			}
 			return fmt.Errorf("get step run: %w", err)
 		}
-		// Idempotency: already linked to an execution (a prior inline
-		// dispatch won) — don't double-dispatch this step.
-		if sr.WorkerExecutionID != "" {
+		// Refuse dispatch if this step run was superseded by a later loop iteration, already linked
+		// to an execution, or moved out of running/ready (e.g. aborted, failed, skipped, or reset).
+		if !stepRunDispatchable(sr) {
+			r.log.Info("dispatch refused: step run not dispatchable",
+				"task", task.ID, "step_run", sr.ID, "step", sr.StepID,
+				"status", sr.Status, "superseded_by", sr.SupersededBy,
+				"worker_execution_id", sr.WorkerExecutionID)
 			return nil
 		}
 		stepRun = &sr
@@ -511,6 +515,46 @@ func (r *TaskReconciler) reconcileOne(ctx context.Context, taskID, stepRunID str
 		if err != nil {
 			// No suitable worker — requeue with backoff.
 			r.log.Warn("no suitable worker for task", "task", task.ID, "error", err)
+			return nil
+		}
+	}
+
+	// SINGLE-LIVE-EXECUTION INVARIANT — asked of the executions table, before anything is created.
+	//
+	// Runs above the adapter/project gates on purpose: those gates bound CONCURRENCY (how many may run
+	// at once across a project) and are allowed to defer work; this one forbids DUPLICATION (one step,
+	// two workers on one worktree) and must never be satisfied by waiting, because waiting is what
+	// produced the second execution.
+	//
+	// The step run alone cannot answer this: dispatchStep commits it `running` with
+	// worker_execution_id = "" and the link lands in a later transaction, so "running and unlinked" is
+	// unknowable and pollTaskStep resolves it with a 15s stopwatch. Measured cost of that stopwatch on
+	// run 01M8FE5CWEZ9WP7QXQREDJDM9D: two sessions, 66 minutes, one worktree.
+	if stepRun != nil {
+		// Serialize concurrent dispatch transactions for the same (tenant, run, step) so two
+		// parallel dispatchInline goroutines cannot both observe an empty liveExecutionForStep
+		// under READ COMMITTED before either commits CreateExecution.
+		if err := lockStepDispatch(ctx, ttx.Tx, tenantID, stepRun.WorkflowRunID, stepRun.StepID); err != nil {
+			return fmt.Errorf("lock step dispatch: %w", err)
+		}
+		// Re-check stepRun after acquiring the per-step lock in case a sibling transaction just
+		// linked or superseded it while we waited.
+		if freshSR, ferr := db.GetWorkflowStepRun(ctx, ttx.Tx, tenantID, stepRun.ID); ferr == nil {
+			if !stepRunDispatchable(freshSR) {
+				r.log.Info("dispatch refused after lock: step run no longer dispatchable",
+					"task", task.ID, "step_run", freshSR.ID, "step", freshSR.StepID,
+					"status", freshSR.Status, "superseded_by", freshSR.SupersededBy,
+					"worker_execution_id", freshSR.WorkerExecutionID)
+				return nil
+			}
+			stepRun = &freshSR
+		}
+		if live, lerr := liveExecutionForStep(ctx, ttx.Tx, tenantID, stepRun.WorkflowRunID, stepRun.StepID); lerr != nil {
+			return fmt.Errorf("check live execution for step: %w", lerr)
+		} else if live != "" {
+			r.log.Info("dispatch refused: step already has a live execution",
+				"task", task.ID, "step_run", stepRun.ID, "step", stepRun.StepID,
+				"live_execution", live)
 			return nil
 		}
 	}
@@ -910,6 +954,7 @@ func (r *TaskReconciler) startExecution(ctx context.Context, exec db.ExecutionRo
 	var stallNudgeMax *int32
 	var stallNudgeReplyWindow, stallNudgeCooldown *int64
 	var stallToolHang *int64
+	var tenantSettingsRow db.TenantSettingsRow
 	var defaultBudgetOverrides []byte
 	{
 		settingsCtx := context.Background()
@@ -927,6 +972,7 @@ func (r *TaskReconciler) startExecution(ctx context.Context, exec db.ExecutionRo
 				stallNudgeReplyWindow = s.StallNudgeReplyWindowSeconds
 				stallNudgeCooldown = s.StallNudgeCooldownSeconds
 				stallToolHang = s.StallToolHangSeconds
+				tenantSettingsRow = s
 				defaultBudgetOverrides = s.BudgetJSON()
 			}
 			stx.Rollback(settingsCtx)
@@ -936,6 +982,16 @@ func (r *TaskReconciler) startExecution(ctx context.Context, exec db.ExecutionRo
 	// Merge the tenant-level default budget (base) with the worker's own budget_overrides (override) so
 	// a worker's explicit field always wins per-field over the tenant default.
 	budgetsJSON := mergeBudgets(defaultBudgetOverrides, version.BudgetOverrides)
+
+	// The per-tool-result cap rides the SAME budget document as its sibling knobs (compact_max_turns,
+	// tokens, cost_usd) rather than getting a column of its own: it is a context/cost tuning value, and the
+	// budget document is where those live and where an operator changes them. Absent = unset, so the
+	// adapter falls back to ORCHICON_MAX_TOOL_OUTPUT_BYTES and then the built-in default.
+	// Read from the typed COLUMN, like every other tenant setting. It used to be parsed out of the budget
+	// JSON, which is derived from the ladder by an allowlist — a key with no column had nothing to
+	// rehydrate it on read, so a saved value was invisible on the next GetSettings.
+	maxToolOutput := tenantSettingsRow.MaxToolOutputBytes
+	keepToolCalls := tenantSettingsRow.ContextEditingKeepToolCalls
 
 	manifest := ExecutionManifest{
 		ExecutionID:                  exec.ID,
@@ -968,6 +1024,8 @@ func (r *TaskReconciler) startExecution(ctx context.Context, exec db.ExecutionRo
 		StallNudgeReplyWindowSeconds: stallNudgeReplyWindow,
 		StallNudgeCooldownSeconds:    stallNudgeCooldown,
 		StallToolHangSeconds:         stallToolHang,
+		MaxToolOutputBytes:           maxToolOutput,
+		ContextEditingKeepToolCalls:  keepToolCalls,
 	}
 	if r.dispatcher == nil {
 		err := fmt.Errorf("no adapter dispatcher configured — the server must register at least one adapter bridge")
@@ -1405,12 +1463,11 @@ func (r *TaskReconciler) OnResult(ctx context.Context, execID string, succeeded 
 			"recording the execution as failed, because the worker's verdict is the outcome",
 			"execution", execID, "decision", verdict,
 			"summary", truncateForLog(extractWorkerSummary(output), 300))
-		if strings.TrimSpace(errorMessage) == "" {
-			// Give the row a reason, so this is legible wherever failures are listed rather than appearing
-			// as a failure with no cause.
-			errorMessage = "worker reported failure in its own ORCHICON WORKER SUMMARY: " +
-				truncateForLog(extractWorkerSummary(output), 300)
-		}
+		// The worker's own failure verdict IS the failure reason (any errorMessage that arrived
+		// alongside adapterSucceeded==true was an earlier advisory/recovered stream warning, which
+		// must not mask the verdict prefix for downstream classifiers).
+		errorMessage = "worker reported failure in its own ORCHICON WORKER SUMMARY: " +
+			truncateForLog(extractWorkerSummary(output), 300)
 		succeeded = false
 	}
 	// EVIDENCE GATE — ASK THE REPOSITORY, NOT THE REPORT.
@@ -1536,8 +1593,21 @@ func (r *TaskReconciler) transitionWorkItemOnResult(ctx context.Context, execID 
 	}
 	// A WORKER VERDICT THAT CAUSED THE FAILURE IS A ROUTING DECISION. Recorded STRUCTURALLY, not as error
 	// text, so the workflow reconciler routes it to a loop's fix branch instead of recovering it.
+	//
+	// THE DECISION FILLS THE VERDICT, BECAUSE THEY ARE THE SAME JUDGEMENT. `verdict` is stamped only
+	// when the failure is judged to have been caused by it, which is a narrower condition than "the
+	// worker finished and reported `failure`". A worker whose report says
+	// `ORCHICON WORKER SUMMARY: failure` delivered that judgement — so when no verdict was derived,
+	// the decision it DID report becomes the verdict.
+	//
+	// Without this, two readers of the same field disagreed: the dispatch path (which reads
+	// `_decision`) routed correctly, while the loop chain (which read only `_verdict`) saw an empty
+	// verdict, called it an infrastructure fault, and parked an iteration on a recovery that would
+	// never arrive. Run 01M8CSC92YWEZSC2FTRWC2K5A7 stalled exactly there.
 	if verdict != "" {
 		results["_verdict"] = verdict
+	} else if d, ok := results["_decision"].(string); ok && d != "" {
+		results["_verdict"] = d
 	}
 	extractIssuesLine(output, results)
 	// Extract list of modified files from diff markers in the output.
@@ -1997,10 +2067,43 @@ func (r *TaskReconciler) OnStall(ctx context.Context, execID, reason string, fat
 	if !fatal {
 		return
 	}
-	// Terminate the execution and fail the work item so the downstream
-	// recover step (if any) activates on the next reconcile pass.
-	r.updateExecStatus(ctx, execID, domain.ExecutionUnhealthy, domain.HealthUnhealthy, "", reason)
+	// TERMINATE THE EXECUTION AS FAILED, NOT "unhealthy".
+	//
+	// This is the whole of "a stalled run is marked failed and never resumed". The step poller
+	// (workflow_reconciler.go, pollTaskStep) recognises a step's execution as terminal-to-recovery only
+	// for ExecutionFailed / FailedToStart / Terminated. `unhealthy` is not in that set, so it fell to
+	// `default: return false, false` — "still in flight" — and the step WEDGED in `recovering` forever
+	// while recoveryDispatchReady held it with "no dead-execution identity". No recovery ever ran. The
+	// work item was then failed underneath it by transitionWorkItemOnResult below, which is exactly the
+	// symptom: marked failed, never resumed.
+	//
+	// A stall that has been declared fatal IS a failed execution. Saying so is what lets recovery — and
+	// its own bounded retry budget — take over.
+	//
+	// The guard matters because OnResult may already have delivered a terminal verdict for this
+	// execution in the same window: OnStall must not overwrite a success with a failure.
+	if r.executionReachedTerminalStatus(ctx, execID) {
+		r.log.Info("execution stall: a terminal verdict already landed — leaving the outcome to OnResult",
+			"execution", execID, "reason", reason)
+		return
+	}
+	r.updateExecStatus(ctx, execID, domain.ExecutionFailed, domain.HealthUnhealthy, "", reason)
 	r.transitionWorkItemOnResult(ctx, execID, false, reason, "")
+}
+
+// executionReachedTerminalStatus reports whether the execution already has a terminal status, so a
+// late stall signal cannot rewrite an outcome that has been decided.
+func (r *TaskReconciler) executionReachedTerminalStatus(ctx context.Context, execID string) bool {
+	ttx, err := r.pool.BeginTenantTx(ctx, "tnt_dev")
+	if err != nil {
+		return false
+	}
+	defer ttx.Rollback(ctx)
+	current, err := db.GetExecution(ctx, ttx.Tx, "tnt_dev", execID)
+	if err != nil {
+		return false
+	}
+	return terminalExecutionStatus(current.Status)
 }
 
 // OnRecovered is called by the adapter bridge's progress monitor when an advisory stall clears.
@@ -2792,8 +2895,8 @@ func (r *TaskReconciler) propagateStepRunResults(ctx context.Context, tx pgx.Tx,
 		_ = json.Unmarshal([]byte(rawResult), &merged)
 	}
 	// Propagate execution fields onto the step run so the run-view
-	// UI can show them without opening each execution.
-	for _, k := range []string{"_summary", "_decision", "_issues", "_touched_files", "_worker", "_worker_name"} {
+	// UI and downstream loop_decision gates can read them without opening each execution.
+	for _, k := range []string{"_summary", "_decision", "_verdict", "_issues", "_touched_files", "_worker", "_worker_name"} {
 		if v, ok := results[k]; ok {
 			merged[k] = v
 		}

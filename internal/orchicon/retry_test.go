@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -254,5 +255,29 @@ func TestRetryCtxCanceledDuringRealSleep(t *testing.T) {
 	}
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+}
+
+func TestIsHeaderTimeoutErr(t *testing.T) {
+	hdrErr := &url.Error{
+		Op:  "Post",
+		URL: "https://x/v1/chat/completions",
+		Err: errors.New("net/http: timeout awaiting response headers"),
+	}
+	if !isHeaderTimeoutErr(hdrErr) {
+		t.Fatal("net/http header timeout must be detected by isHeaderTimeoutErr")
+	}
+	for _, other := range []error{
+		errors.New("i/o timeout"),
+		errors.New("connection refused"),
+		nil,
+		context.Canceled,
+	} {
+		if isHeaderTimeoutErr(other) {
+			t.Fatalf("%v must NOT be detected as header timeout", other)
+		}
+	}
+	if !isConnectionErr(errors.New("i/o timeout")) {
+		t.Fatal("i/o timeout must still classify as connection error")
 	}
 }
