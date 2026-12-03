@@ -205,11 +205,18 @@ type TenantSettings struct {
 	// selected (and in the adapter detail). Filled by the server from the single
 	// exported constant in internal/antigravity/authmethod, so web, TUI and desktop
 	// render the same words; a value sent on update is ignored.
-	AntigravityTosNotice string                 `protobuf:"bytes,42,opt,name=antigravity_tos_notice,json=antigravityTosNotice,proto3" json:"antigravity_tos_notice,omitempty"`
-	CreatedAt            *timestamppb.Timestamp `protobuf:"bytes,100,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	UpdatedAt            *timestamppb.Timestamp `protobuf:"bytes,101,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	AntigravityTosNotice string `protobuf:"bytes,42,opt,name=antigravity_tos_notice,json=antigravityTosNotice,proto3" json:"antigravity_tos_notice,omitempty"`
+	// --- Ask Orchicon stall windows (chat turns) ---
+	// Seconds an Ask turn with NO tool open may stay silent before the stall monitor trips (nudge first,
+	// then abort). Blank = default 300s; 0 disables.
+	StallAskNoToolWindowSeconds *int64 `protobuf:"varint,45,opt,name=stall_ask_no_tool_window_seconds,json=stallAskNoToolWindowSeconds,proto3,oneof" json:"stall_ask_no_tool_window_seconds,omitempty"`
+	// Seconds an Ask tool call may stay open with no events before the session is recycled as wedged.
+	// Blank = default 120s; 0 disables.
+	StallAskToolWedgeSeconds *int64                 `protobuf:"varint,46,opt,name=stall_ask_tool_wedge_seconds,json=stallAskToolWedgeSeconds,proto3,oneof" json:"stall_ask_tool_wedge_seconds,omitempty"`
+	CreatedAt                *timestamppb.Timestamp `protobuf:"bytes,100,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt                *timestamppb.Timestamp `protobuf:"bytes,101,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *TenantSettings) Reset() {
@@ -487,6 +494,20 @@ func (x *TenantSettings) GetAntigravityTosNotice() string {
 	return ""
 }
 
+func (x *TenantSettings) GetStallAskNoToolWindowSeconds() int64 {
+	if x != nil && x.StallAskNoToolWindowSeconds != nil {
+		return *x.StallAskNoToolWindowSeconds
+	}
+	return 0
+}
+
+func (x *TenantSettings) GetStallAskToolWedgeSeconds() int64 {
+	if x != nil && x.StallAskToolWedgeSeconds != nil {
+		return *x.StallAskToolWedgeSeconds
+	}
+	return 0
+}
+
 func (x *TenantSettings) GetCreatedAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.CreatedAt
@@ -505,7 +526,7 @@ var File_orchicon_api_v1_settings_proto protoreflect.FileDescriptor
 
 const file_orchicon_api_v1_settings_proto_rawDesc = "" +
 	"\n" +
-	"\x1eorchicon/api/v1/settings.proto\x12\x0forchicon.api.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd1\x14\n" +
+	"\x1eorchicon/api/v1/settings.proto\x12\x0forchicon.api.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa8\x16\n" +
 	"\x0eTenantSettings\x120\n" +
 	"\x14default_worker_model\x18\x01 \x01(\tR\x12defaultWorkerModel\x12;\n" +
 	"\x1adefault_ask_orchicon_model\x18\x02 \x01(\tR\x17defaultAskOrchiconModel\x12K\n" +
@@ -543,7 +564,9 @@ const file_orchicon_api_v1_settings_proto_rawDesc = "" +
 	"\x15outbox_retention_days\x18' \x01(\x05R\x13outboxRetentionDays\x126\n" +
 	"\x17antigravity_auth_method\x18( \x01(\tR\x15antigravityAuthMethod\x12>\n" +
 	"\x1bantigravity_share_telemetry\x18) \x01(\bR\x19antigravityShareTelemetry\x124\n" +
-	"\x16antigravity_tos_notice\x18* \x01(\tR\x14antigravityTosNotice\x129\n" +
+	"\x16antigravity_tos_notice\x18* \x01(\tR\x14antigravityTosNotice\x12J\n" +
+	" stall_ask_no_tool_window_seconds\x18- \x01(\x03H\rR\x1bstallAskNoToolWindowSeconds\x88\x01\x01\x12C\n" +
+	"\x1cstall_ask_tool_wedge_seconds\x18. \x01(\x03H\x0eR\x18stallAskToolWedgeSeconds\x88\x01\x01\x129\n" +
 	"\n" +
 	"created_at\x18d \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
@@ -560,7 +583,9 @@ const file_orchicon_api_v1_settings_proto_rawDesc = "" +
 	" _context_editing_keep_tool_callsB\x18\n" +
 	"\x16_max_tool_output_bytesB\x16\n" +
 	"\x14_max_concurrent_runsB\x1b\n" +
-	"\x19_execution_retention_keepB\xc7\x01\n" +
+	"\x19_execution_retention_keepB#\n" +
+	"!_stall_ask_no_tool_window_secondsB\x1f\n" +
+	"\x1d_stall_ask_tool_wedge_secondsB\xc7\x01\n" +
 	"\x13com.orchicon.api.v1B\rSettingsProtoP\x01ZCgithub.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1;apiv1\xa2\x02\x03OAX\xaa\x02\x0fOrchicon.Api.V1\xca\x02\x0fOrchicon\\Api\\V1\xe2\x02\x1bOrchicon\\Api\\V1\\GPBMetadata\xea\x02\x11Orchicon::Api::V1b\x06proto3"
 
 var (

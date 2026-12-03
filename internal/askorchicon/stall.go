@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -175,6 +176,21 @@ type chatStallMonitor struct {
 	// behind the ask is HELD BY THE HUMAN, not wedged.
 	awaitingConsent bool
 
+	// noToolWindow, when non-nil, is the operator's explicit silence window for a turn with no tool
+	// open (0 = disabled); nil keeps the default shorter-of-the-two behaviour. toolWedgeDisabled turns
+	// the wedge signal off (the operator set stall_ask_tool_wedge_seconds to 0).
+	noToolWindow      *time.Duration
+	toolWedgeDisabled bool
+
+	// Nudge-before-abort. A trip first sends a hidden liveness nudge into the live session; only when
+	// the budget is spent (or the nudge cannot be delivered) is the turn aborted.
+	nudgeMax         int
+	nudgeReplyWindow time.Duration
+	nudgesSent       int
+	// probePending is true from a nudge until the model shows ANY activity; while it is, the silence
+	// window is the (shorter) reply window rather than the full stall window.
+	probePending bool
+
 	// locallyBounded names the tools this turn's transport executes ITSELF, on the process's own clock,
 	// so that a silent call is not treated as a wedged one.
 	locallyBounded map[string]bool
@@ -250,12 +266,14 @@ func (m *chatStallMonitor) observe(etype string, part map[string]any) {
 	switch etype {
 	case "text", "reasoning", "step_finish":
 		m.lastActivity = now
+		m.probePending = false
 		// A completed text/reasoning/step boundary closes any open tool: the
 		// model moved past it, so it is not wedged.
 		m.openToolTime = time.Time{}
 		m.openToolName = ""
 	case "tool_use":
 		m.lastActivity = now
+		m.probePending = false
 		// A completed tool_use resolves the open tool.
 		m.openToolTime = time.Time{}
 		m.openToolName = ""
@@ -297,6 +315,7 @@ func (m *chatStallMonitor) observeToolStart(name string) {
 	now := m.now()
 	// Any tool-start is activity.
 	m.lastActivity = now
+	m.probePending = false
 	// Only latch the earliest open time: if a tool is already open, a later
 	// start (e.g. a re-issued call) must not reset the wedge clock.
 	if m.openToolTime.IsZero() {
@@ -315,7 +334,7 @@ func (m *chatStallMonitor) observeToolStart(name string) {
 func (m *chatStallMonitor) toolWedge() (string, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.fired || m.openToolTime.IsZero() {
+	if m.fired || m.openToolTime.IsZero() || m.toolWedgeDisabled || m.toolWedgeWindow <= 0 {
 		return "", false
 	}
 	if m.awaitingConsent {
@@ -348,9 +367,16 @@ func (m *chatStallMonitor) stallReason() string {
 	// Gated on > 0: an explicit 0 in Settings means the operator DISABLED this check.
 	window := m.noProgressWindow
 	if m.openToolTime.IsZero() {
-		if short := askStallNoToolNoProgressWindow(); short < window {
+		if m.noToolWindow != nil {
+			// The operator named this window explicitly (0 = disabled), so it is used as given.
+			window = *m.noToolWindow
+		} else if short := askStallNoToolNoProgressWindow(); short < window {
 			window = short
 		}
+	}
+	if m.probePending && m.nudgeReplyWindow > 0 && (window <= 0 || m.nudgeReplyWindow < window) {
+		// A nudge is outstanding: the model has this long to show ANY sign of life.
+		window = m.nudgeReplyWindow
 	}
 	if !localToolOpen && !m.awaitingConsent && window > 0 && now.Sub(m.lastActivity) > window {
 		m.fired = true
@@ -373,4 +399,112 @@ func (m *chatStallMonitor) stallReason() string {
 		}
 	}
 	return ""
+}
+
+// Ask nudge defaults. A chat is interactive, so these are tighter than an execution's (4 probes, 300s):
+// two probes, a two-minute reply window each. A tenant's stall_nudge_max / stall_nudge_reply_window_seconds
+// win when set; stall_nudge_cooldown_seconds is not used here, because the reply window already spaces
+// the probes.
+const (
+	defaultAskNudgeMax         = 2
+	defaultAskNudgeReplyWindow = 120 * time.Second
+)
+
+// askStallSettings is the slice of tenant settings the Ask stall monitor honours. Every field is nil =
+// blank = built-in default; 0 = that check disabled.
+type askStallSettings struct {
+	NoProgressSeconds    *int64
+	NoToolSeconds        *int64
+	ToolWedgeSeconds     *int64
+	RepetitionCount      *int32
+	RepetitionSeconds    *int64
+	NudgeMax             *int32
+	NudgeReplyWindowSecs *int64
+}
+
+// configure applies the tenant's settings over the env/built-in defaults newChatStallMonitor set.
+func (m *chatStallMonitor) configure(cfg askStallSettings) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if cfg.NoToolSeconds != nil && os.Getenv("ORCHICON_ASK_STALL_NO_TOOL_NO_PROGRESS_WINDOW") == "" {
+		d := time.Duration(*cfg.NoToolSeconds) * time.Second
+		m.noToolWindow = &d
+	}
+	if cfg.ToolWedgeSeconds != nil && os.Getenv("ORCHICON_ASK_MCP_TOOL_WEDGE_WINDOW") == "" {
+		if *cfg.ToolWedgeSeconds <= 0 {
+			m.toolWedgeDisabled = true
+		} else {
+			m.toolWedgeWindow = time.Duration(*cfg.ToolWedgeSeconds) * time.Second
+		}
+	}
+	if cfg.RepetitionCount != nil && os.Getenv("ORCHICON_ASK_STALL_REPETITION_COUNT") == "" {
+		m.repetitionCount = int(*cfg.RepetitionCount)
+	}
+	if cfg.RepetitionSeconds != nil && *cfg.RepetitionSeconds > 0 && os.Getenv("ORCHICON_ASK_STALL_REPETITION_WINDOW") == "" {
+		m.repetitionWindow = time.Duration(*cfg.RepetitionSeconds) * time.Second
+	}
+	m.nudgeMax = defaultAskNudgeMax
+	if cfg.NudgeMax != nil {
+		m.nudgeMax = int(*cfg.NudgeMax)
+	}
+	m.nudgeReplyWindow = defaultAskNudgeReplyWindow
+	if cfg.NudgeReplyWindowSecs != nil && *cfg.NudgeReplyWindowSecs > 0 {
+		m.nudgeReplyWindow = time.Duration(*cfg.NudgeReplyWindowSecs) * time.Second
+	}
+}
+
+// askStallNudgeMessages are the escalating nudges, one per attempt. They are sent into the live session
+// and never persisted, so the operator does not see them in the chat.
+var askStallNudgeMessages = []string{
+	"[platform] You have gone quiet and the turn has made no progress. Continue now: make your next tool call, " +
+		"or give the operator your answer. If something is blocking you, say what it is. If you are waiting on " +
+		"the operator, ask with the ask_user tool.",
+	"[platform] FINAL NOTICE: you are still not making progress and this turn will be stopped if you do not " +
+		"respond. Answer the operator now with what you have so far, or say plainly what is blocking you.",
+}
+
+var askRepetitionNudgeMessage = "[platform] You are repeating the same tool call with the same arguments and it is not getting you anywhere. " +
+	"Stop repeating it: try a different approach, or tell the operator what is blocking you."
+
+// nudgeBudgetLeft reports whether another nudge may be sent for this turn.
+func (m *chatStallMonitor) nudgeBudgetLeft() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.nudgesSent < m.nudgeMax
+}
+
+// nextNudge returns the text for the next nudge, chosen by what tripped.
+func (m *chatStallMonitor) nextNudge(reason string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if strings.HasPrefix(reason, "stalled:repetition") && m.nudgesSent == 0 {
+		return askRepetitionNudgeMessage
+	}
+	i := m.nudgesSent
+	if i >= len(askStallNudgeMessages) {
+		i = len(askStallNudgeMessages) - 1
+	}
+	return askStallNudgeMessages[i]
+}
+
+// nudged records that a nudge was delivered: the trip is un-latched, the clocks restart, the repetition
+// history is cleared (the model gets a fresh slate), and the reply window now bounds the silence.
+func (m *chatStallMonitor) nudged() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.nudgesSent++
+	m.fired = false
+	m.probePending = true
+	m.lastActivity = m.now()
+	m.sigs = make(map[string][]time.Time)
+}
+
+// nudgeCount reports how many nudges this turn has used.
+func (m *chatStallMonitor) nudgeCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.nudgesSent
 }

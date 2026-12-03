@@ -1170,6 +1170,14 @@ func (s *Service) startConversationTurnOpts(ctx context.Context, tenantID, convI
 				attachments:            attachments,
 				onStreamEvent:          onStreamEvent,
 				stallNoProgressSeconds: settings.StallNoProgressWindowSeconds,
+				stall: askStallSettings{
+					NoToolSeconds:        settings.StallAskNoToolWindowSeconds,
+					ToolWedgeSeconds:     settings.StallAskToolWedgeSeconds,
+					RepetitionCount:      settings.StallRepetitionCount,
+					RepetitionSeconds:    settings.StallRepetitionWindowSeconds,
+					NudgeMax:             settings.StallNudgeMax,
+					NudgeReplyWindowSecs: settings.StallNudgeReplyWindowSeconds,
+				},
 				onPartial:              onPartial,
 				ledger:                 turnLedger,
 			})
@@ -1538,6 +1546,9 @@ type turnCollectOpts struct {
 	// stallNoProgressSeconds is the tenant's stall_no_progress_window_seconds read at dispatch time (0
 	// when unset).
 	stallNoProgressSeconds *int64
+	// stall is the rest of the tenant's Ask stall settings (no-tool window, tool-wedge window,
+	// repetition, nudge budget), read at dispatch time alongside stallNoProgressSeconds.
+	stall askStallSettings
 	// onPartial mirrors the running turn's collected text/reasoning into the acked assistant message
 	// row (throttled by the caller) so a client that lost the live stream — refresh, another tab.
 	onPartial func(text string, reasoning []string)
@@ -1904,6 +1915,7 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 	// Stall detection (ADR-ASK-1): a model that hangs mid-generation (no events) or loops on the same
 	// tool call trips the monitor, which aborts the serve session NOW and fails the turn with a clear.
 	monitor := newChatStallMonitor(c.modelRef, c.stallNoProgressSeconds)
+	monitor.configure(c.stall)
 	// AND TELL IT WHICH CALLS IT CANNOT JUDGE BY SILENCE.
 	if inProcessToolRunner(c.client) {
 		monitor.setLocallyBoundedTools(hostSuiteToolNames)
@@ -1979,6 +1991,12 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 				return turnAttemptResult{kind: turnToolWedge, text: finalText, reasoning: finalReasoning, wedgeTool: tool, err: fmt.Errorf("tool %s did not respond", tool)}
 			}
 			if reason := monitor.stallReason(); reason != "" {
+				// NUDGE BEFORE ABORT. A model that merely went quiet is often recovered by a hidden message into its
+				// live session (the same thing executions do); only when the budget is spent, or the adapter cannot take
+				// a mid-turn message, does the turn end.
+				if s.sendStallNudge(ctx, c, sid, monitor, reason) {
+					continue
+				}
 				// The model has stopped making progress: interrupt it NOW (the same abort the Stop button uses) and
 				// fail the turn with a clear, retryable message that names the model.
 				_ = c.client.AbortConversationSession(context.WithoutCancel(subCtx), sid)
