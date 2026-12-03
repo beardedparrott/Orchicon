@@ -47,6 +47,22 @@ func smokeAssess(e *apiv1.WorkerExecution) (smokeVerdict, string) {
 	return smokeWaiting, ""
 }
 
+// partsShowModel reports whether the execution's durable session transcript already holds something the
+// MODEL produced. Adapters append transcript parts as they work (antigravity's mapper.go records text,
+// reasoning and tool_use as each event arrives), and that is the activity the UI shows. The execution row's
+// output, token_usage and conversation are a different, later signal — smoke waited on those alone and did
+// not stop an antigravity run that was visibly active. user_message, session_info and system_prompt are
+// written at dispatch, BEFORE the model has answered, so they do not count.
+func partsShowModel(parts []*apiv1.ExecutionSessionPart) (string, bool) {
+	for _, p := range parts {
+		switch p.GetKind() {
+		case "text", "reasoning", "tool_use", "step_finish":
+			return p.GetKind(), true
+		}
+	}
+	return "", false
+}
+
 func hasFirstEvent(e *apiv1.WorkerExecution) bool {
 	if strings.TrimSpace(e.GetOutput()) != "" || e.GetTokenUsage() > 0 {
 		return true
@@ -59,6 +75,8 @@ func hasFirstEvent(e *apiv1.WorkerExecution) bool {
 type smokeAPI interface {
 	// executions returns the task's executions (any order) and the work item's bound workflow run id.
 	executions(ctx context.Context, taskID string) ([]*apiv1.WorkerExecution, string, error)
+	// sessionParts returns the execution's durable transcript so far (the mid-run activity signal).
+	sessionParts(ctx context.Context, execID string) ([]*apiv1.ExecutionSessionPart, error)
 	abortRun(ctx context.Context, runID, reason string) error
 	cancelExecution(ctx context.Context, execID, reason string) error
 }
@@ -89,6 +107,13 @@ func smokeWait(ctx context.Context, api smokeAPI, taskID string, seen map[string
 				execID = e.GetId()
 				if verdict, detail = smokeAssess(e); verdict != smokeWaiting {
 					break
+				}
+				// The row says nothing yet — ask the transcript, which fills in as the model works.
+				if parts, perr := api.sessionParts(ctx, execID); perr == nil {
+					if kind, ok := partsShowModel(parts); ok {
+						verdict, detail = smokeStarted, "first session event seen ("+kind+")"
+						break
+					}
 				}
 			}
 		}
@@ -152,6 +177,16 @@ func (p planeSmoke) executions(ctx context.Context, taskID string) ([]*apiv1.Wor
 	return resp.Msg.GetExecutions(), runID, nil
 }
 
+func (p planeSmoke) sessionParts(ctx context.Context, execID string) ([]*apiv1.ExecutionSessionPart, error) {
+	resp, err := p.cs.Executions.GetExecutionSession(ctx, connect.NewRequest(&apiv1.GetExecutionSessionRequest{
+		ExecutionId: execID, Limit: 50,
+	}))
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg.GetParts(), nil
+}
+
 func (p planeSmoke) abortRun(ctx context.Context, runID, reason string) error {
 	_, err := p.cs.Workflows.AbortWorkflow(ctx, connect.NewRequest(&apiv1.AbortWorkflowRequest{RunId: runID, Reason: reason}))
 	return err
@@ -174,7 +209,8 @@ func snapshotExecutions(ctx context.Context, api smokeAPI, taskID string) map[st
 	return seen
 }
 
-// smokeCleanupItems removes the work items a smoke run created, whatever state they ended in.
+// smokeCleanupItems REMOVES (hard-deletes) the work items a smoke run created, whatever state they ended
+// in — a soft delete would leave a cancelled row behind for every run.
 func smokeCleanupItems(ctx context.Context, cs *client.Clients, rep *report, extra []string) {
 	ids := map[string]bool{}
 	for _, it := range rep.items {
@@ -184,11 +220,36 @@ func smokeCleanupItems(ctx context.Context, cs *client.Clients, rep *report, ext
 		ids[id] = true
 	}
 	for id := range ids {
-		if _, err := cs.WorkItems.DeleteWorkItem(ctx, connect.NewRequest(&apiv1.DeleteWorkItemRequest{Id: id})); err != nil {
+		if _, err := cs.WorkItems.HardDeleteWorkItem(ctx, connect.NewRequest(&apiv1.HardDeleteWorkItemRequest{Id: id})); err != nil {
 			rep.cleanupFailures = append(rep.cleanupFailures, "work item "+id)
 		}
 	}
 	if len(rep.cleanupFailures) == 0 {
 		fmt.Printf("cleanup  : %d work item(s) removed (smoke)\n", len(ids))
 	}
+}
+
+// smokePlan creates the smoke run's work items: ONE flat top-level task per enabled adapter (no epic, no
+// sibling tasks), each a small stand-in for real work, run in LOCAL mode. That is one execution per adapter
+// type — the proof that every adapter still starts — instead of the matrix's eight tasks across local and
+// runtime. The full matrix remains the default; this is only what -smoke builds.
+func smokePlan(ctx context.Context, cs *client.Clients, rep *report, projectID string,
+	adapters []adapter, _ bool) ([]launchPlan, error) {
+
+	task := planEpic.tasks[0]
+	items := make([]workItem, 0, len(adapters))
+	for _, a := range adapters {
+		title := "[smoke " + a.kind + "] " + task.title
+		id, err := createWorkItemWithAC(ctx, cs, projectID, "", apiv1.WorkItemKind_WORK_ITEM_KIND_TASK,
+			title, "Smoke-test task: only needs to start, then it is cancelled.", numberedAC(task.ac))
+		if err != nil {
+			return nil, fmt.Errorf("create the %s smoke task: %w", a.kind, err)
+		}
+		it := workItem{id: id, title: title, status: "WORK_ITEM_STATUS_PENDING"}
+		rep.items = append(rep.items, it)
+		items = append(items, it)
+	}
+	fmt.Printf("smoke    : %d work item(s) created, one per adapter (no epic, no task plan)\n", len(items))
+	// localOnly=true is what makes this one-per-adapter: it round-robins a task onto each adapter, local.
+	return assignMatrixSlots(items, adapters, true), nil
 }
