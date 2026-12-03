@@ -1187,9 +1187,18 @@ This is the part worth reading before you grant anything.
 
 You should never be left watching a spinner:
 
-- **A stall is nudged first.** A worker that is generating text or calling tools
-  gets an advisory probe sent into its live session; only total silence or an
-  unbroken loop escalates to an abort.
+- **A stall is nudged first — in Ask too.** A worker that is generating text or
+  calling tools gets an advisory probe sent into its live session; only total silence
+  or an unbroken loop escalates to an abort. An Ask turn that goes silent, or repeats
+  the same tool call, now gets the same treatment: a **hidden** message is sent into
+  the live session (it never appears in the chat) asking the model to carry on or say
+  what is blocking it. If it answers, the turn simply continues. Only when the nudges
+  are spent, or the adapter cannot take a message mid-turn, is the turn stopped with a
+  retryable error. Tune it in **Settings → Defaults → Recovery stall parameters**:
+  *Nudge max* and *Nudge reply window* (Ask defaults: 2 nudges, 120 s), *Repetition
+  count / window*, and the Ask-only *silence with no tool open* (default 300 s) and
+  *tool wedge* (default 120 s) windows. Blank = default, 0 = that check off. The
+  `ORCHICON_ASK_STALL_*` environment variables still override Settings.
 - **A dropped connection keeps the turn.** A lost stream shows "Connection lost —
   still working…" and completion is resolved by the message poll, which works
   across socket drops, refreshes and other devices.

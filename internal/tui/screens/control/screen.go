@@ -1001,6 +1001,8 @@ func (m *Model) detail(ctx context.Context, src, id string) (string, []kit2.Fiel
 			{Key: "stall nudge reply window", Value: fmtStallDim(s.StallNudgeReplyWindowSeconds, 300)},
 			{Key: "stall nudge cooldown", Value: fmtStallDim(s.StallNudgeCooldownSeconds, 60)},
 			{Key: "stall tool-hang", Value: fmtStallDim(s.StallToolHangSeconds, 900)},
+			{Key: "ask stall no-tool", Value: fmtStallDim(s.StallAskNoToolWindowSeconds, 300)},
+			{Key: "ask stall tool-wedge", Value: fmtStallDim(s.StallAskToolWedgeSeconds, 120)},
 			{Key: "exec reap grace", Value: screenkit.FmtInt64(s.GetExecutionReapGraceSeconds()) + "s"},
 			{Key: "exec reap failures", Value: screenkit.FmtInt(int(s.GetExecutionReapConsecutiveFailures()))},
 			{Key: "default budget overrides", Value: s.GetDefaultBudgetOverrides()},
@@ -1494,6 +1496,8 @@ func (m *Model) settingsForm() *kit2.Form {
 		kit2.FieldSpec{Name: "stall_nudge_reply_window_seconds", Label: "Stall nudge reply window (s; blank=def 0=off)", Kind: kit2.KNumber, Initial: stallDimInitial(s.StallNudgeReplyWindowSeconds)},
 		kit2.FieldSpec{Name: "stall_nudge_cooldown_seconds", Label: "Stall nudge cooldown (s; blank=def 0=off)", Kind: kit2.KNumber, Initial: stallDimInitial(s.StallNudgeCooldownSeconds)},
 		kit2.FieldSpec{Name: "stall_tool_hang_seconds", Label: "Stall tool-hang window (s; blank=def 0=off)", Kind: kit2.KNumber, Initial: stallDimInitial(s.StallToolHangSeconds)},
+		kit2.FieldSpec{Name: "stall_ask_no_tool_window_seconds", Label: "Ask stall no-tool window (s; blank=def 0=off)", Kind: kit2.KNumber, Initial: stallDimInitial(s.StallAskNoToolWindowSeconds)},
+		kit2.FieldSpec{Name: "stall_ask_tool_wedge_seconds", Label: "Ask stall tool-wedge window (s; blank=def 0=off)", Kind: kit2.KNumber, Initial: stallDimInitial(s.StallAskToolWedgeSeconds)},
 		kit2.FieldSpec{Name: "execution_reap_grace_seconds", Label: "Exec reap grace (s)", Kind: kit2.KNumber, Initial: num(s.GetExecutionReapGraceSeconds())},
 		kit2.FieldSpec{Name: "execution_reap_consecutive_failures", Label: "Exec reap consecutive failures", Kind: kit2.KNumber, Initial: i32(s.GetExecutionReapConsecutiveFailures())},
 		// --- Execution budget gates ---
@@ -1585,6 +1589,8 @@ func (m *Model) settingsForm() *kit2.Form {
 		out.StallNudgeReplyWindowSeconds = optI64(v["stall_nudge_reply_window_seconds"])
 		out.StallNudgeCooldownSeconds = optI64(v["stall_nudge_cooldown_seconds"])
 		out.StallToolHangSeconds = optI64(v["stall_tool_hang_seconds"])
+		out.StallAskNoToolWindowSeconds = optI64(v["stall_ask_no_tool_window_seconds"])
+		out.StallAskToolWedgeSeconds = optI64(v["stall_ask_tool_wedge_seconds"])
 		out.MaxToolOutputBytes = optI64(v["max_tool_output_bytes"])
 		out.ContextEditingKeepToolCalls = optI32(v["context_editing_keep_tool_calls"])
 		// Full-form save: every nullable field left blank is named in clearFields so the server
@@ -1600,6 +1606,8 @@ func (m *Model) settingsForm() *kit2.Form {
 			"stall_nudge_reply_window_seconds",
 			"stall_nudge_cooldown_seconds",
 			"stall_tool_hang_seconds",
+			"stall_ask_no_tool_window_seconds",
+			"stall_ask_tool_wedge_seconds",
 			"max_tool_output_bytes",
 			"context_editing_keep_tool_calls",
 			"execution_retention_keep",

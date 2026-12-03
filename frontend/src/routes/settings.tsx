@@ -481,6 +481,8 @@ function DefaultsTab() {
   const [draftNudgeReplyWindow, setDraftNudgeReplyWindow] = useState("");
   const [draftNudgeCooldown, setDraftNudgeCooldown] = useState("");
   const [draftToolHang, setDraftToolHang] = useState("");
+  const [draftAskNoTool, setDraftAskNoTool] = useState("");
+  const [draftAskToolWedge, setDraftAskToolWedge] = useState("");
   const [draftBudgetTokens, setDraftBudgetTokens] = useState("");
   const [draftBudgetCost, setDraftBudgetCost] = useState("");
   const [draftBudgetWallClock, setDraftBudgetWallClock] = useState("");
@@ -529,6 +531,8 @@ function DefaultsTab() {
       setDraftNudgeReplyWindow(String(settings.stallNudgeReplyWindowSeconds ?? ""));
       setDraftNudgeCooldown(String(settings.stallNudgeCooldownSeconds ?? ""));
       setDraftToolHang(String(settings.stallToolHangSeconds ?? ""));
+      setDraftAskNoTool(String(settings.stallAskNoToolWindowSeconds ?? ""));
+      setDraftAskToolWedge(String(settings.stallAskToolWedgeSeconds ?? ""));
       const budget = parseBudgetDefaults(settings.defaultBudgetOverrides);
       setDraftBudgetTokens(budget.tokens);
       setDraftBudgetCost(budget.costUsd);
@@ -599,6 +603,8 @@ function DefaultsTab() {
     markClear("stall_nudge_reply_window_seconds", draftNudgeReplyWindow);
     markClear("stall_nudge_cooldown_seconds", draftNudgeCooldown);
     markClear("stall_tool_hang_seconds", draftToolHang);
+    markClear("stall_ask_no_tool_window_seconds", draftAskNoTool);
+    markClear("stall_ask_tool_wedge_seconds", draftAskToolWedge);
     markClear("max_tool_output_bytes", draftMaxToolOutputBytes);
     markClear("context_editing_keep_tool_calls", draftKeepToolCalls);
     markClear("execution_retention_keep", draftRetentionKeep);
@@ -617,6 +623,8 @@ function DefaultsTab() {
           stallNudgeReplyWindowSeconds: optBigInt(draftNudgeReplyWindow),
           stallNudgeCooldownSeconds: optBigInt(draftNudgeCooldown),
           stallToolHangSeconds: optBigInt(draftToolHang),
+          stallAskNoToolWindowSeconds: optBigInt(draftAskNoTool),
+          stallAskToolWedgeSeconds: optBigInt(draftAskToolWedge),
           defaultBudgetOverrides: buildBudgetDefaults(
             draftBudgetTokens,
             draftBudgetCost,
@@ -717,7 +725,9 @@ function DefaultsTab() {
           <CardHeader>
             <CardTitle>Recovery stall parameters</CardTitle>
             <CardDescription>
-              Per-execution stall detection thresholds. Leave a field blank to use
+              Stall detection thresholds for executions and Ask conversations. A stalled Ask
+              turn is nudged first (hidden from the chat) and only aborted once the nudges are
+              spent. Leave a field blank to use
               its env-var override or built-in default; set 0 to disable that check.
               Negative values are rejected.
             </CardDescription>
@@ -761,14 +771,14 @@ function DefaultsTab() {
               />
               <StallField
                 label="Nudge max"
-                description="Max nudges to a live session before an advisory stall escalates to a kill + recovery. Blank = default (4); 0 = disabled."
+                description="Max nudges to a live session before an advisory stall escalates to a kill + recovery. Blank = default (4; Ask conversations 2); 0 = disabled."
                 value={draftNudgeMax}
                 onChange={setDraftNudgeMax}
                 placeholder="4"
               />
               <StallField
                 label="Nudge reply window (seconds)"
-                description="How long a nudge waits for the worker to break the pattern before the next trip escalates. Blank = default (300); 0 = disabled."
+                description="How long a nudge waits for the worker to break the pattern before the next trip escalates. Blank = default (300; Ask conversations 120); 0 = disabled."
                 value={draftNudgeReplyWindow}
                 onChange={setDraftNudgeReplyWindow}
                 placeholder="300"
@@ -786,6 +796,20 @@ function DefaultsTab() {
                 value={draftToolHang}
                 onChange={setDraftToolHang}
                 placeholder="900"
+              />
+              <StallField
+                label="Ask: silence with no tool open (seconds)"
+                description="How long an Ask turn may produce nothing while no tool is running before it is nudged, then aborted. Blank = default (300); 0 = disabled."
+                value={draftAskNoTool}
+                onChange={setDraftAskNoTool}
+                placeholder="300"
+              />
+              <StallField
+                label="Ask: tool wedge (seconds)"
+                description="How long an Ask tool call may stay open with no events before the session is recycled. Blank = default (120); 0 = disabled."
+                value={draftAskToolWedge}
+                onChange={setDraftAskToolWedge}
+                placeholder="120"
               />
             </div>
           </CardContent>

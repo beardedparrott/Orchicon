@@ -30,6 +30,8 @@ describe("Defaults tab stall settings semantics and save payload", () => {
     ["stallNudgeReplyWindowSeconds", "stall_nudge_reply_window_seconds"],
     ["stallNudgeCooldownSeconds", "stall_nudge_cooldown_seconds"],
     ["stallToolHangSeconds", "stall_tool_hang_seconds"],
+    ["stallAskNoToolWindowSeconds", "stall_ask_no_tool_window_seconds"],
+    ["stallAskToolWedgeSeconds", "stall_ask_tool_wedge_seconds"],
   ] as const;
 
   it("never coerces blank stall fields to 0 in DefaultsTab.handleSave", () => {
