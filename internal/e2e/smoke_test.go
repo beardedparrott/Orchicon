@@ -47,6 +47,7 @@ type fakeSmoke struct {
 	aborted   []string
 	cancelled []string
 	n         int
+	parts     []*apiv1.ExecutionSessionPart // the transcript every poll returns
 }
 
 func (f *fakeSmoke) executions(context.Context, string) ([]*apiv1.WorkerExecution, string, error) {
@@ -58,6 +59,11 @@ func (f *fakeSmoke) executions(context.Context, string) ([]*apiv1.WorkerExecutio
 	}
 	f.n++
 	return f.polls[i], f.runID, nil
+}
+func (f *fakeSmoke) sessionParts(context.Context, string) ([]*apiv1.ExecutionSessionPart, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.parts, nil
 }
 func (f *fakeSmoke) abortRun(_ context.Context, id, _ string) error {
 	f.mu.Lock()
@@ -122,5 +128,71 @@ func TestSmokeWaitStartedButUnstoppableIsAFailure(t *testing.T) {
 	res := smokeWait(context.Background(), f, "task", nil, time.Second, time.Millisecond)
 	if res.ok || !strings.Contains(res.detail, "COULD NOT BE STOPPED") {
 		t.Fatalf("res = %+v", res)
+	}
+}
+
+func part(kind string) *apiv1.ExecutionSessionPart { return &apiv1.ExecutionSessionPart{Kind: kind} }
+
+// THE BUG: antigravity writes transcript parts while it works but fills the execution row's output,
+// tokens and conversation only at the end, so a row-only check never saw the activity the UI shows.
+func TestSmokeWaitStartsOnSessionPartWhileRowIsStillEmpty(t *testing.T) {
+	f := &fakeSmoke{runID: "run1",
+		polls: [][]*apiv1.WorkerExecution{{exec("new", apiv1.ExecutionStatus_EXECUTION_STATUS_RUNNING)}},
+		parts: []*apiv1.ExecutionSessionPart{part("user_message"), part("session_info"), part("reasoning")}}
+	res := smokeWait(context.Background(), f, "task", map[string]bool{}, 2*time.Second, 10*time.Millisecond)
+	if !res.ok || !strings.Contains(res.detail, "reasoning") {
+		t.Fatalf("result = %+v", res)
+	}
+	if len(f.aborted) != 1 || len(f.cancelled) != 1 || f.cancelled[0] != "new" {
+		t.Errorf("not stopped: aborted=%v cancelled=%v", f.aborted, f.cancelled)
+	}
+}
+
+// Parts written at dispatch (before the model answered) are not a first event.
+func TestSmokeWaitIgnoresDispatchTimeParts(t *testing.T) {
+	f := &fakeSmoke{runID: "run1",
+		polls: [][]*apiv1.WorkerExecution{{exec("new", apiv1.ExecutionStatus_EXECUTION_STATUS_RUNNING)}},
+		parts: []*apiv1.ExecutionSessionPart{part("user_message"), part("session_info"), part("system_prompt")}}
+	res := smokeWait(context.Background(), f, "task", map[string]bool{}, 150*time.Millisecond, 20*time.Millisecond)
+	if res.ok {
+		t.Fatalf("dispatch-time parts must not pass: %+v", res)
+	}
+}
+
+func TestPartsShowModel(t *testing.T) {
+	for _, k := range []string{"text", "reasoning", "tool_use", "step_finish"} {
+		if _, ok := partsShowModel([]*apiv1.ExecutionSessionPart{part(k)}); !ok {
+			t.Errorf("%s should count", k)
+		}
+	}
+	for _, k := range []string{"user_message", "session_info", "system_prompt", "step_start", "error", "compacted"} {
+		if _, ok := partsShowModel([]*apiv1.ExecutionSessionPart{part(k)}); ok {
+			t.Errorf("%s should not count", k)
+		}
+	}
+}
+
+// Smoke runs ONE execution per adapter type, all local: smokePlan hands assignMatrixSlots one task per
+// adapter with localOnly=true.
+func TestSmokePlacesOneLocalTaskPerAdapter(t *testing.T) {
+	four := []adapter{{kind: "orchicon"}, {kind: "claude"}, {kind: "antigravity"}, {kind: "opencode"}}
+	items := []workItem{{id: "a"}, {id: "b"}, {id: "c"}, {id: "d"}}
+	plan := assignMatrixSlots(items, four, true)
+	if len(plan) != 4 {
+		t.Fatalf("plan has %d slots, want 4", len(plan))
+	}
+	seen := map[string]bool{}
+	for _, p := range plan {
+		if seen[p.adapter.kind] {
+			t.Errorf("%s appears twice", p.adapter.kind)
+		}
+		seen[p.adapter.kind] = true
+		if p.mode != apiv1.ExecutionMode_EXECUTION_MODE_LOCAL {
+			t.Errorf("%s runs %v, want local", p.adapter.kind, p.mode)
+		}
+	}
+	one := assignMatrixSlots([]workItem{{id: "x"}}, []adapter{{kind: "antigravity"}}, true)
+	if len(one) != 1 || one[0].adapter.kind != "antigravity" {
+		t.Errorf("antigravity-only plan = %+v", one)
 	}
 }

@@ -45,7 +45,7 @@ func Run(args []string) error {
 		launchOnly = fs.Bool("launch-only", false,
 			"skip setup and launch the tasks already in -project (re-pointing each at a different adapter)")
 		smoke = fs.Bool("smoke", false,
-			"launch each task, wait for the execution's FIRST EVENT, cancel it, record a pass, then remove the work items (implies -launch)")
+			"run the Ask conversations as usual, then create ONE work item per adapter (local), launch each, wait for the execution's FIRST EVENT, cancel it, record a pass, then remove the item (implies -launch)")
 		smokeWindow = fs.Duration("smoke-window", 3*time.Minute, "with -smoke: how long to wait for the first event before failing the row")
 		cleanupOnly = fs.Bool("cleanup-only", false,
 			"remove what an EARLIER run left in -project: its work items, the per-adapter workflows and its workers")
@@ -233,6 +233,12 @@ func Run(args []string) error {
 		}
 	}
 
+	// SMOKE KEEPS THE ASK CONVERSATIONS (step 1) BUT NOT THE PLAN: instead of the epic and its eight tasks,
+	// runLaunches creates ONE work item per adapter and starts ONE execution for each.
+	if c.smoke {
+		return runLaunches(ctx, cs, rep, projectID2, adapters, c)
+	}
+
 	// 2 — the epic and its eight tasks (2 per adapter across all 4 adapters: local + runtime),
 	// created by us. The Ask is exercised in step 1; it does not own the plan, because a model that
 	// answers with a clarifying question leaves the matrix with nothing to run.
@@ -273,8 +279,17 @@ func runLaunches(ctx context.Context, cs *client.Clients, rep *report, projectID
 		return fmt.Errorf("no per-adapter workflows known for project %s — run the setup pass (which creates "+
 			"them) without -launch-only first", projectID)
 	}
-	plan, err := discoverLaunchPlan(ctx, cs, projectID, adapters, c.localOnly)
+	var plan []launchPlan
+	var err error
+	if c.smoke {
+		plan, err = smokePlan(ctx, cs, rep, projectID, adapters, c.localOnly)
+	} else {
+		plan, err = discoverLaunchPlan(ctx, cs, projectID, adapters, c.localOnly)
+	}
 	if err != nil {
+		if c.smoke {
+			smokeCleanupItems(context.WithoutCancel(ctx), cs, rep, nil)
+		}
 		return err
 	}
 	var launched []string
