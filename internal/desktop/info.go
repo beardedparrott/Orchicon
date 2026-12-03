@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/beardedparrott/orchicon/internal/controlport"
+	"github.com/beardedparrott/orchicon/internal/localtls"
 )
 
 // UnknownInstance is the instance reported when the configured plane URL's port is not one of the
@@ -82,7 +83,7 @@ const planeVersionTimeout = 2 * time.Second
 // (internal/api/api.go: plain {"version":"<tag>"} JSON next to /healthz).
 func FetchPlaneTag(ctx context.Context, planeURL string, client *http.Client) (string, error) {
 	if client == nil {
-		client = http.DefaultClient
+		client = localtls.HTTPClient("", planeVersionTimeout)
 	}
 	ctx, cancel := context.WithTimeout(ctx, planeVersionTimeout)
 	defer cancel()

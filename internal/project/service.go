@@ -639,13 +639,46 @@ func (s *Service) ListProjectFiles(ctx context.Context, req *connect.Request[api
 
 	parentPath, dirName, entries, err := listDirectory(rootDir, req.Msg.Subpath)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("list directory: %w", err))
+		if errors.Is(err, errOutsideRoot) {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("path is outside the project directory"))
+		}
+		return nil, connect.NewError(connect.CodeInternal, errors.New("list directory failed"))
 	}
 	return connect.NewResponse(&apiv1.ListProjectFilesResponse{
 		ParentPath: parentPath,
 		DirName:    dirName,
 		Entries:    entries,
 	}), nil
+}
+
+// ReadProjectFile returns one file's bytes, hard-contained to the project's project_dir
+// (no dir_path escape hatch, by operator policy). See readProjectFile for the rules.
+func (s *Service) ReadProjectFile(ctx context.Context, req *connect.Request[apiv1.ReadProjectFileRequest]) (*connect.Response[apiv1.ReadProjectFileResponse], error) {
+	tenantID, err := requireTenant(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if req.Msg.Id == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id must not be empty"))
+	}
+	ttx, err := s.pool.BeginTenantTx(ctx, tenantID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	defer ttx.Rollback(ctx)
+
+	p, err := db.GetProject(ctx, ttx.Tx, tenantID, req.Msg.Id)
+	if err != nil {
+		return nil, mapDBError(err)
+	}
+	if err := ttx.Commit(ctx); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("commit: %w", err))
+	}
+	resp, err := readProjectFile(p.ProjectDir, req.Msg.Path)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(resp), nil
 }
 
 // parseProjectEvent decodes the JSON event payload from the outbox/NATS into a ProjectEvent proto

@@ -233,7 +233,7 @@ func buildSlashRegistry(m *App) *slashRegistry {
 		Run: func(m *App, _ []string) tea.Cmd {
 			if m.diffOpen {
 				m.closeDiffPane()
-				m.dock.SetNotice("diff rail closed (d or /diff toggles)")
+				m.dock.SetNotice("diff rail closed (ctrl+d or /diff toggles)")
 				return nil
 			}
 			if kind, id := m.diffOwner(); kind == diffs.NoneOwner || id == diffs.NoneOwner {
@@ -241,7 +241,27 @@ func buildSlashRegistry(m *App) *slashRegistry {
 				return nil
 			}
 			cmd := m.openDiffPane()
-			m.dock.SetNotice("diff rail open (d or /diff toggles; ctrl+d is never bound)")
+			m.dock.SetNotice("diff rail open (ctrl+d or /diff toggles; j/k scroll, esc closes)")
+			return cmd
+		},
+	})
+	add(SlashCommand{
+		// THE FILE RAIL FROM THE COMPOSER: `/files` is how the operator opens it while they are typing,
+		// where a printable `f` cannot be a chord. `f`/`shift+f` from CONTENT FOCUS is the other half.
+		Name: "/files", Usage: "/files",
+		Desc: "toggle the right file rail for the active project",
+		Run: func(m *App, _ []string) tea.Cmd {
+			if m.fileOpen {
+				m.closeFileRail()
+				m.dock.SetNotice("file rail closed (f from the content or /files toggles)")
+				return nil
+			}
+			if m.fileRailProjectID() == "" {
+				m.dock.SetNotice("no project here — scope a project (/project) or open a conversation with one")
+				return nil
+			}
+			cmd := m.openFileRail()
+			m.dock.SetNotice("file rail open (f from the content toggles; ctrl+shift+left/right step, ctrl+shift+down resets)")
 			return cmd
 		},
 	})

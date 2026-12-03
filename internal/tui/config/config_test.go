@@ -296,7 +296,9 @@ func cfgWithToken(tok string) *Config {
 func TestSaveReplacesTheFileInsteadOfTruncatingIt(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, FileName)
-	if err := Save(path, cfgWithToken("first")); err != nil {
+	firstCfg := cfgWithToken("first")
+	firstCfg.Theme = "first-theme"
+	if err := Save(path, firstCfg); err != nil {
 		t.Fatalf("save: %v", err)
 	}
 
@@ -309,11 +311,13 @@ func TestSaveReplacesTheFileInsteadOfTruncatingIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
-	if !strings.Contains(string(before), "first") {
+	if !strings.Contains(string(before), "first-theme") {
 		t.Fatalf("fixture: the held handle did not read the first document:\n%s", before)
 	}
 
-	if err := Save(path, cfgWithToken("second")); err != nil {
+	secondCfg := cfgWithToken("second")
+	secondCfg.Theme = "second-theme"
+	if err := Save(path, secondCfg); err != nil {
 		t.Fatalf("second save: %v", err)
 	}
 
@@ -324,7 +328,7 @@ func TestSaveReplacesTheFileInsteadOfTruncatingIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("re-read: %v", err)
 	}
-	if !strings.Contains(string(after), "first") {
+	if !strings.Contains(string(after), "first-theme") {
 		t.Fatalf("the handle opened before the save now reads the NEW document — the save truncated "+
 			"the file in place instead of replacing it, which is exactly the window in which a "+
 			"second orch process can read a half-written config:\n%s", after)

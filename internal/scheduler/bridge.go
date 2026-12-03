@@ -65,10 +65,28 @@ type ExecutionManifest struct {
 	// StallToolHangSeconds is the in-flight tool-hang watchdog window (D6): a tool call with no events
 	// for longer than this is cancelled natively (synthesized `cancelled:` tool result +.
 	StallToolHangSeconds *int64
+	// MaxToolOutputBytes is the per-tool-result cap (bytes) applied before a result re-enters context —
+	// the single largest lever on per-turn context, because every byte kept is re-sent on every
+	// subsequent turn.
+	//
+	// It travels in the manifest rather than being read from the environment at the call site so the
+	// operator's Settings value and the adapters cannot disagree: both engines (opencode + native) resolve
+	// it from here. nil = fall back to ORCHICON_MAX_TOOL_OUTPUT_BYTES, then the built-in default.
+	MaxToolOutputBytes *int64
+	// ContextEditingKeepToolCalls is how many of the newest tool results stay verbatim before older ones are
+	// stubbed. nil/0 = disabled. Resolved from the tenant COLUMN, so the operator's Settings value and the
+	// adapters cannot disagree.
+	ContextEditingKeepToolCalls *int32
 
 	// SequenceContinue (opt-in, DEFAULT OFF) marks this execution as part of a sequence chain.
 	SequenceContinue      bool
 	ContinueFromSessionID string
+	// TranscriptStartSeq is the NEXT free durable-transcript seq for a RESUMED session (a follow-up). A
+	// session numbers its execution_session_parts from 1, and the insert is ON CONFLICT DO NOTHING — so a
+	// resumed session that starts at 1 again has every part (the user's question, the reply, tool calls)
+	// silently dropped against the original run's rows, and the UI shows "worker is responding" forever.
+	// Zero means a fresh run (numbering starts at 1).
+	TranscriptStartSeq int64
 }
 
 // ExecutionCallbacks are the status callbacks the adapter bridge uses to inform the TaskReconciler
@@ -412,6 +430,18 @@ type UsageRecord struct {
 	// SessionID carries the Ask Orchicon conversation id for Ask attribution — a chat turn has no
 	// execution/task/project row to attribute through.
 	SessionID string
+	// Billing is the usage regime this sample was charged under: db.BillingPlanQuota for a turn covered
+	// by a subscription plan, "" for a metered per-token call. An adapter that KNOWS its call was not
+	// billed per token sets it so the cost explorer can say "included in plan" instead of "$0.0000".
+	// Left empty by every adapter that does not know — the default is metered, which is what the
+	// pricing resolver then prices from the catalog.
+	Billing string
+	// ContextTokens is the adapter's OWN report of how full the model's context window is after this
+	// sample, when it reports one (agy's `usage_update.used`). Zero means "not reported" — every
+	// adapter whose per-step usage row already IS the request size leaves it zero and clients fall
+	// back to the row's input side. See db.UsageRecordRow.ContextTokens for why it must not be
+	// inferred from the token counts.
+	ContextTokens int64
 }
 
 // UsageRecorderFunc records a usage sample.
@@ -464,4 +494,38 @@ type PolicyEvaluator interface {
 // WorkerExecution immediately after creating it (docs/03 §8 invariant #1.
 type TaskDispatcher interface {
 	DispatchTask(ctx context.Context, taskID, stepRunID string) error
+}
+
+// SeqBefore converts a manifest's TranscriptStartSeq (the next free seq; 0 = fresh run) into the value a
+// session's pre-increment counter must hold so its first recorded part lands exactly on that seq.
+func SeqBefore(startSeq int64) int64 {
+	if startSeq <= 1 {
+		return 0
+	}
+	return startSeq - 1
+}
+
+// RecordFollowUpQuestion writes the user's follow-up as a durable user_message part at opts.StartSeq so the
+// session chat shows the bubble immediately (opencode does the same), and returns the next free seq — the
+// value a resumed session must start numbering from. A nil store or a failed write is non-fatal: it returns
+// the seq unchanged so the reply still has a free slot.
+func RecordFollowUpQuestion(ctx context.Context, store SessionStoreFunc, opts ContinueSessionOpts) (next int64, err error) {
+	seq := opts.StartSeq
+	if seq <= 0 {
+		seq = 1
+	}
+	if store == nil {
+		return seq, nil
+	}
+	part := db.SessionPart{
+		ExecutionID: opts.ExecutionID,
+		TenantID:    opts.TenantID,
+		Seq:         seq,
+		Kind:        db.SessionPartUserMessage,
+		Payload:     db.MarshalPartPayload(map[string]any{"text": opts.Message, "source": "follow_up"}),
+	}
+	if err := store(ctx, opts.ExecutionID, opts.TenantID, []db.SessionPart{part}); err != nil {
+		return seq, err
+	}
+	return seq + 1, nil
 }

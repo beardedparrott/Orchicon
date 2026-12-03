@@ -85,6 +85,11 @@ type Adapter struct {
 	// (guarded by mu).
 	consecutiveSessionErrors int
 
+	// hostServeRepairs counts host-serve repairs within this process's life, bounded by
+	// sessionRepairBudget. The HOST serve is shared by every in-process execution, so an unbounded
+	// recycle loop here would restart the plane's only serve indefinitely.
+	hostServeRepairs int
+
 	// infraModelTurnRecycles counts runtime-container recycles performed for the infra-model-turn class
 	// (a model call that couldn't reach the model API at the socket/transport layer) within a SINGLE.
 	infraModelTurnRecycles int
@@ -357,6 +362,12 @@ func RuntimeServeConfig(imageTag, projectDir, workflowRunID string, planeEnv map
 		projectRoot = filepath.Dir(filepath.Dir(projectDir))
 	}
 	opts.ProjectDir = projectRoot
+	// The step workers' prompts ride FILES under the run-state directory (<project>/.orchicon/<run>/,
+	// gitignored, inside the project mount at the same path), not the config text: the config is one
+	// env string and five full prompts overflowed Linux's 128 KiB per-string limit.
+	if projectRoot != "" && workflowRunID != "" {
+		opts.AgentFilesDir = filepath.Join(projectRoot, ".orchicon", workflowRunID, "agents")
+	}
 	opts.WorktreeDir = projectDir
 	if opts.WorktreeDir == "" {
 		opts.WorktreeDir = os.Getenv("ORCHICON_WORKTREE_DIR")
@@ -785,7 +796,7 @@ func (a *Adapter) parseEvent(ctx context.Context, execRow db.ExecutionRow, manif
 
 		// Cap tool OUTPUT before it is streamed to the UI / persisted into the durable transcript (which a
 		// follow-up or a recovery-resumed session re-seeds as context).
-		outStr = capToolOutput(outStr, executionDir(manifest), execID, callID)
+		outStr = capToolOutput(outStr, executionDir(manifest), execID, callID, resolveMaxToolOutputBytes(manifest))
 
 		// Diff pipeline: record the file edits this tool made BEFORE any early-break branch below — notably
 		// the `write` artifact path.
@@ -1133,6 +1144,18 @@ const maxToolOutputBytesDefault = 128 * 1024 // 128 KiB ≈ ~30k tokens
 // (cap - marker) * ratio / (ratio+1) bytes.
 const toolOutputOffloadRatio = 2 // head:tail = 2:1 — the decision part outweighs the error tail
 
+// resolveMaxToolOutputBytes applies the precedence: the OPERATOR'S SETTING (manifest → tenant settings)
+// first, then the env var, then the built-in default. The manifest wins so the Settings value and both
+// engines agree — the value is delivered per execution rather than read from the environment at the call
+// site, which is what keeps settings and behaviour in step.
+func resolveMaxToolOutputBytes(m scheduler.ExecutionManifest) int {
+	if m.MaxToolOutputBytes != nil && *m.MaxToolOutputBytes > 0 {
+		return int(*m.MaxToolOutputBytes)
+	}
+	return maxToolOutputBytes()
+}
+
+// maxToolOutputBytes is the env/default fallback, used when no manifest value was resolved.
 func maxToolOutputBytes() int {
 	if v := os.Getenv("ORCHICON_MAX_TOOL_OUTPUT_BYTES"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
@@ -1179,8 +1202,10 @@ func offloadToolOutput(projectDir, execID, callID string, full string) string {
 
 // capToolOutput truncates a tool output to maxToolOutputBytes (128k default), keeping the HEAD (the
 // decision/summary part) + a truncation marker + the TAIL (the error/stack part.
-func capToolOutput(s, projectDir, execID, callID string) string {
-	limit := maxToolOutputBytes()
+func capToolOutput(s, projectDir, execID, callID string, limit int) string {
+	if limit <= 0 {
+		limit = maxToolOutputBytes()
+	}
 	if limit < 1 || len(s) <= limit {
 		return s
 	}
@@ -1229,7 +1254,7 @@ func (a *Adapter) capPartOutput(part any, execID, projectDir string) any {
 		return part
 	}
 	callID, _ := m["callID"].(string)
-	capped := capToolOutput(out, projectDir, execID, callID)
+	capped := capToolOutput(out, projectDir, execID, callID, maxToolOutputBytes())
 	if capped == out {
 		return part
 	}
@@ -1401,6 +1426,41 @@ func isInfraModelTurnError(msg string) bool {
 	return false
 }
 
+// isSessionStoreFailure reports whether a model-turn failure is the opencode SESSION STORE failing to
+// execute a statement — the serve is UP (its /global/health answers) but its SQLite store is unusable,
+// so every session operation faults.
+//
+// WHY ITS OWN CLASS. isInfraModelTurnError deliberately matches only socket/transport terms, because a
+// provider status/auth/quota rejection must never be read as infra. A store failure is neither: it is a
+// BROKEN LOCAL STORE, which no amount of retrying the same serve can fix. Leaving it in the generic
+// (recycleOnWedgedServe) path is what made it unrepairable: that path is container-only, so on a LOCAL
+// run it killed nothing and every retry re-hammered the same bad store — the observed 46ms / 0-token
+// executions on this plane.
+//
+// This is the field class ARCHITECTURE.md:1212 names ("a session store that errored with `Failed to
+// execute statement`"), so the signature is not invented here.
+func isSessionStoreFailure(msg string) bool {
+	if msg == "" {
+		return false
+	}
+	m := strings.ToLower(msg)
+	for _, term := range []string{
+		"failed to execute statement",
+		"database is locked",
+		"database disk image is malformed",
+		"sqlite_constraint",
+		"no such table",
+		"no such column",
+		"disk i/o error",
+		"sqlite_busy",
+	} {
+		if strings.Contains(m, term) {
+			return true
+		}
+	}
+	return false
+}
+
 // sessionRecycleMetrics holds the OTel counter for runtime-container recycles by reason.
 type sessionRecycleMetrics struct {
 	ensureOnce sync.Once
@@ -1428,9 +1488,10 @@ func (m *sessionRecycleMetrics) record(reason string, exhausted bool) {
 	}
 }
 
-func (m *sessionRecycleMetrics) recordInfraSessionCreate()   { m.record("infra_session_create", false) }
-func (m *sessionRecycleMetrics) recordWedgedConsecutive()    { m.record("wedged_consecutive", false) }
-func (m *sessionRecycleMetrics) recordInfraModelTurn(v bool) { m.record("infra_model_turn", v) }
+func (m *sessionRecycleMetrics) recordInfraSessionCreate()    { m.record("infra_session_create", false) }
+func (m *sessionRecycleMetrics) recordWedgedConsecutive()     { m.record("wedged_consecutive", false) }
+func (m *sessionRecycleMetrics) recordInfraModelTurn(v bool)  { m.record("infra_model_turn", v) }
+func (m *sessionRecycleMetrics) recordHostServeRepair(v bool) { m.record("host_serve_repair", v) }
 
 // sessionRecycleMetricsSingleton is the shared instance for the recycle counters (single instrument
 // instance avoids duplicate-instrument churn on the OTel Meter).

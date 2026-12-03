@@ -34,7 +34,7 @@ export function useStreamProjectEvents(
 
   return useStream({
     name: "project-events",
-    stream: (req) => projectClient.streamProjectEvents(req),
+    stream: (req, opts) => projectClient.streamProjectEvents(req, opts),
     request,
     getEventId: (resp: StreamProjectEventsResponse) => {
       const evt = resp.event;

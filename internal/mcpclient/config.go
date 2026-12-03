@@ -23,9 +23,14 @@ const (
 // ServerSpec is one MCP server entry (one element of a resolved scope; storage is owned by
 // internal/mcpsettings, this package only consumes it).
 type ServerSpec struct {
-	// ID is the stable server identifier (also the prefix in the
-	// mcp__<server>__<tool> namespace).
+	// ID is the stable server identifier (used for provenance, deduplication,
+	// and credential fingerprinting; also the fallback namespace when Name is empty).
 	ID string `json:"id"`
+	// Name is the optional human-readable server label (e.g. "GitHub" from
+	// mcp_servers.name). When present, Manager derives the mcp__<server>__<tool>
+	// namespace from a sanitized form of Name rather than a 36-char UUID ID,
+	// keeping wire tool names readable and within the 64-char provider limit.
+	Name string `json:"name,omitempty"`
 	// Type selects the transport: "stdio" or "http". Empty means "http"
 	// when URL is set, otherwise "stdio".
 	Type Type `json:"type,omitempty"`

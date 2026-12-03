@@ -23,14 +23,24 @@ export function useGetSettings() {
   });
 }
 
+export type UpdateSettingsInput =
+  | PartialMessage<TenantSettings>
+  | { settings: PartialMessage<TenantSettings>; clearFields?: string[] };
+
 export function useUpdateSettings() {
   const qc = useQueryClient();
   return useMutation({
     // PartialMessage (not TenantSettings): every settings tab mutates a
     // few fields at a time, and the server merges non-nil fields —
     // demanding the full class here forced per-site `as any` casts.
-    mutationFn: async (settings: PartialMessage<TenantSettings>) => {
-      const res = await settingsClient.updateSettings({ settings });
+    // Full-form tabs (DefaultsTab) may also pass clearFields to reset
+    // blanked nullable fields back to NULL (built-in default).
+    mutationFn: async (input: UpdateSettingsInput) => {
+      const req =
+        "settings" in input && input.settings !== undefined
+          ? { settings: input.settings, clearFields: input.clearFields }
+          : { settings: input as PartialMessage<TenantSettings> };
+      const res = await settingsClient.updateSettings(req);
       return res.settings as TenantSettings | undefined;
     },
     onSuccess: () => {

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/beardedparrott/orchicon/internal/permpolicy"
 )
 
 // shimDirPrefix is the name internal/guard passes to MkdirTemp.
@@ -30,6 +32,25 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "guard-leak check: set $TMPDIR: %v\n", err)
 		os.Exit(1)
 	}
+
+	// PIN THE PERMISSION POLICY. RunHook resolves its policy through permpolicy.DefaultPath(),
+	// which reads ORCHICON_PERMISSION_POLICY and then ORCHICON_DATA_DIR straight off the PROCESS
+	// environment — the `getenv` seam RunHook accepts does NOT cover it. Without pinning, the
+	// operator's ambient policy file decides these tests' verdicts: an exported, malformed
+	// ORCHICON_PERMISSION_POLICY makes the hook fail closed, and TestRunHookProtocol's "allowed
+	// tool is reported as allow" assertion (hook_test.go:156) fails on a machine where the same
+	// code is correct.
+	//
+	// Unset the explicit path rather than pointing it at a file, so permpolicy.ExplicitPath() stays
+	// false (preset installation is gated on it) and DefaultPath() lands in a data dir this package
+	// owns. A missing policy file loads as the empty policy, which is the neutral default.
+	_ = os.Unsetenv(permpolicy.PolicyEnv)
+	policyData := filepath.Join(tmp, "policy-data")
+	if err := os.MkdirAll(policyData, 0o755); err != nil {
+		fmt.Fprintf(os.Stderr, "guard-leak check: policy data dir: %v\n", err)
+		os.Exit(1)
+	}
+	_ = os.Setenv("ORCHICON_DATA_DIR", policyData)
 
 	// The check is only worth anything if the runtime honours a changed $TMPDIR.
 	probe, perr := os.MkdirTemp("", "probe-*")

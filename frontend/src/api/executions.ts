@@ -1,6 +1,7 @@
 // Execution + adapter query/mutation hooks (TanStack Query + Connect-ES).
 // docs/07 §3.7 (RuntimeAdapterService), §3.8 (ExecutionService).
 
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { adapterClient, executionClient } from "@/api/clients";
@@ -12,6 +13,9 @@ import type { ExecutionEvent } from "@/api/gen/orchicon/api/v1/execution_pb";
 import type { ApprovalRequest } from "@/api/gen/orchicon/api/v1/execution_pb";
 import type { StreamExecutionEventsRequest } from "@/api/gen/orchicon/api/v1/execution_pb";
 import type { StreamExecutionEventsResponse } from "@/api/gen/orchicon/api/v1/execution_pb";
+import type { StreamOpsPulseRequest } from "@/api/gen/orchicon/api/v1/execution_pb";
+import type { StreamOpsPulseResponse } from "@/api/gen/orchicon/api/v1/execution_pb";
+import type { OpsPulse } from "@/api/gen/orchicon/api/v1/execution_pb";
 import type { TodoItem } from "@/api/gen/orchicon/api/v1/execution_pb";
 
 import type { PartialMessage } from "@bufbuild/protobuf";
@@ -75,6 +79,7 @@ export function useListExecutions(opts?: {
   sortBy?: string;
   sortOrder?: string;
   enabled?: boolean;
+  refetchInterval?: number | false;
 }) {
   return useQuery({
       queryKey: executionKeys.list(opts?.projectId, opts?.status, opts?.sortOrder),
@@ -92,7 +97,7 @@ export function useListExecutions(opts?: {
       return res.executions as WorkerExecution[];
     },
     enabled: opts?.enabled,
-    refetchInterval: 3_000,
+    refetchInterval: opts?.refetchInterval !== undefined ? opts.refetchInterval : 3_000,
   });
 }
 
@@ -105,14 +110,15 @@ export function useGetExecution(id: string, opts?: { pollMs?: number }) {
       return res.execution as WorkerExecution;
     },
     enabled: !!id,
-    // Poll so the page updates even when the event stream is not
-    // delivering real-time events (e.g. the stream consumer missed events
-    // during reconnect, or the outbox relay is batching). Callers that
-    // hold a healthy live stream pass pollMs: 0 to suspend the poll and
-    // free the HTTP slot (the stream is the liveness source then); the
-    // poll resumes automatically when the stream drops. Default 1s keeps
-    // the legacy behavior for callers without a stream.
-    refetchInterval: pollMs > 0 ? pollMs : undefined,
+    // Poll while active so the page updates if the event stream drops.
+    // Stop automatically once the execution reaches a terminal status (7/8/9/10)
+    // so open tabs viewing completed executions do not poll every second forever.
+    refetchInterval: (query) => {
+      if (pollMs <= 0) return false;
+      const st = query.state.data?.status;
+      if (st === 7 || st === 8 || st === 9 || st === 10) return false;
+      return pollMs;
+    },
     refetchIntervalInBackground: pollMs > 0,
   });
 }
@@ -130,7 +136,7 @@ export function useStreamExecutionEvents(opts: {
   };
   return useStream({
     name: "execution-events",
-    stream: (req) => executionClient.streamExecutionEvents(req),
+    stream: (req, opts) => executionClient.streamExecutionEvents(req, opts),
     request,
     getEventId: (resp: StreamExecutionEventsResponse) => {
       const evt = resp.event;
@@ -231,7 +237,7 @@ export function useBatchDeleteExecutions() {
 
 // --- Tier 2 approval ---
 
-export function useListPendingApprovals(executionId?: string) {
+export function useListPendingApprovals(executionId?: string, opts?: { enabled?: boolean }) {
   return useQuery({
     queryKey: executionKeys.pendingApprovals(executionId),
     queryFn: async () => {
@@ -240,6 +246,7 @@ export function useListPendingApprovals(executionId?: string) {
       });
       return res.approvals as ApprovalRequest[];
     },
+    enabled: opts?.enabled ?? true,
     refetchInterval: 5_000, // poll every 5s for pending approvals
   });
 }
@@ -420,4 +427,163 @@ export function useReleaseStuckExecutions() {
       qc.invalidateQueries({ queryKey: executionKeys.list() });
     },
   });
+}
+
+// --- Ops Deck live "doing now" pulse ---------------------------------------
+
+/** The UI-side throttle: at most one store flush per this many ms, never one per pulse. */
+export const OPS_PULSE_FLUSH_MS = 500;
+
+/** Keys a pulse store entry by execution id. */
+export type OpsPulseMap = ReadonlyMap<string, OpsPulse>;
+
+export interface UseStreamOpsPulseOptions {
+  /** Optional project filter; "" streams the whole tenant (the Ops Deck default). */
+  projectId?: string;
+  enabled?: boolean;
+  /**
+   * Called at most once per store flush (≲2/s), NEVER per pulse, with the pulses
+   * that arrived since the previous flush. This is the hook's whole point: a
+   * text-chunk firehose must not turn into a React render.
+   */
+  onPulses?: (changed: OpsPulse[]) => void;
+  /** Called for the pulses that ended an execution, so the page can refetch once. */
+  onTerminal?: (pulses: OpsPulse[]) => void;
+}
+
+/**
+ * useStreamOpsPulse is the Ops Deck's ONE live feed for the whole page.
+ *
+ * `ExecutionService.StreamOpsPulse` sends a batched, coalesced pulse per live
+ * execution per second — never one message per text chunk — and the server has
+ * already filtered it to this tenant (and the project, when `projectId` is set).
+ *
+ * This hook deliberately does NOT return `events` to render from: the batch
+ * history would grow without bound and re-render the page on every tick. Instead
+ * it keeps the LATEST pulse per execution in a Map held in a ref and hands the
+ * caller a callback, throttled to ≤1 flush per 500 ms, so a page can store them
+ * without a render per pulse. Terminal pulses are reported separately because
+ * the page's response to them is a debounced snapshot refetch, not a render.
+ *
+ * Built on the generic `useStream`, so it inherits abort-on-unmount, the
+ * visibility gate (a hidden tab releases its socket) and reconnect backoff.
+ */
+export function useStreamOpsPulse(opts: UseStreamOpsPulseOptions = {}) {
+  const { projectId = "", enabled = true, onPulses, onTerminal } = opts;
+
+  // The latest pulse per execution, keyed by execution id. A ref, not state:
+  // this is a cache the caller reads on ITS next render, not a render trigger.
+  const latestRef = useRef<Map<string, OpsPulse>>(new Map());
+  // Pulses that arrived since the last flush.
+  const pendingRef = useRef<OpsPulse[]>([]);
+  const throttleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastFlushAt = useRef(0);
+  // Callbacks live in refs so the stream's memoised request/i.d. tuple never
+  // changes identity — `useStream` re-subscribes when `request` or `onEvent`
+  // changes, and a re-subscribe per render would be a stream storm.
+  const onPulsesRef = useRef(onPulses);
+  onPulsesRef.current = onPulses;
+  const onTerminalRef = useRef(onTerminal);
+  onTerminalRef.current = onTerminal;
+
+  // `version` is the ONLY state in this hook, and it exists so a consumer can
+  // re-read the ref map on a flush without the map itself being state. Bumping
+  // an integer is cheap; replacing a Map that could hold a thousand pulses on
+  // every tick is not.
+  const [version, setVersion] = useState(0);
+
+  const flush = useCallback(() => {
+    if (throttleTimer.current) {
+      clearTimeout(throttleTimer.current);
+      throttleTimer.current = null;
+    }
+    lastFlushAt.current = Date.now();
+    const changed = pendingRef.current;
+    pendingRef.current = [];
+    if (changed.length === 0) return;
+    setVersion((n) => n + 1);
+    onPulsesRef.current?.(changed);
+  }, []);
+
+  const absorb = useCallback(
+    (pulses: OpsPulse[]) => {
+      const terminal: OpsPulse[] = [];
+      for (const p of pulses) {
+        if (!p.executionId) continue;
+        if (p.terminal) {
+          // A finished execution leaves the live map: a terminal pulse is the
+          // last word on it, and keeping it would show a "doing now" forever.
+          latestRef.current.delete(p.executionId);
+          terminal.push(p);
+        } else {
+          latestRef.current.set(p.executionId, p);
+        }
+        pendingRef.current.push(p);
+      }
+      if (terminal.length > 0) onTerminalRef.current?.(terminal);
+
+      // THROTTLE (not debounce): at most one flush per 500 ms, but always one.
+      // A debounce would starve a page that receives a pulse every tick.
+      const since = Date.now() - lastFlushAt.current;
+      if (since >= OPS_PULSE_FLUSH_MS) {
+        flush();
+      } else if (!throttleTimer.current) {
+        throttleTimer.current = setTimeout(flush, OPS_PULSE_FLUSH_MS - since);
+      }
+    },
+    [flush],
+  );
+
+  // The request object MUST be memoised on the primitive: `{ projectId }` built
+  // inline would be a new object every render and re-subscribe every render.
+  const request = useMemo<PartialMessage<StreamOpsPulseRequest>>(
+    () => ({ projectId }),
+    [projectId],
+  );
+  const streamFn = useCallback(
+    (req: PartialMessage<StreamOpsPulseRequest>, o?: { signal?: AbortSignal }) =>
+      executionClient.streamOpsPulse(req, o),
+    [],
+  );
+  const onEvent = useCallback(
+    (resp: StreamOpsPulseResponse) => absorb(resp.pulses),
+    [absorb],
+  );
+
+  const stream = useStream({
+    name: "ops-pulse",
+    stream: streamFn,
+    request,
+    // The pulse protocol has no sequence: each response is a delta batch, not a
+    // numbered event. `useStream` treats an empty id / 0 sequence as "no dedup,
+    // no resume", which is right — a resumed pulse feed would replay nothing.
+    getEventId: () => "",
+    getSequence: () => 0,
+    onEvent,
+    enabled,
+    maxEvents: 1,
+  });
+
+  // Release the pending flush on unmount so the last batch is not swallowed.
+  useEffect(() => {
+    return () => {
+      if (throttleTimer.current) {
+        clearTimeout(throttleTimer.current);
+        throttleTimer.current = null;
+      }
+    };
+  }, []);
+
+  const getLatest = useCallback(
+    (executionId: string) => latestRef.current.get(executionId),
+    [],
+  );
+
+  return {
+    status: stream.status,
+    /** The latest pulse for an execution, or undefined when it has none/just ended. */
+    getLatest,
+    /** Bumped at most once per flush: read it in render to pick up `getLatest`. */
+    version,
+  };
 }

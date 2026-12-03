@@ -230,22 +230,46 @@ func diffE2EPlane(t *testing.T, fe *diffE2EFileEditService) string {
 // ---------------------------------------------------------------------------
 
 // screen replays a live pty byte stream into a rows×cols grid — the cells the terminal would
-// actually show.
+// actually show. fg/bg record the SGR foreground/background active when each cell was written, so
+// tests can assert highlighting and the absence of unpainted holes at the cell level.
 type screen struct {
 	cols, rows int
 	grid       [][]rune
+	fg, bg     [][]string
 	curR, curC int
+	curFG, curBG string
 }
 
 func newScreen(cols, rows int) *screen {
 	g := make([][]rune, rows)
+	fg := make([][]string, rows)
+	bg := make([][]string, rows)
 	for i := range g {
 		g[i] = make([]rune, cols)
+		fg[i] = make([]string, cols)
+		bg[i] = make([]string, cols)
 		for j := range g[i] {
 			g[i][j] = ' '
 		}
 	}
-	return &screen{cols: cols, rows: rows, grid: g}
+	return &screen{cols: cols, rows: rows, grid: g, fg: fg, bg: bg}
+}
+
+// cellFG returns the recorded foreground SGR descriptor for a cell ("", "30".."37", "90".."97",
+// "38;5;n", "38;2;r;g;b").
+func (s *screen) cellFG(r, c int) string {
+	if r < 0 || r >= s.rows || c < 0 || c >= s.cols {
+		return ""
+	}
+	return s.fg[r][c]
+}
+
+// cellBG returns the recorded background SGR descriptor for a cell.
+func (s *screen) cellBG(r, c int) string {
+	if r < 0 || r >= s.rows || c < 0 || c >= s.cols {
+		return ""
+	}
+	return s.bg[r][c]
 }
 
 // row returns row r as a string (right-trimmed of padding).
@@ -271,8 +295,12 @@ func (s *screen) col(c int) string {
 func (s *screen) put(r rune, w int) {
 	if s.curR >= 0 && s.curR < s.rows && s.curC >= 0 && s.curC < s.cols {
 		s.grid[s.curR][s.curC] = r
+		s.fg[s.curR][s.curC] = s.curFG
+		s.bg[s.curR][s.curC] = s.curBG
 		for k := 1; k < w && s.curC+k < s.cols; k++ {
 			s.grid[s.curR][s.curC+k] = ' '
+			s.fg[s.curR][s.curC+k] = s.curFG
+			s.bg[s.curR][s.curC+k] = s.curBG
 		}
 	}
 	s.curC += w
@@ -288,6 +316,8 @@ func (s *screen) eraseLineRight() {
 	for c := s.curC; c < s.cols; c++ {
 		if c >= 0 {
 			s.grid[s.curR][c] = ' '
+			s.fg[s.curR][c] = s.curFG
+			s.bg[s.curR][c] = s.curBG
 		}
 	}
 }
@@ -296,6 +326,8 @@ func (s *screen) eraseDisplay() {
 	for r := range s.grid {
 		for c := range s.grid[r] {
 			s.grid[r][c] = ' '
+			s.fg[r][c] = s.curFG
+			s.bg[r][c] = s.curBG
 		}
 	}
 }
@@ -418,16 +450,85 @@ func (s *screen) csi(final byte, params string) {
 		case 1:
 			for c := 0; c <= s.curC && c < s.cols; c++ {
 				s.grid[s.curR][c] = ' '
+				s.fg[s.curR][c] = s.curFG
+				s.bg[s.curR][c] = s.curBG
 			}
 		case 2:
 			for c := 0; c < s.cols; c++ {
 				s.grid[s.curR][c] = ' '
+				s.fg[s.curR][c] = s.curFG
+				s.bg[s.curR][c] = s.curBG
 			}
 		default:
 			s.eraseLineRight()
 		}
 	case 'J': // ED — 0=below, 2=all
 		s.eraseDisplay()
+	case 'm': // SGR — track fg/bg so tests can assert highlighting at the cell level
+		s.sgr(params)
+	}
+}
+
+// sgr applies an SGR parameter string to the current fg/bg descriptors.
+func (s *screen) sgr(params string) {
+	if params == "" {
+		params = "0"
+	}
+	codes := strings.Split(params, ";")
+	for i := 0; i < len(codes); i++ {
+		p := codes[i]
+		switch {
+		case p == "" || p == "0":
+			s.curFG, s.curBG = "", ""
+		case p == "39":
+			s.curFG = ""
+		case p == "49":
+			s.curBG = ""
+		case p == "38" || p == "48":
+			// Extended colour: 38;5;n / 38;2;r;g;b (fg) and 48;* (bg).
+			isFG := p == "38"
+			if i+1 >= len(codes) {
+				continue
+			}
+			switch codes[i+1] {
+			case "5":
+				if i+2 < len(codes) {
+					v := "38;5;" + codes[i+2]
+					if !isFG {
+						v = "48;5;" + codes[i+2]
+					}
+					if isFG {
+						s.curFG = v
+					} else {
+						s.curBG = v
+					}
+					i += 2
+				}
+			case "2":
+				if i+4 < len(codes) {
+					v := "38;2;" + strings.Join(codes[i+2:i+5], ";")
+					if !isFG {
+						v = "48;2;" + strings.Join(codes[i+2:i+5], ";")
+					}
+					if isFG {
+						s.curFG = v
+					} else {
+						s.curBG = v
+					}
+					i += 4
+				}
+			}
+		case len(p) == 2 && p[0] >= '3' && p[0] <= '9' && p[1] >= '0' && p[1] <= '7':
+			// 30-37 / 90-97 fg, 40-47 / 100-107 bg.
+			if p[0] == '3' || p[0] == '9' {
+				s.curFG = p
+			} else {
+				s.curBG = p
+			}
+		case len(p) == 3 && p[0] == '1' && p[1] == '0' && p[2] >= '0' && p[2] <= '7':
+			// 100-107 bright bg.
+			s.curBG = p
+		}
 	}
 }
 

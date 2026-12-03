@@ -3,17 +3,26 @@ package orchicon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/rand"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 )
+
+// defaultMaxRetryAfter bounds how long a provider's Retry-After hint may park a turn. A longer hint
+// (a daily/weekly quota reset) is not a transient blip: fail fast with the provider's own error.
+const defaultMaxRetryAfter = 30 * time.Second
 
 // RetryPolicy configures transient-failure retries (D11).
 type RetryPolicy struct {
 	MaxAttempts int           // default 3 (first try + 2 retries)
 	BaseDelay   time.Duration // default 500ms
 	MaxDelay    time.Duration // default 8s
+	// MaxRetryAfter is the longest Retry-After hint honored; a longer one ends the retry loop with the
+	// provider's error instead of sleeping. Default 30s.
+	MaxRetryAfter time.Duration
 	// NoJitter disables the default full-jitter delay variation (D11).
 	NoJitter bool
 	// Sleep allows tests to intercept delays; nil means a ctx-aware sleep.
@@ -29,6 +38,9 @@ func (p RetryPolicy) withDefaults() RetryPolicy {
 	}
 	if p.MaxDelay <= 0 {
 		p.MaxDelay = 8 * time.Second
+	}
+	if p.MaxRetryAfter <= 0 {
+		p.MaxRetryAfter = defaultMaxRetryAfter
 	}
 	return p
 }
@@ -85,6 +97,44 @@ func isConnectionErr(err error) bool {
 	return false
 }
 
+// isHeaderTimeoutErr reports whether err is a net/http pre-header response timeout.
+func isHeaderTimeoutErr(err error) bool {
+	return err != nil && containsFoldString(err.Error(), "timeout awaiting response headers")
+}
+
+// HeaderTimeoutError surfaces a provider pre-header timeout with URL and attempt context.
+type HeaderTimeoutError struct {
+	URL         string
+	Attempt     int
+	MaxAttempts int
+	Err         error
+}
+
+func (e *HeaderTimeoutError) Error() string {
+	return fmt.Sprintf(
+		"provider did not send response headers for POST %s within the header timeout (attempt %d/%d, pre-header timeouts are not retried; ORCHICON_PROVIDER_HEADER_TIMEOUT): %v",
+		e.URL, e.Attempt, e.MaxAttempts, e.Err,
+	)
+}
+
+func (e *HeaderTimeoutError) Unwrap() error {
+	return e.Err
+}
+
+func newHeaderTimeoutError(err error, attempt, max int) *HeaderTimeoutError {
+	targetURL := "<unknown URL>"
+	var ue *url.Error
+	if errors.As(err, &ue) && ue.URL != "" {
+		targetURL = ue.URL
+	}
+	return &HeaderTimeoutError{
+		URL:         targetURL,
+		Attempt:     attempt + 1,
+		MaxAttempts: max,
+		Err:         err,
+	}
+}
+
 func containsFoldString(s, sub string) bool {
 	return len(sub) > 0 && len(s) >= len(sub) && containsFold([]byte(s), []byte(sub))
 }
@@ -93,6 +143,13 @@ func containsFoldString(s, sub string) bool {
 // attempt n (0-based), honoring an optional Retry-After hint.
 func backoffDelay(p RetryPolicy, attempt int, retryAfter time.Duration) time.Duration {
 	if retryAfter > 0 {
+		// A Retry-After hint is honored, but never past MaxRetryAfter: a weekly-quota hint must not park the
+		// turn until the stall monitor kills it. doWithRetries fails fast in that case; this clamp is the
+		// second line of defence (and leaves a zero MaxRetryAfter — a policy built without withDefaults —
+		// behaving exactly as before).
+		if p.MaxRetryAfter > 0 && retryAfter > p.MaxRetryAfter {
+			return p.MaxRetryAfter
+		}
 		return retryAfter
 	}
 	d := p.BaseDelay
@@ -118,10 +175,17 @@ func doWithRetries(ctx context.Context, p RetryPolicy, fn func(attempt int) (ret
 	)
 	for attempt := 0; attempt < p.MaxAttempts; attempt++ {
 		if attempt > 0 {
-			sleep(ctx, p, backoffDelay(p, attempt-1, lastRetryAfter))
+			if err := sleep(ctx, p, backoffDelay(p, attempt-1, lastRetryAfter)); err != nil {
+				return err // ctx canceled mid-backoff: never fire another request on a dead context
+			}
 		}
 		retryable, err, ra := fn(attempt)
 		if err == nil || !retryable {
+			return err
+		}
+		if ra > p.MaxRetryAfter {
+			// e.g. 429 with a quota-reset Retry-After: surface the provider's *StatusError NOW rather than
+			// sleeping for hours until the stall monitor kills the execution as stalled:no_progress.
 			return err
 		}
 		lastErr, lastRetryAfter = err, ra
@@ -129,19 +193,22 @@ func doWithRetries(ctx context.Context, p RetryPolicy, fn func(attempt int) (ret
 	return lastErr
 }
 
-// sleep waits d, aborting early when ctx is cancelled; test hook overrides.
-func sleep(ctx context.Context, p RetryPolicy, d time.Duration) {
+// sleep waits d, aborting early when ctx is cancelled and returning ctx.Err() so the caller stops the
+// retry loop instead of firing another request on a dead context; test hook overrides.
+func sleep(ctx context.Context, p RetryPolicy, d time.Duration) error {
 	if p.Sleep != nil {
 		p.Sleep(d)
-		return
+		return ctx.Err()
 	}
 	if d <= 0 {
-		return
+		return ctx.Err()
 	}
 	timer := time.NewTimer(d)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
+		return ctx.Err()
 	case <-timer.C:
+		return nil
 	}
 }

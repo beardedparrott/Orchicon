@@ -453,8 +453,15 @@ func (x *GetSettingsResponse) GetSettings() *TenantSettings {
 }
 
 type UpdateSettingsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Settings      *TenantSettings        `protobuf:"bytes,1,opt,name=settings,proto3" json:"settings,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Settings *TenantSettings        `protobuf:"bytes,1,opt,name=settings,proto3" json:"settings,omitempty"`
+	// Optional list of nullable field names (snake_case, e.g. "stall_tool_hang_seconds",
+	// "max_tool_output_bytes", "context_editing_keep_tool_calls", "execution_retention_keep")
+	// that a full-form save explicitly cleared to blank (NULL = built-in default).
+	// Omitting a nullable field from both `settings` and `clear_fields` leaves the stored
+	// value untouched so partial saves (e.g. the Backups or Session tabs) never wipe fields
+	// they do not render.
+	ClearFields   []string `protobuf:"bytes,2,rep,name=clear_fields,json=clearFields,proto3" json:"clear_fields,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -492,6 +499,13 @@ func (*UpdateSettingsRequest) Descriptor() ([]byte, []int) {
 func (x *UpdateSettingsRequest) GetSettings() *TenantSettings {
 	if x != nil {
 		return x.Settings
+	}
+	return nil
+}
+
+func (x *UpdateSettingsRequest) GetClearFields() []string {
+	if x != nil {
+		return x.ClearFields
 	}
 	return nil
 }
@@ -997,9 +1011,10 @@ const file_orchicon_api_v1_settings_service_proto_rawDesc = "" +
 	"\x06policy\x18\x01 \x01(\v2,.orchicon.api.v1.GetPermissionPolicyResponseR\x06policy\"\x14\n" +
 	"\x12GetSettingsRequest\"R\n" +
 	"\x13GetSettingsResponse\x12;\n" +
-	"\bsettings\x18\x01 \x01(\v2\x1f.orchicon.api.v1.TenantSettingsR\bsettings\"T\n" +
+	"\bsettings\x18\x01 \x01(\v2\x1f.orchicon.api.v1.TenantSettingsR\bsettings\"w\n" +
 	"\x15UpdateSettingsRequest\x12;\n" +
-	"\bsettings\x18\x01 \x01(\v2\x1f.orchicon.api.v1.TenantSettingsR\bsettings\"U\n" +
+	"\bsettings\x18\x01 \x01(\v2\x1f.orchicon.api.v1.TenantSettingsR\bsettings\x12!\n" +
+	"\fclear_fields\x18\x02 \x03(\tR\vclearFields\"U\n" +
 	"\x16UpdateSettingsResponse\x12;\n" +
 	"\bsettings\x18\x01 \x01(\v2\x1f.orchicon.api.v1.TenantSettingsR\bsettings\"3\n" +
 	"\x13CreateBackupRequest\x12\x1c\n" +

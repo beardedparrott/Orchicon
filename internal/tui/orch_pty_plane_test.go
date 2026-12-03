@@ -17,16 +17,48 @@ import (
 // is ever created by an operator or by these tests.
 const planeGateInstance = "ptygate"
 
+// planeGateVerbInstance is the instance the VERB gate drives. It must be one this build KNOWS:
+// planebind refuses an unknown instance before the mechanism runs ("unknown instance "ptygate" …
+// refusing to guess"), so with planeGateInstance /plane-stop never reached the fake `orchicon` and the
+// gate failed on every host. It is still hermetic — HOME is a temp dir (so the PID file planecontrol
+// consults is the test's own, and absent), and PATH puts the fake `orchicon` first (so `serve --stop`
+// is the shim, which exits 0, so the kill-an-unrecorded-plane branch is never taken).
+const planeGateVerbInstance = "test"
+
+// pinnedPtyEnv returns the inherited environment with every key in pins REPLACED, never shadowed.
+//
+// os/exec keeps the LAST value of a duplicated key, so `append(pins, os.Environ()...)` lets the host
+// win. On a host that exports ORCHICON_INSTANCE (every operator machine running a plane) the gate's
+// shell then probed the REAL instance — "plane up (prod)" — instead of the disposable one, and with the
+// real HOME: TestPTYPlaneStateCommand failed on every such host, and a lifecycle verb was aimed at the
+// operator's own plane.
+func pinnedPtyEnv(pins ...string) []string {
+	pinned := make(map[string]bool, len(pins))
+	for _, kv := range pins {
+		if i := strings.IndexByte(kv, '='); i > 0 {
+			pinned[kv[:i]] = true
+		}
+	}
+	env := append([]string{}, pins...)
+	for _, kv := range os.Environ() {
+		if i := strings.IndexByte(kv, '='); i > 0 && pinned[kv[:i]] {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return env
+}
+
 // startOrchPtyPlaneGate launches orch against a disposable fixture plane with the instance pinned.
 func startOrchPtyPlaneGate(t *testing.T, bin, planeURL, home string) *ptySession {
 	t.Helper()
-	env := append([]string{
-		"ORCHICON_URL=" + planeURL,
+	env := pinnedPtyEnv(
+		"ORCHICON_URL="+planeURL,
 		"ORCHICON_TOKEN=oc_pty_seed",
-		"ORCHICON_INSTANCE=" + planeGateInstance,
-		"HOME=" + home,
+		"ORCHICON_INSTANCE="+planeGateInstance,
+		"HOME="+home,
 		"TERM=xterm-256color",
-	}, os.Environ()...)
+	)
 	cmd := exec.Command(bin)
 	cmd.Env = env
 	tty, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: 240, Rows: 40})
@@ -93,24 +125,14 @@ func TestPTYPlaneStateCommand(t *testing.T) {
 // lifecycle verbs can be driven end to end without a real plane binary anywhere in reach.
 func startOrchPtyPlaneGatePath(t *testing.T, bin, planeURL, home, shimDir string) *ptySession {
 	t.Helper()
-	// PATH IS REPLACED, NOT PREPENDED: os/exec keeps the LAST value of a duplicated key, so a prepended
-	// copy would be discarded in favour of the inherited PATH and the fake `orchicon` would be invisible.
-	pinned := map[string]bool{"ORCHICON_URL": true, "ORCHICON_TOKEN": true, "ORCHICON_INSTANCE": true,
-		"HOME": true, "PATH": true, "TERM": true}
-	env := []string{
-		"ORCHICON_URL=" + planeURL,
+	env := pinnedPtyEnv(
+		"ORCHICON_URL="+planeURL,
 		"ORCHICON_TOKEN=oc_pty_seed",
-		"ORCHICON_INSTANCE=" + planeGateInstance,
-		"HOME=" + home,
-		"PATH=" + shimDir + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"ORCHICON_INSTANCE="+planeGateVerbInstance,
+		"HOME="+home,
+		"PATH="+shimDir+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"TERM=xterm-256color",
-	}
-	for _, kv := range os.Environ() {
-		if i := strings.IndexByte(kv, '='); i > 0 && pinned[kv[:i]] {
-			continue
-		}
-		env = append(env, kv)
-	}
+	)
 	cmd := exec.Command(bin)
 	cmd.Env = env
 	tty, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: 240, Rows: 40})

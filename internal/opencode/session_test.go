@@ -640,35 +640,35 @@ func TestStallNudgeFirstEscalation(t *testing.T) {
 		t.Fatal("advisory stall must not kill on the first trip")
 	}
 
-	// The worker keeps tripping. Reset the probe so the next trip nudges
-	// again (the worker responded to the nudge but didn't break the loop).
+	// Trips 2..defaultMaxNudges: budget not yet spent → nudge, still no kill.
+	for trip := 2; trip <= defaultMaxNudges; trip++ {
+		r.mu.Lock()
+		r.probePending = false
+		r.mu.Unlock()
+
+		r.onStall("stalled:repetition:bash|[\"go test\"]")
+		r.mu.Lock()
+		nudges, pending, fin = r.nudgesSent, r.probePending, r.finished
+		r.mu.Unlock()
+		if nudges != trip || !pending {
+			t.Fatalf("after trip %d: nudges=%d pending=%v, want %d/true", trip, nudges, pending, trip)
+		}
+		if fin {
+			t.Fatalf("advisory stall must not kill on trip %d (nudge budget is %d)", trip, defaultMaxNudges)
+		}
+	}
+
 	r.mu.Lock()
 	r.probePending = false
 	r.mu.Unlock()
 
-	// Trip 2: budget not yet spent → second nudge, still no kill.
-	r.onStall("stalled:repetition:bash|[\"go test\"]")
-	r.mu.Lock()
-	nudges, pending, fin = r.nudgesSent, r.probePending, r.finished
-	r.mu.Unlock()
-	if nudges != 2 || !pending {
-		t.Fatalf("after trip 2: nudges=%d pending=%v, want 2/true", nudges, pending)
-	}
-	if fin {
-		t.Fatal("advisory stall must not kill on the second trip (budget has one more nudge before exhaustion)")
-	}
-
-	r.mu.Lock()
-	r.probePending = false
-	r.mu.Unlock()
-
-	// Trip 3: budget exhausted (2 nudges consumed) → escalate to fatal.
+	// Next trip: budget exhausted → escalate to fatal.
 	r.onStall("stalled:repetition:bash|[\"go test\"]")
 	r.mu.Lock()
 	fin, ok, errMsg := r.finished, r.resultOk, r.resultErr
 	r.mu.Unlock()
 	if !fin || ok {
-		t.Fatalf("third trip must escalate to a fatal kill (finished=%v ok=%v)", fin, ok)
+		t.Fatalf("trip %d must escalate to a fatal kill (finished=%v ok=%v)", defaultMaxNudges+1, fin, ok)
 	}
 	if errMsg != "stalled:repetition:bash|[\"go test\"]" {
 		t.Fatalf("escalation reason = %q, want the advisory reason", errMsg)

@@ -89,7 +89,24 @@ func (r *TaskReconciler) verdictForOutcome(ctx context.Context, exec db.Executio
 	// AC REPORT — the semantic half, explicitly NOT a pass/fail gate.
 	res = appendACReportCheck(res, output, skipReasonForNoDeliverable(declares, skipReason))
 
+	// CI-UNAVAILABLE — a CI job that never ran, merged past under the merge gate's rule.
+	res = appendCIUnavailableCheck(res, output)
+
 	return res, true
+}
+
+// appendCIUnavailableCheck flags a step whose worker merged with a CI job UNAVAILABLE (no hosted runner
+// was ever acquired). It ABSTAINS rather than fails: nothing was tested, so nothing contradicts the
+// claim — but the step is unverified on that platform, and the operator must see that, not find it in
+// prose. Like every verdict here it is a record; it cannot turn the step into a failure.
+func appendCIUnavailableCheck(res verify.Result, output string) verify.Result {
+	jobs := verify.ParseCIUnavailable(output)
+	if len(jobs) == 0 {
+		return res
+	}
+	res.Add("ci_unavailable", verify.CheckAbstain,
+		"merged with CI job(s) that never ran (no runner): "+strings.Join(jobs, "; "))
+	return res.Conclude()
 }
 
 // skipReasonForNoDeliverable converts the deliverable exemption into an AC-report skip reason.
@@ -120,6 +137,15 @@ func appendACReportCheck(res verify.Result, output, skipReason string) verify.Re
 	for _, a := range rep.Answers {
 		if a.Verdict == verify.ACFail || a.Verdict == verify.ACNotVerified {
 			failed++
+			continue
+		}
+		// PRE-EXISTING is not held against the change WHEN it names the base it was reproduced on; the
+		// summary still lists it. Without that evidence it is the excuse the verdict exists to replace,
+		// and it counts exactly like NOT VERIFIED (the worker prompt says so).
+		if a.Verdict == verify.ACPreExisting {
+			if !a.Evidenced {
+				failed++
+			}
 			continue
 		}
 		if a.Verdict == verify.ACMalformed || (a.Verdict == verify.ACPass && !a.Evidenced) {

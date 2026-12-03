@@ -156,7 +156,14 @@ func (b *Bridge) ContinueSession(ctx context.Context, opts scheduler.ContinueSes
 	if sid == "" {
 		return "", errNoLiveSession(opts.ExecutionID)
 	}
+	// The user's question is recorded up front and the resumed session numbers its parts after it; without
+	// both, every part collides with the original run's rows (ON CONFLICT DO NOTHING) and the reply is lost.
+	nextSeq, qerr := scheduler.RecordFollowUpQuestion(ctx, b.sessionStore, opts)
+	if qerr != nil {
+		b.log.Warn("claude follow-up question not recorded", "execution", opts.ExecutionID, "error", qerr)
+	}
 	manifest := b.followUpManifest(opts)
+	manifest.TranscriptStartSeq = nextSeq
 	go func() {
 		// WithoutCancel strips the request's cancellation/deadline while keeping its values: an RPC
 		// returning (or a browser disconnect) must neither cancel the resumed session nor lose its reply.
@@ -179,6 +186,10 @@ func (b *Bridge) followUpManifest(opts scheduler.ContinueSessionOpts) scheduler.
 		SystemPrompt:          opts.SystemPrompt,
 		ModelRef:              opts.ModelRef,
 		ProjectDir:            opts.ProjectDir,
+		WorktreePath:          opts.WorktreePath,
+		ProjectID:             opts.ProjectID,
+		TaskID:                opts.TaskID,
+		WorkerID:              opts.WorkerID,
 		SequenceContinue:      true,
 		ContinueFromSessionID: opts.SessionID,
 	}

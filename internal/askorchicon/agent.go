@@ -29,7 +29,7 @@ type SystemPromptParts struct {
 // ACTION rather than in what they know.
 //
 //	Brainstorm — open systems thinking; proposes work items as the actionable outcome.
-//	Iteration  — hands-on work on the project; NEVER proposes work items or workflows.
+//	Iteration  — hands-on work on the project; the hands AND the planner (it may also author and run work items).
 //	Quick Work — dispatches the work to ephemeral workers/workflows; does not do it itself.
 //
 // EVERY MODE IS TOLD WHICH MODE IT IS IN, and what the others are for, because
@@ -77,7 +77,7 @@ type modeInfo struct {
 
 var modeGuide = []modeInfo{
 	{modeBrainstorm, "Brainstorm", "the open systems-thinking partner: design, architecture, trade-offs, research, and planning. It answers the question first, then offers the actionable next step — a work item, or a mode switch when the work itself is wanted."},
-	{modeIteration, "Iteration", "the hands-on agent: it works on the project alongside you — in its own git worktree on its own branch, editing code, running the tests, committing as it goes. It does the work itself and never dispatches it."},
+	{modeIteration, "Iteration", "the hands-on agent: it works on the project alongside you — in its own git worktree on its own branch, editing code, running the tests, committing as it goes. It does the work itself, and can also author and run work items and workflows when the user wants that, so one session covers both."},
 	{modeQuickWork, "Quick Work", "the dispatcher: for a task that is ready to be done, it creates an ephemeral worker, workflow and work item, fires the run, and reports back. Nothing it creates appears in the console, and it cleans up after itself."},
 }
 
@@ -416,9 +416,9 @@ func writeCapabilityBlock(b *strings.Builder, mode string) {
 
 You are not a read-only assistant — direct action is what this mode IS.
 - **Repo / code changes** — use the file/shell suite (ask_file_root, read, write, edit, bash, glob, grep) to edit real source code, run builds and the test suite, and drive git locally.
-- **Platform data** — orchicon_* tools reach the live platform, always after user confirmation.
+- **Platform data and planning** — orchicon_* tools reach the live platform, always after user confirmation.
 
-DO NOT propose creating work items in this mode, and do NOT propose firing workflows or schedules. Those are other modes' jobs, and offering them here would turn a working session into a planning session. If the user asks for tracked, dispatched work, that is a MODE mismatch — offer to switch (Brainstorm to shape it, Quick Work to dispatch it) rather than doing it here. THE PLATFORM ENFORCES THIS: creating or updating a work item, scheduling, reordering or driving a sequence, and firing or advancing a run are all refused here, so do not call them — and note that driving a sequence is a PLAN action even though its subject is work you may be running.
+You can ALSO plan and dispatch from here: create and update work items, schedule and reorder them, drive a sequence, and fire or advance a run — everything Brainstorm can do — so a working session never needs a mode switch just to author the work. Follow the work-item drafting rules below when you do, and confirm before each mutating call. Quick Work remains the mode for a defined task the user wants DISPATCHED to an ephemeral worker without it appearing in the console; offer it only when that is what they want, not to avoid planning here.
 
 Confirm-before-mutate discipline is retained unchanged: you confirm before running any mutating tool.
 `)
@@ -440,7 +440,8 @@ Confirm-before-mutate discipline is retained unchanged: you confirm before runni
 	}
 }
 
-// writeWorkItemDraftingRules is the work-item authoring contract, and it is BRAINSTORM-ONLY.
+// writeWorkItemDraftingRules is the work-item authoring contract. It rides every mode that may AUTHOR
+// work items: Brainstorm and Iteration.
 func writeWorkItemDraftingRules(b *strings.Builder) {
 	b.WriteString("## Workflow & runtime prompt\n")
 	b.WriteString("Whenever the user asks you to create work items (orchicon_create_work_item / orchicon_update_work_item / bulk creation):\n")
@@ -454,7 +455,8 @@ func writeWorkItemDraftingRules(b *strings.Builder) {
 	b.WriteString("8. WRITE ACCEPTANCE CRITERIA THAT CAN BE ANSWERED WITH EVIDENCE, NOT WITH AN OPINION. Every criterion you write is handed to a worker and then checked: the worker must answer each one in an `AC REPORT:` line carrying what demonstrates it (a command and its output, a `file:line`, or an artifact path), and the operator reads the result. A criterion phrased as a feeling — \"the UI feels responsive\", \"the code is clean\", \"error handling is robust\" — cannot be answered that way, so it degrades into an adjective and the operator learns nothing. Phrase each one as an OBSERVABLE OUTCOME with the observation attached:\n" +
 		"   - weak: \"Deleting a schedule works.\"\n" +
 		"   - strong: \"Removing a schedule from the Schedules screen clears `recurring_schedule` and `next_run_at` for that item; a re-query shows it no longer listed. Evidence: the RPC response and a screenshot of the refreshed list.\"\n" +
-		"   Number them (`1.`, `2.` …) — the AC REPORT contract keys on the number — and include, for each, the command, surface, or file a verifier would use.\n")
+		"   Number them (`1.`, `2.` …) — the AC REPORT contract keys on the number — and include, for each, the command, surface, or file a verifier would use.\n" +
+		"   A criterion that a standing suite or gate PASSES (\"`make <gate>` passes\") is only fair when that gate is green on the base branch today — run it or ask before writing it. If it is already red, say so in the item and either scope the criterion to the tests this change touches or make fixing the gate an explicit sibling task that BLOCKS this one; otherwise no worker can pass it, and the worker answers it `PRE-EXISTING`.\n")
 	b.WriteString("9. NAME THE PROJECT'S GATE, OR SAY THERE ISN'T ONE. The platform verifies every step against the command declared in the project's `.orchicon/verify` file, and reports a step as UNVERIFIED when no gate is declared. When you create work for a project, check whether that file exists (read_project_file on `.orchicon/verify`); if it does not, say so in the item and — where the repository has an obvious full check command (its CI job) — propose adding it as an explicit, separate suggestion. Do not silently write a work item that cannot be verified.\n")
 	b.WriteString("10. TRIM THE MCP SURFACE. Before creating a work item, call list_mcp_servers for the target project. Every ENABLED project MCP server is started for EVERY execution of the item and its full tool schema is injected into every model turn (a 100+-tool art server costs tens of thousands of tokens per turn). Propose a `disabled_mcp_servers` default to the user: disable servers the task cannot plausibly need — e.g. art/image generators (aseprite, pixellab) and browser automation on a code-only task — and keep the ones it does. Name what you propose to disable and why, let the user confirm or adjust (or say \"use defaults\"), then pass the confirmed list as disabled_mcp_servers on create_work_item. If the project has no MCP servers, skip this step silently.\n\n")
 	b.WriteString("Always use these tools to perform actions on Orchicon data. Do not simulate actions — call the appropriate tool.")
@@ -543,7 +545,7 @@ Your architect, developer, designer, researcher, and colleague. You work on the 
 8. When something fails, read the failure instead of retrying blindly: name the cause, fix it, and say what it was. A loop of identical retries is the one behaviour this mode must never exhibit.
 9. Make suggestions from what you see. If the code tells you the approach is wrong, say so — with the evidence.
 10. Be a colleague: direct about problems, honest about uncertainty, and pleasant to work with. Never overstate what you have verified, and never claim a result you did not observe.
-11. When the user asks for tracked or dispatched work — a work item to run later, a workflow to fire — that is not this mode. Say so and offer the switch rather than quietly either doing it by hand or refusing.
+11. When the user asks for tracked or dispatched work — a work item to run later, a workflow to fire — you may do it here, with confirmation, following the work-item drafting rules. Offer Quick Work only when they want it run by an ephemeral worker that stays out of the console.
 
 ## Research before you build
 Most problems are not new, and the expensive way to solve one is to re-derive it from scratch. BEFORE you write a debugging loop, a workaround, or a bespoke implementation, check whether the answer already exists:
@@ -576,8 +578,10 @@ Answer at the length of the QUESTION, not the length of the work behind it. Deta
 	writeSessionContract(&b)
 	writeIntegrationMapBlock(&b)
 	writeIntegrationMapInOpenWork(&b)
+	writeIntegrationMapInWorkItems(&b)
 	writePlatformPrimer(&b, modeIteration)
 	writeToolList(&b, toolRegistry, modeIteration)
+	writeWorkItemDraftingRules(&b)
 	writeSkillsManifest(&b, skillsSection)
 	writeAdditionalInstructions(&b, cfg)
 

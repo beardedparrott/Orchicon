@@ -353,3 +353,37 @@ message GetExecutionTodosRequest {
 message GetExecutionTodosResponse {
   repeated TodoItem todos = 1;
 }
+
+// StreamOpsPulseRequest scopes the live pulse feed.
+message StreamOpsPulseRequest {
+  string project_id = 1; // optional filter; empty = whole tenant
+}
+
+// StreamOpsPulseResponse is one flush window's batch: only executions that
+// changed since the previous tick appear.
+message StreamOpsPulseResponse {
+  repeated OpsPulse pulses = 1;
+}
+
+// OpsPulse is what one execution is doing now, coalesced from the execution
+// event firehose (text chunks, tool calls, status changes).
+message OpsPulse {
+  string execution_id = 1;
+  string workflow_run_id = 2;
+  string project_id = 3;
+  string status = 4;      // execution status after this window
+  string activity = 5;    // ≤160 chars: the latest COMPLETE text line, else "▸ <tool_name>"
+  string tool_name = 6;   // current/last tool call in the window, "" if none
+  int64 tokens_delta = 7; // tokens observed in this window, 0 if unknown
+  google.protobuf.Timestamp at = 8;
+  bool terminal = 9;      // execution reached a terminal status in this window
+  // recent_text is the worker's last few COMPLETE text lines (oldest first, at most 3, each ≤160 chars).
+  // Unlike `activity`, a tool call does NOT replace them: a worker that is mostly running tools would
+  // otherwise only ever read "▸ bash", which is what the operator saw. It is the state as of this window,
+  // not a delta — a client replaces its copy wholesale.
+  repeated string recent_text = 10;
+  // current_tool is the tool the worker is in NOW: set by a tool call and kept across windows until the
+  // worker writes its next complete text line (or the execution ends). `tool_name` is per-window and is
+  // empty on a quiet window even mid-tool, so it cannot drive a "currently running" tag.
+  string current_tool = 11;
+}

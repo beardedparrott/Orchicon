@@ -72,11 +72,12 @@ func serviceToResource(service string) string {
 }
 
 // isRead reports whether a method is a read-only RPC by convention
-// (Get/List/Stream prefix).
+// (Get/List/Stream/Read prefix).
 func isRead(method string) bool {
 	return strings.HasPrefix(method, "Get") ||
 		strings.HasPrefix(method, "List") ||
-		strings.HasPrefix(method, "Stream")
+		strings.HasPrefix(method, "Stream") ||
+		strings.HasPrefix(method, "Read")
 }
 
 // specificAction maps a handful of methods to granular entitlements.

@@ -191,12 +191,25 @@ func (r *Registry) build(ctx context.Context, tenantID string, p Profile) (Provi
 	}
 }
 
+// defaultProviderHeaderTimeout bounds how long a provider may take to send response headers. It must stay well
+// under the stall monitor's no-progress window (progress.go:29, 300s default) or a pre-header hang is masked as
+// stalled:no_progress with 0 tokens (run 01M8THVKD490TAAK7MBYM506V3).
+const defaultProviderHeaderTimeout = 90 * time.Second
+
+// providerHeaderTimeout resolves ORCHICON_PROVIDER_HEADER_TIMEOUT (Go duration; <=0/invalid → default).
+func providerHeaderTimeout() time.Duration {
+	if d := envDuration("ORCHICON_PROVIDER_HEADER_TIMEOUT", defaultProviderHeaderTimeout); d > 0 {
+		return d
+	}
+	return defaultProviderHeaderTimeout
+}
+
 // defaultHTTPClient applies the per-provider transport timeouts (D11).
 func defaultHTTPClient() *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.DialContext = limitedDial(30 * time.Second)
 	tr.TLSHandshakeTimeout = 10 * time.Second
-	tr.ResponseHeaderTimeout = 5 * time.Minute
+	tr.ResponseHeaderTimeout = providerHeaderTimeout()
 	return &http.Client{Transport: tr}
 }
 

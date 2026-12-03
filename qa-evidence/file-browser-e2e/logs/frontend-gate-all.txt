@@ -1,0 +1,446 @@
+npm notice run orchicon-frontend@0.0.0 typecheck
+npm notice run tsc -b
+npm notice run orchicon-frontend@0.0.0 test
+npm notice run vitest run
+Warning: Route file "<repo>/frontend/src/routes/manage-server.stability.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "<repo>/frontend/src/routes/-manage-server.stability.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "<repo>/frontend/src/routes/settings.contextEditingSave.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "<repo>/frontend/src/routes/-settings.contextEditingSave.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+
+ RUN  v2.1.9 <repo>/frontend
+
+ ✓ src/components/ModelPicker.test.tsx (15 tests) 5ms
+ ✓ src/components/workflow-runs/headsUp.test.ts (23 tests) 11ms
+ ✓ src/lib/adapter-errors.test.ts (12 tests) 8ms
+ ✓ src/routes/-file-rail-width-wiring.test.ts (15 tests) 8ms
+ ✓ src/lib/manage-server.test.ts (21 tests) 12ms
+ ✓ src/components/executions/sessionItems.test.ts (20 tests) 13ms
+ ✓ src/lib/ask-verbs.test.ts (10 tests) 33ms
+ ✓ src/components/cost-explorer/utils.test.ts (36 tests) 25ms
+ ✓ src/lib/diff/railResize.test.ts (34 tests) 194ms
+ ✓ src/lib/ask-activity-notice.test.ts (21 tests) 17ms
+ ✓ src/lib/ask-metrics-format.test.ts (17 tests) 10ms
+ ✓ src/lib/schedules-model.test.ts (20 tests) 11ms
+ ✓ src/components/work-items/dependency-utils.test.ts (33 tests) 10ms
+ ✓ src/lib/conversationProjects.test.ts (51 tests) 17ms
+ ✓ src/components/work-items/work-items-preferences.test.ts (22 tests) 13ms
+ ✓ src/components/work-items/run-controls.test.ts (28 tests) 14ms
+ ✓ src/lib/ask-live-merge.test.ts (30 tests) 11ms
+ ✓ src/components/work-items/work-item-meta.test.ts (36 tests) 35ms
+ ✓ src/lib/ask-consent.test.ts (42 tests) 17ms
+ ✓ src/components/workflow-runs/headsUpStatic.test.ts (11 tests) 8ms
+ ✓ src/components/files/fileViewState.test.ts (17 tests) 14ms
+ ✓ src/lib/mcpInlineCredential.test.ts (10 tests) 10ms
+ ✓ src/lib/desktop.test.ts (14 tests) 8ms
+ ✓ src/lib/chat-scroll.test.ts (14 tests) 6ms
+ ✓ src/lib/theme-contrast.test.ts (5 tests) 9ms
+ ✓ src/lib/-conversation-rail-bulk.test.ts (15 tests) 10ms
+ ✓ src/lib/diff/useRailResize.test.ts (13 tests) 10ms
+ ✓ src/components/MCPServersPanel.test.tsx (11 tests) 10ms
+ ✓ src/components/work-items/autoStartReachable.test.ts (9 tests) 11ms
+ ✓ src/lib/diff/sideBySide.test.ts (30 tests) 13ms
+ ✓ src/lib/model-ref.test.ts (14 tests) 7ms
+ ✓ src/routes/-ask-orchicon.activity-line.guard.test.ts (6 tests) 5ms
+ ✓ src/routes/-ask-compact-progress.test.ts (7 tests) 6ms
+ ✓ src/components/ask/AskCard.test.tsx (21 tests) 27ms
+ ✓ src/components/ask/askCardTranscript.test.ts (11 tests) 7ms
+ ✓ src/lib/budget-defaults.test.ts (11 tests) 9ms
+ ✓ src/components/MCPServersPanel.inlineCredential.test.tsx (7 tests) 34ms
+ ✓ src/components/MCPServersPanel.formNesting.test.tsx (5 tests) 36ms
+ ✓ src/components/MCPServersPanel.vaultCredential.test.tsx (10 tests) 34ms
+ ✓ src/lib/ask-consent-interleave.test.ts (12 tests) 9ms
+ ✓ src/auth/route-guard.test.ts (9 tests) 16ms
+ ✓ src/lib/ask-metrics.test.ts (9 tests) 10ms
+ ✓ src/components/work-items/archive-badge-theme.test.tsx (7 tests) 21ms
+ ✓ src/lib/ask-tool-rows.test.ts (11 tests) 13ms
+ ✓ src/components/conversations/ProjectScopeSelect.test.tsx (6 tests) 5ms
+ ✓ src/lib/ask-tool-summary.test.ts (7 tests) 8ms
+ ✓ src/routes/-files-page-wiring.test.ts (8 tests) 7ms
+ ✓ src/lib/streamGate.test.ts (8 tests) 6ms
+ ✓ src/lib/ask-attachment.test.ts (13 tests) 11ms
+ ✓ src/components/workflow-runs/headsUpCost.test.ts (4 tests) 4ms
+ ✓ src/components/files/fileRailChord.test.ts (15 tests) 8ms
+ ✓ src/lib/nav-config.test.ts (12 tests) 10ms
+ ✓ src/api/useStream.abort.test.ts (4 tests) 7ms
+ ✓ src/components/workflow-runs/RunBlockageCard.test.ts (12 tests) 8ms
+ ✓ src/components/OrchiconLogo.test.ts (4 tests) 6ms
+ ✓ src/routes/-ask-verb-rotation-wiring.test.ts (3 tests) 5ms
+ ✓ src/lib/chart-geometry.test.ts (22 tests) 10ms
+ ✓ src/routes/manage-server.stability.test.ts (6 tests) 6ms
+ ✓ src/lib/ask-transcript-poll.test.ts (9 tests) 6ms
+ ✓ src/components/ui/fullsend-toggle.test.tsx (8 tests) 26ms
+ ✓ src/components/bulkChangeWorkerModel.test.ts (10 tests) 8ms
+ ✓ src/components/files-page/filesPageState.test.ts (12 tests) 10ms
+ ✓ src/components/ServersSection.connect.test.tsx (9 tests) 13ms
+ ✓ src/components/files/FileContent.test.tsx (19 tests) 90ms
+ ✓ src/components/ProvidersTab.test.tsx (10 tests) 7ms
+ ✓ src/components/files/filePath.test.ts (13 tests) 12ms
+ ✓ src/lib/streamInvalidation.guard.test.ts (7 tests) 6ms
+ ✓ src/components/work-items/sequence-utils.test.ts (8 tests) 6ms
+ ✓ src/components/work-items/idea-cloud-epic.test.ts (5 tests) 6ms
+ ✓ src/components/MCPServersPanel.inheritance.test.tsx (7 tests) 6ms
+ ✓ src/components/telemetry/report-outcomes.test.tsx (8 tests) 36ms
+ ✓ src/api/useStream.visibility.test.ts (4 tests) 5ms
+ ✓ src/components/work-items/parent-select-placement.test.ts (10 tests) 5ms
+ ✓ src/components/chat/ActivityLine.test.tsx (5 tests) 12ms
+ ✓ src/routes/-telemetry-outcomes-wiring.test.ts (5 tests) 5ms
+ ✓ src/lib/tool-row-subject.test.ts (33 tests) 9ms
+ ✓ src/components/MCPServersPanel.placement.test.tsx (6 tests) 20ms
+ ✓ src/components/ask/SessionGrants.test.tsx (6 tests) 8ms
+ ✓ src/routes/-work-items.pr-surface.test.ts (6 tests) 5ms
+ ✓ src/lib/servers.test.ts (9 tests) 7ms
+ ✓ src/components/chat/SearchHighlight.test.tsx (9 tests) 13ms
+ ✓ src/lib/pr.test.ts (9 tests) 7ms
+ ✓ src/lib/ask-transcript-order.test.ts (3 tests) 5ms
+ ✓ src/routes/-settings.stallSave.test.ts (3 tests) 5ms
+ ✓ src/lib/conversationModes.test.ts (7 tests) 5ms
+ ✓ src/lib/ask-running-guard.test.ts (4 tests) 6ms
+ ✓ src/routes/-telemetry-native.test.ts (16 tests) 6ms
+ ✓ src/components/LocalModeDisclosure.test.tsx (7 tests) 7ms
+ ✓ src/routes/-recurring-items-execution-mode.test.ts (7 tests) 5ms
+ ✓ src/components/work-items/work-item-parent-select.test.ts (7 tests) 15ms
+ ✓ src/components/work-items/use-work-item-selection.test.ts (10 tests) 7ms
+ ✓ src/lib/fileedit/testvectors.test.ts (15 tests) 92ms
+ ✓ src/lib/ask-poll-focus.test.ts (4 tests) 3ms
+ ✓ src/routes/-ask-search-chord.test.ts (5 tests) 4ms
+ ✓ src/components/RuntimeImageSelect.mode.test.tsx (4 tests) 10ms
+ ✓ src/lib/remarkHardBreaks.test.ts (6 tests) 6ms
+ ✓ src/api/engine.test.ts (7 tests) 9ms
+ ✓ src/lib/schedules-removal.test.ts (6 tests) 5ms
+ ✓ src/lib/diff/useRailWidth.test.ts (4 tests) 5ms
+ ✓ src/lib/ask-reply-attach.test.ts (5 tests) 3ms
+ ✓ src/components/ui/mode-toggle-source.test.ts (5 tests) 5ms
+ ✓ src/components/-runtime-image-local-mode.test.tsx (5 tests) 14ms
+ ✓ src/api/-list-all-conversations.test.ts (7 tests) 12ms
+ ✓ src/lib/category-store.test.ts (7 tests) 7ms
+ ✓ src/components/chat/blockTimestamp.test.tsx (5 tests) 61ms
+ ✓ src/components/executions/workerSummary.test.ts (8 tests) 6ms
+ ✓ src/api/removeSchedule.test.ts (4 tests) 4ms
+ ✓ src/components/notifications/notifications.test.ts (38 tests) 14ms
+ ✓ src/lib/ask-message-actions.test.ts (10 tests) 6ms
+ ✓ src/components/telemetry/graphs-series.test.ts (8 tests) 16ms
+ ✓ src/routes/-diff-rail-width-wiring.test.ts (7 tests) 6ms
+ ✓ src/components/AntigravityAdapterCard.test.tsx (8 tests) 7ms
+ ✓ src/components/work-items/batch-run.test.ts (11 tests) 9ms
+ ✓ src/components/work-items/batch-set.test.ts (14 tests) 15ms
+ ✓ src/lib/schedules-row-identity.test.ts (6 tests) 6ms
+ ✓ src/components/files/HighlightedCode.test.tsx (9 tests) 48ms
+ ✓ src/components/work-items/sequence-controls.test.ts (10 tests) 21ms
+ ✓ src/components/files/FileTree.test.tsx (8 tests) 42ms
+ ✓ src/components/ModelPicker.antigravity.test.tsx (9 tests) 11ms
+ ✓ src/components/work-items/sequence-controls.render.test.tsx (7 tests) 35ms
+ ✓ src/components/chat/ChatScrollContainer.test.tsx (5 tests) 4ms
+ ✓ src/components/files/fileLanguage.test.ts (8 tests) 8ms
+ ✓ src/components/chat/TranscriptSearchBar.test.tsx (8 tests) 32ms
+ ✓ src/lib/theme-store.test.ts (3 tests) 12ms
+ ✓ src/components/files-page/FilesPageNotice.test.tsx (5 tests) 21ms
+ ✓ src/routes/-ask-composer-model-chip.test.ts (3 tests) 5ms
+ ✓ src/components/executions/sessionItems.compacted.test.ts (4 tests) 4ms
+ ✓ src/routes/-ask-perf-guards.test.ts (5 tests) 7ms
+ ✓ src/routes/-ask-composer-char-counter.test.ts (4 tests) 4ms
+ ✓ src/components/ModelPicker.claude.test.tsx (2 tests) 7ms
+ ✓ src/lib/verifyNotice.test.ts (6 tests) 6ms
+ ✓ src/lib/ask-bubble.test.ts (8 tests) 7ms
+stderr | src/components/diffs/DiffSidebar.railHandle.test.tsx > DiffSidebar inline rail — resize handle > renders the handle with the separator role in the inline rail
+Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+
+stderr | src/components/diffs/DiffSidebar.railHandle.test.tsx > DiffSidebar inline rail — resize handle > renders the rail at the width it is GIVEN (the persisted value path)
+Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+
+stderr | src/components/diffs/DiffSidebar.railHandle.test.tsx > DiffSidebar inline rail — resize handle > renders a container-clamped width rather than the raw stored one
+Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+
+stderr | src/components/diffs/DiffSidebar.railHandle.test.tsx > DiffSidebar inline rail — resize handle > keeps the rail's tabs and their aria-pressed after the handle is added
+Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+
+ ✓ src/components/diffs/DiffSidebar.railHandle.test.tsx (12 tests) 43ms
+ ✓ src/components/ModelPicker.order.test.tsx (3 tests) 5ms
+ ✓ src/routes/-projects-new.execution-mode-default.test.ts (7 tests) 6ms
+stderr | src/components/files/FileRail.test.tsx > FileRail — host-owned state props (AC1) > renders nothing at all when closed, after every hook has run
+Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+
+stderr | src/components/files/FileRail.test.tsx > FileRail — rail mode > renders the tree/file tabs and a close control
+Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+
+stderr | src/components/files/FileRail.test.tsx > FileRail — rail mode > puts the width in an INLINE style with no competing width class
+Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+
+stderr | src/components/files/FileRail.test.tsx > FileRail — rail mode > renders the resize handle as an operable vertical separator
+Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+
+stderr | src/components/files/FileRail.test.tsx > FileRail — rail mode > places the handle on the INNER edge for the given side
+Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+
+stderr | src/components/files/FileRail.test.tsx > FileRail — page mode > renders as a page with no close button, no handle and no drawer
+Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+
+stderr | src/components/files/FileRail.test.tsx > FileRail — page mode > falls back to the two-pane tier under SSR, where there is no window
+Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+
+ ✓ src/components/files/FileRail.test.tsx (17 tests) 60ms
+ ✓ src/routes/-local-mode-disclosure-wiring.test.ts (4 tests) 8ms
+ ✓ src/lib/color-scheme.test.ts (3 tests) 7ms
+ ✓ src/components/executions/SessionChatPane.stick.test.ts (5 tests) 7ms
+ ✓ src/lib/ask-stream-group.test.ts (6 tests) 8ms
+ ✓ src/lib/chart-axis.test.ts (7 tests) 6ms
+ ✓ src/lib/debouncedInvalidation.test.ts (5 tests) 14ms
+ ✓ src/lib/schedules-fixture.test.ts (3 tests) 9ms
+ ✓ src/lib/transcript-search.test.ts (5 tests) 8ms
+ ✓ src/routes/-settings-defaults.test.ts (3 tests) 4ms
+ ✓ src/routes/settings.contextEditingSave.test.ts (4 tests) 4ms
+ ✓ src/components/ask/AskCard.reply.test.tsx (2 tests) 4ms
+ ✓ src/components/ModelPicker.adapter.test.tsx (4 tests) 4ms
+ ✓ src/components/chat/ReasoningBubble.stick.test.ts (3 tests) 4ms
+ ✓ src/components/chat/NoticeBubble.test.tsx (3 tests) 12ms
+ ✓ src/lib/composer-command.test.ts (6 tests) 5ms
+ ✓ src/lib/category-isolation.test.ts (3 tests) 5ms
+ ✓ src/routes/-workers-new.runtime-ref.test.ts (4 tests) 4ms
+ ✓ src/components/WorktreeTiles.test.ts (3 tests) 5ms
+ ✓ src/routes/-signup.test.ts (6 tests) 3ms
+ ✓ src/components/RuntimeImageFailureAlert.test.tsx (1 test) 4ms
+ ✓ src/components/BuildLogViewer.test.tsx (1 test) 3ms
+ ✓ src/lib/ask-running.test.ts (5 tests) 4ms
+ ✓ src/lib/worker-display.test.ts (5 tests) 5ms
+ ✓ src/api/fileEdits.merge.test.ts (6 tests) 4ms
+ ✓ src/components/files/highlight.test.ts (6 tests) 28ms
+ ✓ src/api/projects.payload.test.ts (4 tests) 7ms
+ ✓ src/auth/session.test.ts (32 tests) 3048ms
+   ✓ ensureSession > resolves unauthenticated (never throws) when the bootstrap fetch fails 3015ms
+ ✓ src/api/askOrchicon.cache.test.ts (3 tests) 7ms
+ ✓ src/components/AskModelChip.empty.test.tsx (5 tests) 4ms
+ ✓ src/api/workItems.keys.test.ts (3 tests) 4ms
+ ✓ src/components/workflow-runs/RunFailureCard.notice.test.tsx (3 tests) 15ms
+ ✓ src/components/workflow-runs/executionUsage.test.ts (3 tests) 3ms
+stderr | src/components/diffs/DiffSidebar.twoRail.test.tsx > DiffSidebar — the shared two-rail clamp (AC3) > marks itself as a RESIZABLE RAIL, not a fixed sibling of the row
+Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
+    at DiffSidebar (<repo>/frontend/src/components/diffs/DiffSidebar.tsx:40:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+
+ ✓ src/components/diffs/DiffSidebar.twoRail.test.tsx (3 tests) 18ms
+stderr | src/components/files/FileRail.twoRail.test.tsx > FileRail — the shared two-rail clamp (AC3) > marks itself as a RESIZABLE RAIL, not a fixed sibling of the row
+Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
+    at FileRail (<repo>/frontend/src/components/files/FileRail.tsx:54:3)
+    at QueryClientProvider (file://<repo>/frontend/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:20:3)
+
+ ✓ src/components/files/FileRail.twoRail.test.tsx (2 tests) 18ms
+
+ Test Files  170 passed (170)
+      Tests  1693 passed (1693)
+   Start at  03:21:23
+   Duration  3.97s (transform 11.74s, setup 0ms, collect 59.15s, tests 5.30s, environment 43ms, prepare 13.85s)
+
+npm notice run orchicon-frontend@0.0.0 lint
+npm notice run eslint .
+
+<repo>/frontend/src/auth/auth.tsx
+   58:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+   63:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+   91:23  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+  106:23  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+  118:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+  123:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+
+<repo>/frontend/src/components/AntigravityAdapterCard.tsx
+  41:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+
+<repo>/frontend/src/components/ExecutionModeSelect.tsx
+  24:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+  34:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+  44:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+  56:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+
+<repo>/frontend/src/components/GitStrategySelect.tsx
+   6:14  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+  24:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+  71:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+  81:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+
+<repo>/frontend/src/components/ModelPicker.tsx
+  46:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+
+<repo>/frontend/src/components/WorkerFormSections.tsx
+  73:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+  95:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+
+<repo>/frontend/src/components/WorktreeTiles.tsx
+  15:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+
+<repo>/frontend/src/components/ask/AskCard.tsx
+   60:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+  109:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+  140:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+  171:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+  179:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+
+<repo>/frontend/src/components/chat/TranscriptSearchBar.tsx
+  40:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+
+<repo>/frontend/src/components/telemetry/graphs.tsx
+   40:14  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components                                                                react-refresh/only-export-components
+   91:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components                                                                react-refresh/only-export-components
+  178:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components                                                                react-refresh/only-export-components
+  209:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components                                                                react-refresh/only-export-components
+  323:9   warning  The 'traces' logical expression could make the dependencies of useMemo Hook (at line 349) change on every render. To fix this, wrap the initialization of 'traces' in its own useMemo() Hook  react-hooks/exhaustive-deps
+
+<repo>/frontend/src/components/telemetry/reports-panel.tsx
+  47:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+
+<repo>/frontend/src/components/telemetry/states.tsx
+   46:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+   60:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+  224:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+  231:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+
+<repo>/frontend/src/components/telemetry/telemetry-filters.tsx
+  32:14  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+  51:14  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+  60:14  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+  65:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+  84:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+
+<repo>/frontend/src/components/ui/button.tsx
+  79:18  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+
+<repo>/frontend/src/components/work-items/RecurringScheduleForm.tsx
+  268:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+
+<repo>/frontend/src/components/work-items/sequence-controls.tsx
+  36:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+
+<repo>/frontend/src/components/work-items/work-item-parent-select.tsx
+  57:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+  65:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+  91:17  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+
+<repo>/frontend/src/components/workflow-editor/StepNode.tsx
+  14:14  warning  Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components  react-refresh/only-export-components
+
+<repo>/frontend/src/lib/diff/useRailResize.ts
+  119:3  warning  React Hook useLayoutEffect contains a call to 'setNode'. Without a list of dependencies, this can lead to an infinite chain of updates. To fix this, pass [containerRef, railRef] as a second argument to the useLayoutEffect Hook  react-hooks/exhaustive-deps
+
+<repo>/frontend/src/lib/diff/useRailWidth.ts
+  42:3  warning  React Hook useLayoutEffect contains a call to 'setNode'. Without a list of dependencies, this can lead to an infinite chain of updates. To fix this, pass [ref] as a second argument to the useLayoutEffect Hook  react-hooks/exhaustive-deps
+
+<repo>/frontend/src/routes/ask-orchicon.tsx
+   602:9  warning  The 'streamItems' logical expression could make the dependencies of useMemo Hook (at line 613) change on every render. Move it inside the useMemo callback. Alternatively, wrap the initialization of 'streamItems' in its own useMemo() Hook  react-hooks/exhaustive-deps
+  1474:6  warning  React Hook useCallback has a missing dependency: 'setActiveConvId'. Either include it or remove the dependency array                                                                                                                           react-hooks/exhaustive-deps
+  1495:5  warning  React Hook useCallback has a missing dependency: 'setActiveConvId'. Either include it or remove the dependency array                                                                                                                           react-hooks/exhaustive-deps
+  2440:6  warning  React Hook useCallback has a missing dependency: 'setActiveConvId'. Either include it or remove the dependency array                                                                                                                           react-hooks/exhaustive-deps
+  2485:6  warning  React Hook useMemo has a missing dependency: 'conversations'. Either include it or remove the dependency array                                                                                                                                 react-hooks/exhaustive-deps
+  2508:6  warning  React Hook useEffect has a missing dependency: 'convPrefs'. Either include it or remove the dependency array                                                                                                                                   react-hooks/exhaustive-deps
+  4198:6  warning  React Hook useCallback has unnecessary dependencies: 'convId' and 'onCompact'. Either exclude them or remove the dependency array                                                                                                              react-hooks/exhaustive-deps
+  4265:5  warning  React Hook useCallback has missing dependencies: 'MAX_FILE_BYTES', 'MAX_TOTAL_BYTES', and 'isAllowedFile'. Either include them or remove the dependency array                                                                                  react-hooks/exhaustive-deps
+  4317:5  warning  React Hook useCallback has missing dependencies: 'MAX_FILE_BYTES' and 'MAX_TOTAL_BYTES'. Either include them or remove the dependency array                                                                                                    react-hooks/exhaustive-deps
+  4387:5  warning  React Hook useCallback has missing dependencies: 'MAX_FILE_BYTES', 'MAX_TOTAL_BYTES', and 'isAllowedFile'. Either include them or remove the dependency array                                                                                  react-hooks/exhaustive-deps
+  4501:6  warning  React Hook useCallback has missing dependencies: 'MAX_FILE_BYTES' and 'MAX_TOTAL_BYTES'. Either include them or remove the dependency array                                                                                                    react-hooks/exhaustive-deps
+
+<repo>/frontend/src/routes/schedules.tsx
+  660:6  warning  React Hook useMemo has a missing dependency: 'recurring'. Either include it or remove the dependency array  react-hooks/exhaustive-deps
+
+<repo>/frontend/src/routes/workflows_.$id.tsx
+  201:6  warning  React Hook useEffect has missing dependencies: 'setEdges' and 'setNodes'. Either include them or remove the dependency array  react-hooks/exhaustive-deps
+  343:5  warning  React Hook useCallback has a missing dependency: 'onEdgesChange'. Either include it or remove the dependency array            react-hooks/exhaustive-deps
+  411:5  warning  React Hook useCallback has a missing dependency: 'setNodes'. Either include it or remove the dependency array                 react-hooks/exhaustive-deps
+
+✖ 64 problems (0 errors, 64 warnings)
+
+npm notice run orchicon-frontend@0.0.0 npx
+npm notice run 'vitest' run src/routes/-diff-rail-width-wiring.test.ts
+Warning: Route file "<repo>/frontend/src/routes/manage-server.stability.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "<repo>/frontend/src/routes/-manage-server.stability.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "<repo>/frontend/src/routes/settings.contextEditingSave.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "<repo>/frontend/src/routes/-settings.contextEditingSave.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+
+ RUN  v2.1.9 <repo>/frontend
+
+ ✓ src/routes/-diff-rail-width-wiring.test.ts (7 tests) 4ms
+
+ Test Files  1 passed (1)
+      Tests  7 passed (7)
+   Start at  03:21:33
+   Duration  272ms (transform 30ms, setup 0ms, collect 21ms, tests 4ms, environment 0ms, prepare 51ms)
+
+EXIT=0

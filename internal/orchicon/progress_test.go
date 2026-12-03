@@ -105,7 +105,7 @@ func TestNativeMonitorZeroUsageToolLoopTrips(t *testing.T) {
 	m := newProgressMonitor("exec_x", w)
 	cur := time.Now()
 	m.now = func() time.Time { cur = cur.Add(time.Second); return cur }
-	for i := 0; i < 11; i++ {
+	for i := 0; i <= w.repetitionN*2+1; i++ {
 		m.observeToolCall("read", `{"path":"chat.go"}`, false)
 		if r := m.check(); strings.HasPrefix(r, "stalled:repetition") {
 			return // tripped — the failure shape is fixed
@@ -125,7 +125,7 @@ func TestNativeMonitorWriteSignatureCollapsesVolatileContent(t *testing.T) {
 	m.now = func() time.Time { cur = cur.Add(time.Second); return cur }
 	// Same path, different content each retry: the signatures collapse so
 	// a blocked-write retry loop still counts as repetition.
-	for i := 0; i < 11; i++ {
+	for i := 0; i <= w.repetitionN*2+1; i++ {
 		m.observeToolCall("write", fmt.Sprintf(`{"filePath":"x.go","content":"attempt %d"}`, i), false)
 		if r := m.check(); strings.HasPrefix(r, "stalled:repetition:completed:") {
 			return
@@ -362,17 +362,19 @@ func TestLoopAdvisoryStallNudgesBeforeEscalation(t *testing.T) {
 		t.Fatalf("advisory stall must not terminate the session, got %q", r)
 	default:
 	}
-	// Second advisory after the cooldown: still nudges (budget 2).
-	s.lastNudgeAt = time.Now().Add(-2 * defaultNudgeCooldown)
-	s.handleStallSignal(cb, s.id, "stalled:repetition:completed:read|{}")
-	s.noteMu.Lock()
-	nudged = s.nudgesSent
-	s.noteMu.Unlock()
-	if nudged != 2 {
-		t.Fatalf("nudgesSent = %d, want 2 after the second advisory stall", nudged)
+	// Subsequent advisories up to defaultMaxNudges after cooldown: still nudge.
+	for trip := 2; trip <= defaultMaxNudges; trip++ {
+		s.lastNudgeAt = time.Now().Add(-time.Duration(trip) * defaultNudgeCooldown)
+		s.handleStallSignal(cb, s.id, "stalled:repetition:completed:read|{}")
+		s.noteMu.Lock()
+		nudged = s.nudgesSent
+		s.noteMu.Unlock()
+		if nudged != trip {
+			t.Fatalf("nudgesSent = %d, want %d after advisory stall #%d", nudged, trip, trip)
+		}
 	}
-	// Third advisory: the nudge budget is spent → fatal escalation.
-	s.lastNudgeAt = time.Now().Add(-3 * defaultNudgeCooldown)
+	// Next advisory: the nudge budget is spent → fatal escalation.
+	s.lastNudgeAt = time.Now().Add(-time.Duration(defaultMaxNudges+1) * defaultNudgeCooldown)
 	s.handleStallSignal(cb, s.id, "stalled:repetition:completed:read|{}")
 	select {
 	case r := <-s.stallCh:
@@ -380,7 +382,7 @@ func TestLoopAdvisoryStallNudgesBeforeEscalation(t *testing.T) {
 			t.Fatalf("escalation reason = %q, want nudge_budget_spent suffix", r)
 		}
 	default:
-		t.Fatalf("third advisory must escalate fatally after the nudge budget")
+		t.Fatalf("advisory #%d must escalate fatally after the nudge budget (%d)", defaultMaxNudges+1, defaultMaxNudges)
 	}
 	_ = scheduler.ExecutionManifest{} // keep the import if unused in future edits
 }

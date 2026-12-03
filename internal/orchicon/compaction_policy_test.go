@@ -109,12 +109,12 @@ func TestCompactionBudgetGateFiresOnce(t *testing.T) {
 	seedHistory(s)
 	ctx := context.Background()
 
-	// Turn at 60/200 = 30% (warn) → no compaction.
-	s.recordTurnUsage(Usage{InputTokens: 60})
-	if s.maybeCompact(ctx, 3, Usage{InputTokens: 60}) != "" {
+	// Turn at 100/200 = 50% (warn) → no compaction.
+	s.recordTurnUsage(Usage{InputTokens: 100})
+	if s.maybeCompact(ctx, 3, Usage{InputTokens: 100}) != "" {
 		t.Fatalf("compaction fired at warn tier")
 	}
-	// 60 more → 120/200 = 60% (escalate, compact_tiers[1]=true) → fires.
+	// 60 more → 160/200 = 80% (escalate ≥ 0.75, compact_tiers[1]=true) → fires.
 	s.recordTurnUsage(Usage{InputTokens: 60})
 	if s.maybeCompact(ctx, 4, Usage{InputTokens: 60}) == "" {
 		t.Fatalf("compaction did not fire at escalate tier")
@@ -484,19 +484,19 @@ func TestCompactionCostBudgetGateFiresWithPricing(t *testing.T) {
 	}}
 	ctx := context.Background()
 	price := func(u Usage) Usage { u.CostUSD = s.priceUsage(ctx, u); return u }
-	// 3000 input tokens at $1/M = $0.003; two such turns = $0.006 (escalate
-	// at 0.5 of a $0.01 gate) — fires on the second.
-	if s.maybeCompact(ctx, 2, price(Usage{InputTokens: 3000})) != "" {
+	// 4000 input tokens at $1/M = $0.004; two such turns = $0.008 (escalate
+	// at 0.75 of a $0.01 gate) — fires on the second.
+	if s.maybeCompact(ctx, 2, price(Usage{InputTokens: 4000})) != "" {
 		t.Fatalf("compaction fired below the cost escalate tier")
 	}
-	if s.maybeCompact(ctx, 3, price(Usage{InputTokens: 3000})) == "" {
+	if s.maybeCompact(ctx, 3, price(Usage{InputTokens: 4000})) == "" {
 		t.Fatalf("compaction did not fire at the cost escalate tier")
 	}
 	if s.cs.compactions != 1 {
 		t.Fatalf("compactions = %d, want exactly 1", s.cs.compactions)
 	}
-	// Same-tier re-evaluation does not re-fire.
-	if s.maybeCompact(ctx, 4, price(Usage{InputTokens: 3000})) != "" {
+	// Same-tier re-evaluation does not re-fire (stay below 0.90 final tier).
+	if s.maybeCompact(ctx, 4, price(Usage{InputTokens: 500})) != "" {
 		t.Fatalf("compaction re-fired on the same cost tier")
 	}
 }
@@ -507,8 +507,8 @@ func TestCompactionRoleAlternationWithPlainTextUserTurns(t *testing.T) {
 	s, _, _, _ := compactTestSession(t, `{"tokens":200,"compact_tiers":[false,true,true],"context_compaction":{"recent_turns":2}}`, 0)
 	seedHistory(s)
 	ctx := context.Background()
-	s.recordTurnUsage(Usage{InputTokens: 60})
-	if s.maybeCompact(ctx, 3, Usage{InputTokens: 60}) != "" {
+	s.recordTurnUsage(Usage{InputTokens: 100})
+	if s.maybeCompact(ctx, 3, Usage{InputTokens: 100}) != "" {
 		t.Fatalf("compaction fired at warn tier")
 	}
 	s.recordTurnUsage(Usage{InputTokens: 60})
@@ -559,8 +559,8 @@ func TestCompactionRoleAlternationAssistantTextAndToolUseRounds(t *testing.T) {
 		toolResultMsg("a3", "out3"),
 	}
 	ctx := context.Background()
-	s.recordTurnUsage(Usage{InputTokens: 60})
-	if s.maybeCompact(ctx, 3, Usage{InputTokens: 60}) != "" {
+	s.recordTurnUsage(Usage{InputTokens: 100})
+	if s.maybeCompact(ctx, 3, Usage{InputTokens: 100}) != "" {
 		t.Fatalf("compaction fired at warn tier")
 	}
 	s.recordTurnUsage(Usage{InputTokens: 60})
@@ -614,9 +614,14 @@ func TestCompactionBudgetGateFiresOnceMidRunAndSessionContinues(t *testing.T) {
 	man := testManifest("orchicon/mockprov/deepseek-v4-flash")
 	man.Budgets = []byte(`{"tokens":200,"compact_tiers":[false,true,true],"context_compaction":{"recent_turns":2}}`)
 	prov := &ctxModelProvider{ctxTokens: 0}
+	// Every turn's usage counts toward the cumulative spend — including step 1, which the pre-fix
+	// ladder dropped by folding usage in only after the `step < 2` compaction floor. These per-turn
+	// figures are sized for the CORRECT cumulative sum: 20 → 100 (0.50 warn) → 160 (0.80 escalate,
+	// compacts once) → 170 (0.85, already latched). The previous 60/80/80/10 summed to 220 and blew
+	// through the 200-token gate into a legitimate terminal budget_abort:tokens.
 	prov.turns = []scriptedTurn{
-		{events: []Event{ToolCallStart{Index: 0, ToolCallID: "t1", Name: "noop"}, ToolCallDelta{Index: 0, ArgsJSONDelta: `{"a":1}`}, ToolCallEnd{Index: 0}}, finish: StopToolUse, usage: Usage{InputTokens: 60}},
-		{events: []Event{ToolCallStart{Index: 0, ToolCallID: "t2", Name: "noop"}, ToolCallDelta{Index: 0, ArgsJSONDelta: `{"a":2}`}, ToolCallEnd{Index: 0}}, finish: StopToolUse, usage: Usage{InputTokens: 60}},
+		{events: []Event{ToolCallStart{Index: 0, ToolCallID: "t1", Name: "noop"}, ToolCallDelta{Index: 0, ArgsJSONDelta: `{"a":1}`}, ToolCallEnd{Index: 0}}, finish: StopToolUse, usage: Usage{InputTokens: 20}},
+		{events: []Event{ToolCallStart{Index: 0, ToolCallID: "t2", Name: "noop"}, ToolCallDelta{Index: 0, ArgsJSONDelta: `{"a":2}`}, ToolCallEnd{Index: 0}}, finish: StopToolUse, usage: Usage{InputTokens: 80}},
 		{events: []Event{ToolCallStart{Index: 0, ToolCallID: "t3", Name: "noop"}, ToolCallDelta{Index: 0, ArgsJSONDelta: `{"a":3}`}, ToolCallEnd{Index: 0}}, finish: StopToolUse, usage: Usage{InputTokens: 60}},
 		{events: []Event{TextDelta{Text: "Done after compaction."}}, finish: StopStop, usage: Usage{InputTokens: 10}},
 	}

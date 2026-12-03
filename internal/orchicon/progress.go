@@ -26,10 +26,10 @@ type stallWindows struct {
 
 func defaultStallWindows() stallWindows {
 	return stallWindows{
-		noProgress:  envDuration("ORCHICON_STALL_NO_PROGRESS_WINDOW", 300*time.Second),
-		noFileDiff:  envDuration("ORCHICON_STALL_NO_FILE_DIFF_WINDOW", 15*time.Minute),
-		textLoop:    envDuration("ORCHICON_STALL_TEXT_LOOP_WINDOW", 10*time.Minute),
-		repetitionN: envInt("ORCHICON_STALL_REPETITION_COUNT", 5),
+		noProgress:  envDuration("ORCHICON_STALL_NO_PROGRESS_WINDOW", 600*time.Second),
+		noFileDiff:  envDuration("ORCHICON_STALL_NO_FILE_DIFF_WINDOW", 1500*time.Second),
+		textLoop:    envDuration("ORCHICON_STALL_TEXT_LOOP_WINDOW", 600*time.Second),
+		repetitionN: envInt("ORCHICON_STALL_REPETITION_COUNT", 15),
 		repetitionW: envDuration("ORCHICON_STALL_REPETITION_WINDOW", 300*time.Second),
 		toolHang:    toolHangDefaultWindow(),
 	}
@@ -47,8 +47,8 @@ func toolHangDefaultWindow() time.Duration {
 			return d
 		}
 	}
-	// RAISED FROM 180s: A LEGITIMATE COLD BUILD OUTLASTS IT.
-	return 600 * time.Second
+	// RAISED FROM 180s → 600s → 900s: A LEGITIMATE COLD BUILD OR HEAVY TEST SUITE OUTLASTS SHORTER WINDOWS.
+	return 900 * time.Second
 }
 
 // stallWindowsFromManifest builds stallWindows from ExecutionManifest settings (tenant settings),
@@ -154,8 +154,17 @@ func (m *progressMonitor) observeToolCall(name, argsJSON string, isError bool) {
 	defer m.mu.Unlock()
 	now := m.now()
 	m.lastMeaningfulAction = now
-	// The in-flight slot is disarmed — the call resolved within the turn.
+	// A RESOLVED TOOL IS PROGRESS ON THE NO-PROGRESS CLOCK, not just on the meaningful-action clock.
+	// lastStepFinish is what no_progress measures, and it is otherwise only refreshed by model text —
+	// so a tool that ran longer than the window would return to a clock that is ALREADY past its
+	// deadline and fire FATAL on the very next tick. That is the trap that makes a bare "suppress while
+	// in flight" rule useless: it only moves the abort one tick later. The loop is about to send a
+	// fresh provider request, so the model is owed a full window from here.
+	m.lastStepFinish = now
+	// The in-flight slot is disarmed — the call resolved within the turn. Also clear toolHangFired
+	// so a later tool call in a subsequent turn remains protected by the tool_hang watchdog.
 	m.toolInFlight = false
+	m.toolHangFired = false
 	sig := toolCallSignature(name, argsJSON, isError)
 	cutoff := now.Add(-m.w.repetitionW)
 	if isError {
@@ -190,6 +199,9 @@ func (m *progressMonitor) observeFileDiff() {
 	m.sigsAll = make(map[string][]time.Time)
 }
 
+// progressPollFloor bounds the minimum tick cadence of progressMonitor.run (overridable in tests).
+var progressPollFloor = 5 * time.Second
+
 // run starts the background stall checker (opencode parity): ticks every poll interval and calls
 // onStall with the first tripped reason.
 func (m *progressMonitor) run(onStall func(execID, reason string), onRecovered func(execID, recovered string)) {
@@ -211,8 +223,8 @@ func (m *progressMonitor) run(onStall func(execID, reason string), onRecovered f
 	if poll > 30*time.Second {
 		poll = 30 * time.Second
 	}
-	if poll < 5*time.Second {
-		poll = 5 * time.Second
+	if poll < progressPollFloor {
+		poll = progressPollFloor
 	}
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
@@ -254,8 +266,27 @@ func (m *progressMonitor) check() string {
 		}
 		return "stalled:tool_hang:" + name
 	}
-	// no_progress: no token progress within the window. FATAL.
-	if m.w.noProgress > 0 && now.Sub(m.lastStepFinish) > m.w.noProgress {
+	// no_progress: no token progress within the window. FATAL — BUT ONLY WHILE THE MODEL IS THE ONE
+	// SUPPOSED TO BE TALKING.
+	//
+	// TOOL TIME IS NOT MODEL SILENCE, and treating it as such killed correct work. This window is
+	// measured from the last text/step event, and NO event of any kind can arrive while a tool call is
+	// executing: the loop is blocked inside executeTools until it returns. So a worker running a
+	// legitimate long tool — `go test ./...`, a docker build, booting a plane — goes silent by
+	// definition for as long as the tool takes, and past the window this fired FATAL, aborted the
+	// session, and threw away everything the tool was about to produce.
+	//
+	// Measured on run 01M8FE5CWEZ9WP7QXQREDJDM9D (workflow step-sse): three executions in a row died
+	// with `stalled:no_progress`, each mid-way through a long build or test sweep ("Binary built from my
+	// branch HEAD. Now booting the disposable plane."), 33.5M / 3.7M / 16.2M tokens spent. Nothing was
+	// stuck; the model simply had nothing to say while its tool worked.
+	//
+	// THE HUNG-TOOL CASE IS STILL BOUNDED, and deliberately not by this signal: the tool_hang watchdog
+	// above is the detector for an in-flight call that produces zero events, it is checked on every
+	// tick, and the nudge reply-window escalates its latch to a fatal stall. So a genuinely wedged tool
+	// dies on that path while a working one is left alone. Suppressing no_progress here does not remove
+	// the ceiling — it stops two different failures from sharing one verdict.
+	if m.w.noProgress > 0 && !m.toolInFlight && now.Sub(m.lastStepFinish) > m.w.noProgress {
 		m.fired = true
 		return "stalled:no_progress"
 	}
@@ -442,10 +473,19 @@ var stallNudgeMessages = []string{
 	"This is the final check: break the pattern now. Complete the deliverable with the fewest possible remaining tool calls.",
 }
 
+// toolHangRedirectMessage builds the recovery message injected after the native session cancels an
+// in-flight tool call that exceeded the tool-hang window (opencode parity).
+func toolHangRedirectMessage(tool string, window time.Duration) string {
+	return "Your tool call " + tool + " exceeded the " + window.String() +
+		" tool-hang window with no events and was cancelled (cancelled: tool exceeded tool-hang window). " +
+		"Re-harness it: kill or supersede the stuck call and retry with a timeout, " +
+		"background-and-poll, or a bounded retry — then move on. Do not repeat the identical hung call."
+}
+
 // Nudge tuning (opencode parity): manifest (tenant settings) value first,
 // env fallback, built-in defaults last.
 const (
-	defaultMaxNudges        = 2
+	defaultMaxNudges        = 4
 	defaultNudgeReplyWindow = 300 * time.Second
 	defaultNudgeCooldown    = 60 * time.Second
 )

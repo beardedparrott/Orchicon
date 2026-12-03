@@ -33,7 +33,7 @@ export function useStreamWorkflowEvents(opts: UseStreamWorkflowEventsOpts) {
 
   return useStream({
     name: "workflow-events",
-    stream: (req) => workflowClient.streamWorkflowEvents(req),
+    stream: (req, opts) => workflowClient.streamWorkflowEvents(req, opts),
     request,
     getEventId: (resp: StreamWorkflowEventsResponse) => {
       const evt = resp.event;

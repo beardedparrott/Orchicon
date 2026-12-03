@@ -23,6 +23,11 @@ service ProjectService {
   // The project_dir must be set on the project first. Returns a recursive
   // tree of files and directories rooted at project_dir.
   rpc ListProjectFiles(ListProjectFilesRequest) returns (ListProjectFilesResponse);
+  // ReadProjectFile returns the bytes of one regular file inside project_dir.
+  // Hard-contained to project_dir: there is deliberately NO dir_path escape hatch.
+  // Capped at 2 MiB (truncated=true beyond); binary files (NUL in the first 8 KiB)
+  // return is_binary=true and empty content.
+  rpc ReadProjectFile(ReadProjectFileRequest) returns (ReadProjectFileResponse);
 }
 
 message CreateProjectResponse {
