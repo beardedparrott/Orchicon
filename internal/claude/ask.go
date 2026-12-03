@@ -136,6 +136,8 @@ type askSession struct {
 	pending map[string]struct{}    // open can_use_tool request ids
 	tools   map[string]askToolCall // tool_use_id -> the call it resolved
 	seeded  bool                   // whether the system prompt has been sent
+	// lastCtx is the latest request's context occupancy in tokens (see ask_usage.go); reset each turn.
+	lastCtx int64
 
 	// liveCtx/liveCancel own the CHILD's lifetime, which is NOT the turn's.
 	liveCtx    context.Context
@@ -1029,6 +1031,9 @@ func (s *askSession) handleLine(ctx context.Context, line []byte) {
 		s.busEmit(scheduler.SessionEvent{Kind: "delta", Type: "reasoning", IsReasoning: true, Text: ev.Text})
 
 	case "assistant":
+		if ev.UsagePresent {
+			s.noteRequestContext(ev.Usage)
+		}
 		// Reasoning FIRST: a single assistant message can carry both, and
 		// thinking precedes the answer it produced.
 		if ev.Reasoning != "" {
@@ -1071,6 +1076,8 @@ func (s *askSession) handleLine(ctx context.Context, line []byte) {
 		}
 
 	case "result":
+		// The turn's tokens, cost and context fill — recorded BEFORE idle, which ends the collector's drain.
+		s.recordTurnUsage(ctx, ev)
 		// One turn is over. `idle` ends the collector's drain; an error result
 		// ends it as a failure so the turn is not reported as a clean answer.
 		if ev.IsError {

@@ -447,18 +447,22 @@ jobs:
     # well as OS. That is fine here by design — `wails build -platform darwin/universal` cross-compiles and
     # lipos both slices — so the HOST arch is free to be whichever pool can actually give us a machine.
     #
-    # IT BUILDS ON THE X64 LABEL, BECAUSE THE ARM64 POOL STARVED AND THAT COST THREE RELEASES. Measured on
-    # run 41856905423 (merge 06bc446ba): the job was queued, never acquired a runner, and was cancelled
-    # after 15m01s with ZERO steps executed — so `publish` (which needs it) was skipped and the canary
-    # stayed three merges behind at 9622f57. GitHub's own job annotations name the cause verbatim:
+    # ARM64 AGAIN, AFTER A DETOUR TO THE INTEL POOL. The job was moved to `macos-26-intel` when the arm64 pool
+    # starved once (run 41856905423: queued 15m, never acquired a runner, zero steps — "Due to capacity
+    # constraints, jobs targeting macOS arm64 runners may experience longer queue times."). The Intel pool then
+    # failed in a worse way. Measured over the 30 canary runs of 2026-11-30..12-03: the Intel job either
+    # finished in 4–10 minutes or HUNG — runs 46910317579 and 47003098386 ran 49 and 46 minutes and ended with
+    # "The hosted runner lost communication with the server", with no step past setup-node completing and no
+    # log retained. A hung macOS job skips `publish` (it `needs` every build), so the canary sat on the previous
+    # commit until the next push. release.yml builds this same desktop app on `macos-26` and its runs finish in
+    # 2–3 minutes, so canary now uses the label the release path already trusts.
     #
-    #   "The job was not acquired by Runner of type hosted even after multiple attempts"
-    #   "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
-    #
-    # `macos-26-intel` is the SAME macOS image and therefore the same Xcode/SDK — the pin in the comment
-    # above is preserved — on a pool with capacity. The build is universal either way, so the artifact is
-    # byte-shaped the same and `install.sh` resolves the same name.
-    runs-on: macos-26-intel
+    # THE CAP IS WHAT BOUNDS THE NEXT HANG, WHATEVER THE POOL. Nothing else in this repo sets
+    # `timeout-minutes`, so a dead runner was held for ~49 minutes (GitHub's own lost-communication detection),
+    # blocking the `canary` concurrency group the whole time. Healthy runs here take 4–10 minutes (slowest seen:
+    # 17), so 25 leaves headroom and still turns a hang into a fast, visible failure.
+    runs-on: macos-26
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
