@@ -212,14 +212,10 @@ func snapshotExecutions(ctx context.Context, api smokeAPI, taskID string) map[st
 // smokeCleanupItems REMOVES (hard-deletes) the work items a smoke run created, whatever state they ended
 // in — a soft delete would leave a cancelled row behind for every run.
 func smokeCleanupItems(ctx context.Context, cs *client.Clients, rep *report, extra []string) {
-	ids := map[string]bool{}
-	for _, it := range rep.items {
-		ids[it.id] = true
-	}
-	for _, id := range extra {
-		ids[id] = true
-	}
-	for id := range ids {
+	// CHILDREN FIRST: hard-delete refuses an item that still has children, and the smoke epic is created
+	// before its tasks, so the reverse of creation order removes every task before its epic.
+	ids := smokeCleanupOrder(rep.items, extra)
+	for _, id := range ids {
 		if _, err := cs.WorkItems.HardDeleteWorkItem(ctx, connect.NewRequest(&apiv1.HardDeleteWorkItemRequest{Id: id})); err != nil {
 			rep.cleanupFailures = append(rep.cleanupFailures, "work item "+id)
 		}
@@ -229,18 +225,48 @@ func smokeCleanupItems(ctx context.Context, cs *client.Clients, rep *report, ext
 	}
 }
 
-// smokePlan creates the smoke run's work items: ONE flat top-level task per enabled adapter (no epic, no
-// sibling tasks), each a small stand-in for real work, run in LOCAL mode. That is one execution per adapter
-// type — the proof that every adapter still starts — instead of the matrix's eight tasks across local and
-// runtime. The full matrix remains the default; this is only what -smoke builds.
+// smokeCleanupOrder returns each id once, in the REVERSE of creation order (extras, which are tasks the run
+// launched, are appended in the order given and removed first).
+func smokeCleanupOrder(items []workItem, extra []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, id := range extra {
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	for i := len(items) - 1; i >= 0; i-- {
+		if id := items[i].id; !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// smokePlan creates the smoke run's work items: one "[smoke]" EPIC (the server only allows epics at the top
+// level, so a task needs a parent) and, under it, ONE task per enabled adapter, each a small stand-in for
+// real work, run in LOCAL mode. That is one execution per adapter type — the proof that every adapter still
+// starts — instead of the matrix's eight tasks across local and runtime. The epic is only a container: it is
+// never launched. The full matrix remains the default; this is only what -smoke builds.
 func smokePlan(ctx context.Context, cs *client.Clients, rep *report, projectID string,
 	adapters []adapter, _ bool) ([]launchPlan, error) {
+
+	const epicTitle = "[smoke] adapter start check"
+	epicID, err := createWorkItem(ctx, cs, projectID, "", apiv1.WorkItemKind_WORK_ITEM_KIND_EPIC,
+		epicTitle, "Container for the smoke run's tasks. Removed with them.")
+	if err != nil {
+		return nil, fmt.Errorf("create the smoke epic: %w", err)
+	}
+	// Recorded FIRST so cleanup (reverse order) removes every task before it.
+	rep.items = append(rep.items, workItem{id: epicID, title: epicTitle})
 
 	task := planEpic.tasks[0]
 	items := make([]workItem, 0, len(adapters))
 	for _, a := range adapters {
 		title := "[smoke " + a.kind + "] " + task.title
-		id, err := createWorkItemWithAC(ctx, cs, projectID, "", apiv1.WorkItemKind_WORK_ITEM_KIND_TASK,
+		id, err := createWorkItemWithAC(ctx, cs, projectID, epicID, apiv1.WorkItemKind_WORK_ITEM_KIND_TASK,
 			title, "Smoke-test task: only needs to start, then it is cancelled.", numberedAC(task.ac))
 		if err != nil {
 			return nil, fmt.Errorf("create the %s smoke task: %w", a.kind, err)
@@ -249,7 +275,7 @@ func smokePlan(ctx context.Context, cs *client.Clients, rep *report, projectID s
 		rep.items = append(rep.items, it)
 		items = append(items, it)
 	}
-	fmt.Printf("smoke    : %d work item(s) created, one per adapter (no epic, no task plan)\n", len(items))
+	fmt.Printf("smoke    : 1 epic + %d task(s), one per adapter\n", len(items))
 	// localOnly=true is what makes this one-per-adapter: it round-robins a task onto each adapter, local.
 	return assignMatrixSlots(items, adapters, true), nil
 }
