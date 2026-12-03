@@ -29,6 +29,8 @@ type opts struct {
 	cleanup        bool
 	launch         bool
 	launchOnly     bool
+	smoke          bool
+	smokeWindow    time.Duration
 	cleanupOnly    bool
 	out            string
 	askTimeout     time.Duration

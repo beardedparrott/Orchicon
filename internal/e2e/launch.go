@@ -103,7 +103,8 @@ func discoverLaunchPlan(ctx context.Context, cs *client.Clients, projectID strin
 // between runs is what makes the next run use a different adapter. The model_ref itself lives on the
 // WORKER (one per adapter, created by the setup pass), not on the item.
 func launchOne(ctx context.Context, cs *client.Clients, rep *report, p launchPlan, total int,
-	workflows map[string]string, image string, timeout time.Duration) error {
+	workflows map[string]string, image string, c opts) error {
+	timeout := c.taskTimeout
 
 	if !launchable(p.task.status) {
 		st := shortStatus(p.task.status)
@@ -126,6 +127,12 @@ func launchOne(ctx context.Context, cs *client.Clients, rep *report, p launchPla
 		return fmt.Errorf("bind the task to the %s workflow: %w", p.adapter.kind, err)
 	}
 
+	// Smoke: remember the executions that already exist, so only the NEW one is judged.
+	var seen map[string]bool
+	if c.smoke {
+		seen = snapshotExecutions(ctx, planeSmoke{cs}, p.task.id)
+	}
+
 	// Start it. AutoStartWorkflow starts a bound item immediately.
 	yes := true
 	resp, err := cs.WorkItems.UpdateWorkItem(ctx, connect.NewRequest(&apiv1.UpdateWorkItemRequest{
@@ -141,6 +148,17 @@ func launchOne(ctx context.Context, cs *client.Clients, rep *report, p launchPla
 
 	fmt.Printf("launch %d/%d: %-11s %-9s %s\n", p.index, total, p.adapter.kind, modeString(p.mode),
 		truncate(p.task.title, 50))
+	if c.smoke {
+		started := time.Now()
+		res := smokeWait(ctx, planeSmoke{cs}, p.task.id, seen, c.smokeWindow, 3*time.Second)
+		status := "smoke: started + cancelled"
+		if !res.ok {
+			status = "FAILED (smoke)"
+		}
+		rep.tasks = append(rep.tasks, taskRow{n: p.index, title: p.task.title, status: status + " — " + res.detail, elapsed: time.Since(started)})
+		fmt.Printf("smoke %d/%d  : %s — %s (%s)\n", p.index, total, status, res.detail, time.Since(started).Round(time.Second))
+		return nil
+	}
 	waitTask(ctx, cs, rep, p.task, p.index, total, timeout)
 	return nil
 }
