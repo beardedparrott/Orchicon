@@ -1569,6 +1569,10 @@ type turnAttemptResult struct {
 	// wedgeTool names the tool whose call wedged (set only for turnToolWedge).
 	wedgeTool string
 	err       error
+	// endedOnTool reports that the adapter closed the turn (idle) while the LAST thing the model did was
+	// issue or resolve a tool call: no assistant text followed it. lastTool names that tool.
+	endedOnTool bool
+	lastTool    string
 }
 
 // collectConversationReply is the detached reply collector for one chat turn.
@@ -1623,6 +1627,10 @@ func (s *Service) collectConversationReply(ctx context.Context, c turnCollectOpt
 	// contextLimitRetried reports whether this turn has ALREADY spent its one context-limit retry
 	// (chatlimit.go).
 	contextLimitRetried := false
+	// continuations counts the ended-on-a-tool-result re-prompts this turn has spent (see
+	// shouldContinueAfterTool); carried holds the text the turn produced before each one.
+	continuations := 0
+	var carried string
 
 	for {
 		res := s.runOneTurnAttempt(ctx, window, c, sid, system, recreated)
@@ -1638,7 +1646,23 @@ func (s *Service) collectConversationReply(ctx context.Context, c turnCollectOpt
 		}
 		switch res.kind {
 		case turnCollected:
-			return res.text, reasoning, sid, nil
+			// THE ADAPTER-AGNOSTIC GUARD AGAINST A TURN THAT SIMPLY STOPS AFTER A TOOL. Every adapter maps its own
+			// "turn over" signal (claude `result`, agy `end_turn`, opencode `session.idle`) to the one `idle` event
+			// this collector treats as final. A model can emit that signal straight after a tool result with no
+			// text — the operator then sees the chat end mid-work. One bounded re-prompt, same session, same
+			// ledger, so the turn continues instead of ending.
+			if s.shouldContinueAfterTool(ctx, c, res, continuations) {
+				continuations++
+				s.log.Warn("ask orchicon turn ended right after a tool call with no answer — re-prompting once",
+					"conversation", c.convID, "session", sid, "model", c.modelRef, "last_tool", res.lastTool, "continuation", continuations)
+				if res.text != "" {
+					carried += res.text + "\n\n"
+				}
+				c.userMsg = endedOnToolContinuationPrompt
+				c.attachments = nil
+				continue
+			}
+			return carried + res.text, reasoning, sid, nil
 		case turnFailed:
 			// CONTEXT-LIMIT RECOVERY (chatlimit.go). HIDE THE ERROR ONLY WHEN IT WORKED.
 			if !contextLimitRetried && isContextLimitFailure(res.err) {
@@ -1790,6 +1814,9 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 
 	var reply strings.Builder
 	var reasoning []string
+	// endedOnTool / lastTool track whether the model's last act was a tool call (see turnAttemptResult).
+	var endedOnTool bool
+	var lastTool string
 	// observedInjections is how many injections have already been accounted for in THIS attempt.
 	var observedInjections int64
 	// Live-delta buffers for the partial-reply mirror: completed parts are authoritative
@@ -2026,7 +2053,8 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 							"conversation", c.convID, "injections", seq, "age", time.Since(s.turns.injectionAcceptedAt(c.convID, c.token)).String())
 					}
 					finalText, finalReasoning := settleAttempt()
-					return turnAttemptResult{kind: turnCollected, text: strings.TrimSpace(finalText), reasoning: finalReasoning}
+					return turnAttemptResult{kind: turnCollected, text: strings.TrimSpace(finalText), reasoning: finalReasoning,
+						endedOnTool: endedOnTool, lastTool: lastTool}
 				}
 			case "question":
 				// THE PAUSE.
@@ -2098,6 +2126,9 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 						// emitText is the DEMUXED clean-text seam: a folded think body never reaches this callback, so
 						// forwarding it streams the answer as it is typed WITHOUT leaking thinking tags into the visible.
 						func(t string) {
+							if t != "" {
+								endedOnTool = false
+							}
 							liveText.WriteString(t)
 							if c.onStreamEvent != nil {
 								c.onStreamEvent(&apiv1.ChatStreamResponse{
@@ -2136,6 +2167,7 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 				}
 				monitor.observeToolStart(evt.Text)
 				progress()
+				endedOnTool, lastTool = true, evt.Text
 				// Live tool ledger: the call is recorded the moment it is issued (not at completion) and mirrored
 				// immediately, so a session killed while the tool runs still shows the call.
 				c.ledger.recordStart(evt.Text)
@@ -2150,6 +2182,7 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 					continue
 				}
 				c.ledger.recordToolResolution(evt.ToolName, evt.ArgsJSON, evt.Output, evt.IsError)
+				endedOnTool, lastTool = true, evt.ToolName
 				// This event is the ONLY resolution signal the native adapter sends — there is no
 				// LegacyEventFromBus "tool_use" part on this transport.
 				monitor.closeTool()
@@ -2165,6 +2198,11 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 				progress()
 				// Diff pipeline (AC 1): completed mutating tool_use parts on an Ask turn ledger file edits from
 				// real file-state snapshots — owner_kind ask_conversation, same ground truth executions record.
+				if evt.Type == "tool_use" {
+					// The opencode-shaped bus reports a tool as a `tool_use` part rather than a tool_result event.
+					lastToolName, _ := evt.Part["tool"].(string)
+					endedOnTool, lastTool = true, lastToolName
+				}
 				if evt.Type == "tool_use" && s.fileEditHook != nil {
 					toolName, _ := evt.Part["tool"].(string)
 					state, _ := evt.Part["state"].(map[string]any)
@@ -2199,6 +2237,7 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 					}
 					ct := cleanText.String()
 					if ct != "" {
+						endedOnTool = false
 						reply.WriteString(ct)
 						reply.WriteString("\n\n")
 					}

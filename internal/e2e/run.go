@@ -44,6 +44,9 @@ func Run(args []string) error {
 			"after setup, run the matrix tasks ONE AT A TIME, each with a different adapter")
 		launchOnly = fs.Bool("launch-only", false,
 			"skip setup and launch the tasks already in -project (re-pointing each at a different adapter)")
+		smoke = fs.Bool("smoke", false,
+			"launch each task, wait for the execution's FIRST EVENT, cancel it, record a pass, then remove the work items (implies -launch)")
+		smokeWindow = fs.Duration("smoke-window", 3*time.Minute, "with -smoke: how long to wait for the first event before failing the row")
 		cleanupOnly = fs.Bool("cleanup-only", false,
 			"remove what an EARLIER run left in -project: its work items, the per-adapter workflows and its workers")
 		out         = fs.String("out", "", "results file (default orchicon-e2e-<stamp>.md in the cwd)")
@@ -63,7 +66,8 @@ func Run(args []string) error {
 
 	c := opts{
 		projectID: *projectID, runtimeImage: *runtimeImg, localOnly: *localOnly, cleanup: *cleanupAfter,
-		launch: *launch, launchOnly: *launchOnly, cleanupOnly: *cleanupOnly,
+		launch: *launch || *smoke, launchOnly: *launchOnly, cleanupOnly: *cleanupOnly,
+		smoke: *smoke, smokeWindow: *smokeWindow,
 		out: *out, askTimeout: *askTimeout, taskTimeout: *taskTimeout,
 		orchiconRef: *orchRef, claudeRef: *claudeRef, opencodeRef: *openRef, antigravityRef: *agyRef,
 	}
@@ -273,9 +277,27 @@ func runLaunches(ctx context.Context, cs *client.Clients, rep *report, projectID
 	if err != nil {
 		return err
 	}
+	var launched []string
 	for _, p := range plan {
-		if err := launchOne(ctx, cs, rep, p, len(plan), wf, c.runtimeImage, c.taskTimeout); err != nil {
+		launched = append(launched, p.task.id)
+		if err := launchOne(ctx, cs, rep, p, len(plan), wf, c.runtimeImage, c); err != nil {
+			if c.smoke {
+				smokeCleanupItems(context.WithoutCancel(ctx), cs, rep, launched)
+			}
 			return err
+		}
+	}
+	if c.smoke {
+		// THE ITEMS GO EVEN WHEN A ROW FAILED: a smoke run leaves nothing behind to launch from.
+		smokeCleanupItems(context.WithoutCancel(ctx), cs, rep, launched)
+		failed := 0
+		for _, t := range rep.tasks {
+			if strings.HasPrefix(t.status, "FAILED") {
+				failed++
+			}
+		}
+		if failed > 0 {
+			return fmt.Errorf("smoke: %d of %d execution(s) did not start", failed, len(plan))
 		}
 	}
 	return nil
