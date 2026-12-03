@@ -1708,6 +1708,10 @@ func (m *App) JumpToRun(runID string) tea.Cmd {
 	if m.active != TabExecution {
 		m.SwitchTo(TabExecution)
 	}
+	// SwitchTo closes the tab being left, and that screen's Close() calls reg.CloseAll() on the SHARED
+	// registry — so the destination's streams (execution-events / workflow-events) are down after the
+	// jump. Arm them again or the run's step flow never moves.
+	m.EnsureSubscriptions(TabExecution)
 	m.setFocus(focusContent)
 	m.selectScreenSource(TabExecution, "runs")
 	s := m.screens[TabExecution]
@@ -2107,12 +2111,19 @@ func (m *App) passToScreen(msg tea.Msg) (*App, tea.Cmd) {
 			return m, cmd
 		}
 	}
-	s := m.screens[m.active]
+	// THE MODEL BELONGS TO THE TAB THE MESSAGE WAS DELIVERED UNDER. A screen's Update may legitimately
+	// switch tabs through the shell (the Ops Deck's `enter` calls JumpToRun, which is synchronous), so
+	// reading m.active again after Update would file the OLD screen's model under the NEW tab and
+	// REPLACE the destination screen with it. That is not hypothetical: it put the Overview model (on
+	// its Ops Deck source) behind every Execution page, so the Execution tab's own menu items selected
+	// sources the stored model did not have and nothing changed. Capture the tab BEFORE the call.
+	tab := m.active
+	s := m.screens[tab]
 	if s == nil {
 		return m, nil
 	}
 	ns, cmd := s.Update(msg)
-	m.screens[m.active] = ns
+	m.screens[tab] = ns
 	// The Ask screen's detail pane is the transcript surface.
 	if m.active == TabAsk {
 		m.onChatWake()

@@ -26,6 +26,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/runtime"
 	"github.com/beardedparrott/orchicon/internal/scheduler"
 	"github.com/beardedparrott/orchicon/internal/tenant"
+	"github.com/beardedparrott/orchicon/internal/textutil"
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -498,10 +499,9 @@ func (s *Service) CreateConversation(ctx context.Context, req *connect.Request[a
 
 	preview := ""
 	if req.Msg.InitialMessage != "" {
-		preview = req.Msg.InitialMessage
-		if len(preview) > 120 {
-			preview = preview[:120]
-		}
+		// RUNE-SAFE: see textutil.TruncateUTF8. A byte cut inside a glyph makes the proto
+		// response unmarshalable, which fails the whole create, not just the preview.
+		preview = textutil.TruncateUTF8(req.Msg.InitialMessage, 120)
 	}
 	return connect.NewResponse(&apiv1.CreateConversationResponse{
 		Conversation: s.conversationRowToProto(row, 0, preview, turnStatusInfo{}),
