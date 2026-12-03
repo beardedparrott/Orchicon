@@ -196,3 +196,27 @@ func TestSmokePlacesOneLocalTaskPerAdapter(t *testing.T) {
 		t.Errorf("antigravity-only plan = %+v", one)
 	}
 }
+
+// THE BUG: hard-delete refuses a parent that still has children, so the epic must go AFTER its tasks.
+func TestSmokeCleanupRemovesTasksBeforeTheirEpic(t *testing.T) {
+	items := []workItem{{id: "epic"}, {id: "t1"}, {id: "t2"}}
+	got := smokeCleanupOrder(items, []string{"t1", "t2"})
+	want := []string{"t1", "t2", "epic"}
+	if len(got) != len(want) {
+		t.Fatalf("order = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("order = %v, want %v", got, want)
+		}
+	}
+	// With no launched tasks recorded as extras, reverse creation order still puts the epic last.
+	got = smokeCleanupOrder(items, nil)
+	if got[len(got)-1] != "epic" {
+		t.Errorf("order = %v, epic must be last", got)
+	}
+	// No id twice.
+	if g := smokeCleanupOrder([]workItem{{id: "a"}, {id: "a"}}, []string{"a"}); len(g) != 1 {
+		t.Errorf("duplicates: %v", g)
+	}
+}
