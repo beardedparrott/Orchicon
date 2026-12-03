@@ -2080,7 +2080,7 @@ field), agy is launched with `--disable-telemetry`.
 | Tab | What it configures |
 |---|---|
 | **Appearance** | Light/dark, plus 20 theme variants (10 light, 10 dark). |
-| **Defaults** | The default worker model and default Ask Orchicon model; recovery stall parameters; execution budgets; the liveness reaper; transport resilience. |
+| **Defaults** | The default worker model and default Ask Orchicon model; recovery stall parameters (executions and Ask conversations, including the Ask-only silence and tool-wedge windows and the hidden nudge budget — see §5 *Failure and stall behaviour*); execution budgets; the liveness reaper; transport resilience. |
 | **Session** | Session and token lifetimes. |
 | **Backups** | Backup creation, listing, restore and pruning, with a directory browser. |
 | **Secrets** | Tenant secrets — names and metadata only; values are encrypted at rest and never returned. |
