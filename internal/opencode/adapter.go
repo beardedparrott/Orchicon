@@ -268,11 +268,12 @@ func (a *Adapter) hostResolvedSet(ctx context.Context, manifest scheduler.Execut
 		return mcpclient.Resolution{}
 	}
 	res, err := a.hostScope.ResolveScope(tenant.WithID(ctx, tenantID), mcpclient.ScopeRef{
-		Kind:           mcpclient.ScopeWorker,
-		ProjectID:      manifest.ProjectID,
-		WorkerID:       manifest.WorkerID,
-		Version:        manifest.WorkerVersion,
-		OwnPermissions: manifest.Permissions,
+		Kind:               mcpclient.ScopeWorker,
+		ProjectID:          manifest.ProjectID,
+		WorkerID:           manifest.WorkerID,
+		Version:            manifest.WorkerVersion,
+		OwnPermissions:     manifest.Permissions,
+		DisabledMCPServers: manifest.DisabledMCPServers,
 	})
 	if err != nil {
 		// A failed resolution is NOT silently an empty set: an execution that silently lost its project's

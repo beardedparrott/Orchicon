@@ -1310,11 +1310,13 @@ func (s *Service) ContinueExecutionSession(ctx context.Context, req *connect.Req
 	executionMode := db.ExecutionModeRuntime
 	var wiTitle, wiContext string
 	wiContextWindow := 0
+	var wiDisabledMCP []string
 	if wi, werr := db.GetWorkItem(ctx, ttx.Tx, tenantID, exec.TaskID); werr == nil {
 		runtimeImage = wi.RuntimeImage
 		wiTitle = wi.Title
 		wiContext = wi.Description
 		wiContextWindow = wi.ContextWindow
+		wiDisabledMCP = wi.DisabledMCPServerList()
 		// The follow-up turn's honest prompt must agree with where the ORIGINAL run executed, so it uses
 		// the SAME resolver as dispatch (item override -> project -> tenant default) — never a second.
 		executionMode = db.EffectiveExecutionMode(ctx, ttx.Tx, tenantID, wi.ExecutionMode, wi.ProjectID)
@@ -1348,6 +1350,7 @@ func (s *Service) ContinueExecutionSession(ctx context.Context, req *connect.Req
 	}
 
 	reply, err := s.continueSession(ctx, scheduler.ContinueSessionOpts{
+		DisabledMCPServers: wiDisabledMCP,
 		ExecutionID:        msg.ExecutionId,
 		TenantID:           tenantID,
 		SystemPrompt:       systemPrompt,

@@ -425,6 +425,7 @@ func (m *Model) newItemCreateForm() *kit2.Form {
 			Options: itemExecutionModeOptions(m.projectExecutionMode(initialProject)),
 			Initial: itemExecutionModeInherit},
 		kit2.FieldSpec{Name: "context_files", Label: "Context files", Kind: kit2.KText, Placeholder: "/abs/path/a.go,/abs/dir"},
+		kit2.FieldSpec{Name: "disabled_mcp_servers", Label: "Disabled MCP servers", Kind: kit2.KText, Placeholder: "aseprite,pixellab"},
 		kit2.FieldSpec{Name: "auto_start", Label: "Auto-start workflow", Kind: kit2.KCheckbox, Initial: "false"},
 	)
 	// Derived-field rules keep the form on legal ground: Choosing a PARENT corrects the kind ONLY when
@@ -496,6 +497,7 @@ func (m *Model) editFormFor(w *apiv1.WorkItem, projOpts []kit2.Option) *kit2.For
 			Options: itemExecutionModeOptions(m.projectExecutionMode(w.GetProjectId())),
 			Initial: itemExecutionModeField(w)},
 		kit2.FieldSpec{Name: "context_files", Label: "Context files", Kind: kit2.KText, Initial: strings.Join(w.GetContextFiles(), ",")},
+		kit2.FieldSpec{Name: "disabled_mcp_servers", Label: "Disabled MCP servers", Kind: kit2.KText, Initial: strings.Join(w.GetDisabledMcpServers(), ",")},
 		// A DAY AND A TIME, chosen from ONE modal calendar + clock — never typed, never a preset.
 		kit2.FieldSpec{Name: "scheduled_start", Label: "Scheduled start", Kind: kit2.KDateTime,
 			// SEEDED from the item's existing value, or editing a scheduled item would open on a BLANK field
@@ -580,9 +582,10 @@ func (m *Model) wireItemForm(f *kit2.Form, mode, id string) {
 				RuntimeImage:       strings.TrimSpace(v["runtime_image"]),
 				// The create field is NON-optional and UNSPECIFIED *is* inherit (work_item_service.proto:186-190),
 				// so "inherit" needs no separate spelling here.
-				ExecutionMode:     executionModeEnum(v["execution_mode"]),
-				ContextFiles:      splitList(v["context_files"]),
-				AutoStartWorkflow: boolPtr(v["auto_start"] == "true"),
+				ExecutionMode:      executionModeEnum(v["execution_mode"]),
+				ContextFiles:       splitList(v["context_files"]),
+				DisabledMcpServers: splitList(v["disabled_mcp_servers"]),
+				AutoStartWorkflow:  boolPtr(v["auto_start"] == "true"),
 			}
 			name := "create work item " + strconv.Quote(req.GetTitle())
 			return m.Mutate(mutate.Request{
@@ -621,6 +624,7 @@ func (m *Model) wireItemForm(f *kit2.Form, mode, id string) {
 				RuntimeImage:       strPtr(strings.TrimSpace(v["runtime_image"])),
 				AutoStartWorkflow:  &auto,
 				ContextFiles:       &apiv1.ContextFiles{Files: splitList(v["context_files"])},
+				DisabledMcpServers: &apiv1.MCPServerNames{Names: splitList(v["disabled_mcp_servers"])},
 				ScheduledStartAt:   tsOrNil(v["scheduled_start"]),
 			}
 			if req.ScheduledStartAt == nil {
@@ -933,6 +937,9 @@ func detailBody(w *apiv1.WorkItem) string {
 		for _, bl := range w.GetBlockedBy() {
 			b.WriteString("  " + bl.GetId() + " " + bl.GetTitle() + " (" + bl.GetStatus() + ")\n")
 		}
+	}
+	if d := w.GetDisabledMcpServers(); len(d) > 0 {
+		b.WriteString("\ndisabled MCP servers: " + strings.Join(d, ", ") + "\n")
 	}
 	return strings.TrimRight(b.String(), "\n")
 }

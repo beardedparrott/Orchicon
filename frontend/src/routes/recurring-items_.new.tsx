@@ -16,6 +16,7 @@ import { protoToExecutionMode, useListProjects } from "@/api/projects";
 import { useListWorkflows } from "@/api/workflows";
 import { FileBrowser } from "@/components/FileBrowser";
 import { SecretsPicker } from "@/components/SecretsPicker";
+import { MCPServerDenyPicker } from "@/components/DisabledServerPicker";
 import {
   ExecutionModeSelect,
   executionModeToProto,
@@ -85,6 +86,7 @@ function NewRecurringItemPage() {
   const [executionMode, setExecutionMode] = useState<ExecutionModeChoice>("inherit");
   const [runtimeImage, setRuntimeImage] = useState("");
   const [secretIds, setSecretIds] = useState<string[]>([]);
+  const [disabledMcpServers, setDisabledMcpServers] = useState<string[]>([]);
   const [contextFiles, setContextFiles] = useState<string[]>([]);
   const [recurringSchedule, setRecurringSchedule] = useState<RecurringSchedule | undefined>(undefined);
   // OPT-IN "outputs: ideas" provenance — sets the schedule's outputs_mode so
@@ -134,6 +136,7 @@ function NewRecurringItemPage() {
       runtimeImage: runtimeImage || undefined,
       executionMode: executionModeToProto(executionMode),
       secretIds: secretIds.length > 0 ? secretIds : undefined,
+      disabledMcpServers: disabledMcpServers.length > 0 ? disabledMcpServers : undefined,
       contextFiles: contextFiles.length > 0 ? contextFiles : undefined,
       recurringSchedule: schedule,
     });
@@ -169,7 +172,10 @@ function NewRecurringItemPage() {
                 id="project"
                 className="flex h-11 min-h-[44px] w-full rounded-xl glass-input px-3 py-1 text-sm sm:h-9"
                 value={selectedProjectId}
-                onChange={(e) => setSelectedProjectId(e.target.value)}
+                onChange={(e) => {
+                  setSelectedProjectId(e.target.value);
+                  setDisabledMcpServers([]);
+                }}
               >
                 <option value="">— Select project —</option>
                 {(projects ?? []).map((p) => (
@@ -221,6 +227,8 @@ function NewRecurringItemPage() {
             </div>
 
             <SecretsPicker value={secretIds} onChange={setSecretIds} />
+
+            <MCPServerDenyPicker projectId={selectedProjectId} value={disabledMcpServers} onChange={setDisabledMcpServers} />
 
             <div className="space-y-2">
               <ExecutionModeSelect

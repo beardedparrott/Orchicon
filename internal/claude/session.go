@@ -401,11 +401,12 @@ func (s *session) mcpArgs() []string {
 	// The SAME resolution the native bridge runs, at the SAME scope: the WORKER scope — the project's
 	// owned definitions ∪ THE EXECUTING VERSION's inline specs.
 	ref := mcpclient.ScopeRef{
-		Kind:           mcpclient.ScopeWorker,
-		ProjectID:      s.manifest.ProjectID,
-		WorkerID:       s.manifest.WorkerID,
-		Version:        s.manifest.WorkerVersion,
-		OwnPermissions: s.manifest.Permissions,
+		Kind:               mcpclient.ScopeWorker,
+		ProjectID:          s.manifest.ProjectID,
+		WorkerID:           s.manifest.WorkerID,
+		Version:            s.manifest.WorkerVersion,
+		OwnPermissions:     s.manifest.Permissions,
+		DisabledMCPServers: s.manifest.DisabledMCPServers,
 	}
 	res, rerr := s.b.resolveMCP(context.Background(), s.tenantID, ref)
 	var servers []MCPServer
@@ -414,6 +415,9 @@ func (s *session) mcpArgs() []string {
 		servers, err = s.b.renderMCP(context.Background(), s.tenantID, res, builtin)
 	}
 	provenance := mcpclient.ProvenanceString(res.Servers)
+	if len(res.Excluded) > 0 {
+		slog.Default().Info("MCP servers excluded by work item disabled_mcp_servers", "execution", s.execID, "excluded", strings.Join(res.Excluded, ","))
+	}
 	if err != nil {
 		// Fail the launch rather than run a worker without the MCP servers it was configured to have, which
 		// is the native bridge's contract too.

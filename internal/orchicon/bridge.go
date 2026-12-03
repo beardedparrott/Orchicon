@@ -440,6 +440,7 @@ func (b *NativeBridge) ContinueSession(ctx context.Context, opts scheduler.Conti
 		WorkerName: opts.WorkerName,
 	}
 	manifest := scheduler.ExecutionManifest{
+		DisabledMCPServers: opts.DisabledMCPServers,
 		ExecutionID:        opts.ExecutionID,
 		TaskID:             opts.TaskID,
 		ProjectID:          opts.ProjectID,

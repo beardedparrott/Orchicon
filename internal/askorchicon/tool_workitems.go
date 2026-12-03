@@ -198,6 +198,8 @@ func toolCreateWorkItem(ctx context.Context, pool *db.Pool, args json.RawMessage
 		AutoStartWorkflow  bool     `json:"auto_start_workflow"`
 		RuntimeImage       string   `json:"runtime_image"`
 		ContextFiles       []string `json:"context_files"`
+		// DisabledMCPServers is the per-item MCP denylist (names or ids of project servers to exclude).
+		DisabledMCPServers []string `json:"disabled_mcp_servers"`
 		// SecretIds selects tenant secrets to inject into this item's runs. THE FIELD WAS MISSING,
 		// so an agent creating a work item could not grant its worker any secret — which meant the
 		// operator had to remember to add them afterwards, every time. The operator asked for it to be
@@ -360,6 +362,14 @@ func toolCreateWorkItem(ctx context.Context, pool *db.Pool, args json.RawMessage
 	if executionMode != "" {
 		executionModePtr = &executionMode
 	}
+	disabledMCP, err := workitem.ValidateDisabledMCPServers(params.DisabledMCPServers)
+	if err != nil {
+		return nil, err
+	}
+	disabledMCPJSON := []byte("[]")
+	if len(disabledMCP) > 0 {
+		disabledMCPJSON, _ = json.Marshal(disabledMCP)
+	}
 	// SECRETS THE WORKER MAY RECEIVE. Validated by the SAME rule the RPC uses (max 10, no empty,
 	// no duplicates) so an agent cannot create an item the UI would refuse — and so the allow-list
 	// behind `orchicon secret get` is a shape the platform already understands.
@@ -376,6 +386,7 @@ func toolCreateWorkItem(ctx context.Context, pool *db.Pool, args json.RawMessage
 	}
 
 	row := db.WorkItemRow{
+		DisabledMCPServers: disabledMCPJSON,
 		ID:                 db.NewID(),
 		TenantID:           tenantID,
 		ProjectID:          params.ProjectID,
@@ -478,6 +489,8 @@ func toolUpdateWorkItem(ctx context.Context, pool *db.Pool, args json.RawMessage
 		ClearExecutionMode *bool     `json:"clear_execution_mode"`
 		Kind               *string   `json:"kind"`
 		ContextFiles       *[]string `json:"context_files"`
+		// DisabledMCPServers replaces the denylist (empty clears; omitted leaves unchanged).
+		DisabledMCPServers *[]string `json:"disabled_mcp_servers"`
 		// Recurrence sets or REPLACES this item's recurrence. Omitted = leave unchanged.
 		Recurrence *recurrenceArg `json:"recurrence"`
 		// ClearRecurrence turns the item back into a one-shot. An explicit flag rather than "send an
@@ -659,6 +672,17 @@ func toolUpdateWorkItem(ctx context.Context, pool *db.Pool, args json.RawMessage
 			return nil, err
 		}
 		update.ContextFiles = &cfJSON
+	}
+	if params.DisabledMCPServers != nil {
+		v, err := workitem.ValidateDisabledMCPServers(*params.DisabledMCPServers)
+		if err != nil {
+			return nil, err
+		}
+		b := []byte("[]")
+		if len(v) > 0 {
+			b, _ = json.Marshal(v)
+		}
+		update.DisabledMCPServers = &b
 	}
 	// Kind switch uses the SAME shared resolution as the Connect Update path (AGENTS.md: the tool and
 	// the service cannot drift) — parent walk-up, child reparenting.

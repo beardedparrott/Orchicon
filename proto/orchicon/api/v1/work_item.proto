@@ -159,6 +159,10 @@ message WorkItem {
   // derives it from the item override plus its project, so the hot list path
   // takes no per-row project read.
   ExecutionMode effective_execution_mode = 41;
+  // disabled_mcp_servers is a per-item MCP denylist: names (or ids, matched
+  // case-insensitively) of project-owned or worker-inline MCP servers that this
+  // item's executions must NOT get. Stored as JSONB; empty = all servers.
+  repeated string disabled_mcp_servers = 42;
 }
 
 // WorkItemBlocker is one upstream dependency edge that keeps its dependent

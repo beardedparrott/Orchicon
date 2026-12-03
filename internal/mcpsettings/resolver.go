@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/beardedparrott/orchicon/internal/adapter"
 	"github.com/beardedparrott/orchicon/internal/db"
@@ -56,7 +57,7 @@ func (r *Resolver) ResolveScope(ctx context.Context, ref mcpclient.ScopeRef) (mc
 	case mcpclient.ScopeWorker:
 		return r.resolveWorker(ctx, tenantID, ref)
 	case mcpclient.ScopeRun:
-		return r.resolveRun(ctx, tenantID, ref.RunID)
+		return r.resolveRun(ctx, tenantID, ref.RunID, ref.DisabledMCPServers)
 	}
 	return mcpclient.Resolution{}, nil
 }
@@ -67,7 +68,7 @@ func (r *Resolver) ResolveRunUnion(ctx context.Context, tenantID, runID string) 
 	if tenantID == "" {
 		return mcpclient.Resolution{}, fmt.Errorf("mcpsettings resolver: no tenant")
 	}
-	return r.resolveRun(ctx, tenantID, runID)
+	return r.resolveRun(ctx, tenantID, runID, nil)
 }
 
 // resolveProject is the project scope: the project's OWN definitions.
@@ -113,7 +114,10 @@ func (r *Resolver) resolveWorker(ctx context.Context, tenantID string, ref mcpcl
 	if err != nil {
 		return mcpclient.Resolution{}, err
 	}
+	deny := newDenySet(ref.DisabledMCPServers)
+	rows, excluded := deny.filterRows(rows)
 	res := resolutionFromRows(rows)
+	res.Excluded = excluded
 	if ref.WorkerID == "" {
 		return res, nil
 	}
@@ -125,8 +129,9 @@ func (r *Resolver) resolveWorker(ctx context.Context, tenantID string, ref mcpcl
 		}
 		perms = p
 	}
-	inline := db.MCPServersFromPermissions(perms)
+	inline, exInline := deny.filterInline(db.MCPServersFromPermissions(perms))
 	res = unionInline(res, inline, inlineFromID(ref))
+	res.Excluded = append(res.Excluded, exInline...)
 	res.Skills = unionSkills(res.Skills, db.SkillsFromPermissions(perms))
 	return res, nil
 }
@@ -140,7 +145,7 @@ func inlineFromID(ref mcpclient.ScopeRef) string {
 }
 
 // resolveRun is the RUN scope — the one to get right by construction.
-func (r *Resolver) resolveRun(ctx context.Context, tenantID, runID string) (mcpclient.Resolution, error) {
+func (r *Resolver) resolveRun(ctx context.Context, tenantID, runID string, disabled []string) (mcpclient.Resolution, error) {
 	if runID == "" {
 		return mcpclient.Resolution{}, nil
 	}
@@ -158,7 +163,17 @@ func (r *Resolver) resolveRun(ctx context.Context, tenantID, runID string) (mcpc
 	if err != nil {
 		return mcpclient.Resolution{}, err
 	}
+	// The run's bound work item carries the denylist; a failed read applies none rather than failing
+	// the run's container start.
+	if run.WorkItemID != "" {
+		if wi, werr := db.GetWorkItem(ctx, tx.Tx, tenantID, run.WorkItemID); werr == nil {
+			disabled = append(append([]string(nil), disabled...), wi.DisabledMCPServerList()...)
+		}
+	}
+	deny := newDenySet(disabled)
+	rows, excluded := deny.filterRows(rows)
 	res := resolutionFromRows(rows)
+	res.Excluded = excluded
 
 	version, err := db.GetWorkflowVersion(ctx, tx.Tx, tenantID, run.WorkflowID, run.WorkflowVersion)
 	if err != nil {
@@ -176,7 +191,9 @@ func (r *Resolver) resolveRun(ctx context.Context, tenantID, runID string) (mcpc
 		if len(step.Version.Permissions) == 0 {
 			continue
 		}
-		res = unionInline(res, db.MCPServersFromPermissions(step.Version.Permissions),
+		stepInline, exInline := deny.filterInline(db.MCPServersFromPermissions(step.Version.Permissions))
+		res.Excluded = append(res.Excluded, exInline...)
+		res = unionInline(res, stepInline,
 			fmt.Sprintf("inline:%s@%d", step.WorkerID, step.Version.Version))
 		res.Skills = unionSkills(res.Skills, db.SkillsFromPermissions(step.Version.Permissions))
 	}
@@ -418,4 +435,52 @@ func ResolveSecretRefs(ctx context.Context, pool *db.Pool, kek []byte, tenantID 
 		return nil, nil, err
 	}
 	return envOut, headOut, nil
+}
+
+// denySet is a lower-cased work-item denylist matched against server ids and names.
+type denySet map[string]bool
+
+func newDenySet(names []string) denySet {
+	var d denySet
+	for _, n := range names {
+		n = strings.ToLower(strings.TrimSpace(n))
+		if n == "" {
+			continue
+		}
+		if d == nil {
+			d = denySet{}
+		}
+		d[n] = true
+	}
+	return d
+}
+
+// filterRows drops denied project rows (by id or name) and returns the dropped ids.
+func (d denySet) filterRows(rows []db.MCPServerRow) (kept []db.MCPServerRow, excluded []string) {
+	if len(d) == 0 {
+		return rows, nil
+	}
+	for _, row := range rows {
+		if d[strings.ToLower(row.ID)] || d[strings.ToLower(row.Name)] {
+			excluded = append(excluded, row.ID)
+			continue
+		}
+		kept = append(kept, row)
+	}
+	return kept, excluded
+}
+
+// filterInline drops denied inline worker specs (by id) and returns the dropped ids.
+func (d denySet) filterInline(in []db.InlineMCPServer) (kept []db.InlineMCPServer, excluded []string) {
+	if len(d) == 0 {
+		return in, nil
+	}
+	for _, s := range in {
+		if d[strings.ToLower(s.ID)] {
+			excluded = append(excluded, s.ID)
+			continue
+		}
+		kept = append(kept, s)
+	}
+	return kept, excluded
 }

@@ -893,6 +893,36 @@ func ValidateSecretIDs(ids []string) error {
 	return nil
 }
 
+// MaxDisabledMCPServers caps a work item's MCP denylist.
+const MaxDisabledMCPServers = 64
+
+// ValidateDisabledMCPServers normalises a per-item MCP denylist: entries are trimmed, empty ones
+// dropped, duplicates removed case-insensitively (first spelling kept). It does not check that a
+// server exists (inline worker ids are not rows, and a stale entry must never fail dispatch).
+func ValidateDisabledMCPServers(in []string) ([]string, error) {
+	out := make([]string, 0, len(in))
+	seen := map[string]bool{}
+	for _, e := range in {
+		e = strings.TrimSpace(e)
+		if e == "" {
+			continue
+		}
+		if len(e) > 200 {
+			return nil, fmt.Errorf("disabled_mcp_servers entry too long: max 200 bytes")
+		}
+		k := strings.ToLower(e)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, e)
+	}
+	if len(out) > MaxDisabledMCPServers {
+		return nil, fmt.Errorf("too many disabled_mcp_servers: max %d, got %d", MaxDisabledMCPServers, len(out))
+	}
+	return out, nil
+}
+
 // executionModeFromProto maps the wire enum onto the stored override: EXECUTION_MODE_UNSPECIFIED
 // means "inherit from the project" and is therefore nil (the ONLY inherit representation.
 func executionModeFromProto(m apiv1.ExecutionMode) *string {

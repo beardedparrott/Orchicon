@@ -359,6 +359,13 @@ export class CreateWorkItemRequest extends Message<CreateWorkItemRequest> {
    */
   executionMode = ExecutionMode.UNSPECIFIED;
 
+  /**
+   * disabled_mcp_servers: MCP servers (name or id) to exclude from this item's executions.
+   *
+   * @generated from field: repeated string disabled_mcp_servers = 22;
+   */
+  disabledMcpServers: string[] = [];
+
   constructor(data?: PartialMessage<CreateWorkItemRequest>) {
     super();
     proto3.util.initPartial(data, this);
@@ -388,6 +395,7 @@ export class CreateWorkItemRequest extends Message<CreateWorkItemRequest> {
     { no: 19, name: "run_context", kind: "scalar", T: 9 /* ScalarType.STRING */ },
     { no: 20, name: "secret_ids", kind: "scalar", T: 9 /* ScalarType.STRING */, repeated: true },
     { no: 21, name: "execution_mode", kind: "enum", T: proto3.getEnumType(ExecutionMode) },
+    { no: 22, name: "disabled_mcp_servers", kind: "scalar", T: 9 /* ScalarType.STRING */, repeated: true },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): CreateWorkItemRequest {
@@ -879,6 +887,13 @@ export class UpdateWorkItemRequest extends Message<UpdateWorkItemRequest> {
    */
   clearExecutionMode = false;
 
+  /**
+   * disabled_mcp_servers replaces the denylist (set-replace): empty clears, absent leaves unchanged.
+   *
+   * @generated from field: optional orchicon.api.v1.MCPServerNames disabled_mcp_servers = 31;
+   */
+  disabledMcpServers?: MCPServerNames;
+
   constructor(data?: PartialMessage<UpdateWorkItemRequest>) {
     super();
     proto3.util.initPartial(data, this);
@@ -913,6 +928,7 @@ export class UpdateWorkItemRequest extends Message<UpdateWorkItemRequest> {
     { no: 28, name: "clear_scheduled_start_at", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
     { no: 29, name: "execution_mode", kind: "enum", T: proto3.getEnumType(ExecutionMode), opt: true },
     { no: 30, name: "clear_execution_mode", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+    { no: 31, name: "disabled_mcp_servers", kind: "message", T: MCPServerNames, opt: true },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): UpdateWorkItemRequest {
@@ -970,6 +986,43 @@ export class SecretIds extends Message<SecretIds> {
 
   static equals(a: SecretIds | PlainMessage<SecretIds> | undefined, b: SecretIds | PlainMessage<SecretIds> | undefined): boolean {
     return proto3.util.equals(SecretIds, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.MCPServerNames
+ */
+export class MCPServerNames extends Message<MCPServerNames> {
+  /**
+   * @generated from field: repeated string names = 1;
+   */
+  names: string[] = [];
+
+  constructor(data?: PartialMessage<MCPServerNames>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.MCPServerNames";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "names", kind: "scalar", T: 9 /* ScalarType.STRING */, repeated: true },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): MCPServerNames {
+    return new MCPServerNames().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): MCPServerNames {
+    return new MCPServerNames().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): MCPServerNames {
+    return new MCPServerNames().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: MCPServerNames | PlainMessage<MCPServerNames> | undefined, b: MCPServerNames | PlainMessage<MCPServerNames> | undefined): boolean {
+    return proto3.util.equals(MCPServerNames, a, b);
   }
 }
 

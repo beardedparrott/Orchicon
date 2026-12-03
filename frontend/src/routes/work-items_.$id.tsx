@@ -21,6 +21,7 @@ import { EntityYamlView } from "@/components/EntityYamlView";
 import { FileBrowser } from "@/components/FileBrowser";
 import { Markdown } from "@/components/markdown";
 import { SecretsPicker } from "@/components/SecretsPicker";
+import { MCPServerDenyPicker } from "@/components/DisabledServerPicker";
 import { RuntimeImageSelect } from "@/components/RuntimeImageSelect";
 import {
   ExecutionModeSelect,
@@ -98,6 +99,7 @@ function WorkItemDetailPage() {
   const [editKind, setEditKind] = useState(0);
   const [editContextFiles, setEditContextFiles] = useState<string[]>([]);
   const [editSecretIds, setEditSecretIds] = useState<string[]>([]);
+  const [editDisabledMcpServers, setEditDisabledMcpServers] = useState<string[]>([]);
 
   const { data: workflows } = useListWorkflows({ status: 2, templatesOnly: true }); // published templates only
 
@@ -352,6 +354,7 @@ function WorkItemDetailPage() {
                 setEditKind(item.kind);
                 setEditContextFiles(item.contextFiles ?? []);
                 setEditSecretIds(item.secretIds ?? []);
+                setEditDisabledMcpServers(item.disabledMcpServers ?? []);
                 setEditing(true);
               }}
             >
@@ -422,6 +425,7 @@ function WorkItemDetailPage() {
                       kind: kindChanging ? editKind : undefined,
                       contextFiles: { files: editContextFiles },
                       secretIds: { ids: editSecretIds },
+                      disabledMcpServers: { names: editDisabledMcpServers },
                       recurringSchedule: kindChanging && (editKind === WorkItemKind.EPIC || editKind === WorkItemKind.FEATURE)
                           ? new RecurringSchedule()
                           : undefined,
@@ -1112,6 +1116,40 @@ function WorkItemDetailPage() {
             <SecretsPicker value={editSecretIds} onChange={setEditSecretIds} />
           </CardContent>
         </Card>
+      )}
+
+      {/* Disabled MCP servers — per-item denylist. Unlike secrets it changes run behaviour, so the read
+          view lists it too. */}
+      {editing ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Disabled MCP servers</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <MCPServerDenyPicker
+              projectId={editProjectId || item.projectId}
+              value={editDisabledMcpServers}
+              onChange={setEditDisabledMcpServers}
+            />
+          </CardContent>
+        </Card>
+      ) : (
+        (item.disabledMcpServers?.length ?? 0) > 0 && (
+          <Card>
+            <CardHeader>
+              <CardTitle>Disabled MCP servers</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="flex flex-wrap gap-1" data-testid="disabled-mcp-servers">
+                {item.disabledMcpServers.map((n) => (
+                  <span key={n} className="rounded border border-border/60 px-2 py-0.5 font-mono text-xs">
+                    {n}
+                  </span>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        )
       )}
 
       {/* Project (editable) */}

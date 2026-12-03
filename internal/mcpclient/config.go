@@ -105,6 +105,9 @@ type ScopeRef struct {
 	// OwnPermissions, when non-empty, is the CALLER-HELD own-set for this scope: the executing worker
 	// version's permissions jsonb (worker_versions.permissions →.
 	OwnPermissions []byte
+	// DisabledMCPServers is the work item's denylist (ids or names, case-insensitive). Honoured by the
+	// ScopeWorker resolution (and, via the run's bound item, ScopeRun); ignored by conversation/project scopes.
+	DisabledMCPServers []string
 }
 
 // ScopedServer is one resolved server plus its PROVENANCE (which scope
@@ -126,6 +129,8 @@ type Resolution struct {
 	Missing     []string // selected ids with no matching row/definition
 	Disabled    []string // resolved definitions whose enabled flag is false
 	Skills      []InlineSkillFile
+	// Excluded lists server ids dropped by the work item's disabled_mcp_servers denylist (ids only).
+	Excluded []string
 }
 
 // InlineSkillFile is one inline skill file carried by the scope (a worker version's

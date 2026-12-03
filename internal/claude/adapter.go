@@ -26,7 +26,7 @@ type Bridge struct {
 	// askFileEdits is the Ask-population ledger hook (owner kind
 	// ask_conversation) — the half that was never installed.
 	askFileEdits FileEditHookFunc
-	rt            *runtime.Client
+	rt           *runtime.Client
 
 	// spawn is the process factory (local vs container).
 	spawnOverride procFactory
@@ -180,6 +180,7 @@ func (b *Bridge) ContinueSession(ctx context.Context, opts scheduler.ContinueSes
 // identity (ContinueFromSessionID → `--resume`), the follow-up as the turn's goal.
 func (b *Bridge) followUpManifest(opts scheduler.ContinueSessionOpts) scheduler.ExecutionManifest {
 	return scheduler.ExecutionManifest{
+		DisabledMCPServers:    opts.DisabledMCPServers,
 		ExecutionID:           opts.ExecutionID,
 		Goal:                  opts.Message,
 		SystemPrompt:          opts.SystemPrompt,
