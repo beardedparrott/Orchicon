@@ -231,6 +231,8 @@ func settingsRowToProto(r *db.TenantSettingsRow) *apiv1.TenantSettings {
 		StallNudgeReplyWindowSeconds:     r.StallNudgeReplyWindowSeconds,
 		StallNudgeCooldownSeconds:        r.StallNudgeCooldownSeconds,
 		StallToolHangSeconds:             r.StallToolHangSeconds,
+		StallAskNoToolWindowSeconds:      r.StallAskNoToolWindowSeconds,
+		StallAskToolWedgeSeconds:         r.StallAskToolWedgeSeconds,
 		MaxToolOutputBytes:               r.MaxToolOutputBytes,
 		ContextEditingKeepToolCalls:      r.ContextEditingKeepToolCalls,
 		DefaultBudgetOverrides:           string(r.BudgetJSON()),
@@ -306,6 +308,12 @@ func mergeStallSettingsFromCurrent(inRow *db.TenantSettingsRow, want *apiv1.Tena
 		if !clear["stall_tool_hang_seconds"] {
 			inRow.StallToolHangSeconds = cur.StallToolHangSeconds
 		}
+		if !clear["stall_ask_no_tool_window_seconds"] {
+			inRow.StallAskNoToolWindowSeconds = cur.StallAskNoToolWindowSeconds
+		}
+		if !clear["stall_ask_tool_wedge_seconds"] {
+			inRow.StallAskToolWedgeSeconds = cur.StallAskToolWedgeSeconds
+		}
 		if !clear["max_tool_output_bytes"] {
 			inRow.MaxToolOutputBytes = cur.MaxToolOutputBytes
 		}
@@ -343,6 +351,12 @@ func mergeStallSettingsFromCurrent(inRow *db.TenantSettingsRow, want *apiv1.Tena
 	}
 	if want.StallToolHangSeconds == nil && !clear["stall_tool_hang_seconds"] {
 		inRow.StallToolHangSeconds = cur.StallToolHangSeconds
+	}
+	if want.StallAskNoToolWindowSeconds == nil && !clear["stall_ask_no_tool_window_seconds"] {
+		inRow.StallAskNoToolWindowSeconds = cur.StallAskNoToolWindowSeconds
+	}
+	if want.StallAskToolWedgeSeconds == nil && !clear["stall_ask_tool_wedge_seconds"] {
+		inRow.StallAskToolWedgeSeconds = cur.StallAskToolWedgeSeconds
 	}
 	if want.MaxToolOutputBytes == nil && !clear["max_tool_output_bytes"] {
 		inRow.MaxToolOutputBytes = cur.MaxToolOutputBytes
@@ -402,6 +416,8 @@ func settingsProtoToRow(s *apiv1.TenantSettings) db.TenantSettingsRow {
 		StallNudgeReplyWindowSeconds:     s.StallNudgeReplyWindowSeconds,
 		StallNudgeCooldownSeconds:        s.StallNudgeCooldownSeconds,
 		StallToolHangSeconds:             s.StallToolHangSeconds,
+		StallAskNoToolWindowSeconds:      s.StallAskNoToolWindowSeconds,
+		StallAskToolWedgeSeconds:         s.StallAskToolWedgeSeconds,
 		MaxToolOutputBytes:               s.MaxToolOutputBytes,
 		ContextEditingKeepToolCalls:      s.ContextEditingKeepToolCalls,
 		DefaultBudgetOverrides:           []byte(budget),
@@ -539,6 +555,8 @@ func validateStallSettings(ts *apiv1.TenantSettings) error {
 		{"stall_nudge_reply_window_seconds", ts.StallNudgeReplyWindowSeconds},
 		{"stall_nudge_cooldown_seconds", ts.StallNudgeCooldownSeconds},
 		{"stall_tool_hang_seconds", ts.StallToolHangSeconds},
+		{"stall_ask_no_tool_window_seconds", ts.StallAskNoToolWindowSeconds},
+		{"stall_ask_tool_wedge_seconds", ts.StallAskToolWedgeSeconds},
 		{"max_tool_output_bytes", ts.MaxToolOutputBytes},
 	}
 	for _, f := range seconds {

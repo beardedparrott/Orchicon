@@ -24,6 +24,8 @@ func TestAuditFieldsRecordEveryStallKnob(t *testing.T) {
 		"stall_nudge_reply_window_seconds",
 		"stall_nudge_cooldown_seconds",
 		"stall_tool_hang_seconds",
+		"stall_ask_no_tool_window_seconds",
+		"stall_ask_tool_wedge_seconds",
 	} {
 		if _, ok := fields[key]; !ok {
 			t.Errorf("the audit snapshot does not record %q — a change to it would leave no trace, which is "+

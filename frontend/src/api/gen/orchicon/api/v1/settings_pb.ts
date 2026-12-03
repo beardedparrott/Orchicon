@@ -367,6 +367,23 @@ export class TenantSettings extends Message<TenantSettings> {
   antigravityTosNotice = "";
 
   /**
+   * --- Ask Orchicon stall windows (chat turns) ---
+   * Seconds an Ask turn with NO tool open may stay silent before the stall monitor trips (nudge first,
+   * then abort). Blank = default 300s; 0 disables.
+   *
+   * @generated from field: optional int64 stall_ask_no_tool_window_seconds = 45;
+   */
+  stallAskNoToolWindowSeconds?: bigint;
+
+  /**
+   * Seconds an Ask tool call may stay open with no events before the session is recycled as wedged.
+   * Blank = default 120s; 0 disables.
+   *
+   * @generated from field: optional int64 stall_ask_tool_wedge_seconds = 46;
+   */
+  stallAskToolWedgeSeconds?: bigint;
+
+  /**
    * @generated from field: google.protobuf.Timestamp created_at = 100;
    */
   createdAt?: Timestamp;
@@ -419,6 +436,8 @@ export class TenantSettings extends Message<TenantSettings> {
     { no: 40, name: "antigravity_auth_method", kind: "scalar", T: 9 /* ScalarType.STRING */ },
     { no: 41, name: "antigravity_share_telemetry", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
     { no: 42, name: "antigravity_tos_notice", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 45, name: "stall_ask_no_tool_window_seconds", kind: "scalar", T: 3 /* ScalarType.INT64 */, opt: true },
+    { no: 46, name: "stall_ask_tool_wedge_seconds", kind: "scalar", T: 3 /* ScalarType.INT64 */, opt: true },
     { no: 100, name: "created_at", kind: "message", T: Timestamp },
     { no: 101, name: "updated_at", kind: "message", T: Timestamp },
   ]);

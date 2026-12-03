@@ -22,6 +22,8 @@ var allStallFields = []string{
 	"stall_nudge_reply_window_seconds",
 	"stall_nudge_cooldown_seconds",
 	"stall_tool_hang_seconds",
+	"stall_ask_no_tool_window_seconds",
+	"stall_ask_tool_wedge_seconds",
 }
 
 // The complaint was that the settings were not there, so this asserts the form RENDERS a field for each one.

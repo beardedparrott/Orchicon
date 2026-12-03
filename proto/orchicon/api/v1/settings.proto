@@ -269,6 +269,14 @@ message TenantSettings {
   // render the same words; a value sent on update is ignored.
   string antigravity_tos_notice = 42;
 
+  // --- Ask Orchicon stall windows (chat turns) ---
+  // Seconds an Ask turn with NO tool open may stay silent before the stall monitor trips (nudge first,
+  // then abort). Blank = default 300s; 0 disables.
+  optional int64 stall_ask_no_tool_window_seconds = 45;
+  // Seconds an Ask tool call may stay open with no events before the session is recycled as wedged.
+  // Blank = default 120s; 0 disables.
+  optional int64 stall_ask_tool_wedge_seconds = 46;
+
   google.protobuf.Timestamp created_at = 100;
   google.protobuf.Timestamp updated_at = 101;
 }

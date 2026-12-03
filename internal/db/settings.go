@@ -52,6 +52,9 @@ type TenantSettingsRow struct {
 	// tool marshals this struct DIRECTLY, so these keys are the literal names an operator sees.
 	AntigravityAuthMethod         string `json:"antigravity_auth_method"`     // one of authmethod.Methods(); "" = unchanged on update
 	AntigravityShareTelemetry     bool   `json:"antigravity_share_telemetry"` // false = pass --disable-telemetry
+	// Ask Orchicon stall windows; nil = blank = built-in default, 0 = disabled.
+	StallAskNoToolWindowSeconds *int64 `json:"stall_ask_no_tool_window_seconds"`
+	StallAskToolWedgeSeconds    *int64 `json:"stall_ask_tool_wedge_seconds"`
 	LogMaxFiles                   int32  // max rotated log files kept; 0 = default
 	MaxConcurrentRuns             int    // tenant-wide cap on concurrently running executions; 0 = no cap
 	MaxConcurrentRunsSet          bool   // true when the update explicitly sets max_concurrent_runs (0 is meaningful)
@@ -101,6 +104,7 @@ func GetTenantSettings(ctx context.Context, tx pgx.Tx, tenantID string) (TenantS
 		execution_retention_vacuum, execution_retention_timeout_seconds,
 		outbox_retention_days,
 		antigravity_auth_method, antigravity_share_telemetry,
+		stall_ask_no_tool_window_seconds, stall_ask_tool_wedge_seconds,
 		created_at, updated_at
 		FROM tenant_settings WHERE tenant_id = $1`
 	row, err := tx.Query(ctx, q, tenantID)
@@ -144,6 +148,7 @@ func GetTenantSettings(ctx context.Context, tx pgx.Tx, tenantID string) (TenantS
 		execution_retention_vacuum, execution_retention_timeout_seconds,
 		outbox_retention_days,
 		antigravity_auth_method, antigravity_share_telemetry,
+		stall_ask_no_tool_window_seconds, stall_ask_tool_wedge_seconds,
 		created_at, updated_at`
 	ins, err := tx.Query(ctx, insertQ, tenantID)
 	if err != nil {
@@ -223,8 +228,9 @@ func UpdateTenantSettings(ctx context.Context, tx pgx.Tx, tenantID string, in Te
 		-- columns mid-list while their placeholders stayed at the end shifted every value after
 		-- them by two, which surfaced as a type error on execution_retention_timeout_seconds.
 		max_tool_output_bytes, context_editing_keep_tool_calls,
+		stall_ask_no_tool_window_seconds, stall_ask_tool_wedge_seconds,
 		updated_at
-	) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65, $66, $67, $68, $69, COALESCE(NULLIF($70, ''), 'oauth-personal'), $71, $72, $73, now())
+	) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65, $66, $67, $68, $69, COALESCE(NULLIF($70, ''), 'oauth-personal'), $71, $72, $73, $74::bigint, $75::bigint, now())
 	ON CONFLICT (tenant_id) DO UPDATE SET
 		default_worker_model = CASE WHEN $2 <> '' THEN $2 ELSE tenant_settings.default_worker_model END,
 		default_ask_orchicon_model = CASE WHEN $3 <> '' THEN $3 ELSE tenant_settings.default_ask_orchicon_model END,
@@ -300,6 +306,8 @@ func UpdateTenantSettings(ctx context.Context, tx pgx.Tx, tenantID string, in Te
 		-- INSERT has no row to inherit, so the VALUES expression above defaults it instead.
 		antigravity_auth_method = CASE WHEN $70 <> '' THEN $70 ELSE tenant_settings.antigravity_auth_method END,
 		antigravity_share_telemetry = $71,
+		stall_ask_no_tool_window_seconds = $74::bigint,
+		stall_ask_tool_wedge_seconds = $75::bigint,
 		updated_at = now()
 	RETURNING tenant_id, default_worker_model, default_ask_orchicon_model,
 		stall_no_progress_window_seconds, stall_no_file_diff_window_seconds,
@@ -331,6 +339,7 @@ func UpdateTenantSettings(ctx context.Context, tx pgx.Tx, tenantID string, in Te
 		execution_retention_vacuum, execution_retention_timeout_seconds,
 		outbox_retention_days,
 		antigravity_auth_method, antigravity_share_telemetry,
+		stall_ask_no_tool_window_seconds, stall_ask_tool_wedge_seconds,
 		created_at, updated_at`
 	row, err := tx.Query(ctx, q,
 		tenantID, in.DefaultWorkerModel, in.DefaultAskOrchiconModel,
@@ -364,6 +373,7 @@ func UpdateTenantSettings(ctx context.Context, tx pgx.Tx, tenantID string, in Te
 		in.OutboxRetentionDays,
 		in.AntigravityAuthMethod, in.AntigravityShareTelemetry,
 		in.MaxToolOutputBytes, in.ContextEditingKeepToolCalls,
+		in.StallAskNoToolWindowSeconds, in.StallAskToolWedgeSeconds,
 	)
 	if err != nil {
 		return TenantSettingsRow{}, fmt.Errorf("db: update tenant settings: %w", err)
@@ -417,6 +427,7 @@ func scanTenantSettings(row pgx.Rows) (TenantSettingsRow, error) {
 		&r.ExecutionRetentionVacuum, &r.ExecutionRetentionTimeoutSeconds,
 		&r.OutboxRetentionDays,
 		&r.AntigravityAuthMethod, &r.AntigravityShareTelemetry,
+		&r.StallAskNoToolWindowSeconds, &r.StallAskToolWedgeSeconds,
 		&r.CreatedAt, &r.UpdatedAt,
 	); err != nil {
 		return TenantSettingsRow{}, fmt.Errorf("db: scan tenant settings: %w", err)
@@ -474,5 +485,7 @@ func (r TenantSettingsRow) AuditFields() map[string]any {
 
 		"antigravity_auth_method":     r.AntigravityAuthMethod,
 		"antigravity_share_telemetry": r.AntigravityShareTelemetry,
+		"stall_ask_no_tool_window_seconds": r.StallAskNoToolWindowSeconds,
+		"stall_ask_tool_wedge_seconds":     r.StallAskToolWedgeSeconds,
 	}
 }

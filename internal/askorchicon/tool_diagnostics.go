@@ -266,6 +266,8 @@ func toolUpdateSettings(ctx context.Context, pool *db.Pool, args json.RawMessage
 		StallNudgeReplyWindowSeconds     *int64   `json:"stall_nudge_reply_window_seconds"`
 		StallNudgeCooldownSeconds        *int64   `json:"stall_nudge_cooldown_seconds"`
 		StallToolHangSeconds             *int64   `json:"stall_tool_hang_seconds"`
+		StallAskNoToolWindowSeconds      *int64   `json:"stall_ask_no_tool_window_seconds"`
+		StallAskToolWedgeSeconds         *int64   `json:"stall_ask_tool_wedge_seconds"`
 		MaxToolOutputBytes               *int64   `json:"max_tool_output_bytes"`
 		ContextEditingKeepToolCalls      *int32   `json:"context_editing_keep_tool_calls"`
 		ClearFields                      []string `json:"clear_fields"`
@@ -295,6 +297,8 @@ func toolUpdateSettings(ctx context.Context, pool *db.Pool, args json.RawMessage
 		{"stall_nudge_reply_window_seconds", params.StallNudgeReplyWindowSeconds},
 		{"stall_nudge_cooldown_seconds", params.StallNudgeCooldownSeconds},
 		{"stall_tool_hang_seconds", params.StallToolHangSeconds},
+		{"stall_ask_no_tool_window_seconds", params.StallAskNoToolWindowSeconds},
+		{"stall_ask_tool_wedge_seconds", params.StallAskToolWedgeSeconds},
 		{"max_tool_output_bytes", params.MaxToolOutputBytes},
 	} {
 		if f.v != nil && *f.v < 0 {
@@ -357,6 +361,8 @@ func toolUpdateSettings(ctx context.Context, pool *db.Pool, args json.RawMessage
 		StallNudgeReplyWindowSeconds:     params.StallNudgeReplyWindowSeconds,
 		StallNudgeCooldownSeconds:        params.StallNudgeCooldownSeconds,
 		StallToolHangSeconds:             params.StallToolHangSeconds,
+		StallAskNoToolWindowSeconds:      params.StallAskNoToolWindowSeconds,
+		StallAskToolWedgeSeconds:         params.StallAskToolWedgeSeconds,
 		MaxToolOutputBytes:               params.MaxToolOutputBytes,
 		ContextEditingKeepToolCalls:      params.ContextEditingKeepToolCalls,
 		DefaultBudgetOverrides:           budget,
@@ -422,6 +428,12 @@ func toolUpdateSettings(ctx context.Context, pool *db.Pool, args json.RawMessage
 	}
 	if params.StallToolHangSeconds == nil && !clearSet["stall_tool_hang_seconds"] {
 		inRow.StallToolHangSeconds = cur.StallToolHangSeconds
+	}
+	if params.StallAskNoToolWindowSeconds == nil && !clearSet["stall_ask_no_tool_window_seconds"] {
+		inRow.StallAskNoToolWindowSeconds = cur.StallAskNoToolWindowSeconds
+	}
+	if params.StallAskToolWedgeSeconds == nil && !clearSet["stall_ask_tool_wedge_seconds"] {
+		inRow.StallAskToolWedgeSeconds = cur.StallAskToolWedgeSeconds
 	}
 	if params.MaxToolOutputBytes == nil && !clearSet["max_tool_output_bytes"] {
 		inRow.MaxToolOutputBytes = cur.MaxToolOutputBytes
