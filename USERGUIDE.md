@@ -29,7 +29,7 @@ environment variables, troubleshooting), see [`ARCHITECTURE.md`](./ARCHITECTURE.
 
 4. [Getting around](#4-getting-around-the-gui)
 5. [Ask Orchicon](#5-ask-orchicon)
-6. [Overview: Dashboard, Telemetry, Cost Explorer](#6-overview-domain)
+6. [Overview: Dashboard, Ops Deck, Telemetry, Cost Explorer](#6-overview-domain)
 7. [Work: Projects, Work Items, Runtime Images](#7-work-domain)
 8. [Execution: Workers, Workflows, Executions, Schedules, Recovery](#8-execution-domain)
 9. [Automation: Recurring Items, Idea Cloud](#9-automation-domain)
@@ -1183,6 +1183,10 @@ This is the part worth reading before you grant anything.
   would delete the project it is running in — or a directory holding it — is
   refused outright, and **no approval can override it**, FULLSEND included.
 
+### The file browser
+
+A **file rail** opens on the right of an Ask conversation or an execution page and shows the project's directory as a tree beside a read-only viewer: syntax highlighting for code, rendered preview for Markdown, and explicit empty, binary, too-large and permission-denied states. The rail is clamped so it can never squeeze the chat column below a usable width, and it can be resized. The same browser is a full three-pane page under **Work → Files** (`/files`). Paths resolve inside the project directory only (`ReadProjectFile` refuses anything that escapes it). In the TUI the rail slides out from the right with a chord, or `/files`, and uses the same highlighting and theme tokens.
+
 ### Failure and stall behaviour
 
 You should never be left watching a spinner:
@@ -1208,6 +1212,12 @@ You should never be left watching a spinner:
 - **A failed turn is retryable.** Failed, timed-out and stopped turns are
   persisted as error messages with a **Retry** affordance in the same
   conversation.
+- **A turn that ends right after a tool call is continued once.** If an adapter
+  closes a turn straight after a tool call, with no answer written, Orchicon
+  re-prompts the same session once to carry on, then returns the combined reply. It
+  does not fire when the last tool was `ask_user`, while a card waits on you, or
+  after a Stop. Set `ORCHICON_ASK_ENDED_ON_TOOL_CONTINUATIONS=0` to turn it off, or
+  a higher number to allow more re-prompts.
 - **One turn per conversation at a time.** A second send while a reply is pending
   is rejected (the input is disabled while streaming, and sending instead
   interjects).
@@ -1216,7 +1226,7 @@ You should never be left watching a spinner:
 
 ## 6. Overview domain
 
-Read-only. These surfaces answer "what is happening across the plane right now,
+Mostly read-only (the Ops Deck is the exception — it carries run controls). These surfaces answer "what is happening across the plane right now,
 and what is it costing me?" — they expose no mutations.
 
 ### 6.1 Dashboard
@@ -1234,6 +1244,24 @@ running, failing, or stuck. Every figure links through to the domain that owns i
 
 **Actions.** Read-only. Use the links to drill into Executions, Work Items,
 Workers, Recovery, or Cost Explorer.
+
+### 6.1a Ops Deck
+
+**Where:** top bar → **Overview** → **Ops Deck** (`/ops-deck`). In the TUI it is the second source on the Overview screen (F2).
+
+**Purpose.** One live answer to "what is running right now, who is on it, and what needs me?" — across the whole tenant, or filtered to one project.
+
+**What it shows.** A vitals header (live runs, busy workers, queued items, items needing you, spend per hour, and a token-rate sparkline), then three groups:
+
+- **Needs you** — step approvals waiting on a decision, blocked runs and stalled executions.
+- **Live** — one lane per running workflow run: a project-coloured bar, the breadcrumb (epic › feature › task), elapsed time, a chain of beads for the run's steps, the worker and version on it, and a **"doing now"** line that follows the execution's latest activity as it streams.
+- **Incoming** — what is about to start, soonest first, with the reason it is waiting. A sequence's pending children are queued here too.
+
+Click a lane to open it expanded in a live popup.
+
+**Actions.** Approve or reject a step approval, **pause or resume** a run, send a message to the active execution, release stuck executions for a project, and jump to the run. Filter by project and change the look-ahead window (6h / 24h / 7d). Needs `workflow:read` to open; the actions need their usual permissions.
+
+**Under the hood.** The deck is one `WorkflowService.GetOpsSnapshot` call; its "doing now" tails come from one tenant-wide `ExecutionService.StreamOpsPulse` stream (at most one pulse per execution per second), so the page never opens a stream per lane.
 
 ### 6.2 Telemetry
 
@@ -1662,6 +1690,12 @@ run, **retry a failed run**, **force progress** a stuck run.
    supports it.
 4. Read the honest numbers: peak working set, cumulative spend, cache hit rate.
 
+**Budget warnings reach the model.** Execution budgets (tokens, cost, tool calls, wall
+clock) run as a ladder: warnings at the lower tiers, then a hard abort at the limit. The
+native `orchicon` adapter and the Antigravity adapter both enforce all four dimensions and
+inject each warning into the live session as it fires, so a worker is told it is near a
+limit before it is stopped rather than aborting with no warning.
+
 **Watching a stalled or wedged execution.** The stall monitor routes by what the
 worker is doing:
 
@@ -1673,6 +1707,15 @@ worker is doing:
 - **Repetition is result-aware**: only ERROR-status tool calls count toward the
   threshold, so the normal build-fix-iterate-debug loop is not mistaken for a
   loop.
+
+**Pause, resume, restart and abort are four different things.**
+
+- **Pause** stops a running run, asks its in-flight executions to checkpoint, and **keeps the worktree and every commit**. The run stays non-terminal, and no reconciler reclaims its branch.
+- **Resume** continues a paused run in place, re-attaching the same worktree. Used on a failed or aborted run it resumes from the first step that did not succeed; steps that already succeeded are kept.
+- **Restart** starts the run again from step 1. **Start** versus **Restart** is chosen from the item's history, so the button never silently discards earlier work.
+- **Abort** ends the run but no longer throws the work away: the item is marked failed (not cancelled), so the worktree and delivered commits survive and the run stays resumable.
+
+Schedules offers the same gestures in bulk.
 
 **Actions.** Cancel (with a reason, recorded), send a mid-run message (interject),
 pause/resume, bulk delete.
@@ -2263,6 +2306,16 @@ version** — there is no shared tenant list and no per-project checkbox over on
 
 - **`stdio`** — a command plus args and env (e.g. `npx` with its argv).
 - **`streamable-http`** — a URL plus headers.
+
+**Turning servers off for one work item.** Every enabled project server is started for
+every execution and its full tool list is added to every model turn, so a large server
+(an art generator, browser automation) costs tokens on tasks that never touch it. A work
+item therefore carries a **disabled MCP servers** list — a denylist, so a server added
+later is still on by default. Set it from the MCP server picker on the work item (and
+recurring item) create/edit forms and the detail view, in the TUI work-item forms, or
+with `disabled_mcp_servers` on `create_work_item` / `update_work_item`. It flows from the
+item to every execution it starts. Ask Orchicon proposes a default when it drafts a work
+item.
 
 **Credentials** stay tenant-scoped (the secrets store needs a tenant) and are never
 returned or baked into config: a definition holds a `${SECRET_NAME}` reference that

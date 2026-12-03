@@ -28,6 +28,39 @@
 > numbers. The published release reads correctly while this file is wrong —
 > so grep the release log for that warning rather than assuming the two agree.
 
+## v0.6.98
+
+### New: Antigravity (`agy`) is a first-class adapter
+Google's Antigravity CLI now runs everywhere the other adapters do. Workers can be pinned to it and run locally or in a runtime container on Linux, macOS and Windows, and you can hold an **Ask conversation** on it, including permission cards, ask cards, reasoning and tool streaming, attachments, and a live context gauge. Models are listed from the CLI itself, and cost is reported honestly whether you are on plan quota or an API key. Settings gain an Antigravity auth method with the terms-of-service notice, and both the web GUI and the terminal client got pickers, consent rendering and cost display for it. It also honours the same execution budgets, stall handling and tool-hang cancellation as the other adapters.
+
+### New: the Ops Deck
+A single live view of what the plane is doing right now, in the web GUI (Overview → Ops Deck) and the terminal client. A vitals strip shows live runs, busy workers, queue depth, spend per hour and a token-rate sparkline. Below it, **Needs you** collects approvals, blocked runs and stalled executions. **Live** shows one lane per running workflow with a step-by-step chain and a "doing now" line that follows the execution as it works. **Incoming** shows what starts next and why it is waiting. You can approve, pause, resume or message a run straight from the deck, and one shared snapshot feeds both clients so they never disagree.
+
+### New: pause, resume and restart that keep your work
+Pausing a run now checkpoints its executions and keeps the worktree and every commit, and resuming picks up in place. Abort no longer throws the work away: the branch survives and the run stays resumable. Start versus Restart is chosen from the item's history, Schedules offers the same controls in bulk, and a reviewer's rejection now routes back into the loop instead of ending the run.
+
+### New: a file browser beside your work
+A file rail on Ask and on execution pages shows the project tree with syntax highlighting and Markdown preview, and there is a full three-pane **Files** page under Work. The terminal client has the same rail. Everything is read-only and confined to the project directory.
+
+### New: switch MCP servers off per work item
+Every enabled MCP server loads its full tool list into every model turn, which is expensive for servers a task never uses. A work item can now carry a denylist of servers to leave off, set from the GUI, the terminal client or Ask Orchicon, which suggests a default when it drafts one.
+
+### Faster and steadier executions
+- **A turn that ends right after a tool call is continued.** Ask re-prompts it once instead of leaving the conversation on a silent stop.
+- **Budget warnings now reach the model** across tokens, cost, tool calls and wall clock, before the hard stop.
+- **Stalled or timed-out runs resume** with their work intact on every adapter, and a stall checkpoints rather than discards.
+- **Provider calls are bounded:** retry waits are capped, retries stop when a run is cancelled, and a stream that never produces a first byte is cut off.
+- **A single event consumer now serves every execution stream**, and a GUI performance sweep plus HTTP/2 with local HTTPS make the screens noticeably quicker.
+- **Rebuilds are faster and safer:** runtime images rebuild only when their content changed.
+
+### Fixes worth knowing
+- **Workers can no longer write to your own checkout.** Every worker invocation is kept out of the operator's repository, and a damaged project checkout is repaired automatically.
+- **Recovery is harder to wedge.** Verdicts route from the gate that made them, a missing CI job reads as unavailable instead of failed, and recoveries no longer quarantine on a soft telemetry error.
+- **Opencode stores** that cannot be opened are repaired instead of retried for hours.
+- **Ask transcript order, conversation previews and the answered-card state** now settle correctly in both clients.
+- **CLI tokens live in the OS keyring**, and API Keys got a clearer screen with filtering.
+- **A new `-smoke` mode** for the adapter test matrix launches each task, waits for its first event, cancels it and cleans up, so an adapter can be checked without paying for a full run.
+
 ## v0.6.17
 
 ### New: the Idea Cloud has a home, and promoting an idea is now a real move
