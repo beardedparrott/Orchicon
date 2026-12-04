@@ -1920,6 +1920,12 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 	if inProcessToolRunner(c.client) {
 		monitor.setLocallyBoundedTools(hostSuiteToolNames)
 	}
+	// AND WHEN THE ADAPTER'S OWN CHILD TIMES ITS TOOLS, THE WEDGE SIGNAL DOES NOT APPLY: a silent
+	// open tool is the child working (Bash up to 10 minutes), not a transport that never answered.
+	// The no-progress window still bounds it.
+	if ct, ok := c.client.(scheduler.ChildTimesOwnTools); ok && ct.ToolsTimedByChild() {
+		monitor.setChildTimesOwnTools(true)
+	}
 	stallTick := monitor.noProgressWindow
 	if rw := monitor.repetitionWindow; rw < stallTick {
 		stallTick = rw
@@ -2183,7 +2189,10 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 				if !sent {
 					continue
 				}
-				monitor.observeToolStart(evt.Text)
+				// THE ID, so a later `tool_result` carrying the SAME id resolves it; an
+				// id-less result (or a mismatch) must NOT close the call — a false close
+				// would strand the actual open one with no clock at all.
+				monitor.observeToolStart(evt.Text, evt.ToolCallID)
 				progress()
 				endedOnTool, lastTool = true, evt.Text
 				// Live tool ledger: the call is recorded the moment it is issued (not at completion) and mirrored
