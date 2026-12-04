@@ -328,7 +328,9 @@ Orchicon/
 ├── buf.yaml                     # Buf lint config
 ├── ARCHITECTURE.md              # ← This file: architecture, development, deployment, ops
 ├── USERGUIDE.md                 # Operator's guide: install + every screen in the GUI and TUI
-├── LICENSE                      # Custom license (non-commercial)
+├── LICENSE                      # Orchicon Community License (OCL-1.0), source-available
+├── LICENSING.md                 # plain-language licensing guide
+├── COMMERCIAL-LICENSE.md        # commercial agreement framework (draft)
 ├── Makefile                     # All targets: build, test, gen, instance-*, ci
 ├── opencode.jsonc               # Opencode tool configuration
 ├── README.md                    # Project introduction & quick start
@@ -832,6 +834,12 @@ than discarded:
 
 
 ---
+
+## Ask turn accounting and stall handling
+
+**Usage rows.** Every Ask turn ends with one usage row keyed by the conversation id, which is what both clients' composer strips read (tokens, cache ratio, cost, context). How the row is written depends on the adapter: opencode-shaped sessions emit `step_finish` parts that the shared collector records (`askorchicon.recordTurnUsage`); the antigravity and claude adapters record their own row from their terminal event through the bridge's usage recorder (`internal/antigravity/ask_mapper.go`, `internal/claude/ask_usage.go`). In both, the row carries the turn's *spend* (tokens, cost) and a separate `ContextTokens` figure for window occupancy. Spend is cumulative across every model request in a tool loop, so occupancy is taken from the **last request** (for claude, the last assistant message's input + cache read + cache write), never from the aggregate. A new adapter whose Ask path emits neither `step_finish` nor its own row shows no stats; the claude adapter was exactly that until v0.7.0.
+
+**Stall handling.** The collector's stall monitor (`internal/askorchicon/stall.go`) trips on total silence (a no-tool window and a with-tool window), a repeated identical tool call, or a tool open past the wedge window. A trip no longer aborts the turn immediately: `sendStallNudge` (`chat_nudge.go`) first sends a **hidden**, non-persisted message into the live session (escalating wording, bounded by `stall_nudge_max` and `stall_nudge_reply_window_seconds`, Ask defaults 2 and 120s), and the turn aborts with the retryable stall error only when the budget is spent or the adapter has no prompt queue. The windows are tenant settings (`stall_no_progress_window_seconds`, `stall_ask_no_tool_window_seconds`, `stall_ask_tool_wedge_seconds`, plus the shared repetition and nudge settings); the `ORCHICON_ASK_*` environment variables still override them. A turn that goes idle straight after a tool call is re-prompted once (`chat_continuation.go`, `ORCHICON_ASK_ENDED_ON_TOOL_CONTINUATIONS`).
 
 ## Ops Deck and run control
 
@@ -1949,9 +1957,20 @@ fi
 
 ## License
 
-Copyright © 2026 beardedparrott. All rights reserved.
+Orchicon is **source-available** under the [Orchicon Community License (OCL-1.0)](./LICENSE). It is not
+OSI-approved open-source software.
 
-This software is provided free of charge for personal and non-commercial use. You may use, copy, and modify it for your own non-commercial purposes. Redistribution, sublicensing, or integration into commercial products that generate revenue requires explicit written permission from the owner. See the [LICENSE](./LICENSE) file for the full terms.
+- **Free for individuals**: personal projects, independent professional and freelance work, and building
+  and selling your own applications and businesses with Orchicon as a tool, including on an
+  employer-provided computer, as long as the work is your own and not done on your employer's behalf.
+- **Commercial license required for organizations**: company engineering, automation, internal
+  operations and products, regardless of how many people or installations are involved.
+- **Separate written agreement** to redistribute, embed, host or white-label Orchicon itself.
+
+Orchicon stays self-hosted and provider-independent: no required account, license server, telemetry or
+token billing. See [LICENSING.md](./LICENSING.md) for a plain-language guide with examples and
+[COMMERCIAL-LICENSE.md](./COMMERCIAL-LICENSE.md) for the commercial agreement framework. Commercial
+inquiries: support@orchicon.dev.
 
 ### Third-party notices
 

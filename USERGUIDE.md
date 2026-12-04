@@ -55,6 +55,7 @@ environment variables, troubleshooting), see [`ARCHITECTURE.md`](./ARCHITECTURE.
 23. [Roles and entitlements](#23-roles-and-entitlements)
 24. [Tenancy](#24-tenancy)
 25. [Command-line reference](#25-command-line-reference)
+26. [Licensing](#26-licensing)
 
 ---
 
@@ -2675,7 +2676,9 @@ stop a reply.
 - **Mode** — the persona pill sits immediately to the right of the stats.
 
 Both clients read the same recorded usage row — neither recomputes pricing or
-token counts from messages. The strip re-reads on conversation open/switch, on a
+token counts from messages. Every adapter writes that row, including claude (a
+claude conversation showed no stats before v0.7.0; old claude conversations still
+show none, new turns do). The strip re-reads on conversation open/switch, on a
 model change, and when a turn completes; a read for a conversation you have left is
 dropped, and a **failed read keeps the last good numbers** rather than blanking the
 strip.
@@ -3145,6 +3148,32 @@ care about.
 Part II.
 
 ---
+
+## 26. Licensing
+
+Orchicon is **source-available** under the [Orchicon Community License (OCL-1.0)](./LICENSE), not an
+OSI-approved open-source license. [LICENSING.md](./LICENSING.md) is the plain-language guide; if it
+ever disagrees with `LICENSE`, the license wins.
+
+| Who and what | Cost |
+|---|---|
+| An individual using Orchicon for personal projects, independent professional or freelance work, or to build and sell their own applications and businesses, including on an employer-provided computer when the work is genuinely their own | **Free** |
+| An organization using Orchicon for company engineering, automation, internal operations or products (including work its employees or contractors do on its behalf, however many installations or users) | **Commercial license** |
+| Redistributing, embedding, hosting or white-labeling Orchicon itself | **Separate written agreement** |
+
+The test is the **purpose and beneficiary of the use**, not who you work for or whose computer it runs
+on. An application you build *with* Orchicon is yours and needs no commercial license, even if it earns
+revenue; what is restricted is shipping or offering Orchicon *itself*. Commercial terms are negotiated
+individually: **support@orchicon.dev**. The framework for that agreement is in
+[COMMERCIAL-LICENSE.md](./COMMERCIAL-LICENSE.md) (a draft, not an executed agreement).
+
+Nothing about the license is enforced by the software: there is no account, license server, telemetry or
+feature gate, and Orchicon never sells AI tokens or requires a hosted service. You bring your own
+models, keys and infrastructure. `orchicon notices` prints the third-party license and notice text the
+binary embeds (a separate matter from Orchicon's own license).
+
+OCL-1.0 applies to **v0.7.0 and later**; earlier releases remain under the license they were published
+with.
 
 ## Where to go next
 
