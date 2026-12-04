@@ -269,6 +269,21 @@ func (b *Bridge) CreateConversationSession(_ context.Context, conversationID, _ 
 // opencode or native adapters are the ones that steer.
 func (b *Bridge) QueuesPrompts() bool { return true }
 
+// QueuedPromptsRunAsTurns implements scheduler.SessionQueuesTurns and answers TRUE: Claude does NOT
+// absorb a queued stdin turn mid-step — it holds the prompt and runs it as its OWN turn, with its own
+// result frame, only once the current turn closes. The collector therefore owes exactly one more
+// absorbed idle per accepted injection; finalizing at the first turn's result would close the turn
+// before the queued reply is ever asked for.
+func (b *Bridge) QueuedPromptsRunAsTurns() bool { return true }
+
+// ToolsTimedByChild implements scheduler.ChildTimesOwnTools and answers TRUE for Claude: the child
+// process owns the tool timing. Claude emits one assistant content block per tool call (tool_use),
+// which handleLine turns into a "tool_part" SessionEvent when the tool STARTS and a "tool_result"
+// event when it FINISHES — the monitor's observe()/closeTool() pair brackets exactly that window.
+// The collector then keeps the long no-progress clock alive across a long-running tool instead of
+// treating the tool's silence as no progress and nudging/aborting a healthy Bash or MCP call.
+func (b *Bridge) ToolsTimedByChild() bool { return true }
+
 // SendTurnMessage implements scheduler.ChatTurnClient: append a user turn to the
 // conversation's live child, spawning it on the first message.
 func (b *Bridge) SendTurnMessage(ctx context.Context, conversationID, sessionID, system, modelRef, text string) error {
