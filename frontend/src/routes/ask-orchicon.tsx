@@ -2610,7 +2610,7 @@ function AskOrchiconPage() {
               </button>
             </div>
             <div className="flex flex-1 items-center justify-center px-4 pb-2">
-            <div className="w-full max-w-2xl space-y-8">
+            <div className="w-full max-w-3xl space-y-8">
               <div className="text-center space-y-4">
                 <div className="flex justify-center">
                   <span className="inline-flex items-center gap-2 glass-panel rounded-full px-3.5 py-1.5 text-xs uppercase tracking-wider text-cyan-700 dark:text-cyan-300">
@@ -4607,7 +4607,7 @@ function ChatInputField({
           </button>
         </div>
         {/* Bottom toolbar — send/stop on left, mode dropdown on the right */}
-        <div className="flex items-center justify-between border-t border-border/40 px-3 py-2.5">
+        <div className="flex items-center justify-between gap-2 border-t border-border/40 px-3 py-2.5">
           <div className="flex items-center gap-1.5">
             {isStreaming ? (
               <>
@@ -4693,7 +4693,7 @@ function ChatInputField({
               </Button>
             )}
           </div>
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center justify-end gap-2 min-w-0">
             {/* The session stat strip: the ask model as a CLICKABLE chip (it
                 opens the model picker), then the numeric stats. Right-aligned
                 and immediately BEFORE the mode dropdown (the operator's

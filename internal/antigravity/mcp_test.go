@@ -162,8 +162,11 @@ func TestBridge_MCPServersRenderedOnSessionNewWithExpandedSecrets(t *testing.T) 
 	if github == nil {
 		t.Fatalf("the resolved stdio server never reached session/new; servers: %+v", wire.MCPServers)
 	}
-	if github["command"] != "npx" {
-		t.Errorf("github server command = %v, want npx", github["command"])
+	if cmd, _ := github["command"].(string); cmd == "" {
+		t.Errorf("github server command = %v, want mcp-proxy binary", github["command"])
+	}
+	if args, _ := github["args"].([]string); len(args) < 3 || args[0] != "mcp-proxy" || args[1] != "--" || args[2] != "npx" {
+		t.Errorf("github server args = %v, want [mcp-proxy -- npx ...]", github["args"])
 	}
 	var githubEnv []map[string]string
 	raw, _ := github["env"].(json.RawMessage)

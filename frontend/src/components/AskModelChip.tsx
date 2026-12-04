@@ -133,7 +133,7 @@ export function AskModelChip({
           model ? " for this conversation" : " for the new conversation"
         }`}
         data-testid="ask-model-chip"
-        className="inline-flex max-w-[18rem] shrink-0 items-center gap-1 rounded-full border border-black/10 bg-black/[0.04] px-2.5 py-1 font-mono text-[11px] text-muted-foreground transition-colors hover:bg-black/5 hover:text-cyan-700 disabled:opacity-50 dark:border-white/10 dark:bg-white/5 dark:hover:bg-white/10 dark:hover:text-cyan-300"
+        className="inline-flex min-w-0 max-w-[12rem] sm:max-w-[15rem] items-center gap-1 rounded-full border border-black/10 bg-black/[0.04] px-2.5 py-1 font-mono text-[11px] text-muted-foreground transition-colors hover:bg-black/5 hover:text-cyan-700 disabled:opacity-50 dark:border-white/10 dark:bg-white/5 dark:hover:bg-white/10 dark:hover:text-cyan-300"
       >
         <span className="truncate">{model || "choose model"}</span>
         <ChevronDown

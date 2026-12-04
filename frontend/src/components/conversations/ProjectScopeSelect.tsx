@@ -170,7 +170,7 @@ export function ProjectScopeSelect({
   const currentLabel = current?.label ?? value;
 
   return (
-    <div ref={rootRef} className={cn("relative", fullWidth && "w-full")}>
+    <div ref={rootRef} className={cn("relative min-w-0", fullWidth && "w-full")}>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}

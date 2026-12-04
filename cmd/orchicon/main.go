@@ -31,6 +31,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/db"
 	"github.com/beardedparrott/orchicon/internal/e2e"
 	"github.com/beardedparrott/orchicon/internal/mcp"
+	"github.com/beardedparrott/orchicon/internal/mcpclient"
 	"github.com/beardedparrott/orchicon/internal/secretcrypto"
 	"github.com/beardedparrott/orchicon/internal/server"
 	"github.com/beardedparrott/orchicon/internal/telemetry"
@@ -56,6 +57,8 @@ func main() {
 			os.Exit(runHostServices(os.Args[2:]))
 		case "mcp":
 			os.Exit(runMCP(context.Background(), os.Args[2:], log))
+		case "mcp-proxy":
+			os.Exit(runMCPProxy(context.Background(), os.Args[2:]))
 		case "db":
 			os.Exit(runDB(os.Args[2:], log))
 		case "backfill-pr":
@@ -394,6 +397,7 @@ func printHelp() {
 
 		{section: "Integration helpers (invoked by the runtime, not usually by hand):"},
 		{cmd: bin + " mcp", desc: []string{"Run the MCP stdio server (for opencode tool integration)"}},
+		{cmd: bin + " mcp-proxy", desc: []string{"Proxy a stdio MCP server and deduplicate duplicate tool names in tools/list"}},
 		{cmd: bin + " claude-hook", desc: []string{"Run the PreToolUse permission hook for a claude worker session"}},
 
 		// INTERNAL COMMANDS ARE LISTED TOO.
@@ -445,6 +449,23 @@ func mcpStderrLogger() *slog.Logger {
 // without redirecting the real os.Stderr out from under the test runner.
 func mcpLogger(w io.Writer) *slog.Logger {
 	return slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo}))
+}
+
+func runMCPProxy(ctx context.Context, args []string) int {
+	if len(args) > 0 && args[0] == "--" {
+		args = args[1:]
+	}
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: orchicon mcp-proxy -- <command> [args...]")
+		return 2
+	}
+	sigCtx, cancel := signal.NotifyContext(ctx, os.Interrupt)
+	defer cancel()
+	if err := mcpclient.RunStdioDedupeProxy(sigCtx, args, os.Stdin, os.Stdout, os.Stderr); err != nil {
+		fmt.Fprintf(os.Stderr, "mcp-proxy: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
 func runMCP(ctx context.Context, args []string, log *slog.Logger) int {

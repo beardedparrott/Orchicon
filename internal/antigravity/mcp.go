@@ -90,7 +90,7 @@ func (b *Bridge) renderACPMCPServersBase(ctx context.Context, tenantID string, m
 	if err != nil {
 		return []acp.MCPServer{builtin}, err
 	}
-	servers, rerr := b.renderMCP(ctx, tenantID, res, builtin)
+	servers, rerr := b.renderMCP(ctx, tenantID, res, builtin, claude.HookBinaryFor(inContainer))
 	if rerr != nil {
 		return []acp.MCPServer{builtin}, rerr
 	}
@@ -136,7 +136,7 @@ func (b *Bridge) resolveMCP(ctx context.Context, tenantID string, ref mcpclient.
 // A SELECTED-BUT-UNCONFIGURED SERVER IS A LAUNCH FAILURE, not a silent omission: it means the project's or
 // the version's MCP definitions disagree with what is stored, and running the worker without a server its
 // configuration names would leave the model reporting it cannot call a tool.
-func (b *Bridge) renderMCP(ctx context.Context, tenantID string, res mcpclient.Resolution, builtin acp.MCPServer) ([]acp.MCPServer, error) {
+func (b *Bridge) renderMCP(ctx context.Context, tenantID string, res mcpclient.Resolution, builtin acp.MCPServer, proxyBin string) ([]acp.MCPServer, error) {
 	if len(res.Missing) > 0 {
 		return nil, fmt.Errorf("antigravity: MCP server(s) selected but not configured (project / version "+
 			"permissions): %v — fix the project's or this version's MCP definitions", res.Missing)
@@ -154,7 +154,7 @@ func (b *Bridge) renderMCP(ctx context.Context, tenantID string, res mcpclient.R
 	out := make([]acp.MCPServer, 0, len(specs)+1)
 	out = append(out, builtin)
 	for _, sp := range specs {
-		if s, ok := acpMCPServerFromSpec(sp); ok {
+		if s, ok := acpMCPServerFromSpec(sp, proxyBin); ok {
 			out = append(out, s)
 		}
 	}
@@ -199,7 +199,9 @@ func acpMCPServer(s claude.MCPServer) acp.MCPServer {
 }
 
 // acpMCPServerFromSpec renders one neutral spec directly, reporting false for an entry with no transport.
-func acpMCPServerFromSpec(sp mcpclient.ServerSpec) (acp.MCPServer, bool) {
+// Third-party stdio servers are wrapped via `orchicon mcp-proxy -- <cmd> ...` when proxyBin is non-empty
+// so duplicate tool names in tools/list are deduplicated before agy constructs its executor.
+func acpMCPServerFromSpec(sp mcpclient.ServerSpec, proxyBin string) (acp.MCPServer, bool) {
 	id := strings.TrimSpace(sp.ID)
 	if id == "" {
 		return acp.MCPServer{}, false
@@ -213,6 +215,17 @@ func acpMCPServerFromSpec(sp mcpclient.ServerSpec) (acp.MCPServer, bool) {
 	}
 	if len(sp.Command) == 0 {
 		return acp.MCPServer{}, false
+	}
+	if strings.TrimSpace(proxyBin) != "" {
+		args := make([]string, 0, 2+len(sp.Command))
+		args = append(args, "mcp-proxy", "--")
+		args = append(args, sp.Command...)
+		return acp.MCPServer{
+			Name:    id,
+			Command: proxyBin,
+			Args:    args,
+			Env:     acp.EnvList(sp.Env),
+		}, true
 	}
 	return acp.MCPServer{
 		Name:    id,
