@@ -28,6 +28,14 @@
 > numbers. The published release reads correctly while this file is wrong —
 > so grep the release log for that warning rather than assuming the two agree.
 
+## v0.7.1
+
+### Fix: Antigravity (`agy`) turns no longer fail when an attached MCP server repeats a tool name
+Some MCP servers (Unity's, for one, which lists 166 tools) publish several tools under the same name, and `agy` refuses to build an executor when two tools collide, so any Antigravity turn with such a server attached failed immediately. Third-party stdio MCP servers are now launched through a small `orchicon mcp-proxy` wrapper that passes traffic through untouched and de-duplicates the tool list, so the same server now loads cleanly.
+
+### Fix: the Ask composer no longer pushes the mode toggle off the edge
+On the new-chat screen a long project name or model name could overflow the composer and shove the mode toggle out of view. The composer is wider, and the model and project chips truncate instead of crowding the Send button.
+
 ## v0.7.0
 
 ### Changed: Orchicon is now source-available under the Orchicon Community License
