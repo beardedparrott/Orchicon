@@ -29,7 +29,7 @@ environment variables, troubleshooting), see [`ARCHITECTURE.md`](./ARCHITECTURE.
 
 4. [Getting around](#4-getting-around-the-gui)
 5. [Ask Orchicon](#5-ask-orchicon)
-6. [Overview: Dashboard, Telemetry, Cost Explorer](#6-overview-domain)
+6. [Overview: Dashboard, Ops Deck, Telemetry, Cost Explorer](#6-overview-domain)
 7. [Work: Projects, Work Items, Runtime Images](#7-work-domain)
 8. [Execution: Workers, Workflows, Executions, Schedules, Recovery](#8-execution-domain)
 9. [Automation: Recurring Items, Idea Cloud](#9-automation-domain)
@@ -55,6 +55,7 @@ environment variables, troubleshooting), see [`ARCHITECTURE.md`](./ARCHITECTURE.
 23. [Roles and entitlements](#23-roles-and-entitlements)
 24. [Tenancy](#24-tenancy)
 25. [Command-line reference](#25-command-line-reference)
+26. [Licensing](#26-licensing)
 
 ---
 
@@ -178,6 +179,19 @@ with its install at `~/.local/share/claude`; both are mounted into runtime
 containers, and the same *as-your-user, never-`sudo`* rule applies. Sign in on the
 host once so the CLI carries your own login.
 
+#### Antigravity (`agy`)
+
+Google's own `agy` CLI, driven over ACP. Install it as your own user from
+<https://antigravity.google/download>; Orchicon resolves it as `ORCHICON_AGY_BIN`, then `agy` on
+`PATH`, then the known install directories. **The CLI's name differs from the adapter kind on purpose**
+(kind `antigravity`, binary `agy`), and a host with no `agy` sees this in both clients rather than an
+empty model list:
+
+> Antigravity CLI (`agy`) not found — install from https://antigravity.google/download
+
+The full section — auth methods, the container limitation, the ToS notice and what agy's permission
+cards do — is [§11.2.1 Antigravity (`agy`) adapter](#1121-antigravity-agy-adapter) below.
+
 ### One-line install (Linux / macOS)
 
 ```bash
@@ -255,6 +269,33 @@ a failing install is not a window that vanishes. The whole run is transcribed to
 (and again if anything halts); `ORCHICON_INSTALL_LOG` picks the file, or `off` disables
 it. If the stack setup fails, the **binary is still installed** and the installer
 prints the exact command that resumes it — a re-run is idempotent.
+
+### Local HTTPS & HTTP/2 (`orchicon tls`)
+
+Orchicon serves **HTTPS + HTTP/2 (ALPN `h2`)** on its control port (e.g. `https://localhost:8080`)
+using a per-user local Root CA and localhost certificate stored in `~/.orchicon/tls`
+(`ORCHICON_TLS_DIR`). Browsers require TLS to negotiate HTTP/2; HTTP/2 multiplexes all
+streams and RPCs across a single connection so opening many tabs never hits HTTP/1.1's
+6-connection-per-origin ceiling. Plain-HTTP browser navigations to `http://localhost:8080`
+automatically 307-redirect to `https://localhost:8080`, while API/health probes and
+runtime-container bridge callbacks continue working on the same port.
+
+`orchicon install` provisions the local CA and registers trust automatically where possible:
+
+| Platform | Automatic during `orchicon install` | Notes / manual step if needed |
+|---|---|---|
+| **Windows** | `CurrentUser\Root` (`certutil -user -addstore Root`) — no UAC/admin | Trusted automatically by Chrome, Edge, WebView2 (`orchicon-desktop`), and Go. |
+| **macOS** | Login Keychain (`security add-trusted-cert`) | Trusted automatically by Safari, Chrome, Edge, WKWebView (`orchicon-desktop`), and Go (macOS may prompt once for Keychain auth). |
+| **Linux (browsers)** | NSS databases (`~/.pki/nssdb` + Firefox profiles) — no `sudo` | Requires `certutil` (`libnss3-tools` on Debian/Ubuntu, `nss-tools` on Fedora, `nss` on Arch). If `certutil` was not installed yet, install it and run `orchicon tls install`. |
+| **Linux (system store)** | **Not automatic** when installing as a non-root user | Needed only for `orchicon-desktop` (WebKitGTK) TLS loopback and `curl` without `--cacert`. `orchicon install` and `orchicon tls status` print the exact distro-specific one-liner to run once with `sudo` (e.g. Debian/Ubuntu `update-ca-certificates`, Fedora/RHEL `update-ca-trust extract`, Arch `trust extract-compat`). |
+
+Useful commands and environment overrides:
+
+- `orchicon tls status` — show certificate paths, expiry, SANs, per-store trust status, and any missing one-line setup command.
+- `orchicon tls install [--hosts h1,h2]` — generate/renew the local CA + leaf cert (with optional extra SANs) and register trust idempotently.
+- `orchicon tls uninstall` — remove the local CA from OS/browser trust stores.
+- `ORCHICON_TLS_MODE=auto|on|off` — `auto` (default, dual-protocol HTTPS/HTTP2 + plain HTTP/h2c), `on` (strict HTTPS-only), or `off` (plain HTTP only, e.g. behind an external TLS reverse proxy).
+- `ORCHICON_TLS_CERT_FILE` / `ORCHICON_TLS_KEY_FILE` — supply an explicit certificate pair instead of the auto-provisioned local CA.
 
 **Prerequisites:**
 
@@ -1058,12 +1099,11 @@ not requested in prose.
 | Mode | Disposition | What it does |
 |---|---|---|
 | **Brainstorm** | plans and decides | Does **everything in Orchicon that a human can do through the GUI** — it creates and edits projects, workers, work items and workflows; schedules and re-schedules work; fires runs and sequences; approves, retries and cancels; and reads and updates your settings. What it will not do is **act on your filesystem**: no writing files, no running commands. It investigates, designs, asks clarifying questions, and authors the work. |
-| **Iteration** | does the work | Cuts the branch, edits files, runs the tests, commits — working alongside you in this session. It **cannot** author work items or dispatch runs: it is refused the plan and dispatch tools, because doing the work and planning the work are different jobs. |
+| **Iteration** | does the work and plans it | Cuts the branch, edits files, runs the tests, commits — working alongside you in this session — and **can also** author work items and dispatch runs, so one session covers both. It is refused nothing. Quick Work remains the mode for work you want handed to an ephemeral worker without it appearing in the console. |
 | **Quick Work** | dispatches it | Creates an ephemeral worker, workflow and work item, fires the run, and cleans up after itself. The hands-off path: it hands the task over rather than doing it in front of you. |
 
-Each mode **refuses** the tools its disposition does not own. Brainstorm and Quick
-Work are withheld `write`, `edit` and `bash`; Iteration is refused the plan and
-dispatch tools. The refusal arrives as the tool's result, so the model relays it
+Brainstorm and Quick Work are withheld `write`, `edit` and `bash`; Iteration is the
+hands and the planner, so it is refused nothing. The refusal arrives as the tool's result, so the model relays it
 rather than silently failing. **Only you can change the mode**: the model has no tool
 for it, and the mode selector is the only route — so when it asks you to switch, it
 is genuinely asking.
@@ -1144,13 +1184,26 @@ This is the part worth reading before you grant anything.
   would delete the project it is running in — or a directory holding it — is
   refused outright, and **no approval can override it**, FULLSEND included.
 
+### The file browser
+
+A **file rail** opens on the right of an Ask conversation or an execution page and shows the project's directory as a tree beside a read-only viewer: syntax highlighting for code, rendered preview for Markdown, and explicit empty, binary, too-large and permission-denied states. The rail is clamped so it can never squeeze the chat column below a usable width, and it can be resized. The same browser is a full three-pane page under **Work → Files** (`/files`). Paths resolve inside the project directory only (`ReadProjectFile` refuses anything that escapes it). In the TUI the rail slides out from the right with a chord, or `/files`, and uses the same highlighting and theme tokens.
+
 ### Failure and stall behaviour
 
 You should never be left watching a spinner:
 
-- **A stall is nudged first.** A worker that is generating text or calling tools
-  gets an advisory probe sent into its live session; only total silence or an
-  unbroken loop escalates to an abort.
+- **A stall is nudged first — in Ask too.** A worker that is generating text or
+  calling tools gets an advisory probe sent into its live session; only total silence
+  or an unbroken loop escalates to an abort. An Ask turn that goes silent, or repeats
+  the same tool call, now gets the same treatment: a **hidden** message is sent into
+  the live session (it never appears in the chat) asking the model to carry on or say
+  what is blocking it. If it answers, the turn simply continues. Only when the nudges
+  are spent, or the adapter cannot take a message mid-turn, is the turn stopped with a
+  retryable error. Tune it in **Settings → Defaults → Recovery stall parameters**:
+  *Nudge max* and *Nudge reply window* (Ask defaults: 2 nudges, 120 s), *Repetition
+  count / window*, and the Ask-only *silence with no tool open* (default 300 s) and
+  *tool wedge* (default 120 s) windows. Blank = default, 0 = that check off. The
+  `ORCHICON_ASK_STALL_*` environment variables still override Settings.
 - **A dropped connection keeps the turn.** A lost stream shows "Connection lost —
   still working…" and completion is resolved by the message poll, which works
   across socket drops, refreshes and other devices.
@@ -1160,6 +1213,12 @@ You should never be left watching a spinner:
 - **A failed turn is retryable.** Failed, timed-out and stopped turns are
   persisted as error messages with a **Retry** affordance in the same
   conversation.
+- **A turn that ends right after a tool call is continued once.** If an adapter
+  closes a turn straight after a tool call, with no answer written, Orchicon
+  re-prompts the same session once to carry on, then returns the combined reply. It
+  does not fire when the last tool was `ask_user`, while a card waits on you, or
+  after a Stop. Set `ORCHICON_ASK_ENDED_ON_TOOL_CONTINUATIONS=0` to turn it off, or
+  a higher number to allow more re-prompts.
 - **One turn per conversation at a time.** A second send while a reply is pending
   is rejected (the input is disabled while streaming, and sending instead
   interjects).
@@ -1168,7 +1227,7 @@ You should never be left watching a spinner:
 
 ## 6. Overview domain
 
-Read-only. These surfaces answer "what is happening across the plane right now,
+Mostly read-only (the Ops Deck is the exception — it carries run controls). These surfaces answer "what is happening across the plane right now,
 and what is it costing me?" — they expose no mutations.
 
 ### 6.1 Dashboard
@@ -1186,6 +1245,24 @@ running, failing, or stuck. Every figure links through to the domain that owns i
 
 **Actions.** Read-only. Use the links to drill into Executions, Work Items,
 Workers, Recovery, or Cost Explorer.
+
+### 6.1a Ops Deck
+
+**Where:** top bar → **Overview** → **Ops Deck** (`/ops-deck`). In the TUI it is the second source on the Overview screen (F2).
+
+**Purpose.** One live answer to "what is running right now, who is on it, and what needs me?" — across the whole tenant, or filtered to one project.
+
+**What it shows.** A vitals header (live runs, busy workers, queued items, items needing you, spend per hour, and a token-rate sparkline), then three groups:
+
+- **Needs you** — step approvals waiting on a decision, blocked runs and stalled executions.
+- **Live** — one lane per running workflow run: a project-coloured bar, the breadcrumb (epic › feature › task), elapsed time, a chain of beads for the run's steps, the worker and version on it, and a **"doing now"** line that follows the execution's latest activity as it streams.
+- **Incoming** — what is about to start, soonest first, with the reason it is waiting. A sequence's pending children are queued here too.
+
+Click a lane to open it expanded in a live popup.
+
+**Actions.** Approve or reject a step approval, **pause or resume** a run, send a message to the active execution, release stuck executions for a project, and jump to the run. Filter by project and change the look-ahead window (6h / 24h / 7d). Needs `workflow:read` to open; the actions need their usual permissions.
+
+**Under the hood.** The deck is one `WorkflowService.GetOpsSnapshot` call; its "doing now" tails come from one tenant-wide `ExecutionService.StreamOpsPulse` stream (at most one pulse per execution per second), so the page never opens a stream per lane.
 
 ### 6.2 Telemetry
 
@@ -1239,6 +1316,17 @@ spend, cache hit rate).
 > **fresh tokens only** — re-sent context does not count against it. So a long-running
 > worker cannot trip its token ceiling just by re-reading what it already holds, while
 > the cost figure still accounts for that re-sending.
+
+**"Included in plan" is not the same as free.** A run on a subscription plan — an
+Antigravity run using `oauth-personal` or `oauth-business` sign-in, for instance — has a
+real cost of zero because your plan already paid for it, and `agy` reports no money
+figure at all. The Cost Explorer therefore shows **Included in plan** instead of
+`$0.0000` for those rows (a mixed group shows the metered dollars plus a count of
+plan-quota turns). An Antigravity run on the **Gemini API key** or **agent platform**
+method *is* metered per token and is priced from the vendored catalog; a model with no
+published list price stays unpriced and shows the "billing applies" note rather than a
+number. Token budgets still apply to plan-quota runs — only the *cost* ceiling is
+moot, because spend is genuinely 0.
 
 ---
 
@@ -1603,6 +1691,12 @@ run, **retry a failed run**, **force progress** a stuck run.
    supports it.
 4. Read the honest numbers: peak working set, cumulative spend, cache hit rate.
 
+**Budget warnings reach the model.** Execution budgets (tokens, cost, tool calls, wall
+clock) run as a ladder: warnings at the lower tiers, then a hard abort at the limit. The
+native `orchicon` adapter and the Antigravity adapter both enforce all four dimensions and
+inject each warning into the live session as it fires, so a worker is told it is near a
+limit before it is stopped rather than aborting with no warning.
+
 **Watching a stalled or wedged execution.** The stall monitor routes by what the
 worker is doing:
 
@@ -1614,6 +1708,15 @@ worker is doing:
 - **Repetition is result-aware**: only ERROR-status tool calls count toward the
   threshold, so the normal build-fix-iterate-debug loop is not mistaken for a
   loop.
+
+**Pause, resume, restart and abort are four different things.**
+
+- **Pause** stops a running run, asks its in-flight executions to checkpoint, and **keeps the worktree and every commit**. The run stays non-terminal, and no reconciler reclaims its branch.
+- **Resume** continues a paused run in place, re-attaching the same worktree. Used on a failed or aborted run it resumes from the first step that did not succeed; steps that already succeeded are kept.
+- **Restart** starts the run again from step 1. **Start** versus **Restart** is chosen from the item's history, so the button never silently discards earlier work.
+- **Abort** ends the run but no longer throws the work away: the item is marked failed (not cancelled), so the worktree and delivered commits survive and the run stays resumable.
+
+Schedules offers the same gestures in bulk.
 
 **Actions.** Cancel (with a reason, recorded), send a mid-run message (interject),
 pause/resume, bulk delete.
@@ -1900,10 +2003,117 @@ control is the **providers** behind an adapter: enable or disable those in
 *Settings → Providers* (§11.3). The dispatcher then routes work to adapters whose
 kind matches the model reference's adapter segment and whose heartbeat is healthy.
 
+**The `antigravity` card is the exception worth knowing.** For `agy` the question
+is not "did it register" but "is the vendor CLI installed here, how does it sign
+in, and what do its terms require me to know" — so that kind's card adds four
+rows the generic card cannot answer: the resolved binary (or the install
+sentence); the **auth method** with the caveat it carries; the **ToS notice**,
+shown on `oauth-personal` and supplied by the server as
+`TenantSettings.antigravity_tos_notice` (never retyped client-side); and the
+**API-key secret as presence only** — set or not set, never a value. The method
+itself is editable in *Settings → Defaults* (§11.3), so there is one write path.
+See [§11.2.1 Antigravity (`agy`) adapter](#1121-antigravity-agy-adapter).
+
 **The model-reference grammar.** A model reference is
 `adapter/provider/model`, and its **first segment selects and routes the
 per-worker adapter**. That one segment is the single source of truth for dispatch —
 there is no separate runtime reference.
+
+### 11.2.1 Antigravity (`agy`) adapter
+
+**What it is.** Google's own `agy` CLI, driven over ACP. Orchicon **runs `agy`** — it never reads,
+stores or proxies your Google credentials. It is the one adapter besides `opencode` and `claude`,
+and unlike them it is **Ask-capable**: you can hold a conversation on it, not only dispatch worker
+runs.
+
+| | |
+|---|---|
+| Adapter kind | `antigravity` |
+| Provider | `google` — the ONLY one (agy serves Gemini **and** the `claude-*` models under one Google login) |
+| Model reference | `antigravity/google/<agy model id>`, e.g. `antigravity/google/gemini-4-neon-low` |
+| Binary | `agy` |
+| Context window | 1M tokens on the current models |
+
+#### Install it
+
+Install as **your own user**, on the host where the plane runs — the same rule every adapter follows
+(never `sudo`, and on Windows not only on the Windows side; see
+[Installing an adapter CLI](#installing-an-adapter-cli)):
+
+```bash
+# Download from Google and install agy: https://antigravity.google/download
+```
+
+**If `agy` is missing**, both clients say exactly this, in the same words (one server constant):
+
+> Antigravity CLI (`agy`) not found — install from https://antigravity.google/download
+
+The model picker shows it in its empty state and Settings → Adapters shows it in the binary row. It is
+deliberately **not** the sign-in message: a host with no `agy` has nothing to sign in to, and telling
+that operator to "run `agy` and sign in" is an instruction they cannot follow.
+
+#### Sign in — and pick an auth method
+
+The method is a **tenant setting**, not a per-run flag, so both clients and every execution agree.
+Change it in **Settings → Defaults → Antigravity (Google agy) → Auth method**, or in the TUI on the
+Control → Settings form. Settings → Adapters shows the current method read-only (one write path, never
+two).
+
+| Method | Where the credential lives | Use it when |
+|---|---|---|
+| `oauth-personal` (default) | the **host** OS keyring, via agy's own cached login | you run `agy` on this machine and signed in there |
+| `oauth-business` | Google Workspace tenancy | your org's Workspace policy applies |
+| `gemini-api-key` | the tenant secret **`GEMINI_API_KEY`** on the plane | you need container runs, or no cached login |
+| `agent-platform` | the agent-platform credential plane | your org uses it |
+
+**The container limitation — read this before choosing `oauth-personal`.** agy's personal OAuth
+credential lives in the **host OS keyring**, and a keyring **cannot be bind-mounted into a runtime
+container**. A runtime container therefore needs `GEMINI_API_KEY` supplied to the plane (or to that
+run's secrets); signing in on the host alone is not enough. The refusal names both fixes:
+
+> personal Google sign-in lives in the host keyring and cannot be used inside a runtime container — set
+the Antigravity auth method to Gemini API key, or run this item locally
+
+Both clients state the caveat next to the selected method, so you can predict that refusal rather than
+discover it in a failed run.
+
+#### The terms notice
+
+With `oauth-personal` selected, **both clients display Google's Antigravity terms notice**, verbatim. It
+is one server-side constant (`authmethod.ToSNotice`), published on the API as
+`TenantSettings.antigravity_tos_notice`, so the web app, the TUI and the desktop shell cannot render
+three paraphrases of it:
+
+> Antigravity personal sign-in is used through Google's own `agy` binary. Google's Antigravity terms
+> restrict using the service with third-party products; review https://antigravity.google/terms before
+> enabling. Orchicon never reads or stores your Google credentials.
+
+The notice is shown on **exactly** the method whose terms it is about — an operator on `gemini-api-key`
+is not signing in with a Google account, so the personal-sign-in notice is not theirs.
+
+#### Telemetry
+
+**Off by default.** Unless you opt in (Settings → Defaults, or the TUI's `antigravity_share_telemetry`
+field), agy is launched with `--disable-telemetry`.
+
+#### What you will see on agy
+
+- **The model picker** lists `antigravity` as an adapter, `google` as its provider, and agy's own model
+  ids, with a 1M context hint and a `reasoning` flag. Switching adapter resets the provider and model
+  tiers, so a model from another adapter's scope is never carried across.
+- **The snapshot fallback.** With no `agy` on the host the server answers the model list from a
+  vendored snapshot rather than failing. The rows stay selectable and both clients say the list **may
+  be stale** — a stale list that looked live would be worse than a short one.
+- **`run_command` is the permission card you will actually see.** Measured on agy 1.5.13, agy asks
+  before a shell command, **not** before a file write; the enforceable write boundary is the
+  conversation's **mode**, not a card. In Brainstorm and Quick Work a write or a command is refused by
+  the platform **before** any card is raised — the refusal appears in the transcript as an error tool
+  result and the model is told why.
+- **Tool rows** show agy's own argument spellings (`CommandLine`, `TargetFile`, `AbsolutePath`, `Url`,
+  `query`) as a one-line subject — the command, the path or the URL — identically in the GUI and the
+  TUI, from one shared fixture (`internal/toolclass/testdata/row_subject_fixture.json`).
+- **Usage and cost** are reported per turn like any other adapter. Plan-quota usage (the personal
+  sign-in) is labelled as included in the plan; API-key usage is priced normally.
 
 ### 11.3 Settings
 
@@ -1914,7 +2124,7 @@ there is no separate runtime reference.
 | Tab | What it configures |
 |---|---|
 | **Appearance** | Light/dark, plus 20 theme variants (10 light, 10 dark). |
-| **Defaults** | The default worker model and default Ask Orchicon model; recovery stall parameters; execution budgets; the liveness reaper; transport resilience. |
+| **Defaults** | The default worker model and default Ask Orchicon model; recovery stall parameters (executions and Ask conversations, including the Ask-only silence and tool-wedge windows and the hidden nudge budget — see §5 *Failure and stall behaviour*); execution budgets; the liveness reaper; transport resilience. |
 | **Session** | Session and token lifetimes. |
 | **Backups** | Backup creation, listing, restore and pruning, with a directory browser. |
 | **Secrets** | Tenant secrets — names and metadata only; values are encrypted at rest and never returned. |
@@ -1961,6 +2171,44 @@ there is no separate runtime reference.
 - **Execution transport resilience** — a broken stream does **not** fail the
   execution: the client retries and the supervisor keeps the child running for the
   grace period so a re-attach can resume. Only exhausted retries fail it.
+
+**Antigravity (Google `agy`), in detail.** Orchicon's Antigravity adapter runs
+Google's own `agy` binary and **never reads or stores your Google credentials** —
+no `~/.gemini/**` files, no keyring access. Two settings shape every `agy acp`
+launch:
+
+- **Auth method** — `oauth-personal` (default), `oauth-business`,
+  `gemini-api-key`, or `agent-platform`. The choice is sent to agy's ACP
+  `authenticate` call, so it is what actually decides which credential is used.
+  **`oauth-personal` cannot work inside a runtime container**: that credential
+  lives in the host OS keyring, which is a live IPC channel and cannot be
+  bind-mounted. A container item dispatched with `oauth-personal` is refused
+  immediately with an actionable error — switch the tenant to **Gemini API key**
+  (which reads the tenant secret `GEMINI_API_KEY`, passed to the child as an
+  environment variable only) or run the item locally.
+- **Share agy telemetry with Google** — off by default; `agy` is launched with
+  `--disable-telemetry` unless you opt in.
+- Selecting personal sign-in shows the Antigravity terms notice. It is worth
+  reading: Google's Antigravity terms restrict using the service with third-party
+  products, and enabling the method is your acceptance of them.
+
+**Antigravity on Linux, macOS and Windows.** The adapter runs the same way on all
+three. In short: it finds `agy` (or `agy.exe` on Windows) through the
+`ORCHICON_AGY_BIN` override, then your `PATH` — including a directory a *just-finished*
+install added, so no restart is needed — then the known install locations
+(`~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, and
+`%LOCALAPPDATA%\Programs\agy` on Windows). A `.cmd`/`.bat`/`.ps1` shim is never
+used. It **pins agy's mode to `default`** on every run rather than accepting the
+CLI's own default, because agy's more autonomous modes need the operating
+system's terminal sandbox (macOS `sandbox-exec`, Linux user namespaces, Windows 11
+24H2+) and would therefore behave differently on each platform. `default` asks
+before edits and commands, and every such request is decided by Orchicon's own
+permission policy, so autonomy comes from the worker's profile and never from the
+CLI. agy's `--sandbox` is never passed for the same reason. Windows install paths
+containing spaces are handled, `CRLF`-terminated protocol lines are handled, and
+your configuration under `~/.gemini/antigravity-cli/` is only ever read by agy
+itself — the adapter resolves your home directory through the OS API and writes
+nothing there.
 
 **Providers, in detail.** The Providers tab is the tenant's model-provider
 configuration:
@@ -2059,6 +2307,16 @@ version** — there is no shared tenant list and no per-project checkbox over on
 
 - **`stdio`** — a command plus args and env (e.g. `npx` with its argv).
 - **`streamable-http`** — a URL plus headers.
+
+**Turning servers off for one work item.** Every enabled project server is started for
+every execution and its full tool list is added to every model turn, so a large server
+(an art generator, browser automation) costs tokens on tasks that never touch it. A work
+item therefore carries a **disabled MCP servers** list — a denylist, so a server added
+later is still on by default. Set it from the MCP server picker on the work item (and
+recurring item) create/edit forms and the detail view, in the TUI work-item forms, or
+with `disabled_mcp_servers` on `create_work_item` / `update_work_item`. It flows from the
+item to every execution it starts. Ask Orchicon proposes a default when it drafts a work
+item.
 
 **Credentials** stay tenant-scoped (the secrets store needs a tenant) and are never
 returned or baked into config: a definition holds a `${SECRET_NAME}` reference that
@@ -2418,7 +2676,9 @@ stop a reply.
 - **Mode** — the persona pill sits immediately to the right of the stats.
 
 Both clients read the same recorded usage row — neither recomputes pricing or
-token counts from messages. The strip re-reads on conversation open/switch, on a
+token counts from messages. Every adapter writes that row, including claude (a
+claude conversation showed no stats before v0.7.0; old claude conversations still
+show none, new turns do). The strip re-reads on conversation open/switch, on a
 model change, and when a turn completes; a read for a conversation you have left is
 dropped, and a **failed read keeps the last good numbers** rather than blanking the
 strip.
@@ -2840,6 +3100,7 @@ The `orchicon` binary runs the plane and its supporting services.
 | `orchicon services <up\|down\|status> [instance]` | The **services only** — this instance's Postgres + NATS on the host. `up` is idempotent; `down` verifies the ports came free, and stops this instance's **own** container from an older install if that is what still holds them. `down --force` also terminates this instance's leftover processes — never one it does not own |
 | `orchicon serve` | Run the control plane with the embedded frontend (headless, migrations on boot) |
 | `orchicon serve --detach` / `--status` / `--stop` | Manage a **background** `serve` process. `--status` reports the same thing as `orchicon plane status` — the instance, its residency, the plane PID, the serving binary and whether it has been superseded, plus health — through the same code path, and exits `0` only when the PID file names a live process. **There is no `serve --start`**: `orchicon start` starts (or restarts) the instance, and `orchicon plane start` starts the plane alone |
+| `orchicon tls <install\|uninstall\|status\|path>` | Manage the per-user local Root CA, localhost leaf certificate (`~/.orchicon/tls`), and OS/browser trust store registration for local HTTPS + HTTP/2. `status` reports per-store trust and prints the Linux `sudo` command if the system CA store is not yet updated |
 | `orchicon container` | **Internal.** The supervisor the host services re-exec as; not a supported way to run an instance |
 | `orchicon runtime-daemon` | Host process owning the container engine; spawns **per-workflow runtime containers** — the only thing a container is used for |
 | `orchicon runtime-supervisor` | Runtime container PID 1 |
@@ -2887,6 +3148,32 @@ care about.
 Part II.
 
 ---
+
+## 26. Licensing
+
+Orchicon is **source-available** under the [Orchicon Community License (OCL-1.0)](./LICENSE), not an
+OSI-approved open-source license. [LICENSING.md](./LICENSING.md) is the plain-language guide; if it
+ever disagrees with `LICENSE`, the license wins.
+
+| Who and what | Cost |
+|---|---|
+| An individual using Orchicon for personal projects, independent professional or freelance work, or to build and sell their own applications and businesses, including on an employer-provided computer when the work is genuinely their own | **Free** |
+| An organization using Orchicon for company engineering, automation, internal operations or products (including work its employees or contractors do on its behalf, however many installations or users) | **Commercial license** |
+| Redistributing, embedding, hosting or white-labeling Orchicon itself | **Separate written agreement** |
+
+The test is the **purpose and beneficiary of the use**, not who you work for or whose computer it runs
+on. An application you build *with* Orchicon is yours and needs no commercial license, even if it earns
+revenue; what is restricted is shipping or offering Orchicon *itself*. Commercial terms are negotiated
+individually: **support@orchicon.dev**. The framework for that agreement is in
+[COMMERCIAL-LICENSE.md](./COMMERCIAL-LICENSE.md) (a draft, not an executed agreement).
+
+Nothing about the license is enforced by the software: there is no account, license server, telemetry or
+feature gate, and Orchicon never sells AI tokens or requires a hosted service. You bring your own
+models, keys and infrastructure. `orchicon notices` prints the third-party license and notice text the
+binary embeds (a separate matter from Orchicon's own license).
+
+OCL-1.0 applies to **v0.7.0 and later**; earlier releases remain under the license they were published
+with.
 
 ## Where to go next
 

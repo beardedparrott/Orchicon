@@ -616,18 +616,41 @@ func GetApiKey(ctx context.Context, tx pgx.Tx, tenantID, id string) (ApiKeyRow, 
 	return r, nil
 }
 
+// ListApiKeysFilter narrows ListApiKeysFiltered results.
+type ListApiKeysFilter struct {
+	IdentityID        string
+	Search            string
+	Status            string
+	IncludeAutomation bool
+}
+
 // ListApiKeys returns a page of API keys for the tenant, optionally
-// filtered by identity.
+// filtered by identity. Kept as a thin wrapper for callers that do not pass filters.
 func ListApiKeys(ctx context.Context, tx pgx.Tx, tenantID, identityID string, pageSize int, afterID string) ([]ApiKeyRow, error) {
-	if pageSize <= 0 || pageSize > 1000 {
+	return ListApiKeysFiltered(ctx, tx, tenantID, ListApiKeysFilter{
+		IdentityID:        identityID,
+		IncludeAutomation: true,
+	}, pageSize, afterID)
+}
+
+// ListApiKeysFiltered returns a page of API keys for the tenant applying optional identity,
+// status, search (case-insensitive substring on name or key_prefix), and automation-key filters.
+// Machine-minted per-run keys ("automation:run:*") are excluded unless f.IncludeAutomation is true.
+func ListApiKeysFiltered(ctx context.Context, tx pgx.Tx, tenantID string, f ListApiKeysFilter, pageSize int, afterID string) ([]ApiKeyRow, error) {
+	if pageSize <= 0 || pageSize > 1001 {
 		pageSize = 100
 	}
 	const q = `SELECT id, tenant_id, identity_id, name, key_prefix, key_hash, scopes, status, expires_at,
 		last_used_at, version, created_at, updated_at
 		FROM api_keys
-		WHERE tenant_id = $1 AND ($2 = '' OR identity_id = $2) AND ($3 = '' OR id > $3)
-		ORDER BY id ASC LIMIT $4`
-	rows, err := tx.Query(ctx, q, tenantID, identityID, afterID, pageSize)
+		WHERE tenant_id = $1
+			AND ($2 = '' OR identity_id = $2)
+			AND ($3 = '' OR id > $3)
+			AND ($4 = '' OR status = $4)
+			AND ($5 = '' OR name ILIKE '%' || $5 || '%' OR key_prefix ILIKE '%' || $5 || '%')
+			AND ($6 OR name NOT LIKE 'automation:run:%')
+		ORDER BY id ASC LIMIT $7`
+	rows, err := tx.Query(ctx, q, tenantID, f.IdentityID, afterID, f.Status, f.Search, f.IncludeAutomation, pageSize)
 	if err != nil {
 		return nil, fmt.Errorf("db: list api keys: %w", err)
 	}

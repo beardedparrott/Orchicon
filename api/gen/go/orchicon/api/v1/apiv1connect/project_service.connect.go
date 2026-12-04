@@ -69,6 +69,9 @@ const (
 	// ProjectServiceListProjectFilesProcedure is the fully-qualified name of the ProjectService's
 	// ListProjectFiles RPC.
 	ProjectServiceListProjectFilesProcedure = "/orchicon.api.v1.ProjectService/ListProjectFiles"
+	// ProjectServiceReadProjectFileProcedure is the fully-qualified name of the ProjectService's
+	// ReadProjectFile RPC.
+	ProjectServiceReadProjectFileProcedure = "/orchicon.api.v1.ProjectService/ReadProjectFile"
 )
 
 // ProjectServiceClient is a client for the orchicon.api.v1.ProjectService service.
@@ -86,6 +89,11 @@ type ProjectServiceClient interface {
 	// The project_dir must be set on the project first. Returns a recursive
 	// tree of files and directories rooted at project_dir.
 	ListProjectFiles(context.Context, *connect.Request[v1.ListProjectFilesRequest]) (*connect.Response[v1.ListProjectFilesResponse], error)
+	// ReadProjectFile returns the bytes of one regular file inside project_dir.
+	// Hard-contained to project_dir: there is deliberately NO dir_path escape hatch.
+	// Capped at 2 MiB (truncated=true beyond); binary files (NUL in the first 8 KiB)
+	// return is_binary=true and empty content.
+	ReadProjectFile(context.Context, *connect.Request[v1.ReadProjectFileRequest]) (*connect.Response[v1.ReadProjectFileResponse], error)
 }
 
 // NewProjectServiceClient constructs a client for the orchicon.api.v1.ProjectService service. By
@@ -159,6 +167,12 @@ func NewProjectServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(projectServiceMethods.ByName("ListProjectFiles")),
 			connect.WithClientOptions(opts...),
 		),
+		readProjectFile: connect.NewClient[v1.ReadProjectFileRequest, v1.ReadProjectFileResponse](
+			httpClient,
+			baseURL+ProjectServiceReadProjectFileProcedure,
+			connect.WithSchema(projectServiceMethods.ByName("ReadProjectFile")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -174,6 +188,7 @@ type projectServiceClient struct {
 	activateProject     *connect.Client[v1.ActivateProjectRequest, v1.ActivateProjectResponse]
 	streamProjectEvents *connect.Client[v1.StreamProjectEventsRequest, v1.StreamProjectEventsResponse]
 	listProjectFiles    *connect.Client[v1.ListProjectFilesRequest, v1.ListProjectFilesResponse]
+	readProjectFile     *connect.Client[v1.ReadProjectFileRequest, v1.ReadProjectFileResponse]
 }
 
 // CreateProject calls orchicon.api.v1.ProjectService.CreateProject.
@@ -226,6 +241,11 @@ func (c *projectServiceClient) ListProjectFiles(ctx context.Context, req *connec
 	return c.listProjectFiles.CallUnary(ctx, req)
 }
 
+// ReadProjectFile calls orchicon.api.v1.ProjectService.ReadProjectFile.
+func (c *projectServiceClient) ReadProjectFile(ctx context.Context, req *connect.Request[v1.ReadProjectFileRequest]) (*connect.Response[v1.ReadProjectFileResponse], error) {
+	return c.readProjectFile.CallUnary(ctx, req)
+}
+
 // ProjectServiceHandler is an implementation of the orchicon.api.v1.ProjectService service.
 type ProjectServiceHandler interface {
 	CreateProject(context.Context, *connect.Request[v1.CreateProjectRequest]) (*connect.Response[v1.CreateProjectResponse], error)
@@ -241,6 +261,11 @@ type ProjectServiceHandler interface {
 	// The project_dir must be set on the project first. Returns a recursive
 	// tree of files and directories rooted at project_dir.
 	ListProjectFiles(context.Context, *connect.Request[v1.ListProjectFilesRequest]) (*connect.Response[v1.ListProjectFilesResponse], error)
+	// ReadProjectFile returns the bytes of one regular file inside project_dir.
+	// Hard-contained to project_dir: there is deliberately NO dir_path escape hatch.
+	// Capped at 2 MiB (truncated=true beyond); binary files (NUL in the first 8 KiB)
+	// return is_binary=true and empty content.
+	ReadProjectFile(context.Context, *connect.Request[v1.ReadProjectFileRequest]) (*connect.Response[v1.ReadProjectFileResponse], error)
 }
 
 // NewProjectServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -310,6 +335,12 @@ func NewProjectServiceHandler(svc ProjectServiceHandler, opts ...connect.Handler
 		connect.WithSchema(projectServiceMethods.ByName("ListProjectFiles")),
 		connect.WithHandlerOptions(opts...),
 	)
+	projectServiceReadProjectFileHandler := connect.NewUnaryHandler(
+		ProjectServiceReadProjectFileProcedure,
+		svc.ReadProjectFile,
+		connect.WithSchema(projectServiceMethods.ByName("ReadProjectFile")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/orchicon.api.v1.ProjectService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case ProjectServiceCreateProjectProcedure:
@@ -332,6 +363,8 @@ func NewProjectServiceHandler(svc ProjectServiceHandler, opts ...connect.Handler
 			projectServiceStreamProjectEventsHandler.ServeHTTP(w, r)
 		case ProjectServiceListProjectFilesProcedure:
 			projectServiceListProjectFilesHandler.ServeHTTP(w, r)
+		case ProjectServiceReadProjectFileProcedure:
+			projectServiceReadProjectFileHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -379,4 +412,8 @@ func (UnimplementedProjectServiceHandler) StreamProjectEvents(context.Context, *
 
 func (UnimplementedProjectServiceHandler) ListProjectFiles(context.Context, *connect.Request[v1.ListProjectFilesRequest]) (*connect.Response[v1.ListProjectFilesResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.ProjectService.ListProjectFiles is not implemented"))
+}
+
+func (UnimplementedProjectServiceHandler) ReadProjectFile(context.Context, *connect.Request[v1.ReadProjectFileRequest]) (*connect.Response[v1.ReadProjectFileResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.ProjectService.ReadProjectFile is not implemented"))
 }

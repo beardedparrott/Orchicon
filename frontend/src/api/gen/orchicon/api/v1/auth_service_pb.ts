@@ -298,6 +298,27 @@ export class ListApiKeysRequest extends Message<ListApiKeysRequest> {
    */
   pageSize = 0;
 
+  /**
+   * optional case-insensitive substring match on name or key_prefix
+   *
+   * @generated from field: string search = 5;
+   */
+  search = "";
+
+  /**
+   * optional filter: "active" | "revoked"
+   *
+   * @generated from field: string status = 6;
+   */
+  status = "";
+
+  /**
+   * default false: hides machine-minted automation:run:* keys
+   *
+   * @generated from field: bool include_automation = 7;
+   */
+  includeAutomation = false;
+
   constructor(data?: PartialMessage<ListApiKeysRequest>) {
     super();
     proto3.util.initPartial(data, this);
@@ -310,6 +331,9 @@ export class ListApiKeysRequest extends Message<ListApiKeysRequest> {
     { no: 2, name: "identity_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
     { no: 3, name: "page_token", kind: "scalar", T: 9 /* ScalarType.STRING */ },
     { no: 4, name: "page_size", kind: "scalar", T: 5 /* ScalarType.INT32 */ },
+    { no: 5, name: "search", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 6, name: "status", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 7, name: "include_automation", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): ListApiKeysRequest {

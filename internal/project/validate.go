@@ -33,6 +33,7 @@ const (
 	maxContextFiles = 1000    // max number of context files
 	maxFilePathLen  = 4096    // max length of a single file path
 	maxDirEntries   = 10000   // max entries returned by listDirectory
+	maxReadBytes    = 2 << 20 // 2 MiB; max content returned by ReadProjectFile
 )
 
 // slugRE defines the canonical slug character set: lowercase alphanumerics and hyphens, must start
@@ -297,7 +298,8 @@ func listDirectory(rootDir string, relPath string) (string, string, []*apiv1.Fil
 	if subpath != "" {
 		fullPath, err = contextfiles.ResolveWithin(absRoot, subpath)
 		if err != nil {
-			return "", "", nil, err
+			// ResolveWithin embeds the target + root paths in its error; never forward it.
+			return "", "", nil, errOutsideRoot
 		}
 		rel, rerr := filepath.Rel(absRoot, fullPath)
 		if rerr != nil {
@@ -320,21 +322,56 @@ func listDirectory(rootDir string, relPath string) (string, string, []*apiv1.Fil
 	if err != nil {
 		return "", "", nil, fmt.Errorf("read dir %q: %w", fullPath, err)
 	}
+	// evalRoot is the symlink-resolved root: an entry whose resolved target escapes it is listed
+	// from Lstat only (no Stat, no sniff), so outside bytes never reach the client.
+	evalRoot, evalErr := filepath.EvalSymlinks(absRoot)
+	if evalErr != nil {
+		evalRoot = absRoot
+	}
 	var out []*apiv1.FileTreeEntry
 	for _, e := range osEntries {
 		if len(out) >= maxDirEntries {
 			break
 		}
 		abs := filepath.Join(fullPath, e.Name())
+		if e.Type()&os.ModeSymlink != 0 {
+			resolved, rerr := filepath.EvalSymlinks(abs)
+			outside := rerr != nil
+			if !outside {
+				if rel, relErr := filepath.Rel(evalRoot, resolved); relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+					outside = true
+				}
+			}
+			if outside {
+				// An outside-resolving symlink: fixed neutral metadata from Lstat only.
+				lstat, lerr := os.Lstat(abs)
+				if lerr != nil {
+					continue
+				}
+				out = append(out, &apiv1.FileTreeEntry{
+					Name:       e.Name(),
+					Path:       abs,
+					IsDir:      false,
+					ModifiedAt: timestamppb.New(lstat.ModTime()),
+				})
+				continue
+			}
+		}
 		childInfo, err := os.Stat(abs)
 		if err != nil {
 			continue
 		}
-		out = append(out, &apiv1.FileTreeEntry{
-			Name:  e.Name(),
-			Path:  abs,
-			IsDir: childInfo.IsDir(),
-		})
+		entry := &apiv1.FileTreeEntry{
+			Name:       e.Name(),
+			Path:       abs,
+			IsDir:      childInfo.IsDir(),
+			ModifiedAt: timestamppb.New(childInfo.ModTime()),
+		}
+		if !childInfo.IsDir() {
+			entry.Size = childInfo.Size()
+			entry.IsBinary = childInfo.Mode().IsRegular() && sniffBinaryFile(abs)
+		}
+		out = append(out, entry)
 	}
 	return subpath, dirName, out, nil
 }

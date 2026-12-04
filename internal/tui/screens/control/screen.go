@@ -26,6 +26,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -34,6 +36,7 @@ import (
 
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
 	"github.com/beardedparrott/orchicon/internal/adapter"
+	"github.com/beardedparrott/orchicon/internal/antigravity/authmethod"
 	"github.com/beardedparrott/orchicon/internal/providers"
 	"github.com/beardedparrott/orchicon/internal/secrets"
 	"github.com/beardedparrott/orchicon/internal/tui/client"
@@ -114,7 +117,7 @@ type Model struct {
 	rpcCreateWebhook               func(ctx context.Context, r *apiv1.CreateSubscriptionRequest) error
 	rpcUpdateWebhook               func(ctx context.Context, r *apiv1.UpdateSubscriptionRequest) error
 	rpcDeleteWebhook               func(ctx context.Context, id string) error
-	rpcUpdateSettings              func(ctx context.Context, s *apiv1.TenantSettings) error
+	rpcUpdateSettings              func(ctx context.Context, s *apiv1.TenantSettings, clearFields []string) error
 	rpcAddPermissionPolicyEntry    func(ctx context.Context, r *apiv1.AddPermissionPolicyEntryRequest) error
 	rpcRemovePermissionPolicyEntry func(ctx context.Context, r *apiv1.RemovePermissionPolicyEntryRequest) error
 	rpcCreateProvider              func(ctx context.Context, r *apiv1.ProviderCreateCustomRequest) error
@@ -268,11 +271,14 @@ func New(cl *client.Clients, reg *subs.Registry, opts ...Option) *Model {
 		_, err := m.cl.Webhooks.DeleteSubscription(ctx, connect.NewRequest(&apiv1.DeleteSubscriptionRequest{Id: id}))
 		return err
 	}
-	m.rpcUpdateSettings = func(ctx context.Context, s *apiv1.TenantSettings) error {
+	m.rpcUpdateSettings = func(ctx context.Context, s *apiv1.TenantSettings, clearFields []string) error {
 		if m.cl == nil || m.cl.Settings == nil {
 			return errNoClient("settings")
 		}
-		_, err := m.cl.Settings.UpdateSettings(ctx, connect.NewRequest(&apiv1.UpdateSettingsRequest{Settings: s}))
+		_, err := m.cl.Settings.UpdateSettings(ctx, connect.NewRequest(&apiv1.UpdateSettingsRequest{
+			Settings:    s,
+			ClearFields: clearFields,
+		}))
 		return err
 	}
 	m.rpcAddPermissionPolicyEntry = func(ctx context.Context, r *apiv1.AddPermissionPolicyEntryRequest) error {
@@ -902,7 +908,7 @@ func (m *Model) detail(ctx context.Context, src, id string) (string, []kit2.Fiel
 		if body == "{}" {
 			body = ""
 		}
-		return "Adapter: " + a.GetKind(), []kit2.Field{
+		fields := []kit2.Field{
 			{Key: "id", Value: a.GetId()},
 			{Key: "kind", Value: a.GetKind()},
 			{Key: "version", Value: a.GetVersion()},
@@ -910,7 +916,16 @@ func (m *Model) detail(ctx context.Context, src, id string) (string, []kit2.Fiel
 			{Key: "status", Value: a.GetStatus()},
 			{Key: "dispatch", Value: state},
 			{Key: "actions", Value: "t: enable/disable (local dispatch filter)"},
-		}, body, nil
+		}
+		// THE ANTIGRAVITY DETAIL ROWS. Settings → Adapters is the surface an operator opens to answer
+		// "is the agy adapter usable, and how does it sign in?"; the picker answers only "what models".
+		// These rows are READ-ONLY pointers to the editable Settings select (a second write path for the
+		// same setting is how two sources of truth appear), and the ToS text comes from the SERVER
+		// (TenantSettings.antigravity_tos_notice), never re-typed here.
+		if a.GetKind() == adapter.KindAntigravity {
+			fields = append(fields, m.antigravityAdapterFields(ctx)...)
+		}
+		return "Adapter: " + a.GetKind(), fields, body, nil
 
 	case "permissions":
 		list, pattern := permissionEntryParts(id)
@@ -977,13 +992,17 @@ func (m *Model) detail(ctx context.Context, src, id string) (string, []kit2.Fiel
 			{Key: "max concurrent runs", Value: screenkit.FmtInt(int(s.GetMaxConcurrentRuns()))},
 			// Stall thresholds: blank = built-in default, 0 = disabled. The
 			// parentheses carry the default so "blank" is not a mystery.
-			{Key: "stall no-progress window", Value: fmtStallDim(s.StallNoProgressWindowSeconds, 300)},
-			{Key: "stall no-diff window", Value: fmtStallDim(s.StallNoFileDiffWindowSeconds, 900)},
+			{Key: "stall no-progress window", Value: fmtStallDim(s.StallNoProgressWindowSeconds, 600)},
+			{Key: "stall no-diff window", Value: fmtStallDim(s.StallNoFileDiffWindowSeconds, 1500)},
 			{Key: "stall text-loop window", Value: fmtStallDim(s.StallTextLoopWindowSeconds, 600)},
-			{Key: "stall repetition count", Value: fmtStallCount(s.StallRepetitionCount, 5)},
+			{Key: "stall repetition count", Value: fmtStallCount(s.StallRepetitionCount, 15)},
 			{Key: "stall repetition window", Value: fmtStallDim(s.StallRepetitionWindowSeconds, 300)},
-			{Key: "stall nudge max", Value: fmtStallCount(s.StallNudgeMax, 2)},
-			{Key: "stall tool-hang", Value: fmtStallDim(s.StallToolHangSeconds, 180)},
+			{Key: "stall nudge max", Value: fmtStallCount(s.StallNudgeMax, 4)},
+			{Key: "stall nudge reply window", Value: fmtStallDim(s.StallNudgeReplyWindowSeconds, 300)},
+			{Key: "stall nudge cooldown", Value: fmtStallDim(s.StallNudgeCooldownSeconds, 60)},
+			{Key: "stall tool-hang", Value: fmtStallDim(s.StallToolHangSeconds, 900)},
+			{Key: "ask stall no-tool", Value: fmtStallDim(s.StallAskNoToolWindowSeconds, 300)},
+			{Key: "ask stall tool-wedge", Value: fmtStallDim(s.StallAskToolWedgeSeconds, 120)},
 			{Key: "exec reap grace", Value: screenkit.FmtInt64(s.GetExecutionReapGraceSeconds()) + "s"},
 			{Key: "exec reap failures", Value: screenkit.FmtInt(int(s.GetExecutionReapConsecutiveFailures()))},
 			{Key: "default budget overrides", Value: s.GetDefaultBudgetOverrides()},
@@ -995,6 +1014,8 @@ func (m *Model) detail(ctx context.Context, src, id string) (string, []kit2.Fiel
 			{Key: "log retention", Value: screenkit.FmtInt(int(s.GetLogRetentionDays())) + "d"},
 			{Key: "execution retention", Value: execRetentionSummary(s)},
 			{Key: "outbox retention", Value: screenkit.FmtInt(int(s.GetOutboxRetentionDays())) + "d"},
+			{Key: "antigravity auth", Value: antigravityMethodSummary(s)},
+			{Key: "antigravity telemetry", Value: fmtBool(s.GetAntigravityShareTelemetry(), "shared with Google", "off")},
 			{Key: "session token ttl", Value: screenkit.FmtInt64(s.GetSessionAccessTokenTtlSeconds()) + "s"},
 			{Key: "session refresh ttl", Value: screenkit.FmtInt64(s.GetSessionRefreshTokenTtlSeconds()) + "s"},
 			{Key: "actions", Value: "e: edit & save"},
@@ -1475,6 +1496,8 @@ func (m *Model) settingsForm() *kit2.Form {
 		kit2.FieldSpec{Name: "stall_nudge_reply_window_seconds", Label: "Stall nudge reply window (s; blank=def 0=off)", Kind: kit2.KNumber, Initial: stallDimInitial(s.StallNudgeReplyWindowSeconds)},
 		kit2.FieldSpec{Name: "stall_nudge_cooldown_seconds", Label: "Stall nudge cooldown (s; blank=def 0=off)", Kind: kit2.KNumber, Initial: stallDimInitial(s.StallNudgeCooldownSeconds)},
 		kit2.FieldSpec{Name: "stall_tool_hang_seconds", Label: "Stall tool-hang window (s; blank=def 0=off)", Kind: kit2.KNumber, Initial: stallDimInitial(s.StallToolHangSeconds)},
+		kit2.FieldSpec{Name: "stall_ask_no_tool_window_seconds", Label: "Ask stall no-tool window (s; blank=def 0=off)", Kind: kit2.KNumber, Initial: stallDimInitial(s.StallAskNoToolWindowSeconds)},
+		kit2.FieldSpec{Name: "stall_ask_tool_wedge_seconds", Label: "Ask stall tool-wedge window (s; blank=def 0=off)", Kind: kit2.KNumber, Initial: stallDimInitial(s.StallAskToolWedgeSeconds)},
 		kit2.FieldSpec{Name: "execution_reap_grace_seconds", Label: "Exec reap grace (s)", Kind: kit2.KNumber, Initial: num(s.GetExecutionReapGraceSeconds())},
 		kit2.FieldSpec{Name: "execution_reap_consecutive_failures", Label: "Exec reap consecutive failures", Kind: kit2.KNumber, Initial: i32(s.GetExecutionReapConsecutiveFailures())},
 		// --- Execution budget gates ---
@@ -1483,12 +1506,13 @@ func (m *Model) settingsForm() *kit2.Form {
 		kit2.FieldSpec{Name: "budget_wall_clock_seconds", Label: "Budget - wall clock (s, blank = none)", Kind: kit2.KNumber, Initial: bi("budget_wall_clock_seconds", ""), Placeholder: "max runtime before the run is aborted"},
 		kit2.FieldSpec{Name: "budget_tool_call_count", Label: "Budget - tool calls (blank = no limit)", Kind: kit2.KNumber, Initial: bi("budget_tool_call_count", ""), Placeholder: "how many tool calls before abort"},
 		kit2.FieldSpec{Name: "budget_compact_max_turns", Label: "Budget - compact at turns (blank = never)", Kind: kit2.KNumber, Initial: bi("budget_compact_max_turns", ""), Placeholder: "turns before a context compaction is forced"},
+		kit2.FieldSpec{Name: "budget_max_tool_output_bytes", Label: "Budget - tool output cap (bytes)", Kind: kit2.KNumber, Initial: bi("budget_max_tool_output_bytes", ""), Placeholder: "blank = 131072 (128 KiB); every byte kept is re-sent every later turn"},
 		// The LADDER: each dimension goes warn, escalate, final and then ABORTS.
 		// A fraction is OF THE GATE ABOVE (0.5 = half of it).
-		kit2.FieldSpec{Name: "warn_frac_tokens", Label: "Ladder - tokens: warn,escalate,final", Kind: kit2.KText, Initial: bi("warn_frac_tokens", ""), Placeholder: "0.25,0.5,0.75", Validate: validFractionTriple},
-		kit2.FieldSpec{Name: "warn_frac_cost", Label: "Ladder - cost: warn,escalate,final", Kind: kit2.KText, Initial: bi("warn_frac_cost", ""), Placeholder: "0.25,0.5,0.75", Validate: validFractionTriple},
-		kit2.FieldSpec{Name: "warn_frac_tools", Label: "Ladder - tool calls: warn,escalate,final", Kind: kit2.KText, Initial: bi("warn_frac_tools", ""), Placeholder: "0.25,0.5,0.75", Validate: validFractionTriple},
-		kit2.FieldSpec{Name: "warn_frac_time", Label: "Ladder - wall clock: warn,escalate,final", Kind: kit2.KText, Initial: bi("warn_frac_time", ""), Placeholder: "0.25,0.5,0.75", Validate: validFractionTriple},
+		kit2.FieldSpec{Name: "warn_frac_tokens", Label: "Ladder - tokens: warn,escalate,final", Kind: kit2.KText, Initial: bi("warn_frac_tokens", ""), Placeholder: "0.5,0.75,0.9", Validate: validFractionTriple},
+		kit2.FieldSpec{Name: "warn_frac_cost", Label: "Ladder - cost: warn,escalate,final", Kind: kit2.KText, Initial: bi("warn_frac_cost", ""), Placeholder: "0.5,0.75,0.9", Validate: validFractionTriple},
+		kit2.FieldSpec{Name: "warn_frac_tools", Label: "Ladder - tool calls: warn,escalate,final", Kind: kit2.KText, Initial: bi("warn_frac_tools", ""), Placeholder: "0.5,0.75,0.9", Validate: validFractionTriple},
+		kit2.FieldSpec{Name: "warn_frac_time", Label: "Ladder - wall clock: warn,escalate,final", Kind: kit2.KText, Initial: bi("warn_frac_time", ""), Placeholder: "0.5,0.75,0.9", Validate: validFractionTriple},
 		// --- The warning TEXT (the ladder's other half) ---
 		kit2.FieldSpec{Name: "warn_msg_tokens", Label: "Warning text - tokens: WARN", Kind: kit2.KTextArea, Initial: bi("warn_msg_tokens", ""), Placeholder: "sent at the first threshold; {pct} = % of the token limit used"},
 		kit2.FieldSpec{Name: "esc_msg_tokens", Label: "Warning text - tokens: ESCALATE", Kind: kit2.KTextArea, Initial: bi("esc_msg_tokens", ""), Placeholder: "a firmer restatement; the worker has not corrected course"},
@@ -1511,8 +1535,24 @@ func (m *Model) settingsForm() *kit2.Form {
 		kit2.FieldSpec{Name: "compact_enabled", Label: "Context compaction enabled", Kind: kit2.KCheckbox, Initial: bi("compact_enabled", "")},
 		kit2.FieldSpec{Name: "compact_pressure_frac", Label: "Compaction pressure fraction", Kind: kit2.KNumber, Initial: bi("compact_pressure_frac", ""), Placeholder: "0.9 = compact at 90% of the window"},
 		kit2.FieldSpec{Name: "compact_recent_turns", Label: "Compaction keeps recent turns", Kind: kit2.KNumber, Initial: bi("compact_recent_turns", ""), Placeholder: "how many recent turns survive the collapse"},
+		// --- Context hygiene ---
+		// Both are typed columns, like every other setting on this screen: a JSON-only key has nothing to
+		// rehydrate it on read, so a saved value came back blank.
+		kit2.FieldSpec{Name: "context_editing_keep_tool_calls", Label: "Context editing - keep last N tool results", Kind: kit2.KNumber, Initial: dimInitial32(s.ContextEditingKeepToolCalls), Placeholder: "20 by default for new tenants; 0 or blank = off"},
+		kit2.FieldSpec{Name: "max_tool_output_bytes", Label: "Tool output cap (bytes)", Kind: kit2.KNumber, Initial: stallDimInitial(s.MaxToolOutputBytes), Placeholder: "blank = 131072 (128 KiB); head+tail kept, full output on disk"},
 		kit2.FieldSpec{Name: "memory_enabled", Label: "Memory enabled", Kind: kit2.KCheckbox, Initial: bi("memory_enabled", "")},
 		kit2.FieldSpec{Name: "memory_digest_entries", Label: "Memory digest entries", Kind: kit2.KNumber, Initial: bi("memory_digest_entries", ""), Placeholder: "how many digest entries are carried"},
+		// --- Antigravity (agy) ---
+		// The METHOD is an operator choice, not a constant: personal sign-in reuses the CLI's cached
+		// Google login (and cannot work inside a runtime container), while gemini-api-key is the
+		// container-capable path and reads the tenant secret GEMINI_API_KEY. The ToS notice is shown
+		// on the row summary because the form has no room for a paragraph; it is the same text every
+		// other client renders (the server sends it read-only on the settings message).
+		kit2.FieldSpec{Name: "antigravity_auth_method", Label: "Antigravity auth method", Kind: kit2.KSelect, Initial: antigravityMethodInitial(s.GetAntigravityAuthMethod()), Options: []kit2.Option{
+			{Value: "oauth-personal", Label: "oauth-personal"}, {Value: "oauth-business", Label: "oauth-business"},
+			{Value: "gemini-api-key", Label: "gemini-api-key"}, {Value: "agent-platform", Label: "agent-platform"},
+		}},
+		kit2.FieldSpec{Name: "antigravity_share_telemetry", Label: "Share agy telemetry with Google", Kind: kit2.KCheckbox, Initial: fmtBool(s.GetAntigravityShareTelemetry(), "true", "false")},
 		kit2.FieldSpec{Name: "backup_schedule", Label: "Backup schedule (cron)", Kind: kit2.KText, Initial: s.GetBackupSchedule()},
 		kit2.FieldSpec{Name: "backup_retention_days", Label: "Backup retention (days)", Kind: kit2.KNumber, Initial: i32(s.GetBackupRetentionDays())},
 		kit2.FieldSpec{Name: "backup_directory", Label: "Backup directory", Kind: kit2.KText, Initial: s.GetBackupDirectory()},
@@ -1549,6 +1589,33 @@ func (m *Model) settingsForm() *kit2.Form {
 		out.StallNudgeReplyWindowSeconds = optI64(v["stall_nudge_reply_window_seconds"])
 		out.StallNudgeCooldownSeconds = optI64(v["stall_nudge_cooldown_seconds"])
 		out.StallToolHangSeconds = optI64(v["stall_tool_hang_seconds"])
+		out.StallAskNoToolWindowSeconds = optI64(v["stall_ask_no_tool_window_seconds"])
+		out.StallAskToolWedgeSeconds = optI64(v["stall_ask_tool_wedge_seconds"])
+		out.MaxToolOutputBytes = optI64(v["max_tool_output_bytes"])
+		out.ContextEditingKeepToolCalls = optI32(v["context_editing_keep_tool_calls"])
+		// Full-form save: every nullable field left blank is named in clearFields so the server
+		// resets a previously stored value (including 0 = disabled) back to NULL (built-in default).
+		var clearFields []string
+		for _, name := range []string{
+			"stall_no_progress_window_seconds",
+			"stall_no_file_diff_window_seconds",
+			"stall_text_loop_window_seconds",
+			"stall_repetition_count",
+			"stall_repetition_window_seconds",
+			"stall_nudge_max",
+			"stall_nudge_reply_window_seconds",
+			"stall_nudge_cooldown_seconds",
+			"stall_tool_hang_seconds",
+			"stall_ask_no_tool_window_seconds",
+			"stall_ask_tool_wedge_seconds",
+			"max_tool_output_bytes",
+			"context_editing_keep_tool_calls",
+			"execution_retention_keep",
+		} {
+			if strings.TrimSpace(v[name]) == "" {
+				clearFields = append(clearFields, name)
+			}
+		}
 		out.ExecutionReapGraceSeconds = i64Of0(v["execution_reap_grace_seconds"])
 		out.ExecutionReapConsecutiveFailures = int32(i64Of0(v["execution_reap_consecutive_failures"]))
 		// The individual fields are composed back into the transport JSON the server merges into its typed
@@ -1564,6 +1631,10 @@ func (m *Model) settingsForm() *kit2.Form {
 		out.ExecutionRetentionVacuum = v["execution_retention_vacuum"] == "true"
 		out.ExecutionRetentionTimeoutSeconds = int32(i64Of0(v["execution_retention_timeout_seconds"]))
 		out.OutboxRetentionDays = int32(i64Of0(v["outbox_retention_days"]))
+		// Sent on every save: the telemetry column is written unconditionally server-side, so an
+		// omitted value would silently reset it to false.
+		out.AntigravityAuthMethod = v["antigravity_auth_method"]
+		out.AntigravityShareTelemetry = v["antigravity_share_telemetry"] == "true"
 		// A BLANK FIELD MUST STAY NIL so the column stores NULL and the built-in default (150)
 		// applies. Parsing it to 0 would mean "keep nothing" — the opposite of the operator's
 		// intent when they simply left the box empty.
@@ -1577,7 +1648,7 @@ func (m *Model) settingsForm() *kit2.Form {
 		out.SessionRefreshTokenTtlSeconds = i64Of0(v["session_refresh_token_ttl_seconds"])
 		return m.Mutate(mutate.Request{
 			Name: "save settings", Source: "settings",
-			Do: func(ctx context.Context) error { return m.rpcUpdateSettings(ctx, out) },
+			Do: func(ctx context.Context) error { return m.rpcUpdateSettings(ctx, out, clearFields) },
 		}), nil
 	}
 	return f
@@ -2036,13 +2107,14 @@ func validURL(v string) error {
 func budgetInitials(blob string) map[string]string {
 	out := map[string]string{}
 	var raw struct {
-		Tokens            *float64 `json:"tokens"`
-		CostUSD           *float64 `json:"cost_usd"`
-		WallClockSecs     *float64 `json:"wall_clock_seconds"`
-		ToolCallCount     *float64 `json:"tool_call_count"`
-		CompactMaxTurns   *float64 `json:"compact_max_turns"`
-		CompactTiers      []bool   `json:"compact_tiers"`
-		ContextCompaction *struct {
+		Tokens             *float64 `json:"tokens"`
+		CostUSD            *float64 `json:"cost_usd"`
+		WallClockSecs      *float64 `json:"wall_clock_seconds"`
+		ToolCallCount      *float64 `json:"tool_call_count"`
+		CompactMaxTurns    *float64 `json:"compact_max_turns"`
+		MaxToolOutputBytes *float64 `json:"max_tool_output_bytes"`
+		CompactTiers       []bool   `json:"compact_tiers"`
+		ContextCompaction  *struct {
 			Enabled      *bool    `json:"enabled"`
 			PressureFrac *float64 `json:"pressure_frac"`
 			RecentTurns  *int     `json:"recent_turns"`
@@ -2051,6 +2123,9 @@ func budgetInitials(blob string) map[string]string {
 			Enabled       *bool `json:"enabled"`
 			DigestEntries *int  `json:"digest_entries"`
 		} `json:"memory"`
+		ContextEditing *struct {
+			KeepToolCalls *int `json:"keep_tool_calls"`
+		} `json:"context_editing"`
 		Warnings struct {
 			Fractions map[string][3]float64 `json:"fractions"`
 			Messages  map[string][3]string  `json:"messages"`
@@ -2058,6 +2133,21 @@ func budgetInitials(blob string) map[string]string {
 	}
 	if strings.TrimSpace(blob) != "" {
 		_ = json.Unmarshal([]byte(blob), &raw)
+	}
+	// Context editing (modeled): seed the controls so the block round-trips through a Save.
+
+	// PRESERVE THE BLOCKS THIS FORM DOES NOT MODEL, verbatim, so buildBudgetJSON can carry them back.
+	// Read from a generic map rather than the typed struct because the point is to keep keys this form
+	// knows nothing about — a typed field would have to be added per key and would silently lose the rest.
+	if strings.TrimSpace(blob) != "" {
+		var generic map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(blob), &generic); err == nil {
+			for _, key := range unmodeledBudgetKeys {
+				if rawVal, ok := generic[key]; ok {
+					out[preservedKeyField(key)] = string(rawVal)
+				}
+			}
+		}
 	}
 	f := func(v *float64) string {
 		if v == nil {
@@ -2070,6 +2160,7 @@ func budgetInitials(blob string) map[string]string {
 	out["budget_wall_clock_seconds"] = f(raw.WallClockSecs)
 	out["budget_tool_call_count"] = f(raw.ToolCallCount)
 	out["budget_compact_max_turns"] = f(raw.CompactMaxTurns)
+	out["budget_max_tool_output_bytes"] = f(raw.MaxToolOutputBytes)
 
 	fracFor := func(key string) string {
 		t, ok := raw.Warnings.Fractions[key]
@@ -2106,9 +2197,9 @@ func budgetInitials(blob string) map[string]string {
 		out[d.final] = msgFor(d.key, 2)
 	}
 
-	// The tier toggles default OFF/ON/ON when absent — the built-in policy, whose WARN tier is off
-	// because a lossy collapse at the first warning interrupts the worker mid-flight.
-	warn, escal, final := false, true, true
+	// The tier toggles default OFF/OFF/ON when absent — the built-in policy, where warn and
+	// escalate inject warnings without a lossy collapse and only final compacts.
+	warn, escal, final := false, false, true
 	if len(raw.CompactTiers) == 3 {
 		warn, escal, final = raw.CompactTiers[0], raw.CompactTiers[1], raw.CompactTiers[2]
 	}
@@ -2137,6 +2228,24 @@ func budgetInitials(blob string) map[string]string {
 	}
 	return out
 }
+
+// unmodeledBudgetKeys are top-level budget-document keys this form does NOT render but must PRESERVE.
+//
+// THE BUG THIS PREVENTS. buildBudgetJSON rebuilds the whole document from its own fields, so any key it
+// does not know is dropped on the next save. Everything in this document is an operator decision that
+// costs money or changes what a worker sees, and a form silently deleting one is the worst kind of
+// failure: nothing errors, the setting simply stops applying, and the next run behaves differently for
+// no visible reason. `context_editing` is exactly such a key (it is configured by an agent through
+// update_settings, has no TUI control, and would have been wiped by the next Save in this very screen).
+//
+// PRESERVED GENERICALLY, NOT ONE-BY-ONE: both this list and the generic carry below are driven off the
+// SAME set, so adding a key is one line and forgetting to add it is a failing test rather than a silent
+// data loss.
+// EMPTY BY DESIGN RIGHT NOW, and it must stay a list rather than being deleted: context_editing used to
+// live here, and the next unrendered block belongs here too. The test that reads this list fails if it is
+// emptied while a known-unrendered key exists, so this is a place to add, not a thing to remove.
+var unmodeledBudgetKeys = []string{}
+
 func buildBudgetJSON(v map[string]string) string {
 	out := map[string]any{}
 	gate := func(key, field string) {
@@ -2155,6 +2264,8 @@ func buildBudgetJSON(v map[string]string) string {
 	gate("wall_clock_seconds", "budget_wall_clock_seconds")
 	gate("tool_call_count", "budget_tool_call_count")
 	gate("compact_max_turns", "budget_compact_max_turns")
+	// The per-tool-result cap rides the budget document with its sibling tuning knobs.
+	gate("max_tool_output_bytes", "budget_max_tool_output_bytes")
 
 	fractions := map[string]any{}
 	for key, field := range map[string]string{
@@ -2223,11 +2334,38 @@ func buildBudgetJSON(v map[string]string) string {
 	}
 	out["memory"] = mem
 
+	// CARRY THE UNMODELED BLOCKS FORWARD, read from the document this form was seeded with.
+	for _, key := range unmodeledBudgetKeys {
+		if raw, ok := v[preservedKeyField(key)]; ok && strings.TrimSpace(raw) != "" && strings.TrimSpace(raw) != "null" {
+			var preserved any
+			if err := json.Unmarshal([]byte(raw), &preserved); err == nil && preserved != nil {
+				out[key] = preserved
+			}
+		}
+	}
+
 	b, err := json.Marshal(out)
 	if err != nil {
 		return "{}"
 	}
 	return string(b)
+}
+
+// preservedKeyField is the form-field name under which a preserved (unrendered) budget block travels.
+func preservedKeyField(key string) string { return "preserve_" + key }
+
+// contextEditingJSON builds the context_editing block, or nil when the operator has not set it (so an
+// untouched tenant does not get a block written and the built-in "off" applies).
+func contextEditingJSON(v map[string]string) map[string]any {
+	raw := strings.TrimSpace(v["clear_keep_tool_calls"])
+	if raw == "" {
+		return nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		return nil
+	}
+	return map[string]any{"keep_tool_calls": n}
 }
 
 // parseFractionTriple reads "a,b,c" into the [warn, escalate, final] triple an adapter expects.
@@ -2339,6 +2477,14 @@ func optI32(s string) *int32 {
 
 // stallDimInitial renders a stall window into its form field: BLANK for "the tenant left this
 // unset" (which the server stores as NULL and the adapters read as the built-in default).
+// dimInitial32 is stallDimInitial for the *int32 typed settings.
+func dimInitial32(v *int32) string {
+	if v == nil {
+		return ""
+	}
+	return fmt.Sprintf("%d", *v)
+}
+
 func stallDimInitial(v *int64) string {
 	if v == nil {
 		return ""
@@ -2402,4 +2548,109 @@ func authModeOptions() []kit2.Option {
 		// this provider, so the label says which secret appears and that it is automatic.
 		{Value: providers.AuthModeToken, Label: "token (auto-writes CUSTOM_<REF>_API_KEY)"},
 	}
+}
+
+// antigravityAdapterFields is the antigravity adapter's DETAIL block: what Settings → Adapters must show
+// for `agy` that the generic adapter rows do not.
+//
+// THE FOUR FACTS AN OPERATOR NEEDS, in the order they need them:
+//   - which binary was found (so "not installed" is a visible state, not an empty list);
+//   - the auth method, with the one caveat that method carries (host keyring vs tenant secret) — the
+//     same summary the Settings pane renders, so the two panes cannot disagree;
+//   - the ToS notice, SERVER-SUPPLIED, shown exactly when `oauth-personal` is selected (the method whose
+//     terms Google restricts). Never re-typed here: one wording, on the API;
+//   - whether the API-key secret is present — PRESENCE ONLY. The value is never read by this client (the
+//     list API does not return it), and a detail pane that showed it would be the one place a credential
+//     leaks onto an operator's terminal.
+//
+// It takes a ctx because the ToS notice and the telemetry flag live on the tenant settings, which this
+// pane may not have loaded yet (the Settings source is the one that fetches them).
+func (m *Model) antigravityAdapterFields(ctx context.Context) []kit2.Field {
+	s := m.settings
+	if s == nil {
+		resp, err := m.cl.Settings.GetSettings(ctx, connect.NewRequest(&apiv1.GetSettingsRequest{}))
+		if err == nil {
+			s = resp.Msg.GetSettings()
+		}
+	}
+	fields := make([]kit2.Field, 0, 6)
+
+	// THE BINARY. `agy` is the adapter's whole runtime, so "is it on this host" is the first thing this
+	// pane has to answer. The resolver is the same one the bridge launches with.
+	bin := strings.TrimSpace(adapter.ResolveBinary(runtime.GOOS, homeDir(), adapter.KindAntigravity, os.Getenv))
+	if bin == "" {
+		fields = append(fields, kit2.Field{Key: "binary", Value: adapter.AntigravityNotInstalledMessage})
+	} else {
+		fields = append(fields, kit2.Field{Key: "binary", Value: bin})
+	}
+
+	if s == nil {
+		fields = append(fields,
+			kit2.Field{Key: "auth method", Value: "unavailable (tenant settings not loaded — press r)"},
+			kit2.Field{Key: "api key secret", Value: agyAPIKeySecretStatus(m.secretNames)},
+		)
+		return fields
+	}
+
+	fields = append(fields,
+		kit2.Field{Key: "auth method", Value: antigravityMethodSummary(s) + " · edit in Settings"},
+		kit2.Field{Key: "telemetry", Value: fmtBool(s.GetAntigravityShareTelemetry(), "shared with Google", "off")},
+		kit2.Field{Key: "api key secret", Value: agyAPIKeySecretStatus(m.secretNames)},
+	)
+	// THE ToS NOTICE, on exactly the method whose terms it is about.
+	if antigravityMethodInitial(s.GetAntigravityAuthMethod()) == authmethod.MethodOAuthPersonal {
+		notice := s.GetAntigravityTosNotice()
+		if strings.TrimSpace(notice) == "" {
+			notice = authmethod.ToSNotice
+		}
+		fields = append(fields, kit2.Field{Key: "terms notice", Value: notice})
+	}
+	return fields
+}
+
+// agyAPIKeySecretStatus reports PRESENCE of the API-key secret, never its value.
+func agyAPIKeySecretStatus(names map[string]bool) string {
+	if names[authmethod.APIKeySecretName] {
+		return "set (" + authmethod.APIKeySecretName + ")"
+	}
+	return "not set — needed for gemini-api-key mode and for container runs (" + authmethod.APIKeySecretName + ")"
+}
+
+// homeDir is the resolving user's home directory ("" when it cannot be read, which the resolver treats as
+// "no home-relative candidates" rather than an error).
+func homeDir() string {
+	h, _ := os.UserHomeDir()
+	return h
+}
+
+// antigravityMethodInitial maps an unset method onto the server's default so the select always has
+// a selected option (an empty select reads as "no method").
+func antigravityMethodInitial(method string) string {
+	if method == "" {
+		return "oauth-personal"
+	}
+	return method
+}
+
+// antigravityMethodSummary renders the selected method plus the one fact an operator needs while
+// looking at the row: that the personal path keeps its credential in the HOST keyring, so a runtime
+// container cannot use it.
+func antigravityMethodSummary(s *apiv1.TenantSettings) string {
+	m := antigravityMethodInitial(s.GetAntigravityAuthMethod())
+	switch m {
+	case "oauth-personal":
+		return m + " (host keyring: local runs only)"
+	case "gemini-api-key":
+		return m + " (tenant secret GEMINI_API_KEY)"
+	default:
+		return m
+	}
+}
+
+// fmtBool renders a boolean as one of two labels.
+func fmtBool(v bool, on, off string) string {
+	if v {
+		return on
+	}
+	return off
 }

@@ -40,12 +40,12 @@ type TenantSettings struct {
 	// future conversational assistant).
 	DefaultAskOrchiconModel string `protobuf:"bytes,2,opt,name=default_ask_orchicon_model,json=defaultAskOrchiconModel,proto3" json:"default_ask_orchicon_model,omitempty"`
 	// No step_finish or new tokens within this window triggers stalled.
-	// Seconds. Blank = default 300 (5 min); 0 disables.
+	// Seconds. Blank = default 600 (10 min); 0 disables.
 	StallNoProgressWindowSeconds *int64 `protobuf:"varint,10,opt,name=stall_no_progress_window_seconds,json=stallNoProgressWindowSeconds,proto3,oneof" json:"stall_no_progress_window_seconds,omitempty"`
 	// No file modifications within this window raises an ADVISORY stalled
 	// notice (it never kills the worker; a reviewer that legitimately writes no
 	// files must not be reaped mid-flight).
-	// Seconds. Blank = default 900 (15 min); 0 disables.
+	// Seconds. Blank = default 1500 (25 min); 0 disables.
 	StallNoFileDiffWindowSeconds *int64 `protobuf:"varint,11,opt,name=stall_no_file_diff_window_seconds,json=stallNoFileDiffWindowSeconds,proto3,oneof" json:"stall_no_file_diff_window_seconds,omitempty"`
 	// No meaningful action (tool call, file diff, step finish) within this
 	// window triggers text-loop stall.
@@ -53,13 +53,13 @@ type TenantSettings struct {
 	StallTextLoopWindowSeconds *int64 `protobuf:"varint,12,opt,name=stall_text_loop_window_seconds,json=stallTextLoopWindowSeconds,proto3,oneof" json:"stall_text_loop_window_seconds,omitempty"`
 	// Same tool-call signature repeated this many times within the
 	// repetition window triggers repeated-call stall.
-	// Blank = default 5; 0 disables.
+	// Blank = default 15; 0 disables.
 	StallRepetitionCount *int32 `protobuf:"varint,13,opt,name=stall_repetition_count,json=stallRepetitionCount,proto3,oneof" json:"stall_repetition_count,omitempty"`
 	// Window for repetition detection. Seconds. Blank = default 300 (5 min);
 	// 0 disables. Only meaningful alongside stall_repetition_count.
 	StallRepetitionWindowSeconds *int64 `protobuf:"varint,14,opt,name=stall_repetition_window_seconds,json=stallRepetitionWindowSeconds,proto3,oneof" json:"stall_repetition_window_seconds,omitempty"`
 	// Max nudges sent to a live session before an advisory stall escalates to
-	// a fatal kill + recovery. Blank = default 2; 0 disables.
+	// a fatal kill + recovery. Blank = default 4; 0 disables.
 	StallNudgeMax *int32 `protobuf:"varint,31,opt,name=stall_nudge_max,json=stallNudgeMax,proto3,oneof" json:"stall_nudge_max,omitempty"`
 	// How long a nudge waits for the worker to break the pattern before the
 	// next trip escalates. Seconds. Blank = default 300 (5 min); 0 disables.
@@ -73,9 +73,21 @@ type TenantSettings struct {
 	// injected as the next user turn (session and cache prefix fully
 	// preserved). Latched once per session; an unheeded hang escalates to the
 	// stall/liveness layer (probe → fatal).
-	// Blank = default 180s; 0 disables. Negative is the OLD spelling of
+	// Blank = default 900s; 0 disables. Negative is the OLD spelling of
 	// "disabled" and is now rejected — see the section comment above.
 	StallToolHangSeconds *int64 `protobuf:"varint,34,opt,name=stall_tool_hang_seconds,json=stallToolHangSeconds,proto3,oneof" json:"stall_tool_hang_seconds,omitempty"`
+	// --- Context hygiene: how many tool results stay verbatim ---
+	// Context editing keeps the newest N tool results and replaces older ones with a stub that names the
+	// tool and its arguments, so the agent still knows the call happened without paying for its output on
+	// every later turn. A tool-call count rather than a share of the window, because cost is driven by the
+	// ABSOLUTE tokens re-sent per turn.
+	// New tenants default to 20; set 0 or clear (NULL) to disable.
+	ContextEditingKeepToolCalls *int32 `protobuf:"varint,44,opt,name=context_editing_keep_tool_calls,json=contextEditingKeepToolCalls,proto3,oneof" json:"context_editing_keep_tool_calls,omitempty"`
+	// The per-tool-result cap in BYTES: how much of one tool's output stays in model context. The single
+	// largest lever on per-turn cost, since every byte kept is re-sent on every later turn. Oversized output
+	// is truncated head+tail and the full payload offloaded to .orchicon/outputs/<execution>/.
+	// Blank/NULL = fall back to ORCHICON_MAX_TOOL_OUTPUT_BYTES, then 131072.
+	MaxToolOutputBytes *int64 `protobuf:"varint,43,opt,name=max_tool_output_bytes,json=maxToolOutputBytes,proto3,oneof" json:"max_tool_output_bytes,omitempty"`
 	// How long an execution must have been running before it becomes
 	// eligible for reaping (skips the fresh-dispatch race). Seconds.
 	// Default 60.
@@ -91,7 +103,7 @@ type TenantSettings struct {
 	// tokens), wall_clock_seconds, tool_call_count, compact_max_turns, an
 	// optional `compact_tiers` array [warn, escalate, final] that gates which
 	// budget-ladder tier ALSO triggers a context compaction (default
-	// [false, true, true] — the earliest tier never compacts, because the lossy
+	// [false, false, true] — only the final warning compacts, because the lossy
 	// collapse interrupts the worker mid-flight), and an optional `warnings`
 	// block:
 	//
@@ -149,7 +161,7 @@ type TenantSettings struct {
 	// Zero = leave unchanged on update. Default is 86400 (24 hours).
 	// Range: [300, 31536000].
 	SessionRefreshTokenTtlSeconds int64 `protobuf:"varint,30,opt,name=session_refresh_token_ttl_seconds,json=sessionRefreshTokenTtlSeconds,proto3" json:"session_refresh_token_ttl_seconds,omitempty"`
-	// Whether the scheduled retention pass prunes at all. Default false.
+	// Whether the scheduled retention pass prunes at all. Default true for new tenants.
 	ExecutionRetentionEnabled bool `protobuf:"varint,35,opt,name=execution_retention_enabled,json=executionRetentionEnabled,proto3" json:"execution_retention_enabled,omitempty"`
 	// How many of the newest executions survive a pass; everything older and terminal is removed.
 	// Optional so that 0 remains a REAL setting ("discard all terminal history") distinct from
@@ -165,11 +177,46 @@ type TenantSettings struct {
 	// --- Published-outbox retention ---
 	// The outbox relay prunes published rows on its own ticker, but only within ORCHICON_OUTBOX_RETENTION_DAYS.
 	// This makes the window a tenant setting. Zero = inherit the env-var/code default (7 days).
-	OutboxRetentionDays int32                  `protobuf:"varint,39,opt,name=outbox_retention_days,json=outboxRetentionDays,proto3" json:"outbox_retention_days,omitempty"`
-	CreatedAt           *timestamppb.Timestamp `protobuf:"bytes,100,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	UpdatedAt           *timestamppb.Timestamp `protobuf:"bytes,101,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	OutboxRetentionDays int32 `protobuf:"varint,39,opt,name=outbox_retention_days,json=outboxRetentionDays,proto3" json:"outbox_retention_days,omitempty"`
+	// --- Antigravity (agy) adapter ---
+	//
+	// HOW THE ACP SERVER AUTHENTICATES. agy's ACP server requires an explicit
+	// `authenticate {methodId}` before `session/new`; which method is right is a
+	// PER-OPERATOR decision, so it is a tenant setting and not a product constant:
+	//
+	//	oauth-personal    (DEFAULT) reuse the CLI's cached interactive Google login.
+	//	                  The operator accepts Google's Antigravity terms — which
+	//	                  restrict using the service with third-party products — by
+	//	                  enabling this; see antigravity_tos_notice below.
+	//	oauth-business    Google Workspace / enterprise OAuth.
+	//	gemini-api-key    the ONLY method that works inside a runtime container: the
+	//	                  personal credential lives in the host OS keyring and cannot
+	//	                  be bind-mounted. Reads the tenant secret GEMINI_API_KEY and
+	//	                  passes it to the child as an env var only, never on argv.
+	//	agent-platform    the Google agent-platform credential plane.
+	//
+	// Empty on update = leave unchanged. An unknown value is InvalidArgument.
+	AntigravityAuthMethod string `protobuf:"bytes,40,opt,name=antigravity_auth_method,json=antigravityAuthMethod,proto3" json:"antigravity_auth_method,omitempty"`
+	// Whether Google may receive agy usage telemetry. Default FALSE: the Antigravity
+	// terms treat telemetry as a separate grant, so nothing is shared without an
+	// explicit opt-in. When false, the spawn spec passes `--disable-telemetry`.
+	AntigravityShareTelemetry bool `protobuf:"varint,41,opt,name=antigravity_share_telemetry,json=antigravityShareTelemetry,proto3" json:"antigravity_share_telemetry,omitempty"`
+	// READ-ONLY. The exact Antigravity terms notice to show wherever oauth-personal is
+	// selected (and in the adapter detail). Filled by the server from the single
+	// exported constant in internal/antigravity/authmethod, so web, TUI and desktop
+	// render the same words; a value sent on update is ignored.
+	AntigravityTosNotice string `protobuf:"bytes,42,opt,name=antigravity_tos_notice,json=antigravityTosNotice,proto3" json:"antigravity_tos_notice,omitempty"`
+	// --- Ask Orchicon stall windows (chat turns) ---
+	// Seconds an Ask turn with NO tool open may stay silent before the stall monitor trips (nudge first,
+	// then abort). Blank = default 300s; 0 disables.
+	StallAskNoToolWindowSeconds *int64 `protobuf:"varint,45,opt,name=stall_ask_no_tool_window_seconds,json=stallAskNoToolWindowSeconds,proto3,oneof" json:"stall_ask_no_tool_window_seconds,omitempty"`
+	// Seconds an Ask tool call may stay open with no events before the session is recycled as wedged.
+	// Blank = default 120s; 0 disables.
+	StallAskToolWedgeSeconds *int64                 `protobuf:"varint,46,opt,name=stall_ask_tool_wedge_seconds,json=stallAskToolWedgeSeconds,proto3,oneof" json:"stall_ask_tool_wedge_seconds,omitempty"`
+	CreatedAt                *timestamppb.Timestamp `protobuf:"bytes,100,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt                *timestamppb.Timestamp `protobuf:"bytes,101,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *TenantSettings) Reset() {
@@ -275,6 +322,20 @@ func (x *TenantSettings) GetStallNudgeCooldownSeconds() int64 {
 func (x *TenantSettings) GetStallToolHangSeconds() int64 {
 	if x != nil && x.StallToolHangSeconds != nil {
 		return *x.StallToolHangSeconds
+	}
+	return 0
+}
+
+func (x *TenantSettings) GetContextEditingKeepToolCalls() int32 {
+	if x != nil && x.ContextEditingKeepToolCalls != nil {
+		return *x.ContextEditingKeepToolCalls
+	}
+	return 0
+}
+
+func (x *TenantSettings) GetMaxToolOutputBytes() int64 {
+	if x != nil && x.MaxToolOutputBytes != nil {
+		return *x.MaxToolOutputBytes
 	}
 	return 0
 }
@@ -412,6 +473,41 @@ func (x *TenantSettings) GetOutboxRetentionDays() int32 {
 	return 0
 }
 
+func (x *TenantSettings) GetAntigravityAuthMethod() string {
+	if x != nil {
+		return x.AntigravityAuthMethod
+	}
+	return ""
+}
+
+func (x *TenantSettings) GetAntigravityShareTelemetry() bool {
+	if x != nil {
+		return x.AntigravityShareTelemetry
+	}
+	return false
+}
+
+func (x *TenantSettings) GetAntigravityTosNotice() string {
+	if x != nil {
+		return x.AntigravityTosNotice
+	}
+	return ""
+}
+
+func (x *TenantSettings) GetStallAskNoToolWindowSeconds() int64 {
+	if x != nil && x.StallAskNoToolWindowSeconds != nil {
+		return *x.StallAskNoToolWindowSeconds
+	}
+	return 0
+}
+
+func (x *TenantSettings) GetStallAskToolWedgeSeconds() int64 {
+	if x != nil && x.StallAskToolWedgeSeconds != nil {
+		return *x.StallAskToolWedgeSeconds
+	}
+	return 0
+}
+
 func (x *TenantSettings) GetCreatedAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.CreatedAt
@@ -430,7 +526,7 @@ var File_orchicon_api_v1_settings_proto protoreflect.FileDescriptor
 
 const file_orchicon_api_v1_settings_proto_rawDesc = "" +
 	"\n" +
-	"\x1eorchicon/api/v1/settings.proto\x12\x0forchicon.api.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xe2\x11\n" +
+	"\x1eorchicon/api/v1/settings.proto\x12\x0forchicon.api.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa8\x16\n" +
 	"\x0eTenantSettings\x120\n" +
 	"\x14default_worker_model\x18\x01 \x01(\tR\x12defaultWorkerModel\x12;\n" +
 	"\x1adefault_ask_orchicon_model\x18\x02 \x01(\tR\x17defaultAskOrchiconModel\x12K\n" +
@@ -443,7 +539,10 @@ const file_orchicon_api_v1_settings_proto_rawDesc = "" +
 	"\x0fstall_nudge_max\x18\x1f \x01(\x05H\x05R\rstallNudgeMax\x88\x01\x01\x12K\n" +
 	" stall_nudge_reply_window_seconds\x18  \x01(\x03H\x06R\x1cstallNudgeReplyWindowSeconds\x88\x01\x01\x12D\n" +
 	"\x1cstall_nudge_cooldown_seconds\x18! \x01(\x03H\aR\x19stallNudgeCooldownSeconds\x88\x01\x01\x12:\n" +
-	"\x17stall_tool_hang_seconds\x18\" \x01(\x03H\bR\x14stallToolHangSeconds\x88\x01\x01\x12?\n" +
+	"\x17stall_tool_hang_seconds\x18\" \x01(\x03H\bR\x14stallToolHangSeconds\x88\x01\x01\x12I\n" +
+	"\x1fcontext_editing_keep_tool_calls\x18, \x01(\x05H\tR\x1bcontextEditingKeepToolCalls\x88\x01\x01\x126\n" +
+	"\x15max_tool_output_bytes\x18+ \x01(\x03H\n" +
+	"R\x12maxToolOutputBytes\x88\x01\x01\x12?\n" +
 	"\x1cexecution_reap_grace_seconds\x18\x0f \x01(\x03R\x19executionReapGraceSeconds\x12M\n" +
 	"#execution_reap_consecutive_failures\x18\x10 \x01(\x05R executionReapConsecutiveFailures\x128\n" +
 	"\x18default_budget_overrides\x18\x13 \x01(\tR\x16defaultBudgetOverrides\x12'\n" +
@@ -455,15 +554,19 @@ const file_orchicon_api_v1_settings_proto_rawDesc = "" +
 	"\x17log_roll_interval_hours\x18\x19 \x01(\x03R\x14logRollIntervalHours\x12,\n" +
 	"\x12log_retention_days\x18\x1a \x01(\x05R\x10logRetentionDays\x12\"\n" +
 	"\rlog_max_files\x18\x1b \x01(\x05R\vlogMaxFiles\x123\n" +
-	"\x13max_concurrent_runs\x18\x1c \x01(\x05H\tR\x11maxConcurrentRuns\x88\x01\x01\x12F\n" +
+	"\x13max_concurrent_runs\x18\x1c \x01(\x05H\vR\x11maxConcurrentRuns\x88\x01\x01\x12F\n" +
 	" session_access_token_ttl_seconds\x18\x1d \x01(\x03R\x1csessionAccessTokenTtlSeconds\x12H\n" +
 	"!session_refresh_token_ttl_seconds\x18\x1e \x01(\x03R\x1dsessionRefreshTokenTtlSeconds\x12>\n" +
 	"\x1bexecution_retention_enabled\x18# \x01(\bR\x19executionRetentionEnabled\x12=\n" +
-	"\x18execution_retention_keep\x18$ \x01(\x03H\n" +
-	"R\x16executionRetentionKeep\x88\x01\x01\x12<\n" +
+	"\x18execution_retention_keep\x18$ \x01(\x03H\fR\x16executionRetentionKeep\x88\x01\x01\x12<\n" +
 	"\x1aexecution_retention_vacuum\x18% \x01(\bR\x18executionRetentionVacuum\x12M\n" +
 	"#execution_retention_timeout_seconds\x18& \x01(\x05R executionRetentionTimeoutSeconds\x122\n" +
-	"\x15outbox_retention_days\x18' \x01(\x05R\x13outboxRetentionDays\x129\n" +
+	"\x15outbox_retention_days\x18' \x01(\x05R\x13outboxRetentionDays\x126\n" +
+	"\x17antigravity_auth_method\x18( \x01(\tR\x15antigravityAuthMethod\x12>\n" +
+	"\x1bantigravity_share_telemetry\x18) \x01(\bR\x19antigravityShareTelemetry\x124\n" +
+	"\x16antigravity_tos_notice\x18* \x01(\tR\x14antigravityTosNotice\x12J\n" +
+	" stall_ask_no_tool_window_seconds\x18- \x01(\x03H\rR\x1bstallAskNoToolWindowSeconds\x88\x01\x01\x12C\n" +
+	"\x1cstall_ask_tool_wedge_seconds\x18. \x01(\x03H\x0eR\x18stallAskToolWedgeSeconds\x88\x01\x01\x129\n" +
 	"\n" +
 	"created_at\x18d \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
@@ -476,9 +579,13 @@ const file_orchicon_api_v1_settings_proto_rawDesc = "" +
 	"\x10_stall_nudge_maxB#\n" +
 	"!_stall_nudge_reply_window_secondsB\x1f\n" +
 	"\x1d_stall_nudge_cooldown_secondsB\x1a\n" +
-	"\x18_stall_tool_hang_secondsB\x16\n" +
+	"\x18_stall_tool_hang_secondsB\"\n" +
+	" _context_editing_keep_tool_callsB\x18\n" +
+	"\x16_max_tool_output_bytesB\x16\n" +
 	"\x14_max_concurrent_runsB\x1b\n" +
-	"\x19_execution_retention_keepB\xc7\x01\n" +
+	"\x19_execution_retention_keepB#\n" +
+	"!_stall_ask_no_tool_window_secondsB\x1f\n" +
+	"\x1d_stall_ask_tool_wedge_secondsB\xc7\x01\n" +
 	"\x13com.orchicon.api.v1B\rSettingsProtoP\x01ZCgithub.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1;apiv1\xa2\x02\x03OAX\xaa\x02\x0fOrchicon.Api.V1\xca\x02\x0fOrchicon\\Api\\V1\xe2\x02\x1bOrchicon\\Api\\V1\\GPBMetadata\xea\x02\x11Orchicon::Api::V1b\x06proto3"
 
 var (

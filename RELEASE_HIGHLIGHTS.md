@@ -28,6 +28,49 @@
 > numbers. The published release reads correctly while this file is wrong —
 > so grep the release log for that warning rather than assuming the two agree.
 
+## v0.7.0
+
+### Changed: Orchicon is now source-available under the Orchicon Community License
+Orchicon is free for individuals and licensed commercially for organizations. Individuals can run it, read it, modify it for their own use, and use it to build and sell their own applications and businesses, including independent freelance work and personal projects on an employer's computer. A company that uses it for its own engineering, automation or operations needs a commercial license, however many people or installations are involved. Embedding, redistributing, hosting or white-labeling Orchicon itself needs a separate written agreement. Nothing changes in the software: it stays self-hosted and provider-independent, with no account, license server, telemetry or token billing. The website's pricing tiers now say what is free and what is commercial, and `LICENSING.md` explains it in plain language with examples. The license text is a first version that has not yet had a legal review, and applies to v0.7.0 onward; earlier releases keep the license they shipped with.
+
+### New: Antigravity (`agy`) is a first-class adapter
+Google's Antigravity CLI now runs everywhere the other adapters do. Workers can be pinned to it and run locally or in a runtime container on Linux, macOS and Windows, and you can hold an **Ask conversation** on it, including permission cards, ask cards, reasoning and tool streaming, attachments, and a live context gauge. Models are listed from the CLI itself, and cost is reported honestly whether you are on plan quota or an API key. Settings gain an Antigravity auth method with the terms-of-service notice, and both the web GUI and the terminal client got pickers, consent rendering and cost display for it. It also honours the same execution budgets, stall handling and tool-hang cancellation as the other adapters.
+
+### New: the Ops Deck
+A single live view of what the plane is doing right now, in the web GUI (Overview → Ops Deck) and the terminal client. A vitals strip shows live runs, busy workers, queue depth, spend per hour and a token-rate sparkline. Below it, **Needs you** collects approvals, blocked runs and stalled executions. **Live** shows one lane per running workflow with a step-by-step chain and a "doing now" line that follows the execution as it works. **Incoming** shows what starts next and why it is waiting. You can approve, pause, resume or message a run straight from the deck, and one shared snapshot feeds both clients so they never disagree.
+
+### New: pause, resume and restart that keep your work
+Pausing a run now checkpoints its executions and keeps the worktree and every commit, and resuming picks up in place. Abort no longer throws the work away: the branch survives and the run stays resumable. Start versus Restart is chosen from the item's history, Schedules offers the same controls in bulk, and a reviewer's rejection now routes back into the loop instead of ending the run.
+
+### New: a file browser beside your work
+A file rail on Ask and on execution pages shows the project tree with syntax highlighting and Markdown preview, and there is a full three-pane **Files** page under Work. The terminal client has the same rail. Everything is read-only and confined to the project directory.
+
+### New: switch MCP servers off per work item
+Every enabled MCP server loads its full tool list into every model turn, which is expensive for servers a task never uses. A work item can now carry a denylist of servers to leave off, set from the GUI, the terminal client or Ask Orchicon, which suggests a default when it drafts one.
+
+### New: a stalled Ask conversation gets a nudge before it is stopped
+An Ask turn that went quiet used to be killed on the spot, and the conversation just stopped. Now Orchicon first sends the model a hidden message, never shown in the chat, telling it to carry on or say what is blocking it, and only stops the turn if that does not work. It is bounded (two nudges by default) and uses the same nudge settings executions already have. The Ask-only silence and tool-wedge windows are now in Settings too, instead of environment variables, and a turn that ends right after a tool call with no answer is continued once.
+
+### Fix: claude Ask conversations show tokens, cost and context
+The composer's stats strip was empty on the claude adapter because those turns never wrote a usage record. They do now, with the context figure taken from the last request rather than the whole turn's cumulative spend, so the window gauge reads true.
+
+### Faster and steadier executions
+- **Budget warnings now reach the model** across tokens, cost, tool calls and wall clock, before the hard stop.
+- **Stalled or timed-out runs resume** with their work intact on every adapter, and a stall checkpoints rather than discards.
+- **Provider calls are bounded:** retry waits are capped, retries stop when a run is cancelled, and a stream that never produces a first byte is cut off.
+- **A single event consumer now serves every execution stream**, and a GUI performance sweep plus HTTP/2 with local HTTPS make the screens noticeably quicker.
+- **Rebuilds are faster and safer:** runtime images rebuild only when their content changed.
+
+### Fix: the canary's macOS build no longer hangs for most of an hour
+The macOS desktop job in the canary build sometimes lost its runner and sat for 46 to 49 minutes, which skipped publishing and left the canary a commit behind. It now builds on the same runner as releases with a 25-minute limit. The adapter smoke test (`-smoke`) also stops an execution at its first sign of activity, and creates one task per adapter instead of the whole plan.
+
+### Fixes worth knowing
+- **Workers can no longer write to your own checkout.** Every worker invocation is kept out of the operator's repository, and a damaged project checkout is repaired automatically.
+- **Recovery is harder to wedge.** Verdicts route from the gate that made them, a missing CI job reads as unavailable instead of failed, and recoveries no longer quarantine on a soft telemetry error.
+- **Opencode stores** that cannot be opened are repaired instead of retried for hours.
+- **Ask transcript order, conversation previews and the answered-card state** now settle correctly in both clients.
+- **CLI tokens live in the OS keyring**, and API Keys got a clearer screen with filtering.
+
 ## v0.6.17
 
 ### New: the Idea Cloud has a home, and promoting an idea is now a real move

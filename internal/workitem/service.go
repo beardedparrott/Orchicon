@@ -50,7 +50,14 @@ type Service struct {
 	sequenceStartFn  StartSequenceStarter
 	sequenceResumeFn ResumeSequenceStarter
 	sequenceStopFn   StopSequenceStarter
-	runtimeImageFn   RuntimeImageResolver
+	// retryRunFn resumes a failed/aborted run IN PLACE — the difference between RESUME and RESTART.
+	retryRunFn RetryRunResumer
+	// pauseRunFn stops a run at a resumable point, keeping its worktree and branch.
+	pauseRunFn PauseRunStarter
+	// resumePausedRunFn continues a PAUSED run — the inverse of pauseRunFn, and NOT the same
+	// operation as retryRunFn (which re-arms a terminal run's failed steps).
+	resumePausedRunFn ResumePausedRunStarter
+	runtimeImageFn    RuntimeImageResolver
 	// archiveConflictHook is a test-only seam: invoked with the attempt number (1 = initial, 2 = the
 	// one-shot retry) right after ArchiveWorkItem's read+validate for that attempt and before.
 	archiveConflictHook func(attempt int)
@@ -80,6 +87,30 @@ func (s *Service) SetResumeSequenceStarter(fn ResumeSequenceStarter) { s.sequenc
 // SetStopSequenceStarter injects the function that parks a sequence parent (parent → pending,
 // scheduled start cleared).
 func (s *Service) SetStopSequenceStarter(fn StopSequenceStarter) { s.sequenceStopFn = fn }
+
+// RetryRunResumer resumes a failed or aborted workflow run in place: succeeded steps are
+// kept, only failed/skipped/blocked steps are re-armed, and the worktree is re-attached.
+type RetryRunResumer func(ctx context.Context, tenantID, runID string) (resetStepCount int, err error)
+
+// PauseRunStarter stops a run at a resumable point, keeping its worktree and branch.
+type PauseRunStarter func(ctx context.Context, tenantID, runID, reason string) error
+
+// SetRetryRunResumer injects the in-place run resume used by a leaf RESUME.
+func (s *Service) SetRetryRunResumer(fn RetryRunResumer) { s.retryRunFn = fn }
+
+// SetPauseRunStarter injects the run pause used by a PAUSE action.
+func (s *Service) SetPauseRunStarter(fn PauseRunStarter) { s.pauseRunFn = fn }
+
+// ResumePausedRunStarter continues a PAUSED run in place — the inverse of PauseRunStarter.
+//
+// IT IS A SEPARATE SEAM FROM RetryRunResumer because the two are different operations on different
+// RUN STATES: retry re-arms failed steps of a terminal run, resume continues a parked one. Leaf
+// RESUME used to call the retry path unconditionally, which is why resuming a paused item failed
+// with "the run is paused — only a failed or aborted run can be resumed".
+type ResumePausedRunStarter func(ctx context.Context, tenantID, runID string) error
+
+// SetResumePausedRunStarter injects the paused-run continuation used by a leaf RESUME.
+func (s *Service) SetResumePausedRunStarter(fn ResumePausedRunStarter) { s.resumePausedRunFn = fn }
 
 // SetRuntimeImageResolver injects the function that resolves the base
 // runtime image tag, used to stamp the work item's runtime_image default.
@@ -161,6 +192,15 @@ func (s *Service) CreateWorkItem(ctx context.Context, req *connect.Request[apiv1
 	contextFiles, err := validateContextFilesInput(msg.ContextFiles)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+
+	disabledMCP, err := ValidateDisabledMCPServers(msg.DisabledMcpServers)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	disabledMCPJSON := []byte("[]")
+	if len(disabledMCP) > 0 {
+		disabledMCPJSON, _ = json.Marshal(disabledMCP)
 	}
 
 	var secretIDsJSON []byte
@@ -287,6 +327,7 @@ func (s *Service) CreateWorkItem(ctx context.Context, req *connect.Request[apiv1
 		ContextFiles:       contextFiles,
 		RecurringSchedule:  recurringSchedule,
 		SecretIDs:          secretIDsJSON,
+		DisabledMCPServers: disabledMCPJSON,
 		NextRunAt:          nextRunAt,
 	}
 	// Stamp automation provenance (feature 4.1, AC2): when this create runs inside a recurring fire's
@@ -841,6 +882,17 @@ func (s *Service) UpdateWorkItem(ctx context.Context, req *connect.Request[apiv1
 		}
 		b, _ := json.Marshal(msg.SecretIds.Ids)
 		fields.SecretIDs = &b
+	}
+	if msg.DisabledMcpServers != nil {
+		v, err := ValidateDisabledMCPServers(msg.DisabledMcpServers.Names)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
+		b := []byte("[]")
+		if len(v) > 0 {
+			b, _ = json.Marshal(v)
+		}
+		fields.DisabledMCPServers = &b
 	}
 
 	if msg.AutoStartWorkflow != nil {
@@ -1860,11 +1912,16 @@ func (s *Service) ControlSequence(ctx context.Context, req *connect.Request[apiv
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id must not be empty"))
 	}
 	switch msg.Action {
-	case apiv1.SequenceAction_SEQUENCE_ACTION_START,
+	// RESTART IS THE OLD START, same wire value (1). The platform's protolint forbids enum
+	// aliases, so there is one name now — which is the better outcome: "start" always meant
+	// restart, and the old name made the destructive gesture sound safe.
+	// One name, one wire value: see the RESTART comment above.
+	case apiv1.SequenceAction_SEQUENCE_ACTION_RESTART,
 		apiv1.SequenceAction_SEQUENCE_ACTION_RESUME,
-		apiv1.SequenceAction_SEQUENCE_ACTION_STOP:
+		apiv1.SequenceAction_SEQUENCE_ACTION_STOP,
+		apiv1.SequenceAction_SEQUENCE_ACTION_PAUSE:
 	default:
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("action must be one of START, RESUME, STOP"))
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("action must be one of RESTART, RESUME, STOP, PAUSE"))
 	}
 
 	// Load the item and determine whether it is a sequence parent (has children) or a leaf (bound to a
@@ -1885,7 +1942,7 @@ func (s *Service) ControlSequence(ctx context.Context, req *connect.Request[apiv
 	isParent := len(children) > 0
 
 	switch msg.Action {
-	case apiv1.SequenceAction_SEQUENCE_ACTION_START:
+	case apiv1.SequenceAction_SEQUENCE_ACTION_RESTART: // includes the deprecated START alias
 		if isParent {
 			// START is destructive (wipes prior child successes).
 			if IsActiveRunStatus(current.Status) {
@@ -1962,20 +2019,83 @@ func (s *Service) ControlSequence(ctx context.Context, req *connect.Request[apiv
 				return nil, connect.NewError(connect.CodeInternal, err)
 			}
 		} else {
-			// Leaf RESUME: re-arm a halted/parked leaf — reset to pending and
-			// fire its bound workflow.
+			// Leaf RESUME RESUMES. THIS IS THE FIX FOR "resume never works properly".
+			//
+			// What used to be here was indistinguishable from START: the same two guards
+			// (refuse when WorkflowRunID != "", refuse when active/ready/assigned) followed by
+			// the same `startWorkflowFn` call. Since the only run it could have resumed is
+			// exactly the one those guards refuse, the leaf branch could never resume anything
+			// — it created a brand-new run and left the old run's progress untouched. Two
+			// buttons, one behaviour, and the gentler label on the destructive one.
+			//
+			// RESUME now continues the work that exists: the bound run is resumed in place, so
+			// succeeded steps stay succeeded and only the failed ones are re-armed.
 			if current.WorkflowID == nil || *current.WorkflowID == "" {
 				return nil, connect.NewError(connect.CodeInvalidArgument,
 					errors.New("cannot RESUME a leaf work item with no workflow bound"))
 			}
-			if current.WorkflowRunID != "" || IsActiveRunStatus(current.Status) ||
-				current.Status == domain.WorkItemReady || current.Status == domain.WorkItemAssigned {
+			// A live run cannot be resumed — but `checkpointing` is NOT a live run when the run it
+			// belongs to is paused, and that distinction is what un-wedges an item.
+			//
+			// `checkpointing` used to be stamped on pause regardless of whether anything was in
+			// flight. Because it is in IsActiveRunStatus, an item paused with nothing running became
+			// permanently "active": RESUME refused it, PAUSE found no run, RESTART thought it was in
+			// flight, and the reconciler ignores a paused run. Nothing could free it.
+			//
+			// So the guard now asks about the RUN, which is the thing that actually decides. The
+			// status is a symptom; the run is the cause.
+			// A PAUSED ITEM IS RESUMABLE BY DEFINITION, and so is an item whose run is paused —
+			// both were parks we performed, and refusing them would recreate the deadlock the
+			// `checkpointing` status caused.
+			pausedRun := current.Status == domain.WorkItemPaused
+			if !pausedRun && current.WorkflowRunID != "" {
+				if run, rerr := db.GetWorkflowRun(ctx, ttx.Tx, tenantID, current.WorkflowRunID); rerr == nil {
+					pausedRun = run.Status == domain.WorkflowRunPaused
+				}
+			}
+			if !pausedRun && (IsActiveRunStatus(current.Status) || current.Status == domain.WorkItemReady ||
+				current.Status == domain.WorkItemAssigned) {
 				return nil, connect.NewError(connect.CodeFailedPrecondition,
-					errors.New("cannot RESUME a work item that is already running or queued for dispatch"))
+					errors.New("cannot RESUME a work item that is running or queued — use STOP or PAUSE first"))
 			}
-			if s.startWorkflowFn == nil {
-				return nil, connect.NewError(connect.CodeUnavailable, errors.New("workflow starter not wired"))
+			if s.retryRunFn == nil {
+				return nil, connect.NewError(connect.CodeUnavailable, errors.New("run resume not wired"))
 			}
+
+			// Find the run to resume: the bound one, else the item's most recent run.
+			runID, status, err := s.resumableRunFor(ctx, ttx.Tx, tenantID, current)
+			if err != nil {
+				return nil, mapDBError(err)
+			}
+			if runID == "" {
+				return nil, connect.NewError(connect.CodeFailedPrecondition,
+					errors.New("cannot RESUME: this work item has no run to continue — use RESTART to start a new one"))
+			}
+			// RESUME MEANS TWO DIFFERENT THINGS, AND THE RUN'S STATE DECIDES WHICH.
+			//
+			//   paused                  -> CONTINUE the parked run (resume the session, re-dispatch
+			//                              the interrupted step). This is what the operator means
+			//                              after pressing Pause.
+			//   failed / aborted        -> RE-ARM the terminal run in place (keep succeeded steps,
+			//                              reset the failed ones).
+			//
+			// The original code called the retry path unconditionally, so resuming a paused item
+			// failed with "the run is paused — only a failed or aborted run can be resumed": the one
+			// state RESUME exists for was the one it refused.
+			switch status {
+			case domain.WorkflowRunPaused:
+				if s.resumePausedRunFn == nil {
+					return nil, connect.NewError(connect.CodeUnavailable, errors.New("run resume not wired"))
+				}
+			case domain.WorkflowRunFailed, domain.WorkflowRunAborted:
+				if s.retryRunFn == nil {
+					return nil, connect.NewError(connect.CodeUnavailable, errors.New("run resume not wired"))
+				}
+			default:
+				return nil, connect.NewError(connect.CodeFailedPrecondition,
+					fmt.Errorf("cannot RESUME: the run is %s — a paused run is continued and a failed or aborted run is re-armed; for anything else use RESTART", status))
+			}
+
 			if err := recordAudit(ctx, ttx.Tx, tenantID, "work_item.resumed", "work_item", current.ID,
 				audit.SnapshotStatus(current.Status), nil); err != nil {
 				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("audit work_item.resumed: %w", err))
@@ -1983,10 +2103,44 @@ func (s *Service) ControlSequence(ctx context.Context, req *connect.Request[apiv
 			if err := ttx.Commit(ctx); err != nil {
 				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("commit: %w", err))
 			}
-			if err := s.startWorkflowFn(ctx, tenantID, *current.WorkflowID, current.ProjectID, msg.Id); err != nil {
+			if status == domain.WorkflowRunPaused {
+				if err := s.resumePausedRunFn(ctx, tenantID, runID); err != nil {
+					return nil, connect.NewError(connect.CodeInternal, err)
+				}
+				s.log.Info("work item resumed a paused run", "work_item", current.ID, "run", runID)
+				break
+			}
+			reset, err := s.retryRunFn(ctx, tenantID, runID)
+			if err != nil {
 				return nil, connect.NewError(connect.CodeInternal, err)
 			}
+			s.log.Info("work item resumed in place", "work_item", current.ID, "run", runID, "reset_steps", reset)
 		}
+	case apiv1.SequenceAction_SEQUENCE_ACTION_PAUSE:
+		// PAUSE is the NON-DESTRUCTIVE stop: the run stops at a resumable point and keeps its
+		// worktree, branch and every succeeded step. STOP/ABORT end things; PAUSE waits.
+		if s.pauseRunFn == nil {
+			return nil, connect.NewError(connect.CodeUnavailable, errors.New("run pause not wired"))
+		}
+		runID, status, err := s.resumableRunFor(ctx, ttx.Tx, tenantID, current)
+		if err != nil {
+			return nil, mapDBError(err)
+		}
+		if runID == "" || (status != domain.WorkflowRunRunning && status != domain.WorkflowRunPending) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition,
+				fmt.Errorf("cannot PAUSE: no run in flight (%s)", orNoRun(status)))
+		}
+		if err := recordAudit(ctx, ttx.Tx, tenantID, "work_item.paused", "work_item", current.ID,
+			audit.SnapshotStatus(current.Status), nil); err != nil {
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("audit work_item.paused: %w", err))
+		}
+		if err := ttx.Commit(ctx); err != nil {
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("commit: %w", err))
+		}
+		if err := s.pauseRunFn(ctx, tenantID, runID, "paused from the work item"); err != nil {
+			return nil, connect.NewError(connect.CodeInternal, err)
+		}
+		s.log.Info("work item paused", "work_item", current.ID, "run", runID)
 	case apiv1.SequenceAction_SEQUENCE_ACTION_STOP:
 		// STOP halts the item: a parent parks its whole subtree (every descendant → pending, in-flight runs
 		// aborted), a leaf parks just itself and aborts its run.
@@ -2598,6 +2752,8 @@ func statusToProto(status string) apiv1.WorkItemStatus {
 		return apiv1.WorkItemStatus_WORK_ITEM_STATUS_ASSIGNED
 	case domain.WorkItemRunning:
 		return apiv1.WorkItemStatus_WORK_ITEM_STATUS_RUNNING
+	case domain.WorkItemPaused:
+		return apiv1.WorkItemStatus_WORK_ITEM_STATUS_PAUSED
 	case domain.WorkItemCheckpointing:
 		return apiv1.WorkItemStatus_WORK_ITEM_STATUS_CHECKPOINTING
 	case domain.WorkItemSucceeded:
@@ -2739,6 +2895,7 @@ func rowToProto(w db.WorkItemRow) *apiv1.WorkItem {
 			p.SecretIds = ids
 		}
 	}
+	p.DisabledMcpServers = w.DisabledMCPServerList()
 	return p
 }
 
@@ -2777,4 +2934,44 @@ func contextFilesFromJSONOrEmpty(data []byte) []string {
 		return nil
 	}
 	return paths
+}
+
+// resumableRunFor returns the run a RESUME/PAUSE should act on: the item's bound run when it
+// still exists, otherwise its most recent run.
+//
+// WHY NOT JUST current.WorkflowRunID: a failed run leaves the binding in place, but an item that
+// was stopped and re-filed can carry a stale or cleared id while its history still holds the run
+// worth continuing. Falling back to the latest run is what makes "resume this work" work from the
+// work item page, where the operator is looking at the ITEM, not at a run id.
+func (s *Service) resumableRunFor(ctx context.Context, tx pgx.Tx, tenantID string, wi db.WorkItemRow) (string, string, error) {
+	if wi.WorkflowRunID != "" {
+		if run, err := db.GetWorkflowRun(ctx, tx, tenantID, wi.WorkflowRunID); err == nil {
+			return run.ID, run.Status, nil
+		} else if !errors.Is(err, db.ErrNotFound) {
+			return "", "", err
+		}
+	}
+	runs, err := db.ListWorkflowRuns(ctx, tx, db.ListWorkflowRunsFilter{
+		TenantID:   tenantID,
+		WorkItemID: wi.ID,
+		PageSize:   1,
+		SortBy:     "started_at",
+		SortOrder:  "desc",
+	})
+	if err != nil {
+		return "", "", err
+	}
+	if len(runs) == 0 {
+		return "", "", nil
+	}
+	return runs[0].ID, runs[0].Status, nil
+}
+
+// orNoRun renders the "there is nothing to act on" case without leaking an empty string into an
+// operator-facing sentence.
+func orNoRun(status string) string {
+	if status == "" {
+		return "no run exists for this item"
+	}
+	return "run is " + status
 }

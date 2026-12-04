@@ -23,9 +23,14 @@ const (
 // ServerSpec is one MCP server entry (one element of a resolved scope; storage is owned by
 // internal/mcpsettings, this package only consumes it).
 type ServerSpec struct {
-	// ID is the stable server identifier (also the prefix in the
-	// mcp__<server>__<tool> namespace).
+	// ID is the stable server identifier (used for provenance, deduplication,
+	// and credential fingerprinting; also the fallback namespace when Name is empty).
 	ID string `json:"id"`
+	// Name is the optional human-readable server label (e.g. "GitHub" from
+	// mcp_servers.name). When present, Manager derives the mcp__<server>__<tool>
+	// namespace from a sanitized form of Name rather than a 36-char UUID ID,
+	// keeping wire tool names readable and within the 64-char provider limit.
+	Name string `json:"name,omitempty"`
 	// Type selects the transport: "stdio" or "http". Empty means "http"
 	// when URL is set, otherwise "stdio".
 	Type Type `json:"type,omitempty"`
@@ -100,6 +105,9 @@ type ScopeRef struct {
 	// OwnPermissions, when non-empty, is the CALLER-HELD own-set for this scope: the executing worker
 	// version's permissions jsonb (worker_versions.permissions →.
 	OwnPermissions []byte
+	// DisabledMCPServers is the work item's denylist (ids or names, case-insensitive). Honoured by the
+	// ScopeWorker resolution (and, via the run's bound item, ScopeRun); ignored by conversation/project scopes.
+	DisabledMCPServers []string
 }
 
 // ScopedServer is one resolved server plus its PROVENANCE (which scope
@@ -121,6 +129,8 @@ type Resolution struct {
 	Missing     []string // selected ids with no matching row/definition
 	Disabled    []string // resolved definitions whose enabled flag is false
 	Skills      []InlineSkillFile
+	// Excluded lists server ids dropped by the work item's disabled_mcp_servers denylist (ids only).
+	Excluded []string
 }
 
 // InlineSkillFile is one inline skill file carried by the scope (a worker version's

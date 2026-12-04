@@ -211,7 +211,7 @@ func toolRetryFailedWorkflowRun(ctx context.Context, pool *db.Pool, args json.Ra
 			continue
 		}
 		switch sr.Status {
-		case domain.StepRunFailed, domain.StepRunSkipped, domain.StepRunBlocked:
+		case domain.StepRunFailed, domain.StepRunSkipped, domain.StepRunBlocked, domain.StepRunRecovering:
 		default:
 			continue
 		}

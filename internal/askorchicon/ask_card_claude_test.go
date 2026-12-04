@@ -95,7 +95,7 @@ func TestAnEmptyAskResultIsNotAResolution(t *testing.T) {
 	l := newToolLedger()
 	l.recordStart("mcp__orchicon__ask_user")
 	l.recordToolResolution("mcp__orchicon__ask_user", claudeAskArgs, "", false) // the empty completion
-	l.recordStart("mcp__orchicon__ask_user")                                   // re-announced
+	l.recordStart("mcp__orchicon__ask_user")                                    // re-announced
 	l.recordToolResolution("mcp__orchicon__ask_user", claudeAskArgs, claudeRecordedAskResult, false)
 
 	// NO ask call may hold an empty result: that is the phantom the card used to read, and an empty

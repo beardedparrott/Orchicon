@@ -26,6 +26,7 @@ import { useListWorkflows } from "@/api/workflows";
 import { protoToExecutionMode, useListProjects } from "@/api/projects";
 import { FileBrowser } from "@/components/FileBrowser";
 import { SecretsPicker } from "@/components/SecretsPicker";
+import { MCPServerDenyPicker } from "@/components/DisabledServerPicker";
 import {
   ExecutionModeSelect,
   effectiveExecutionModeOf,
@@ -105,6 +106,7 @@ function RecurringItemDetail({ item }: { item: WorkItem }) {
   const [contextFiles, setContextFiles] = useState<string[]>([]);
   const [recurringSchedule, setRecurringSchedule] = useState<RecurringSchedule | undefined>(undefined);
   const [secretIds, setSecretIds] = useState<string[]>([]);
+  const [disabledMcpServers, setDisabledMcpServers] = useState<string[]>([]);
 
   const enabled = item.recurringEnabled !== false;
   const nextRunTs = item.nextRunAt ?? item.scheduledStartAt;
@@ -119,6 +121,7 @@ function RecurringItemDetail({ item }: { item: WorkItem }) {
     setExecutionMode(executionModeChoiceOf(item));
     setContextFiles(item.contextFiles ?? []);
     setSecretIds(item.secretIds ?? []);
+    setDisabledMcpServers(item.disabledMcpServers ?? []);
     setRecurringSchedule(
       item.recurringSchedule ? new RecurringSchedule(item.recurringSchedule) : undefined,
     );
@@ -139,6 +142,7 @@ function RecurringItemDetail({ item }: { item: WorkItem }) {
         // empty list clears the selection), not the repeated array CREATE uses.
         contextFiles: { files: contextFiles },
         secretIds: { ids: secretIds },
+        disabledMcpServers: { names: disabledMcpServers },
         recurringSchedule: recurringSchedule ? new RecurringSchedule(recurringSchedule) : undefined,
       },
       {
@@ -266,6 +270,8 @@ function RecurringItemDetail({ item }: { item: WorkItem }) {
               </div>
 
               <SecretsPicker value={secretIds} onChange={setSecretIds} />
+
+              <MCPServerDenyPicker projectId={item.projectId} value={disabledMcpServers} onChange={setDisabledMcpServers} />
 
               <div className="space-y-2">
                 <ExecutionModeSelect

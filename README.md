@@ -35,14 +35,17 @@ The documentation lives at the project root:
 - **Event bus**: NATS JetStream
 - **Telemetry**: OpenTelemetry → the telemetry backends (Tempo + Loki + VictoriaMetrics), read by the native Telemetry panes — fully separated infra
 - **Policy**: Rego (Open Policy Agent)
-- **Runtime adapters**: pluggable gRPC sidecars — a **built-in native engine runs by default and needs nothing installed**, plus external adapters such as OpenCode. Adapters are optional and never bundled.
+- **Runtime adapters**: pluggable gRPC sidecars — a **built-in native engine runs by default and needs nothing installed**, plus external adapters (**OpenCode**, **Claude Code**, **Antigravity / `agy`**). Adapters are optional and never bundled.
 - **Frontend**: TypeScript + React + Vite + Connect-ES
 
 ## Last Release Changes
 
-- **Data retention you configure, and it actually gives disk back**: Orchicon keeps a bounded history instead of growing forever, and the Settings screen now says how much to keep.
-- **Recurring work items from Ask Orchicon**: You can now have an Ask session create a **_recurring_** work item — "every morning at nine", "hourly while I am debugging", "each Monday" — in **Brainstorm** and **Iteration**, not just a one-shot item.
-- **Find and bulk-manage conversations, in both clients**: The conversations rail can now **search** — by title *and* by the last message, which matters because most titles here are generated, so the line you actually remember is usually in the message, not the name.
+- **Antigravity (`agy`) is a first-class adapter**: Google's Antigravity CLI now runs everywhere the other adapters do.
+- **the Ops Deck**: A single live view of what the plane is doing right now, in the web GUI (Overview → Ops Deck) and the terminal client.
+- **pause, resume and restart that keep your work**: Pausing a run now checkpoints its executions and keeps the worktree and every commit, and resuming picks up in place.
+- **a file browser beside your work**: A file rail on Ask and on execution pages shows the project tree with syntax highlighting and Markdown preview, and there is a full three-pane **Files** page under Work.
+- **switch MCP servers off per work item**: Every enabled MCP server loads its full tool list into every model turn, which is expensive for servers a task never uses.
+- **a stalled Ask conversation gets a nudge before it is stopped**: An Ask turn that went quiet used to be killed on the spot, and the conversation just stopped.
 
 Full details: [release notes on GitHub](https://github.com/beardedparrott/Orchicon/releases).
 
@@ -64,7 +67,7 @@ The installer downloads the binary, then runs `orchicon install` to set up every
 >
 > Every release also publishes `SHA256SUMS`; both installers verify the download against it and refuse a mismatch before anything is installed. To check a manual download by hand: `shasum -a 256 orchicon_<version>_darwin_<arch>.tar.gz` and compare it with that file. See [USERGUIDE.md §1 — macOS: Gatekeeper and verification](USERGUIDE.md#macos-gatekeeper-and-verification).
 
-> **Adapters are optional — the native engine needs nothing installed.** Orchicon ships its own runtime engine and runs sessions inside the control plane, so a fresh install is complete on its own: no adapter CLI, no binary probe, no serve. Install an external adapter (OpenCode, and future ones like Claude Code / Codex) only if you want to run work on that runtime. Orchicon **never bundles or ships** an adapter CLI — your own host install is bind-mounted into the containers at runtime, which keeps the product redistributable regardless of an adapter's licence (Claude Code's terms prohibit bundling).
+> **Adapters are optional — the native engine needs nothing installed.** Orchicon ships its own runtime engine and runs sessions inside the control plane, so a fresh install is complete on its own: no adapter CLI, no binary probe, no serve. Install an external adapter (OpenCode, Claude Code, Antigravity / `agy`) only if you want to run work on that runtime. Orchicon **never bundles or ships** an adapter CLI — your own host install is bind-mounted into the containers at runtime, which keeps the product redistributable regardless of an adapter's licence (Claude Code's terms prohibit bundling).
 >
 > To use OpenCode as a runtime, **install it as your own user — never with `sudo`**:
 >
@@ -75,6 +78,10 @@ The installer downloads the binary, then runs `orchicon install` to set up every
 > That writes `~/.opencode/bin/opencode`, the one location both the plane and its runtime containers can use. `sudo npm i -g` writes to `/usr/local/bin`, which no container mounts — the binary works in your shell and every execution fails to find it. **On Windows, install it as your own user on Windows itself** — the plane is a native Windows process (see [USERGUIDE.md §1](USERGUIDE.md#installing-an-adapter-cli)). Runtime *containers* are provisioned by default, and a workflow that runs inside one also needs the CLI in the Linux substrate the container runs in; that case is covered in the same section. See [USERGUIDE.md §1](USERGUIDE.md#installing-an-adapter-cli) for the full rules.
 >
 > `orchicon install` no longer requires it. A plane whose model refs need no adapter never probes for the binary, never starts a serve, and never mounts it into a container — see [ARCHITECTURE.md](ARCHITECTURE.md).
+>
+> **Antigravity (`agy`)** is Google's own CLI, driven over ACP, and it is **Ask-capable** — you can hold a conversation on it, not only dispatch runs. Install it as your own user from <https://antigravity.google/download> (Orchicon resolves `ORCHICON_AGY_BIN`, then `agy` on `PATH`). Sign-in is a **tenant setting** with four methods: `oauth-personal` (agy's cached login in the **host OS keyring** — local runs only, since a keyring cannot be mounted into a runtime container), `oauth-business`, `gemini-api-key` (the tenant secret `GEMINI_API_KEY`, the container-capable path) and `agent-platform`. With `oauth-personal` selected both clients show Google's Antigravity terms notice, verbatim from one server constant. Telemetry is **off by default** (`--disable-telemetry`) unless you opt in. Full detail: [USERGUIDE.md §11.2.1](USERGUIDE.md#1121-antigravity-agy-adapter).
+>
+> Model references are `adapter/provider/model` — `antigravity/google/gemini-4-neon-low` for agy (`google` is its only provider: agy serves Gemini **and** the `claude-*` models under one Google login).
 
 ```powershell
 # Windows (PowerShell) — NATIVE: installs orchicon.exe + orch.exe, no WSL2 or Docker required
@@ -193,6 +200,7 @@ on this host — see [ARCHITECTURE.md §One shape](ARCHITECTURE.md).
 |---|---|
 | `<install-dir>/orchicon` | The `orchicon` binary (control plane + embedded frontend) |
 | `~/.local/share/orchicon/` | Runtime state, PID files, logs (`.dev/`), blob store (`data/`) |
+| `~/.orchicon/tls/` | Per-user local Root CA and localhost certificate for HTTPS + HTTP/2 (`orchicon tls status`) |
 
 ### Commands
 
@@ -200,7 +208,8 @@ on this host — see [ARCHITECTURE.md §One shape](ARCHITECTURE.md).
 |---|---|
 | `orchicon serve` | Run the control plane with embedded frontend (headless) |
 | `orchicon serve --detach` / `--stop` | Fork/stop a background server |
-| `orchicon install` | One-command setup: acquire the infrastructure binaries (Postgres, NATS), start the runtime daemon, start this instance's services and plane, print connection info. Offers the optional runtime images (default: none) |
+| `orchicon install` | One-command setup: acquire the infrastructure binaries (Postgres, NATS), provision local TLS + HTTP/2 certs, start the runtime daemon, start this instance's services and plane, print connection info. Offers the optional runtime images (default: none) |
+| `orchicon tls <install\|uninstall\|status\|path>` | Manage the per-user local Root CA + localhost cert (`~/.orchicon/tls`) and OS/browser trust stores for local HTTPS + HTTP/2 (prints the optional Linux `sudo` system-CA command when installing non-root) |
 | `orchicon runtime-daemon` | Host process owning the Docker socket; owns the warm pool of per-workflow runtime containers |
 | `orchicon runtime-supervisor` | Runtime container PID 1 (hosts the container's adapter serve, when the run needs one) |
 | `orchicon runtime-client` | Forwards daemon requests (serve handshake / ping) into the runtime container |
@@ -235,10 +244,14 @@ tasks are in the `Makefile` (`make help`).
 
 ```bash
 make instance-build           # build bin/orchicon + bin/orch (binaries only — no image)
-make instance-up              # start the dev instance on :8080 (host plane + services)
+make instance-up              # start the dev instance on :8080 (HTTPS + HTTP/2 by default)
 # or: scripts/orchicon.sh start dev
 curl http://localhost:8080/healthz   # {"status":"ok"}
+# Web UI: https://localhost:8080 (http://localhost:8080 redirects to https://)
+# Inspect/manage local CA trust: ./bin/orchicon tls status
 ```
+
+Local HTTPS + HTTP/2 is enabled automatically (`ORCHICON_TLS_MODE=auto`). On Windows (`CurrentUser\Root`), macOS (Login Keychain), and Linux browsers (NSS via `certutil`), `orchicon install` trusts the local CA automatically without admin/root. On Linux, `curl` and `orchicon-desktop` (WebKitGTK) read the root-owned system CA store instead of NSS — run `orchicon tls status` for the exact distro one-liner if you want system-store trust (see [USERGUIDE.md](USERGUIDE.md#local-https--http2-orchicon-tls)).
 
 Frontend development against a running instance: `make fe-install` (first
 time) then `make fe-dev` — the Vite dev server on :5173 proxies the API to
@@ -463,10 +476,17 @@ lacks the `tenant_isolation` policy.
 
 ## License
 
-Copyright © 2026 beardedparrott. All rights reserved.
+Orchicon is **source-available** under the [Orchicon Community License (OCL-1.0)](./LICENSE). It is not
+OSI-approved open-source software.
 
-This software is provided free of charge for personal and non-commercial
-use. You may use, copy, and modify it for your own non-commercial
-purposes. Redistribution, sublicensing, or integration into commercial
-products that generate revenue requires explicit written permission from
-the owner. See the [LICENSE](./LICENSE) file for the full terms.
+- **Free for individuals**: personal projects, independent professional and freelance work, and building
+  and selling your own applications and businesses with Orchicon as a tool, including on an
+  employer-provided computer, as long as the work is your own and not done on your employer's behalf.
+- **Commercial license required for organizations**: company engineering, automation, internal
+  operations and products, regardless of how many people or installations are involved.
+- **Separate written agreement** to redistribute, embed, host or white-label Orchicon itself.
+
+Orchicon stays self-hosted and provider-independent: no required account, license server, telemetry or
+token billing. See [LICENSING.md](./LICENSING.md) for a plain-language guide with examples and
+[COMMERCIAL-LICENSE.md](./COMMERCIAL-LICENSE.md) for the commercial agreement framework. Commercial
+inquiries: support@orchicon.dev.

@@ -154,6 +154,9 @@ const (
 	// automation-produced item awaiting triage; it is excluded from every
 	// normal work-item view. Never user-assignable.
 	WorkItemStatus_WORK_ITEM_STATUS_IDEA WorkItemStatus = 15
+	// A deliberate operator park (pause a run or a sequence child). Parked and resumable; NOT an
+	// active run status, so no arming path may start work for it until it is resumed.
+	WorkItemStatus_WORK_ITEM_STATUS_PAUSED WorkItemStatus = 16
 )
 
 // Enum value maps for WorkItemStatus.
@@ -175,6 +178,7 @@ var (
 		13: "WORK_ITEM_STATUS_SKIPPED",
 		14: "WORK_ITEM_STATUS_ARCHIVED",
 		15: "WORK_ITEM_STATUS_IDEA",
+		16: "WORK_ITEM_STATUS_PAUSED",
 	}
 	WorkItemStatus_value = map[string]int32{
 		"WORK_ITEM_STATUS_UNSPECIFIED":   0,
@@ -193,6 +197,7 @@ var (
 		"WORK_ITEM_STATUS_SKIPPED":       13,
 		"WORK_ITEM_STATUS_ARCHIVED":      14,
 		"WORK_ITEM_STATUS_IDEA":          15,
+		"WORK_ITEM_STATUS_PAUSED":        16,
 	}
 )
 
@@ -395,8 +400,12 @@ type WorkItem struct {
 	// derives it from the item override plus its project, so the hot list path
 	// takes no per-row project read.
 	EffectiveExecutionMode ExecutionMode `protobuf:"varint,41,opt,name=effective_execution_mode,json=effectiveExecutionMode,proto3,enum=orchicon.api.v1.ExecutionMode" json:"effective_execution_mode,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// disabled_mcp_servers is a per-item MCP denylist: names (or ids, matched
+	// case-insensitively) of project-owned or worker-inline MCP servers that this
+	// item's executions must NOT get. Stored as JSONB; empty = all servers.
+	DisabledMcpServers []string `protobuf:"bytes,42,rep,name=disabled_mcp_servers,json=disabledMcpServers,proto3" json:"disabled_mcp_servers,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *WorkItem) Reset() {
@@ -707,6 +716,13 @@ func (x *WorkItem) GetEffectiveExecutionMode() ExecutionMode {
 		return x.EffectiveExecutionMode
 	}
 	return ExecutionMode_EXECUTION_MODE_UNSPECIFIED
+}
+
+func (x *WorkItem) GetDisabledMcpServers() []string {
+	if x != nil {
+		return x.DisabledMcpServers
+	}
+	return nil
 }
 
 // WorkItemBlocker is one upstream dependency edge that keeps its dependent
@@ -1077,7 +1093,7 @@ var File_orchicon_api_v1_work_item_proto protoreflect.FileDescriptor
 
 const file_orchicon_api_v1_work_item_proto_rawDesc = "" +
 	"\n" +
-	"\x1forchicon/api/v1/work_item.proto\x12\x0forchicon.api.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dorchicon/api/v1/project.proto\"\xb9\x0e\n" +
+	"\x1forchicon/api/v1/work_item.proto\x12\x0forchicon.api.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dorchicon/api/v1/project.proto\"\xeb\x0e\n" +
 	"\bWorkItem\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x1d\n" +
@@ -1129,7 +1145,8 @@ const file_orchicon_api_v1_work_item_proto_rawDesc = "" +
 	"\n" +
 	"secret_ids\x18' \x03(\tR\tsecretIds\x12J\n" +
 	"\x0eexecution_mode\x18( \x01(\x0e2\x1e.orchicon.api.v1.ExecutionModeH\x02R\rexecutionMode\x88\x01\x01\x12X\n" +
-	"\x18effective_execution_mode\x18) \x01(\x0e2\x1e.orchicon.api.v1.ExecutionModeR\x16effectiveExecutionModeB\x16\n" +
+	"\x18effective_execution_mode\x18) \x01(\x0e2\x1e.orchicon.api.v1.ExecutionModeR\x16effectiveExecutionMode\x120\n" +
+	"\x14disabled_mcp_servers\x18* \x03(\tR\x12disabledMcpServersB\x16\n" +
 	"\x14_auto_start_workflowB\x15\n" +
 	"\x13_recurring_scheduleB\x11\n" +
 	"\x0f_execution_mode\"O\n" +
@@ -1172,7 +1189,7 @@ const file_orchicon_api_v1_work_item_proto_rawDesc = "" +
 	"\x1cWORK_ITEM_KIND_RECOVERY_STOP\x10\x05\x12-\n" +
 	")WORK_ITEM_KIND_RECOVERY_SUMMARIZE_RESTART\x10\x06\x12,\n" +
 	"(WORK_ITEM_KIND_RECOVERY_HUMAN_ESCALATION\x10\a\x12#\n" +
-	"\x1fWORK_ITEM_KIND_RECOVERY_RETRY_N\x10\b*\x81\x04\n" +
+	"\x1fWORK_ITEM_KIND_RECOVERY_RETRY_N\x10\b*\x9e\x04\n" +
 	"\x0eWorkItemStatus\x12 \n" +
 	"\x1cWORK_ITEM_STATUS_UNSPECIFIED\x10\x00\x12\x1c\n" +
 	"\x18WORK_ITEM_STATUS_PENDING\x10\x01\x12\x1a\n" +
@@ -1190,7 +1207,8 @@ const file_orchicon_api_v1_work_item_proto_rawDesc = "" +
 	"\x18WORK_ITEM_STATUS_BLOCKED\x10\f\x12\x1c\n" +
 	"\x18WORK_ITEM_STATUS_SKIPPED\x10\r\x12\x1d\n" +
 	"\x19WORK_ITEM_STATUS_ARCHIVED\x10\x0e\x12\x19\n" +
-	"\x15WORK_ITEM_STATUS_IDEA\x10\x0f*\x8d\x01\n" +
+	"\x15WORK_ITEM_STATUS_IDEA\x10\x0f\x12\x1b\n" +
+	"\x17WORK_ITEM_STATUS_PAUSED\x10\x10*\x8d\x01\n" +
 	"\x0eDependencyType\x12\x1f\n" +
 	"\x1bDEPENDENCY_TYPE_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16DEPENDENCY_TYPE_BLOCKS\x10\x01\x12\x1e\n" +

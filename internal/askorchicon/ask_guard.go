@@ -1,6 +1,7 @@
 package askorchicon
 
 import (
+	"context"
 	"log/slog"
 	"os"
 	"sync"
@@ -71,18 +72,24 @@ func AskGuardEnviron() []string {
 	return AskGuardEnvironFor(permpolicy.DefaultPath(), "", nil, nil, false)
 }
 
-// askGuardEnviron is the PER-CONVERSATION environment factory handed to the host tool suite
-// (orchicon.HostTools.SetBashEnviron): the shim, plus the conversation's project dir.
-func (s *Service) askGuardEnviron(scope AskFileScope, convID string) func() []string {
+// askGuardEnvironWithContext is the PER-CONVERSATION environment factory handed to the host tool suite
+// (orchicon.HostTools.SetBashEnviron): the shim, plus the conversation's project dir. Uses ctx so
+// cold-start fullsend lookups can hydrate from Postgres on a cache miss.
+func (s *Service) askGuardEnvironWithContext(ctx context.Context, scope AskFileScope, convID string) func() []string {
 	return func() []string {
 		var grants, once []string
 		fullsend := false
 		if s != nil {
 			grants, once = s.grants.Roots(convID), s.once.Targets(convID)
-			fullsend = s.fullsend.Enabled(convID)
+			fullsend = s.isFullsendEnabled(ctx, convID)
 		}
 		return AskGuardEnvironFor(permpolicy.DefaultPath(), scope.Dir, grants, once, fullsend)
 	}
+}
+
+// askGuardEnviron is the context-less wrapper kept for unit tests that build a bare Service.
+func (s *Service) askGuardEnviron(scope AskFileScope, convID string) func() []string {
+	return s.askGuardEnvironWithContext(context.Background(), scope, convID)
 }
 
 // CloseAskGuard removes the shim dir at daemon shutdown. Safe on nil /

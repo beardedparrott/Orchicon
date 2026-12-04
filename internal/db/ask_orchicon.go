@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/beardedparrott/orchicon/internal/textutil"
 )
 
 // ConversationRow is the in-memory representation of an ask_orchicon_conversations row.
@@ -27,8 +29,10 @@ type ConversationRow struct {
 	// SkillFiles is the jsonb array of absolute skill file/directory paths selected for THIS
 	// CONVERSATION.
 	SkillFiles []byte
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	// Fullsend reports whether the operator waived the permission prompt for this conversation.
+	Fullsend  bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
 	// MessageCount is populated by the LIST query only (ListConversations); the single-row queries
 	// leave it 0 because their callers compute the count separately via CountConversationMessages.
 	MessageCount int
@@ -71,7 +75,7 @@ type AgentConfigRow struct {
 // conversationCols is the column list every conversation query returns, in scanConversation's
 // order.
 var conversationCols = []string{
-	"id", "tenant_id", "title", "model_ref", "session_id", "mode", "project_id", "skill_files", "created_at", "updated_at",
+	"id", "tenant_id", "title", "model_ref", "session_id", "mode", "project_id", "skill_files", "fullsend", "created_at", "updated_at",
 }
 
 // conversationSelect renders conversationCols for a query, optionally qualified (the LIST query aliases the
@@ -99,7 +103,7 @@ func CreateConversation(ctx context.Context, tx pgx.Tx, c ConversationRow) (Conv
 	row := c
 	err := tx.QueryRow(ctx, q, c.ID, c.TenantID, c.Title, c.ModelRef, c.Mode, c.ProjectID, c.SkillFiles).Scan(
 		&row.ID, &row.TenantID, &row.Title, &row.ModelRef, &row.SessionID, &row.Mode, &row.ProjectID, &row.SkillFiles,
-		&row.CreatedAt, &row.UpdatedAt,
+		&row.Fullsend, &row.CreatedAt, &row.UpdatedAt,
 	)
 	if err != nil {
 		return ConversationRow{}, fmt.Errorf("db: create conversation: %w", err)
@@ -226,8 +230,7 @@ func SetConversationProject(ctx context.Context, tx pgx.Tx, tenantID, id, projec
 	return ConversationRow{}, ErrNotFound
 }
 
-// UpdateConversationSessionID persists the opencode serve session id on the conversation (Task 1
-// session transport).
+// SetConversationSkillFiles replaces the conversation's skill_files path array.
 func SetConversationSkillFiles(ctx context.Context, tx pgx.Tx, tenantID, id string, skillFiles []byte) (ConversationRow, error) {
 	q := `UPDATE ask_orchicon_conversations SET skill_files = COALESCE($3, '[]'::jsonb), updated_at = now()
 		WHERE tenant_id = $1 AND id = $2
@@ -235,6 +238,22 @@ func SetConversationSkillFiles(ctx context.Context, tx pgx.Tx, tenantID, id stri
 	row, err := tx.Query(ctx, q, tenantID, id, skillFiles)
 	if err != nil {
 		return ConversationRow{}, fmt.Errorf("db: set conversation skill files: %w", err)
+	}
+	defer row.Close()
+	if row.Next() {
+		return scanConversation(row)
+	}
+	return ConversationRow{}, ErrNotFound
+}
+
+// UpdateConversationFullsend persists a conversation's fullsend permission-prompt waiver flag.
+func UpdateConversationFullsend(ctx context.Context, tx pgx.Tx, tenantID, id string, enabled bool) (ConversationRow, error) {
+	q := `UPDATE ask_orchicon_conversations SET fullsend = $3, updated_at = now()
+		WHERE tenant_id = $1 AND id = $2
+		RETURNING ` + conversationSelect("")
+	row, err := tx.Query(ctx, q, tenantID, id, enabled)
+	if err != nil {
+		return ConversationRow{}, fmt.Errorf("db: update conversation fullsend: %w", err)
 	}
 	defer row.Close()
 	if row.Next() {
@@ -489,10 +508,10 @@ func LastMessagePreview(ctx context.Context, tx pgx.Tx, tenantID, conversationID
 		if err := row.Scan(&content); err != nil {
 			return "", err
 		}
-		if len(content) > 120 {
-			content = content[:120]
-		}
-		return content, nil
+		// RUNE-SAFE, NOT content[:120]: a byte cut inside a multibyte glyph yields invalid UTF-8,
+		// and protobuf refuses to marshal the whole ListConversations response over it — every
+		// conversation vanishes from the rail instead of one preview looking odd.
+		return textutil.TruncateUTF8(content, 120), nil
 	}
 	return "", nil
 }
@@ -551,7 +570,7 @@ func UpsertAgentConfig(ctx context.Context, tx pgx.Tx, tenantID string, c AgentC
 func scanConversation(row pgx.Rows) (ConversationRow, error) {
 	var r ConversationRow
 	if err := row.Scan(&r.ID, &r.TenantID, &r.Title, &r.ModelRef, &r.SessionID, &r.Mode, &r.ProjectID, &r.SkillFiles,
-		&r.CreatedAt, &r.UpdatedAt); err != nil {
+		&r.Fullsend, &r.CreatedAt, &r.UpdatedAt); err != nil {
 		return ConversationRow{}, fmt.Errorf("db: scan conversation: %w", err)
 	}
 	return r, nil
@@ -562,7 +581,7 @@ func scanConversation(row pgx.Rows) (ConversationRow, error) {
 func scanConversationWithCount(row pgx.Rows) (ConversationRow, error) {
 	var r ConversationRow
 	if err := row.Scan(&r.ID, &r.TenantID, &r.Title, &r.ModelRef, &r.SessionID, &r.Mode, &r.ProjectID, &r.SkillFiles,
-		&r.CreatedAt, &r.UpdatedAt, &r.MessageCount); err != nil {
+		&r.Fullsend, &r.CreatedAt, &r.UpdatedAt, &r.MessageCount); err != nil {
 		return ConversationRow{}, fmt.Errorf("db: scan conversation with count: %w", err)
 	}
 	return r, nil

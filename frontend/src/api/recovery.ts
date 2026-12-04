@@ -47,12 +47,16 @@ export function useGetRecovery(id: string) {
       return res.recovery as RecoveryExecution;
     },
     enabled: !!id,
-    // Poll so the timeline advances even without the stream.
-    refetchInterval: 2_000,
+    // Poll while live so the timeline advances even without the stream; stop once terminal (3/5/6).
+    refetchInterval: (query) => {
+      const st = query.state.data?.status;
+      if (st === 3 || st === 5 || st === 6) return false;
+      return 2_000;
+    },
   });
 }
 
-export function useGetRecoveryStepRuns(recoveryId: string) {
+export function useGetRecoveryStepRuns(recoveryId: string, opts?: { pollMs?: number | false }) {
   return useQuery({
     queryKey: recoveryKeys.stepRuns(recoveryId),
     queryFn: async () => {
@@ -60,7 +64,7 @@ export function useGetRecoveryStepRuns(recoveryId: string) {
       return res.stepRuns as RecoveryStepRun[];
     },
     enabled: !!recoveryId,
-    refetchInterval: 2_000,
+    refetchInterval: opts?.pollMs !== undefined ? opts.pollMs : 2_000,
   });
 }
 

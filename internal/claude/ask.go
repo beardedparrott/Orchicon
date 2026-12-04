@@ -136,6 +136,8 @@ type askSession struct {
 	pending map[string]struct{}    // open can_use_tool request ids
 	tools   map[string]askToolCall // tool_use_id -> the call it resolved
 	seeded  bool                   // whether the system prompt has been sent
+	// lastCtx is the latest request's context occupancy in tokens (see ask_usage.go); reset each turn.
+	lastCtx int64
 
 	// liveCtx/liveCancel own the CHILD's lifetime, which is NOT the turn's.
 	liveCtx    context.Context
@@ -143,6 +145,11 @@ type askSession struct {
 
 	// alive reports whether the read loop is still running for `proc`.
 	alive bool
+	// spawning is closed when a spawn that is already in progress finishes. ensureRunning must release s.mu
+	// around the spawn (it starts a process and opens a listener), so s.proc is nil for a window AFTER a
+	// turn has decided to spawn. A sender that ran in that window saw nil and failed with "no live child to
+	// write to" — the check-then-write race behind the flaky TestAskDoesNotReuseAnExitedChild.
+	spawning chan struct{}
 
 	// --- the consent socket (consent_hook.go) -------------------------------------------------
 	//
@@ -463,15 +470,37 @@ func (b *Bridge) SetMCPSecretResolver(r MCPSecretResolver) { b.mcpSecretResolver
 
 // --- lifecycle --------------------------------------------------------------
 
+// signalSpawnDoneLocked closes the spawn-in-progress signal and clears it. Caller holds s.mu.
+func (s *askSession) signalSpawnDoneLocked() {
+	if s.spawning != nil {
+		close(s.spawning)
+		s.spawning = nil
+	}
+}
+
 // ensureRunning spawns the conversation's child if it is not already live.
-func (s *askSession) ensureRunning(_ context.Context) error {
+func (s *askSession) ensureRunning(ctx context.Context) error {
 	s.mu.Lock()
 	if s.alive && s.proc != nil {
 		s.mu.Unlock()
 		return nil // a live child serves this turn
 	}
+	// A SPAWN IS ALREADY IN FLIGHT. Do not start a second one and do not return with proc still nil: wait
+	// for the one running, then re-evaluate. Returning early here is what produced
+	// "no live child to write to" for a turn that arrived mid-spawn.
+	if s.spawning != nil {
+		wait := s.spawning
+		s.mu.Unlock()
+		select {
+		case <-wait:
+			return s.ensureRunning(ctx)
+		case <-ctx.Done():
+			return fmt.Errorf("claude ask: waiting for the session child to spawn: %w", ctx.Err())
+		}
+	}
 	// NOT ALIVE: reap whatever is left and spawn fresh. See the `alive` field for
 	// why proc != nil alone is not a reuse signal.
+	s.spawning = make(chan struct{})
 	stale := s.proc
 	s.proc = nil
 	if s.liveCtx == nil {
@@ -493,6 +522,9 @@ func (s *askSession) ensureRunning(_ context.Context) error {
 	s.b.bindAskSessionID(sid, s)
 
 	if err := os.MkdirAll(s.askDir, 0o755); err != nil {
+		s.mu.Lock()
+		s.signalSpawnDoneLocked()
+		s.mu.Unlock()
 		return fmt.Errorf("claude ask: create the ask directory: %w", err)
 	}
 
@@ -519,12 +551,16 @@ func (s *askSession) ensureRunning(_ context.Context) error {
 
 	proc, err := s.b.spawnAsk(liveCtx, spec)
 	if err != nil {
+		s.mu.Lock()
+		s.signalSpawnDoneLocked()
+		s.mu.Unlock()
 		return fmt.Errorf("claude ask: spawn: %w", err)
 	}
 
 	s.mu.Lock()
 	s.proc = proc
 	s.alive = true
+	s.signalSpawnDoneLocked()
 	s.mu.Unlock()
 
 	// LOGGED, because the ABSENCE of any line here is what made the operator's "thinking…" hang
@@ -995,6 +1031,9 @@ func (s *askSession) handleLine(ctx context.Context, line []byte) {
 		s.busEmit(scheduler.SessionEvent{Kind: "delta", Type: "reasoning", IsReasoning: true, Text: ev.Text})
 
 	case "assistant":
+		if ev.UsagePresent {
+			s.noteRequestContext(ev.Usage)
+		}
 		// Reasoning FIRST: a single assistant message can carry both, and
 		// thinking precedes the answer it produced.
 		if ev.Reasoning != "" {
@@ -1037,6 +1076,8 @@ func (s *askSession) handleLine(ctx context.Context, line []byte) {
 		}
 
 	case "result":
+		// The turn's tokens, cost and context fill — recorded BEFORE idle, which ends the collector's drain.
+		s.recordTurnUsage(ctx, ev)
 		// One turn is over. `idle` ends the collector's drain; an error result
 		// ends it as a failure so the turn is not reported as a clean answer.
 		if ev.IsError {
@@ -1069,14 +1110,19 @@ func (s *askSession) emitAsk(ev StreamEvent) {
 	})
 }
 
-// askTargets lists the paths an ask names, from claude's own `blocked_path` and the call's
-// arguments.
+// askTargets lists what an ask is ABOUT, from claude's own `blocked_path` and the call's arguments:
+// the paths a path-carrying tool names, and the URL or query a web tool names.
+//
+// THE WEB KEYS ARE LOAD-BEARING FOR THE CARD. `WebFetch`/`WebSearch` name no path, so with only the
+// path keys the consent card for a fetch arrived with EMPTY Targets and the operator was asked to
+// approve "WebFetch" with no idea which page. `url` (WebFetch) and `query` (WebSearch) are the
+// call's own subject, so the target IS the thing being consented to.
 func askTargets(ev StreamEvent) []string {
 	var out []string
 	if p := strings.TrimSpace(ev.ControlBlockedPath); p != "" {
 		out = append(out, p)
 	}
-	for _, k := range []string{"file_path", "notebook_path", "path"} {
+	for _, k := range []string{"file_path", "notebook_path", "path", "url", "query"} {
 		if v := stringInput(ev.ControlInput, k); v != "" && !containsString(out, v) {
 			out = append(out, v)
 		}

@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/beardedparrott/orchicon/internal/checkpoint"
 	"github.com/beardedparrott/orchicon/internal/scheduler"
 )
 
@@ -27,7 +29,7 @@ const (
 	textStreamingChunkDelay = 60 * time.Millisecond
 	// maxToolOutputBytes caps one tool result before it re-enters history
 	// (parity with the opencode adapter's context-amplifier guard).
-	maxToolOutputBytes = 128 * 1024 // 128 KiB ≈ ~30k tokens
+	maxToolOutputBytesDefault = 128 * 1024 // 128 KiB ≈ ~30k tokens
 	// toolOutputTruncatedMarker marks a capped tool result.
 	toolOutputTruncatedMarker = "\n…[output truncated by Orchicon — use a targeted read/grep on the host or project disk for the full tail]\n"
 	// toolResultGrace is the bounded grace for finishing an in-flight tool
@@ -201,16 +203,21 @@ func (s *Session) Run(ctx context.Context, callbacks scheduler.ExecutionCallback
 	for {
 		select {
 		case <-ctx.Done():
-			// Cancellation (or the wall-clock deadline): mark cancelled, leave resumable, no new provider call.
+			// Cancellation — OR the wall-clock deadline — leaves the run resumable and makes no further
+			// provider call. THE TWO ARE NOT THE SAME REASON and must not share a label: a deadline that
+			// reports "cancelled" is indistinguishable from a human stopping the run, which is how a 3600s
+			// gate looked like a mysterious cancellation three runs in a row.
 			s.recordUndeliveredNudges()
 			_ = s.markState(ctx, "cancelled")
 			s.markNudgeFinished()
-			s.fireTerminalOnce(callbacks, s.id, false, "cancelled")
+			s.checkpointOnAbort(contextEndReason(ctx))
+			s.fireTerminalOnce(callbacks, s.id, false, contextEndReason(ctx))
 			s.closeDoneCh()
 			return nil
 		case <-s.stallCh:
 			// Fatal monitor stall (no_progress / liveness timeout): the monitor handler already fired the
 			// terminal OnResult and the reconciler's OnStall marked the execution unhealthy.
+			s.checkpointOnAbort("stalled")
 			_ = s.markState(ctx, "failed")
 			s.markNudgeFinished()
 			s.closeDoneCh()
@@ -278,9 +285,28 @@ func (s *Session) Run(ctx context.Context, callbacks scheduler.ExecutionCallback
 			return nil
 		}
 
+		s.noteMu.Lock()
+		awaitingProbeBeforeTurn := s.completionProbeAwaiting
+		s.noteMu.Unlock()
+
 		text, reasoning, finish, toolCalls, usage, streamErr := s.drain(ctx, callbacks, stream)
 		_ = stream.Close()
 		s.pm.observeStepFinish(usage)
+		// Classify the isolated turn text for WORKING before falling into StopStop so concatenated
+		// prior turns in s.output ("...WORKING" + "WORKING" = "...WORKINGWORKING") can never break
+		// the word-boundary check.
+		answeredWorking := false
+		if awaitingProbeBeforeTurn && len(toolCalls) == 0 {
+			if kind, idx := completionProbeReply(text); kind == probeReplyWorking && idx >= 0 {
+				answeredWorking = true
+				s.noteMu.Lock()
+				s.completionProbeAwaiting = false
+				s.completionProbeSawReply = false
+				s.completionProbeDeferrals = 0
+				s.completionProbesSent = 0
+				s.noteMu.Unlock()
+			}
+		}
 		// A completed turn is reply evidence ONLY when it carried content: an EMPTY turn (zero deltas —
 		// deltas already fired nudgeObserved in drain) proves nothing.
 		if len(text) > 0 || len(toolCalls) > 0 || usage.OutputTokens > 0 {
@@ -351,16 +377,27 @@ func (s *Session) Run(ctx context.Context, callbacks scheduler.ExecutionCallback
 					return err
 				}
 				s.appendAssistantToolUse(text, toolCalls, reasoning)
-				// First executed tool call = the session has demonstrably begun its work.
+				// First executed tool call = the session has demonstrably begun its work, and any pending
+				// completion probe / WORKING streak is resolved by real tool progress.
 				s.noteMu.Lock()
 				s.probeWorkStarted = true
+				s.completionProbeAwaiting = false
+				s.completionProbeSawReply = false
+				s.completionProbeDeferrals = 0
+				s.completionProbesSent = 0
+				s.consecutiveWorkingReplies = 0
 				s.noteMu.Unlock()
 				// Execute pending tool calls (parallel where independent),
 				// append results to history, drain injection queue, loop.
+				// Register the per-round cancel BEFORE observeToolStart so an immediate tool_hang
+				// or fatal-stall signal can always interrupt the in-flight tool call.
+				toolCtx, toolCancel := context.WithCancel(ctx)
+				s.setToolCancel(toolCancel)
 				for _, tc := range toolCalls {
 					s.pm.observeToolStart(tc.Name)
 				}
-				results := s.executeTools(ctx, callbacks, toolCalls)
+				results := s.executeToolsWithCtx(ctx, toolCtx, callbacks, toolCalls)
+				s.clearToolCancel(toolCancel)
 				// Monitor feed (opencode parity): every executed call is observed with its result status; a
 				// file-writing call is file progress (resets the advisory windows + repetition history).
 				for _, r := range results {
@@ -376,6 +413,15 @@ func (s *Session) Run(ctx context.Context, callbacks scheduler.ExecutionCallback
 				}
 				s.appendToolResults(results)
 			}
+			// KEEP THE LAST N TOOL RESULTS VERBATIM, STUB THE REST.
+			//
+			// This runs at the TOOL-ROUND boundary rather than on a context-pressure check because the knob
+			// is a tool-call count, not a token budget: "keep the last 20 calls" is answerable from the
+			// settings and has a steady state, where "clear at 50% of the window" left a large-window model
+			// re-sending 100k tokens a turn and never clearing. Placing it here means the window holds a
+			// bounded number of payloads, and each round replaces at most the calls that just aged out.
+			s.clearConsumedToolResults(ctx)
+
 			// Injection drain between tool rounds: a queued user turn becomes the next user message; the reply
 			// streams back into the same session.
 			if msgs := s.drainInjectedAll(ctx); len(msgs) > 0 {
@@ -389,10 +435,17 @@ func (s *Session) Run(ctx context.Context, callbacks scheduler.ExecutionCallback
 			// Injection drain at EVERY turn boundary (not just tool rounds): a queued human nudge must be
 			// delivered even when the model just produced a text-only turn.
 			if msgs := s.drainInjectedAll(ctx); len(msgs) > 0 {
-				if err := s.appendInjected(msgs); err != nil {
-					return err
+				if onlyBudgetWarnings(msgs) && !s.followUp && s.decisionMarkerPresent() {
+					// The worker already signed off: an ADVISORY budget warning must not re-open a finished
+					// turn (it would burn budget answering a warning about budget). Drop it and settle.
+					s.log.Info("budget warning(s) discarded — worker already signed off",
+						"execution", s.id, "count", len(msgs))
+				} else {
+					if err := s.appendInjected(msgs); err != nil {
+						return err
+					}
+					continue
 				}
-				continue
 			}
 			// We still fire the terminal OnResult to the follow-up callbacks so the bridge's reply/empty checks
 			// work — but this is a no-op callback that NEVER re-terminals the execution row (the execution.
@@ -407,6 +460,17 @@ func (s *Session) Run(ctx context.Context, callbacks scheduler.ExecutionCallback
 			// Success gate (opencode parity — decision-signal guard): a session that ends WITHOUT a real
 			// ORCHICON WORKER SUMMARY is not a completed worker.
 			if !s.decisionMarkerPresent() {
+				// Record the assistant's text turn before appending a continuation/probe user turn so
+				// history stays alternating (assistant → user) and the model sees its own reply.
+				if text != "" || strings.TrimSpace(reasoning) != "" {
+					s.appendAssistantToolUse(text, nil, reasoning)
+				}
+				if answeredWorking {
+					if !s.handleWorkingProbeReply(ctx, callbacks) {
+						return nil // repeated WORKING without tool calls — OnResult already fired
+					}
+					continue
+				}
 				s.noteMu.Lock()
 				started := s.probeWorkStarted
 				s.noteMu.Unlock()
@@ -457,27 +521,70 @@ func (s *Session) Run(ctx context.Context, callbacks scheduler.ExecutionCallback
 // checkNoProgress was REMOVED (opencode parity): the time-based progressMonitor (progress.go) owns
 // repetition/no-progress detection with windowed history, reset-on-progress.
 
+func (s *Session) setToolCancel(fn context.CancelFunc) {
+	s.toolCancelMu.Lock()
+	s.toolCancel = fn
+	s.toolHangCancelled = false
+	s.toolCancelMu.Unlock()
+}
+
+func (s *Session) clearToolCancel(fn context.CancelFunc) {
+	if fn != nil {
+		fn()
+	}
+	s.toolCancelMu.Lock()
+	s.toolCancel = nil
+	s.toolHangCancelled = false
+	s.toolCancelMu.Unlock()
+}
+
+func (s *Session) cancelInFlightTools(fromToolHang bool) bool {
+	s.toolCancelMu.Lock()
+	fn := s.toolCancel
+	if fromToolHang && fn != nil {
+		s.toolHangCancelled = true
+	}
+	s.toolCancelMu.Unlock()
+	if fn != nil {
+		fn()
+		return true
+	}
+	return false
+}
+
+func (s *Session) wasToolHangCancelled() bool {
+	s.toolCancelMu.Lock()
+	v := s.toolHangCancelled
+	s.toolCancelMu.Unlock()
+	return v
+}
+
 // handleStallSignal is the monitor's onStall callback (opencode parity, nudge-first routing): a
-// FATAL stall (no_progress) surfaces the stall, fires the terminal OnResult(false.
+// FATAL stall (no_progress) surfaces the stall, cancels any in-flight tool, and fires the terminal
+// OnResult(false). A tool_hang advisory cancels the hung tool call's context immediately so
+// executeTools unblocks and the session receives the cancelled tool result + redirect nudge.
 func (s *Session) handleStallSignal(callbacks scheduler.ExecutionCallbacks, execID, reason string) {
 	if isFatalStall(reason) {
 		callbacks.OnStall(context.Background(), execID, reason, true)
 		// Terminal verdict (opencode finish(false, reason) parity): the reconciler's OnStall already
-		// flipped the execution unhealthy.
+		// flipped the execution unhealthy. Enqueue stallCh BEFORE cancelling in-flight tools so the
+		// turn loop immediately observes <-s.stallCh the instant executeTools unblocks.
 		if s.fireTerminalOnce(callbacks, execID, false, reason) {
 			select {
 			case s.stallCh <- reason:
 			default:
 			}
 		}
+		s.cancelInFlightTools(false)
 		return
 	}
+	toolName, isToolHang := strings.CutPrefix(reason, "stalled:tool_hang:")
 	// Advisory: surface the notice, then nudge-first.
 	callbacks.OnStall(context.Background(), execID, reason, false)
 	now := time.Now()
 	s.noteMu.Lock()
 	budgetSpent := s.nudgesSent >= s.nudgeMaxVal
-	inCooldown := now.Sub(s.lastNudgeAt) < s.nudgeCooldownVal
+	inCooldown := !isToolHang && now.Sub(s.lastNudgeAt) < s.nudgeCooldownVal
 	s.noteMu.Unlock()
 	if budgetSpent || inCooldown {
 		if budgetSpent {
@@ -493,6 +600,7 @@ func (s *Session) handleStallSignal(callbacks scheduler.ExecutionCallbacks, exec
 				default:
 				}
 			}
+			s.cancelInFlightTools(false)
 		}
 		return
 	}
@@ -505,13 +613,23 @@ func (s *Session) handleStallSignal(callbacks scheduler.ExecutionCallbacks, exec
 		idx = len(stallNudgeMessages) - 1
 	}
 	msg := stallNudgeMessages[idx]
+	source := "nudge"
+	if isToolHang {
+		msg = toolHangRedirectMessage(toolName, s.pm.w.toolHang)
+		source = "tool_hang_redirect"
+	}
 	s.log.Info("native session: advisory stall — nudging live session",
 		"execution", execID, "reason", reason, "nudge", s.nudgesSent, "max", s.nudgeMaxVal)
-	s.queueInjected(msg)
+	s.queueInjectedRecorded(msg, injectSourceNudge)
 	s.noteMu.Lock()
 	s.nudgePending = true
 	s.noteMu.Unlock()
-	_ = s.transcript.Append(TransUserMessage, map[string]any{"text": msg, "source": "nudge"})
+	_ = s.transcript.Append(TransUserMessage, map[string]any{"text": msg, "source": source})
+	if isToolHang {
+		// Interrupt the hung tool call AFTER queueing the redirect so the turn loop sees the
+		// redirect deterministically on drainInjectedAll the moment executeTools returns.
+		s.cancelInFlightTools(true)
+	}
 	// Nudge reply-window enforcement (opencode parity — the probe deadline): a nudged session must
 	// ANSWER within the window.
 	if s.nudgeReplyWindowVal <= 0 {
@@ -534,6 +652,7 @@ func (s *Session) handleStallSignal(callbacks scheduler.ExecutionCallbacks, exec
 				if pending {
 					s.log.Warn("native session: nudge reply window elapsed with no response — escalating fatal",
 						"execution", execID, "window", window)
+					s.cancelInFlightTools(false)
 					esc := "stalled:no_file_progress:liveness_probe_no_response"
 					callbacks.OnStall(context.Background(), execID, esc, true)
 					if s.fireTerminalOnce(callbacks, execID, false, esc) {
@@ -753,6 +872,12 @@ func (s *Session) stashMutableToolCall(calls []ToolCall) {
 // executeTools runs the turn's tool calls (parallel where independent — same-turn calls are
 // independent by construction) with a bounded worker pool.
 func (s *Session) executeTools(ctx context.Context, callbacks scheduler.ExecutionCallbacks, calls []ToolCall) []toolResult {
+	return s.executeToolsWithCtx(ctx, ctx, callbacks, calls)
+}
+
+// executeToolsWithCtx runs the turn's tool calls with a separate per-round toolCtx so the
+// tool_hang watchdog can cancel a hung tool call without cancelling the session ctx.
+func (s *Session) executeToolsWithCtx(ctx, toolCtx context.Context, callbacks scheduler.ExecutionCallbacks, calls []ToolCall) []toolResult {
 	results := make([]toolResult, len(calls))
 	// Mutable-zone state capture: the latest todowrite payload and memory notes are
 	// folded into the session BEFORE the calls execute.
@@ -763,7 +888,7 @@ func (s *Session) executeTools(ctx context.Context, callbacks scheduler.Executio
 			var out string
 			var execErr error
 			if isMemoryTool(c.Name) {
-				out, execErr = s.execMemoryTool(ctx, c.Name, c.ArgsJSON)
+				out, execErr = s.execMemoryTool(toolCtx, c.Name, c.ArgsJSON)
 			}
 			if execErr != nil {
 				results[i] = toolResult{ToolCall: c, Err: execErr.Error()}
@@ -803,9 +928,14 @@ func (s *Session) executeTools(ctx context.Context, callbacks scheduler.Executio
 					results[i] = toolResult{ToolCall: c, Err: fmt.Sprintf("tool %q panicked: %v", c.Name, r)}
 				}
 			}()
-			out, err := s.tools.Execute(ctx, c.Name, c.ArgsJSON)
+			out, err := s.tools.Execute(toolCtx, c.Name, c.ArgsJSON)
 			if err != nil {
-				results[i] = toolResult{ToolCall: c, Err: err.Error()}
+				errText := err.Error()
+				if toolCtx.Err() != nil && ctx.Err() == nil && s.wasToolHangCancelled() {
+					errText = fmt.Sprintf("cancelled: tool %q exceeded tool-hang window — aborting this tool call and continuing the session", c.Name)
+					callbacks.OnToolCall(ctx, s.id, c.Name, []byte(c.ArgsJSON), []byte(errText))
+				}
+				results[i] = toolResult{ToolCall: c, Err: errText}
 				return
 			}
 			// Diff-pipeline ledger hook (native-loop file-edit gap): fired once per COMPLETED registry result
@@ -817,7 +947,7 @@ func (s *Session) executeTools(ctx context.Context, callbacks scheduler.Executio
 				}
 				s.fileEdits(ctx, s.id, s.identity.TenantID, s.execDir, c.Name, inputMap, out)
 			}
-			capped := capToolOutput(out)
+			capped := capToolOutput(out, s.execDir, s.id, c.ToolCallID, s.maxToolOutputBytes())
 			results[i] = toolResult{ToolCall: c, Output: capped}
 			// OnToolCall parity (output capped).
 			callbacks.OnToolCall(ctx, s.id, c.Name, []byte(c.ArgsJSON), []byte(capped))
@@ -983,24 +1113,61 @@ func (s *Session) replay(evs []replayEvent) {
 
 // --- injection queue -----------------------------------------------------
 
-// injected holds queued mid-run user turns (SendExecutionMessage).
-type injected struct {
-	mu   sync.Mutex
-	msgs []string
+// Injection sources. Every queued mid-run user turn carries the origin it is mirrored with into the
+// transcript (and, through sessionPartsRecorder, into db.SessionPartUserMessage): the clients render
+// "budget_warning" the same way the opencode adapter's parts do.
+const (
+	injectSourceHuman         = "human"
+	injectSourceBudgetWarning = "budget_warning"
+	injectSourceNudge         = "nudge"
+)
+
+// injectedMsg is one queued mid-run user turn.
+//
+// recorded=true means the transcript part was already written at QUEUE time (the stall nudge, which
+// operators must see immediately): the drain then appends to history only and never writes a second
+// part. Budget warnings are recorded=false so their TransUserMessage lands at DRAIN time — after
+// appendToolResults — which keeps both live history and the resumed replay at
+// assistant(tool_use) → tool(tool_result) → user(budget_warning).
+type injectedMsg struct {
+	text, source string
+	recorded     bool
 }
 
+// injected holds queued mid-run user turns (SendExecutionMessage + budget warnings + stall nudges).
+type injected struct {
+	mu   sync.Mutex
+	msgs []injectedMsg
+}
+
+// queueInjected queues a mid-run human message (SendExecutionMessage).
 func (s *Session) queueInjected(msg string) {
+	s.enqueueInjected(injectedMsg{text: msg, source: injectSourceHuman})
+}
+
+// queueInjectedWithSource queues a message to be recorded in the transcript with the given source at
+// drain time.
+func (s *Session) queueInjectedWithSource(msg, source string) {
+	s.enqueueInjected(injectedMsg{text: msg, source: source})
+}
+
+// queueInjectedRecorded queues a message whose transcript part was ALREADY written at queue time.
+func (s *Session) queueInjectedRecorded(msg, source string) {
+	s.enqueueInjected(injectedMsg{text: msg, source: source, recorded: true})
+}
+
+func (s *Session) enqueueInjected(m injectedMsg) {
 	if s.inj == nil {
 		s.inj = &injected{}
 	}
 	s.inj.mu.Lock()
-	s.inj.msgs = append(s.inj.msgs, msg)
+	s.inj.msgs = append(s.inj.msgs, m)
 	s.inj.mu.Unlock()
 }
 
 // drainInjectedAll pops ALL queued injected messages in order (called at every turn boundary and
 // terminal path — a burst is delivered together, never one per round).
-func (s *Session) drainInjectedAll(ctx context.Context) []string {
+func (s *Session) drainInjectedAll(ctx context.Context) []injectedMsg {
 	if s.inj == nil {
 		return nil
 	}
@@ -1014,22 +1181,46 @@ func (s *Session) drainInjectedAll(ctx context.Context) []string {
 	return msgs
 }
 
-// appendInjected appends each queued human message to history AND the transcript (source "human")
-// in order.
-func (s *Session) appendInjected(msgs []string) error {
-	for _, msg := range msgs {
-		s.appendUser(TransUserMessage, msg, "human")
-		if err := s.transcript.Append(TransUserMessage, map[string]any{"text": msg, "source": "human"}); err != nil {
+// appendInjected appends each queued message to history AND (unless its part was already written at
+// queue time) to the transcript, carrying its own source.
+func (s *Session) appendInjected(msgs []injectedMsg) error {
+	for _, m := range msgs {
+		s.appendUser(TransUserMessage, m.text, m.source)
+		if m.recorded {
+			continue // the transcript part was written when the message was queued
+		}
+		if err := s.transcript.Append(TransUserMessage, map[string]any{"text": m.text, "source": m.source}); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// onlyBudgetWarnings reports whether every queued entry is an advisory budget warning (and there is
+// at least one). Used on StopStop to decide whether a finished worker must be re-opened.
+func onlyBudgetWarnings(msgs []injectedMsg) bool {
+	for _, m := range msgs {
+		if m.source != injectSourceBudgetWarning {
+			return false
+		}
+	}
+	return len(msgs) > 0
+}
+
 // recordUndeliveredNudges drains any still-queued nudges on a terminal exit path and records a
 // VISIBLE error transcript part naming the dropped message(s).
+//
+// Budget warnings are filtered out: a warning queued on the turn that ended the session is advisory,
+// and reporting it as a dropped nudge would tell the operator something false.
 func (s *Session) recordUndeliveredNudges() []string {
-	msgs := s.drainInjectedAll(context.Background())
+	drained := s.drainInjectedAll(context.Background())
+	msgs := make([]string, 0, len(drained))
+	for _, m := range drained {
+		if m.source == injectSourceBudgetWarning {
+			continue
+		}
+		msgs = append(msgs, m.text)
+	}
 	if len(msgs) == 0 {
 		return nil
 	}
@@ -1072,9 +1263,110 @@ func mustJSON(v any) string {
 	return string(b)
 }
 
-// capToolOutput truncates a tool result to maxToolOutputBytes keeping the
-// head + truncation marker (parity with opencode's capToolOutput).
-func capToolOutput(s string) string { return capToolOutputAt(s, maxToolOutputBytes) }
+// toolOutputHeadTailMarker is the head+tail truncation marker (opencode parity).
+const toolOutputHeadTailMarker = "\n…[output truncated by Orchicon — head+tail shown, full payload on disk]\n"
+
+// toolOutputOffloadRatio is the head:tail split of the cap (opencode parity): the decision part
+// outweighs the error tail.
+const toolOutputOffloadRatio = 2
+
+// maxToolOutputBytes resolves the per-tool-result cap, in precedence order:
+//
+//	1. the OPERATOR'S SETTING (tenant settings → ExecutionManifest.MaxToolOutputBytes), delivered per
+//	   execution in the manifest;
+//	2. the ORCHICON_MAX_TOOL_OUTPUT_BYTES env var (dev / air-gapped override);
+//	3. the built-in default.
+//
+// The manifest comes FIRST so the Settings value and the adapters cannot disagree — both engines resolve
+// from the same field. This is the single largest lever on per-turn context: every byte kept here is
+// re-sent on EVERY subsequent turn.
+func (s *Session) maxToolOutputBytes() int {
+	if s != nil && s.maxToolOutputVal > 0 {
+		return s.maxToolOutputVal
+	}
+	return maxToolOutputBytesFromEnv()
+}
+
+// maxToolOutputBytesFromEnv is the env/default half, used when no manifest value was resolved.
+func maxToolOutputBytesFromEnv() int {
+	if v := os.Getenv("ORCHICON_MAX_TOOL_OUTPUT_BYTES"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			return n
+		}
+	}
+	return maxToolOutputBytesDefault
+}
+
+// maxToolOutputBytes is the package-level fallback (no session in scope).
+func maxToolOutputBytes() int { return maxToolOutputBytesFromEnv() }
+
+// capToolOutput truncates one tool result, keeping the HEAD (the decision/summary part) AND the TAIL
+// (the error/stack part), and offloading the full payload to disk.
+//
+// WHY TAIL PLUS AN OFFLOAD, where this used to keep the head only and DISCARD the rest. A worker whose
+// evidence sat at the END of a command's output - a stack trace, a trailing test failure, the last lines
+// of a log - could not see it, so it re-ran the command. That paid for the whole output a second time AND
+// left both attempts in the context. Offloading to .orchicon/outputs/<execution>/ hands the worker a
+// cheap targeted handle instead of a re-run, at zero context cost.
+func capToolOutput(s, projectDir, execID, callID string, limit int) string {
+	if limit <= 0 {
+		limit = maxToolOutputBytesFromEnv()
+	}
+	if limit < 1 || len(s) <= limit {
+		return s
+	}
+	offloadRef := offloadToolOutput(projectDir, execID, callID, s)
+	avail := limit - len(toolOutputHeadTailMarker)
+	if avail < 4 {
+		avail = 4
+	}
+	head := avail * toolOutputOffloadRatio / (toolOutputOffloadRatio + 1)
+	tail := avail - head
+	if head < 1 {
+		head = 1
+	}
+	if tail < 1 {
+		tail = 1
+	}
+	for len(toolOutputHeadTailMarker)+len(offloadRef)+head+tail > limit {
+		if head > 1 {
+			head--
+		} else if tail > 1 {
+			tail--
+		} else {
+			break
+		}
+	}
+	return s[:head] + toolOutputHeadTailMarker + offloadRef + s[len(s)-tail:]
+}
+
+// offloadToolOutput writes the full oversized payload to
+// <project_dir>/.orchicon/outputs/<execution_id>/ and returns a short reference the transcript carries
+// in its place.
+func offloadToolOutput(projectDir, execID, callID, full string) string {
+	if projectDir == "" || execID == "" {
+		return ""
+	}
+	dir := filepath.Join(projectDir, ".orchicon", "outputs", execID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return ""
+	}
+	name := callID
+	if name == "" {
+		name = fmt.Sprintf("%d", time.Now().UnixNano())
+	}
+	// A callID can carry path separators from a provider; keep the file inside dir.
+	name = strings.ReplaceAll(strings.ReplaceAll(name, "/", "_"), "\\", "_")
+	p := filepath.Join(dir, name+".out")
+	if err := os.WriteFile(p, []byte(full), 0o644); err != nil {
+		return ""
+	}
+	rel, err := filepath.Rel(projectDir, p)
+	if err != nil {
+		rel = p
+	}
+	return fmt.Sprintf(" (full output offloaded to %s)", rel)
+}
 
 // replayToolOutputCap is the per-tool-result cap applied when a prior session's transcript is
 // REPLAYED into a follow-up (bounded-replay fix, 2026-09-09).
@@ -1163,3 +1455,42 @@ var (
 	_ = errors.Is
 	_ = slog.LevelInfo
 )
+
+// checkpointOnAbort commits the worktree when a session ends WITHOUT a success verdict, so the work
+// survives. BEST-EFFORT AND NEVER FATAL: the caller is already failing the execution and the reason it
+// reports must stay the real cause, so every outcome here is logged and nothing is returned.
+//
+// A NO-OP when the run has no worktree of its own (a local, in-place run): committing into the
+// operator's checkout on a failure is not ours to do. The opencode adapter has done this on a stall
+// since #1015; this gives the native path the same durability instead of leaving the edits for the
+// worktree reconciler to `git stash` away.
+func (s *Session) checkpointOnAbort(reason string) {
+	if s == nil || s.worktreePath == "" {
+		return
+	}
+	res, err := checkpoint.CheckpointWorktree(context.Background(), s.worktreePath, s.projectDir, reason)
+	if err != nil {
+		s.log.Warn("checkpoint on abort: could not preserve the worktree",
+			"execution", s.id, "reason", reason, "worktree", s.worktreePath, "error", err)
+		return
+	}
+	switch {
+	case res.Committed:
+		s.log.Warn("checkpoint on abort: committed the worker's in-progress work so it survives",
+			"execution", s.id, "reason", reason)
+	case res.Skipped != "":
+		s.log.Info("checkpoint on abort: nothing to preserve",
+			"execution", s.id, "reason", reason, "why", res.Skipped)
+	}
+}
+
+// contextEndReason names WHY the session context ended. A deadline and a cancellation both land on
+// ctx.Done(), but they mean opposite things to the operator reading the execution: one is "the
+// platform ran out of the time it allowed you", the other is "somebody stopped this". Reporting the
+// deadline as "cancelled" hid a wall-clock gate that was killing runs mid-deliverable.
+func contextEndReason(ctx context.Context) string {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return "wall_clock_timeout"
+	}
+	return "cancelled"
+}

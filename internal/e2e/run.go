@@ -10,8 +10,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -26,24 +26,27 @@ import (
 func Run(args []string) error {
 	fs := flag.NewFlagSet("orchicon e2e", flag.ContinueOnError)
 	var (
-		instance    = fs.String("instance", "", "dev|test|prod — target that instance's control port and ITS saved credential")
-		profile     = fs.String("profile", "", "orch profile to use (default: $ORCHICON_PROFILE, else the active profile)")
-		baseURL     = fs.String("url", "", "plane base URL (default: the resolved profile's, else $ORCHICON_URL)")
-		token       = fs.String("token", "", "bearer token (default: the resolved profile's, else $ORCHICON_TOKEN)")
-		projectID   = fs.String("project", "", "reuse this project (default: create a throwaway one)")
+		instance  = fs.String("instance", "", "dev|test|prod — target that instance's control port and ITS saved credential")
+		profile   = fs.String("profile", "", "orch profile to use (default: $ORCHICON_PROFILE, else the active profile)")
+		baseURL   = fs.String("url", "", "plane base URL (default: the resolved profile's, else $ORCHICON_URL)")
+		token     = fs.String("token", "", "bearer token (default: the resolved profile's, else $ORCHICON_TOKEN)")
+		projectID = fs.String("project", "", "reuse this project (default: create a throwaway one)")
 		// NO DEFAULT TAG, DELIBERATELY — see resolveRuntimeImage. A literal here is a tag that exists on ONE
 		// machine: the harness defaulted to "orchicon-runtime:orchicon-dev", which is what a Linux dev host
 		// happens to build, while a Windows plane's catalogue row for the same variant is
 		// "orchicon-runtime:dev". On Windows every runtime task then failed at image lookup — and before
 		// failRunAtStart recorded its reason, with NO error in the UI at all.
-		runtimeImg  = fs.String("runtime-image", "", "image for runtime-mode tasks (default: this plane's own dev-variant tag, resolved from ListRuntimeImages)")
-		localOnly   = fs.Bool("local-only", false, "skip runtime-mode tasks (no container engine, e.g. a cloud Mac)")
+		runtimeImg   = fs.String("runtime-image", "", "image for runtime-mode tasks (default: this plane's own dev-variant tag, resolved from ListRuntimeImages)")
+		localOnly    = fs.Bool("local-only", false, "skip runtime-mode tasks (no container engine, e.g. a cloud Mac)")
 		cleanupAfter = fs.Bool("cleanup", false,
 			"REMOVE everything this run created (default: leave the project, workers and tasks in place)")
 		launch = fs.Bool("launch", false,
-			"after setup, run the six tasks ONE AT A TIME, each with a different adapter")
+			"after setup, run the matrix tasks ONE AT A TIME, each with a different adapter")
 		launchOnly = fs.Bool("launch-only", false,
 			"skip setup and launch the tasks already in -project (re-pointing each at a different adapter)")
+		smoke = fs.Bool("smoke", false,
+			"run the Ask conversations as usual, then create ONE work item per adapter (local), launch each, wait for the execution's FIRST EVENT, cancel it, record a pass, then remove the item (implies -launch)")
+		smokeWindow = fs.Duration("smoke-window", 3*time.Minute, "with -smoke: how long to wait for the first event before failing the row")
 		cleanupOnly = fs.Bool("cleanup-only", false,
 			"remove what an EARLIER run left in -project: its work items, the per-adapter workflows and its workers")
 		out         = fs.String("out", "", "results file (default orchicon-e2e-<stamp>.md in the cwd)")
@@ -51,6 +54,7 @@ func Run(args []string) error {
 		taskTimeout = fs.Duration("task-timeout", 20*time.Minute, "per-task dispatch timeout")
 		orchRef     = fs.String("orchicon-model", "orchicon/deepseek/deepseek-v4-flash", "model_ref for the orchicon adapter")
 		claudeRef   = fs.String("claude-model", "", "model_ref for the claude adapter, e.g. claude/anthropic/claude-sonnet-4 (empty: skip)")
+		agyRef      = fs.String("antigravity-model", "antigravity/google/gemini-4-hydrogen-low", "model_ref for the antigravity adapter (empty: skip)")
 		openRef     = fs.String("opencode-model", "opencode/deepseek/deepseek-v4-flash", "model_ref for the opencode adapter (empty: skip)")
 	)
 	if err := fs.Parse(args); err != nil {
@@ -62,9 +66,10 @@ func Run(args []string) error {
 
 	c := opts{
 		projectID: *projectID, runtimeImage: *runtimeImg, localOnly: *localOnly, cleanup: *cleanupAfter,
-		launch: *launch, launchOnly: *launchOnly, cleanupOnly: *cleanupOnly,
+		launch: *launch || *smoke, launchOnly: *launchOnly, cleanupOnly: *cleanupOnly,
+		smoke: *smoke, smokeWindow: *smokeWindow,
 		out: *out, askTimeout: *askTimeout, taskTimeout: *taskTimeout,
-		orchiconRef: *orchRef, claudeRef: *claudeRef, opencodeRef: *openRef,
+		orchiconRef: *orchRef, claudeRef: *claudeRef, opencodeRef: *openRef, antigravityRef: *agyRef,
 	}
 
 	// CREDENTIALS COME FROM THE SAME PLACE `orch` USES, because that is what is already configured on an
@@ -119,7 +124,7 @@ func Run(args []string) error {
 
 	adapters := c.adapters()
 	if len(adapters) == 0 {
-		return errors.New("no adapters selected: pass -orchicon-model, -claude-model and/or -opencode-model")
+		return errors.New("no adapters selected: pass -orchicon-model, -claude-model, -antigravity-model and/or -opencode-model")
 	}
 	fmt.Printf("adapters : %s\n", strings.Join(adapterNames(adapters), ", "))
 	if c.localOnly {
@@ -203,7 +208,7 @@ func Run(args []string) error {
 			if ctx.Err() != nil {
 				fmt.Printf("\ninterrupted — everything created is LEFT IN PLACE (pass -cleanup to remove it)\n")
 			}
-			fmt.Printf("\nkept     : project %s, %d worker(s) and the six tasks are in place\n", projectID2, len(workers))
+			fmt.Printf("\nkept     : project %s, %d worker(s) and %d tasks are in place\n", projectID2, len(workers), len(planEpic.tasks))
 			fmt.Printf("           launch them from the console, or chain them with: -launch-only -project %s\n", projectID2)
 			return
 		}
@@ -228,8 +233,15 @@ func Run(args []string) error {
 		}
 	}
 
-	// 2 — the epic and its six tasks, created by us. The Ask is exercised in step 1; it does not own the
-	// plan, because a model that answers with a clarifying question leaves the matrix with nothing to run.
+	// SMOKE KEEPS THE ASK CONVERSATIONS (step 1) BUT NOT THE PLAN: instead of the epic and its eight tasks,
+	// runLaunches creates ONE work item per adapter and starts ONE execution for each.
+	if c.smoke {
+		return runLaunches(ctx, cs, rep, projectID2, adapters, c)
+	}
+
+	// 2 — the epic and its eight tasks (2 per adapter across all 4 adapters: local + runtime),
+	// created by us. The Ask is exercised in step 1; it does not own the plan, because a model that
+	// answers with a clarifying question leaves the matrix with nothing to run.
 	_, tasks, err := createPlan(ctx, cs, rep, projectID2)
 	if err != nil {
 		return err
@@ -240,18 +252,14 @@ func Run(args []string) error {
 	// THE WORKFLOW IS THE LEVER. The dispatcher resolves the worker from the workflow STEP's ref, so binding
 	// the task to a per-adapter workflow is what makes this task run that adapter. An earlier version bound
 	// every task to Quick Work and re-assigned the ITEM's worker, which the bound-workflow path never reads —
-	// so all six ran one adapter and the matrix looked fine.
-	for i := range tasks {
-		a := adapters[(i/2)%len(adapters)]
-		mode := apiv1.ExecutionMode_EXECUTION_MODE_LOCAL
-		if !c.localOnly && i%2 == 1 {
-			mode = apiv1.ExecutionMode_EXECUTION_MODE_RUNTIME
+	// so every task ran one adapter and the matrix looked fine.
+	slots := assignMatrixSlots(tasks, adapters, c.localOnly)
+	for _, s := range slots {
+		if err := bindTaskToWorkflow(ctx, cs, s.task.id, workflows[s.adapter.kind], s.mode, c.runtimeImage); err != nil {
+			return fmt.Errorf("pin task %d: %w", s.index, err)
 		}
-		if err := bindTaskToWorkflow(ctx, cs, tasks[i].id, workflows[a.kind], mode, c.runtimeImage); err != nil {
-			return fmt.Errorf("pin task %d: %w", i+1, err)
-		}
-		rep.plan = append(rep.plan, matrixRow{n: i + 1, adapter: a.kind, mode: modeString(mode), title: tasks[i].title})
-		fmt.Printf("task %d/6  : %-8s %-9s %s\n", i+1, a.kind, modeString(mode), truncate(tasks[i].title, 60))
+		rep.plan = append(rep.plan, matrixRow{n: s.index, adapter: s.adapter.kind, mode: modeString(s.mode), title: s.task.title})
+		fmt.Printf("task %d/%d  : %-11s %-9s %s\n", s.index, len(slots), s.adapter.kind, modeString(s.mode), truncate(s.task.title, 60))
 	}
 
 	// 5 — optionally launch them one at a time, each re-pointed at a different adapter.
@@ -262,7 +270,7 @@ func Run(args []string) error {
 	return nil
 }
 
-// runLaunches drives the six tasks sequentially, re-binding each to its adapter's worker first.
+// runLaunches drives the matrix tasks sequentially, re-binding each to its adapter's worker first.
 func runLaunches(ctx context.Context, cs *client.Clients, rep *report, projectID string,
 	adapters []adapter, c opts) error {
 
@@ -271,13 +279,40 @@ func runLaunches(ctx context.Context, cs *client.Clients, rep *report, projectID
 		return fmt.Errorf("no per-adapter workflows known for project %s — run the setup pass (which creates "+
 			"them) without -launch-only first", projectID)
 	}
-	plan, err := discoverLaunchPlan(ctx, cs, projectID, adapters, c.localOnly)
+	var plan []launchPlan
+	var err error
+	if c.smoke {
+		plan, err = smokePlan(ctx, cs, rep, projectID, adapters, c.localOnly)
+	} else {
+		plan, err = discoverLaunchPlan(ctx, cs, projectID, adapters, c.localOnly)
+	}
 	if err != nil {
+		if c.smoke {
+			smokeCleanupItems(context.WithoutCancel(ctx), cs, rep, nil)
+		}
 		return err
 	}
+	var launched []string
 	for _, p := range plan {
-		if err := launchOne(ctx, cs, rep, p, wf, c.runtimeImage, c.taskTimeout); err != nil {
+		launched = append(launched, p.task.id)
+		if err := launchOne(ctx, cs, rep, p, len(plan), wf, c.runtimeImage, c); err != nil {
+			if c.smoke {
+				smokeCleanupItems(context.WithoutCancel(ctx), cs, rep, launched)
+			}
 			return err
+		}
+	}
+	if c.smoke {
+		// THE ITEMS GO EVEN WHEN A ROW FAILED: a smoke run leaves nothing behind to launch from.
+		smokeCleanupItems(context.WithoutCancel(ctx), cs, rep, launched)
+		failed := 0
+		for _, t := range rep.tasks {
+			if strings.HasPrefix(t.status, "FAILED") {
+				failed++
+			}
+		}
+		if failed > 0 {
+			return fmt.Errorf("smoke: %d of %d execution(s) did not start", failed, len(plan))
 		}
 	}
 	return nil

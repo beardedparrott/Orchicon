@@ -204,6 +204,14 @@ export enum WorkItemStatus {
    * @generated from enum value: WORK_ITEM_STATUS_IDEA = 15;
    */
   IDEA = 15,
+
+  /**
+   * A deliberate operator park (pause a run or a sequence child). Parked and resumable; NOT an
+   * active run status, so no arming path may start work for it until it is resumed.
+   *
+   * @generated from enum value: WORK_ITEM_STATUS_PAUSED = 16;
+   */
+  PAUSED = 16,
 }
 // Retrieve enum metadata with: proto3.getEnumType(WorkItemStatus)
 proto3.util.setEnumType(WorkItemStatus, "orchicon.api.v1.WorkItemStatus", [
@@ -223,6 +231,7 @@ proto3.util.setEnumType(WorkItemStatus, "orchicon.api.v1.WorkItemStatus", [
   { no: 13, name: "WORK_ITEM_STATUS_SKIPPED" },
   { no: 14, name: "WORK_ITEM_STATUS_ARCHIVED" },
   { no: 15, name: "WORK_ITEM_STATUS_IDEA" },
+  { no: 16, name: "WORK_ITEM_STATUS_PAUSED" },
 ]);
 
 /**
@@ -580,6 +589,15 @@ export class WorkItem extends Message<WorkItem> {
    */
   effectiveExecutionMode = ExecutionMode.UNSPECIFIED;
 
+  /**
+   * disabled_mcp_servers is a per-item MCP denylist: names (or ids, matched
+   * case-insensitively) of project-owned or worker-inline MCP servers that this
+   * item's executions must NOT get. Stored as JSONB; empty = all servers.
+   *
+   * @generated from field: repeated string disabled_mcp_servers = 42;
+   */
+  disabledMcpServers: string[] = [];
+
   constructor(data?: PartialMessage<WorkItem>) {
     super();
     proto3.util.initPartial(data, this);
@@ -628,6 +646,7 @@ export class WorkItem extends Message<WorkItem> {
     { no: 39, name: "secret_ids", kind: "scalar", T: 9 /* ScalarType.STRING */, repeated: true },
     { no: 40, name: "execution_mode", kind: "enum", T: proto3.getEnumType(ExecutionMode), opt: true },
     { no: 41, name: "effective_execution_mode", kind: "enum", T: proto3.getEnumType(ExecutionMode) },
+    { no: 42, name: "disabled_mcp_servers", kind: "scalar", T: 9 /* ScalarType.STRING */, repeated: true },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): WorkItem {

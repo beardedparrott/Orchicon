@@ -6,6 +6,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
 	"github.com/beardedparrott/orchicon/internal/tui/modelpick"
 )
 
@@ -228,5 +229,104 @@ func TestCurrentModeLabel(t *testing.T) {
 	m := newTestApp()
 	if got := m.currentModeLabel(); got != "brainstorm" {
 		t.Fatalf("default mode label = %q, want brainstorm (the server default)", got)
+	}
+}
+
+// fmtAskCost is the strip's cost segment with the SAME three cases the web strip and the cost
+// explorer use. The bug it pins: both metricsStats() and metricsLine() unconditionally formatted
+// "$0.0000", so a plan-quota session read as a free metered session instead of "Included in plan".
+func TestFmtAskCost(t *testing.T) {
+	cases := []struct {
+		name             string
+		usd              float64
+		planQuotaRecords int
+		recordCount      int
+		want             string
+	}{
+		{"all plan-quota renders the label, never $0.0000", 0, 2, 2, "Included in plan"},
+		{"single plan-quota turn renders the label", 0, 1, 1, "Included in plan"},
+		{"mixed metered and plan-quota renders dollars plus the count", 0.0025, 2, 3, "$0.0025 + 2 plan-quota turns"},
+		{"one plan-quota turn among metered uses the singular", 0.0025, 1, 3, "$0.0025 + 1 plan-quota turn"},
+		{"metered-only renders the dollars, exactly as before", 0.5, 0, 1, "$0.5000"},
+		{"no records renders the dollars", 0, 0, 0, "$0.0000"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := fmtAskCost(c.usd, c.planQuotaRecords, c.recordCount); got != c.want {
+				t.Errorf("fmtAskCost(%v, %d, %d) = %q, want %q",
+					c.usd, c.planQuotaRecords, c.recordCount, got, c.want)
+			}
+		})
+	}
+}
+
+// planQuotaMetrics builds a roll-up the way the GetUsage loop does: totals summed across turns
+// with the record and plan-quota counts carried alongside.
+func planQuotaMetrics(costUSD float64, planQuotaRecords, recordCount int) sessionMetrics {
+	return sessionMetrics{
+		have: true, model: "antigravity/google/gemini-4-neon-high",
+		ctxUsed: 124000, ctxWindow: 1048576, tokens: 1800, costUSD: costUSD,
+		recordCount: recordCount, planQuotaRecords: planQuotaRecords,
+	}
+}
+
+func TestMetricsStatsPlanQuotaParity(t *testing.T) {
+	statsOf := func(mx sessionMetrics) string { return (&App{chatConvID: "conv_1", metrics: mx}).metricsStats() }
+	if got := statsOf(planQuotaMetrics(0, 2, 2)); !strings.Contains(got, "Included in plan") {
+		t.Errorf("all plan-quota metricsStats = %q, want it to contain %q", got, "Included in plan")
+	}
+	if got := statsOf(planQuotaMetrics(0, 2, 2)); strings.Contains(got, "$0.0000") {
+		t.Errorf("all plan-quota metricsStats = %q, want NO $0.0000", got)
+	}
+	if got := statsOf(planQuotaMetrics(0.0025, 2, 3)); !strings.Contains(got, "$0.0025 + 2 plan-quota turns") {
+		t.Errorf("mixed metricsStats = %q, want it to contain the mixed figure", got)
+	}
+	if got := statsOf(planQuotaMetrics(0.5, 0, 1)); !strings.Contains(got, "$0.5000") {
+		t.Errorf("metered metricsStats = %q, want it to contain $0.5000", got)
+	}
+}
+
+func TestMetricsLinePlanQuotaParity(t *testing.T) {
+	newApp := func(mx sessionMetrics) *App {
+		m := &App{chatConvID: "conv_1", metrics: mx}
+		return m
+	}
+	if got := newApp(planQuotaMetrics(0, 2, 2)).metricsLine(); !strings.Contains(got, "Included in plan") {
+		t.Errorf("all plan-quota metricsLine = %q, want it to contain %q", got, "Included in plan")
+	}
+	if got := newApp(planQuotaMetrics(0, 2, 2)).metricsLine(); strings.Contains(got, "$0.0000") {
+		t.Errorf("all plan-quota metricsLine = %q, want NO $0.0000", got)
+	}
+	if got := newApp(planQuotaMetrics(0.0025, 2, 3)).metricsLine(); !strings.Contains(got, "$0.0025 + 2 plan-quota turns") {
+		t.Errorf("mixed metricsLine = %q, want it to contain the mixed figure", got)
+	}
+	if got := newApp(planQuotaMetrics(0.5, 0, 1)).metricsLine(); !strings.Contains(got, "$0.5000") {
+		t.Errorf("metered metricsLine = %q, want it to contain $0.5000", got)
+	}
+}
+
+// TestFoldUsageRecordsPrefersTheAdapterReportedContext is the TUI half of the web client's
+// "prefers the adapter-reported context" case: agy stores a turn's CUMULATIVE spend in the token columns,
+// so occupancy derived from them rendered "ctx 6.0M/1.0M"; the adapter's own gauge (ContextTokens) wins.
+func TestFoldUsageRecordsPrefersTheAdapterReportedContext(t *testing.T) {
+	got := foldUsageRecords(sessionMetrics{have: true}, []*apiv1.UsageRecord{
+		{PromptTokens: 40_000, CacheReadTokens: 5_900_000, CacheWriteTokens: 100_000, CompletionTokens: 936,
+			TotalTokens: 6_040_936, ContextTokens: 412_000},
+		{PromptTokens: 10, TotalTokens: 10},
+	})
+	if got.ctxUsed != 412_000 {
+		t.Fatalf("ctxUsed = %d, want the reported 412000 (not the 6.0M cumulative spend)", got.ctxUsed)
+	}
+	if got.tokens != 6_040_946 {
+		t.Fatalf("tokens = %d, want the summed spend 6040946", got.tokens)
+	}
+}
+
+func TestFoldUsageRecordsFallsBackToTheInputSide(t *testing.T) {
+	got := foldUsageRecords(sessionMetrics{have: true}, []*apiv1.UsageRecord{
+		{PromptTokens: 500, CacheReadTokens: 400, CacheWriteTokens: 100, TotalTokens: 1000},
+	})
+	if got.ctxUsed != 1000 {
+		t.Fatalf("ctxUsed = %d, want the input side 1000 when no context is reported", got.ctxUsed)
 	}
 }

@@ -334,13 +334,16 @@ func (x *RotateApiKeyResponse) GetSecret() *ApiKeySecret {
 }
 
 type ListApiKeysRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
-	IdentityId    string                 `protobuf:"bytes,2,opt,name=identity_id,json=identityId,proto3" json:"identity_id,omitempty"` // optional filter
-	PageToken     string                 `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
-	PageSize      int32                  `protobuf:"varint,4,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	TenantId          string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	IdentityId        string                 `protobuf:"bytes,2,opt,name=identity_id,json=identityId,proto3" json:"identity_id,omitempty"` // optional filter
+	PageToken         string                 `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	PageSize          int32                  `protobuf:"varint,4,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	Search            string                 `protobuf:"bytes,5,opt,name=search,proto3" json:"search,omitempty"`                                                 // optional case-insensitive substring match on name or key_prefix
+	Status            string                 `protobuf:"bytes,6,opt,name=status,proto3" json:"status,omitempty"`                                                 // optional filter: "active" | "revoked"
+	IncludeAutomation bool                   `protobuf:"varint,7,opt,name=include_automation,json=includeAutomation,proto3" json:"include_automation,omitempty"` // default false: hides machine-minted automation:run:* keys
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *ListApiKeysRequest) Reset() {
@@ -399,6 +402,27 @@ func (x *ListApiKeysRequest) GetPageSize() int32 {
 		return x.PageSize
 	}
 	return 0
+}
+
+func (x *ListApiKeysRequest) GetSearch() string {
+	if x != nil {
+		return x.Search
+	}
+	return ""
+}
+
+func (x *ListApiKeysRequest) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *ListApiKeysRequest) GetIncludeAutomation() bool {
+	if x != nil {
+		return x.IncludeAutomation
+	}
+	return false
 }
 
 type ListApiKeysResponse struct {
@@ -2827,14 +2851,17 @@ const file_orchicon_api_v1_auth_service_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"\x7f\n" +
 	"\x14RotateApiKeyResponse\x120\n" +
 	"\aapi_key\x18\x01 \x01(\v2\x17.orchicon.api.v1.ApiKeyR\x06apiKey\x125\n" +
-	"\x06secret\x18\x02 \x01(\v2\x1d.orchicon.api.v1.ApiKeySecretR\x06secret\"\x8e\x01\n" +
+	"\x06secret\x18\x02 \x01(\v2\x1d.orchicon.api.v1.ApiKeySecretR\x06secret\"\xed\x01\n" +
 	"\x12ListApiKeysRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1f\n" +
 	"\videntity_id\x18\x02 \x01(\tR\n" +
 	"identityId\x12\x1d\n" +
 	"\n" +
 	"page_token\x18\x03 \x01(\tR\tpageToken\x12\x1b\n" +
-	"\tpage_size\x18\x04 \x01(\x05R\bpageSize\"q\n" +
+	"\tpage_size\x18\x04 \x01(\x05R\bpageSize\x12\x16\n" +
+	"\x06search\x18\x05 \x01(\tR\x06search\x12\x16\n" +
+	"\x06status\x18\x06 \x01(\tR\x06status\x12-\n" +
+	"\x12include_automation\x18\a \x01(\bR\x11includeAutomation\"q\n" +
 	"\x13ListApiKeysResponse\x122\n" +
 	"\bapi_keys\x18\x01 \x03(\v2\x17.orchicon.api.v1.ApiKeyR\aapiKeys\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\"\n" +

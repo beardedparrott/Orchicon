@@ -112,5 +112,18 @@ func adaptTransparentForTerminal(src *Theme) *Theme {
 
 	// Select is deliberately NOT adapted: it is a fill that carries white text, it is gated against
 	// that (TestSelectionFillCarriesWhiteText).
+	//
+	// THE SYNTAX TOKENS NEED NO ADAPTATION HERE because they are derived, not stored: Use()
+	// calls pushSyntaxColors() AFTER adaptTransparentForTerminal, and SyntaxFor() re-derives
+	// the eight foregrounds against the adapted ground (terminalGroundHex) with the same
+	// syntaxTarget floor (see syntax.go). Storing adapted copies on the Theme would freeze a
+	// second source of truth beside the accent/text they derive from — so the audit is: no
+	// new fields, no per-token adaptation, derivation order is the adaptation.
+	//
+	// Transparent themes still DERIVE their tokens (syntaxContrastPairs/TestSyntaxTokenContrast
+	// measure them against both terminal grounds) so the sets stay valid for any later
+	// surface-carrying host. But the file rail RENDERS them plain in transparent mode:
+	// PanelBg is empty there, so md.RenderCode's codeColorsUsable fails closed (see md/code.go)
+	// rather than emit a bare 49m to restore a ground the terminal — not the theme — owns.
 	return &cp
 }

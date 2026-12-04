@@ -39,11 +39,12 @@ func (b *NativeBridge) ResolveExecutionMCP(ctx context.Context, exec db.Executio
 		return mcpclient.Resolution{}, nil
 	}
 	ref := mcpclient.ScopeRef{
-		Kind:           mcpclient.ScopeWorker,
-		ProjectID:      exec.ProjectID,
-		WorkerID:       exec.WorkerID,
-		Version:        manifest.WorkerVersion,
-		OwnPermissions: manifest.Permissions,
+		Kind:               mcpclient.ScopeWorker,
+		ProjectID:          exec.ProjectID,
+		WorkerID:           exec.WorkerID,
+		Version:            manifest.WorkerVersion,
+		OwnPermissions:     manifest.Permissions,
+		DisabledMCPServers: manifest.DisabledMCPServers,
 	}
 	res, err := b.mcpResolver.ResolveScope(tenant.WithID(ctx, exec.TenantID), ref)
 	if err != nil {
@@ -62,6 +63,9 @@ func (b *NativeBridge) mcpResolveAndStart(ctx context.Context, exec db.Execution
 	res, rerr := b.ResolveExecutionMCP(ctx, exec, manifest)
 	if rerr != nil {
 		return nil, rerr
+	}
+	if len(res.Excluded) > 0 {
+		b.log.Info("MCP servers excluded by work item disabled_mcp_servers", "execution", exec.ID, "excluded", strings.Join(res.Excluded, ","))
 	}
 	if len(res.Missing) > 0 {
 		return nil, fmt.Errorf("orchicon bridge: MCP server(s) selected but not configured (project / version permissions): %v — fix the project's or this version's MCP definitions", res.Missing)

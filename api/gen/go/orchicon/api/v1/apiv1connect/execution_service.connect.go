@@ -48,6 +48,9 @@ const (
 	// ExecutionServiceStreamExecutionEventsProcedure is the fully-qualified name of the
 	// ExecutionService's StreamExecutionEvents RPC.
 	ExecutionServiceStreamExecutionEventsProcedure = "/orchicon.api.v1.ExecutionService/StreamExecutionEvents"
+	// ExecutionServiceStreamOpsPulseProcedure is the fully-qualified name of the ExecutionService's
+	// StreamOpsPulse RPC.
+	ExecutionServiceStreamOpsPulseProcedure = "/orchicon.api.v1.ExecutionService/StreamOpsPulse"
 	// ExecutionServicePauseExecutionProcedure is the fully-qualified name of the ExecutionService's
 	// PauseExecution RPC.
 	ExecutionServicePauseExecutionProcedure = "/orchicon.api.v1.ExecutionService/PauseExecution"
@@ -103,6 +106,12 @@ type ExecutionServiceClient interface {
 	// execution events (telemetry, tool calls, health, results) from
 	// NATS to connected clients (docs/07 §4, docs/10 §4).
 	StreamExecutionEvents(context.Context, *connect.Request[v1.StreamExecutionEventsRequest]) (*connect.ServerStreamForClient[v1.StreamExecutionEventsResponse], error)
+	// StreamOpsPulse is the Ops Deck's single live feed: a coalesced heartbeat
+	// per live execution (at most one per execution per flush window, 1s)
+	// carrying what the worker is doing now. ONE stream per client for the
+	// whole tenant — never one per execution. Tenant-isolated on the event
+	// envelope's tenant_id.
+	StreamOpsPulse(context.Context, *connect.Request[v1.StreamOpsPulseRequest]) (*connect.ServerStreamForClient[v1.StreamOpsPulseResponse], error)
 	// PauseExecution transitions a running execution to checkpointing
 	// (docs/03 §6). Best-effort in v0.1 CLI mode (docs/04 §6.1).
 	PauseExecution(context.Context, *connect.Request[v1.PauseExecutionRequest]) (*connect.Response[v1.PauseExecutionResponse], error)
@@ -198,6 +207,12 @@ func NewExecutionServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(executionServiceMethods.ByName("StreamExecutionEvents")),
 			connect.WithClientOptions(opts...),
 		),
+		streamOpsPulse: connect.NewClient[v1.StreamOpsPulseRequest, v1.StreamOpsPulseResponse](
+			httpClient,
+			baseURL+ExecutionServiceStreamOpsPulseProcedure,
+			connect.WithSchema(executionServiceMethods.ByName("StreamOpsPulse")),
+			connect.WithClientOptions(opts...),
+		),
 		pauseExecution: connect.NewClient[v1.PauseExecutionRequest, v1.PauseExecutionResponse](
 			httpClient,
 			baseURL+ExecutionServicePauseExecutionProcedure,
@@ -290,6 +305,7 @@ type executionServiceClient struct {
 	getExecution             *connect.Client[v1.GetExecutionRequest, v1.GetExecutionResponse]
 	listExecutions           *connect.Client[v1.ListExecutionsRequest, v1.ListExecutionsResponse]
 	streamExecutionEvents    *connect.Client[v1.StreamExecutionEventsRequest, v1.StreamExecutionEventsResponse]
+	streamOpsPulse           *connect.Client[v1.StreamOpsPulseRequest, v1.StreamOpsPulseResponse]
 	pauseExecution           *connect.Client[v1.PauseExecutionRequest, v1.PauseExecutionResponse]
 	resumeExecution          *connect.Client[v1.ResumeExecutionRequest, v1.ResumeExecutionResponse]
 	cancelExecution          *connect.Client[v1.CancelExecutionRequest, v1.CancelExecutionResponse]
@@ -319,6 +335,11 @@ func (c *executionServiceClient) ListExecutions(ctx context.Context, req *connec
 // StreamExecutionEvents calls orchicon.api.v1.ExecutionService.StreamExecutionEvents.
 func (c *executionServiceClient) StreamExecutionEvents(ctx context.Context, req *connect.Request[v1.StreamExecutionEventsRequest]) (*connect.ServerStreamForClient[v1.StreamExecutionEventsResponse], error) {
 	return c.streamExecutionEvents.CallServerStream(ctx, req)
+}
+
+// StreamOpsPulse calls orchicon.api.v1.ExecutionService.StreamOpsPulse.
+func (c *executionServiceClient) StreamOpsPulse(ctx context.Context, req *connect.Request[v1.StreamOpsPulseRequest]) (*connect.ServerStreamForClient[v1.StreamOpsPulseResponse], error) {
+	return c.streamOpsPulse.CallServerStream(ctx, req)
 }
 
 // PauseExecution calls orchicon.api.v1.ExecutionService.PauseExecution.
@@ -402,6 +423,12 @@ type ExecutionServiceHandler interface {
 	// execution events (telemetry, tool calls, health, results) from
 	// NATS to connected clients (docs/07 §4, docs/10 §4).
 	StreamExecutionEvents(context.Context, *connect.Request[v1.StreamExecutionEventsRequest], *connect.ServerStream[v1.StreamExecutionEventsResponse]) error
+	// StreamOpsPulse is the Ops Deck's single live feed: a coalesced heartbeat
+	// per live execution (at most one per execution per flush window, 1s)
+	// carrying what the worker is doing now. ONE stream per client for the
+	// whole tenant — never one per execution. Tenant-isolated on the event
+	// envelope's tenant_id.
+	StreamOpsPulse(context.Context, *connect.Request[v1.StreamOpsPulseRequest], *connect.ServerStream[v1.StreamOpsPulseResponse]) error
 	// PauseExecution transitions a running execution to checkpointing
 	// (docs/03 §6). Best-effort in v0.1 CLI mode (docs/04 §6.1).
 	PauseExecution(context.Context, *connect.Request[v1.PauseExecutionRequest]) (*connect.Response[v1.PauseExecutionResponse], error)
@@ -491,6 +518,12 @@ func NewExecutionServiceHandler(svc ExecutionServiceHandler, opts ...connect.Han
 		ExecutionServiceStreamExecutionEventsProcedure,
 		svc.StreamExecutionEvents,
 		connect.WithSchema(executionServiceMethods.ByName("StreamExecutionEvents")),
+		connect.WithHandlerOptions(opts...),
+	)
+	executionServiceStreamOpsPulseHandler := connect.NewServerStreamHandler(
+		ExecutionServiceStreamOpsPulseProcedure,
+		svc.StreamOpsPulse,
+		connect.WithSchema(executionServiceMethods.ByName("StreamOpsPulse")),
 		connect.WithHandlerOptions(opts...),
 	)
 	executionServicePauseExecutionHandler := connect.NewUnaryHandler(
@@ -585,6 +618,8 @@ func NewExecutionServiceHandler(svc ExecutionServiceHandler, opts ...connect.Han
 			executionServiceListExecutionsHandler.ServeHTTP(w, r)
 		case ExecutionServiceStreamExecutionEventsProcedure:
 			executionServiceStreamExecutionEventsHandler.ServeHTTP(w, r)
+		case ExecutionServiceStreamOpsPulseProcedure:
+			executionServiceStreamOpsPulseHandler.ServeHTTP(w, r)
 		case ExecutionServicePauseExecutionProcedure:
 			executionServicePauseExecutionHandler.ServeHTTP(w, r)
 		case ExecutionServiceResumeExecutionProcedure:
@@ -632,6 +667,10 @@ func (UnimplementedExecutionServiceHandler) ListExecutions(context.Context, *con
 
 func (UnimplementedExecutionServiceHandler) StreamExecutionEvents(context.Context, *connect.Request[v1.StreamExecutionEventsRequest], *connect.ServerStream[v1.StreamExecutionEventsResponse]) error {
 	return connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.ExecutionService.StreamExecutionEvents is not implemented"))
+}
+
+func (UnimplementedExecutionServiceHandler) StreamOpsPulse(context.Context, *connect.Request[v1.StreamOpsPulseRequest], *connect.ServerStream[v1.StreamOpsPulseResponse]) error {
+	return connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.ExecutionService.StreamOpsPulse is not implemented"))
 }
 
 func (UnimplementedExecutionServiceHandler) PauseExecution(context.Context, *connect.Request[v1.PauseExecutionRequest]) (*connect.Response[v1.PauseExecutionResponse], error) {

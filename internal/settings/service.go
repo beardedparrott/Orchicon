@@ -12,6 +12,7 @@ import (
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
 	apiv1connect "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1/apiv1connect"
 	"github.com/beardedparrott/orchicon/internal/adapter"
+	"github.com/beardedparrott/orchicon/internal/antigravity/authmethod"
 	"github.com/beardedparrott/orchicon/internal/audit"
 	"github.com/beardedparrott/orchicon/internal/auth"
 	"github.com/beardedparrott/orchicon/internal/backup"
@@ -103,6 +104,9 @@ func (s *Service) UpdateSettings(ctx context.Context, req *connect.Request[apiv1
 		if err := validateSessionTTLs(ts.SessionAccessTokenTtlSeconds, ts.SessionRefreshTokenTtlSeconds); err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
 		}
+		if err := validateAntigravitySettings(ts); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
 		if err := s.validateModelRef(ts.DefaultWorkerModel); err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument,
 				fmt.Errorf("default_worker_model: %w", err))
@@ -126,7 +130,14 @@ func (s *Service) UpdateSettings(ctx context.Context, req *connect.Request[apiv1
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("settings: get current for budget merge: %w", err))
 	}
 	inRow := settingsProtoToRow(req.Msg.Settings)
-	inRow.Budget = cur.Budget
+	// The Antigravity auth method follows the same "empty means leave unchanged" rule as the
+	// other CASE-guarded columns, so an old client cannot silently move a tenant off the method
+	// it selected. Telemetry has no such guard: it is a plain bool and FALSE IS THE SAFE VALUE
+	// (nothing is shared), so a client that omits it may only ever reduce sharing, never enable
+	// it — both shipped clients send the whole form and therefore the stored value.
+	if inRow.AntigravityAuthMethod == "" {
+		inRow.AntigravityAuthMethod = cur.AntigravityAuthMethod
+	}
 	// Same partial-update semantics for the compaction/memory policy (D4).
 	inRow.ContextCompactionEnabled = cur.ContextCompactionEnabled
 	inRow.ContextCompactionPressureFrac = cur.ContextCompactionPressureFrac
@@ -135,9 +146,10 @@ func (s *Service) UpdateSettings(ctx context.Context, req *connect.Request[apiv1
 	inRow.MemoryDigestEntries = cur.MemoryDigestEntries
 
 	// THE STALL THRESHOLDS ARE MERGED TOO, and this is the fix for "I have it set to 600 seconds" still
-	// producing a two-minute stall.
-	mergeStallSettingsFromCurrent(&inRow, req.Msg.Settings, cur)
-	if err := inRow.ApplyBudgetJSON(inRow.DefaultBudgetOverrides); err != nil {
+	// producing a two-minute stall. Full-form saves name explicitly cleared fields in clear_fields so
+	// blank resets a previously stored value back to NULL (built-in default).
+	mergeStallSettingsFromCurrent(&inRow, req.Msg.Settings, cur, req.Msg.ClearFields...)
+	if err := applyBudgetOverridesFromCurrent(&inRow, cur); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("settings: invalid default_budget_overrides: %w", err))
 	}
 
@@ -219,6 +231,10 @@ func settingsRowToProto(r *db.TenantSettingsRow) *apiv1.TenantSettings {
 		StallNudgeReplyWindowSeconds:     r.StallNudgeReplyWindowSeconds,
 		StallNudgeCooldownSeconds:        r.StallNudgeCooldownSeconds,
 		StallToolHangSeconds:             r.StallToolHangSeconds,
+		StallAskNoToolWindowSeconds:      r.StallAskNoToolWindowSeconds,
+		StallAskToolWedgeSeconds:         r.StallAskToolWedgeSeconds,
+		MaxToolOutputBytes:               r.MaxToolOutputBytes,
+		ContextEditingKeepToolCalls:      r.ContextEditingKeepToolCalls,
 		DefaultBudgetOverrides:           string(r.BudgetJSON()),
 		ExecutionReapGraceSeconds:        r.ExecutionReapGraceSeconds,
 		ExecutionReapConsecutiveFailures: r.ExecutionReapConsecutiveFailures,
@@ -235,59 +251,140 @@ func settingsRowToProto(r *db.TenantSettingsRow) *apiv1.TenantSettings {
 		ExecutionRetentionVacuum:         r.ExecutionRetentionVacuum,
 		ExecutionRetentionTimeoutSeconds: r.ExecutionRetentionTimeoutSeconds,
 		OutboxRetentionDays:              r.OutboxRetentionDays,
-		MaxConcurrentRuns:                &maxConcurrentRuns,
-		SessionAccessTokenTtlSeconds:     r.SessionAccessTokenTtlSeconds,
-		SessionRefreshTokenTtlSeconds:    r.SessionRefreshTokenTtlSeconds,
-		CreatedAt:                        timestamppb.New(r.CreatedAt),
-		UpdatedAt:                        timestamppb.New(r.UpdatedAt),
+		// The method is a stored value that must never read as "" to a client ("" means
+		// "unchanged" on WRITE and would render as an empty select), and the ToS notice is
+		// READ-ONLY, filled from the single exported constant so all three clients show the
+		// same legal text.
+		AntigravityAuthMethod:         authmethod.Normalize(r.AntigravityAuthMethod),
+		AntigravityShareTelemetry:     r.AntigravityShareTelemetry,
+		AntigravityTosNotice:          authmethod.ToSNotice,
+		MaxConcurrentRuns:             &maxConcurrentRuns,
+		SessionAccessTokenTtlSeconds:  r.SessionAccessTokenTtlSeconds,
+		SessionRefreshTokenTtlSeconds: r.SessionRefreshTokenTtlSeconds,
+		CreatedAt:                     timestamppb.New(r.CreatedAt),
+		UpdatedAt:                     timestamppb.New(r.UpdatedAt),
 	}
 }
 
-// mergeStallSettingsFromCurrent fills every stall column the request OMITTED with the value already
-// stored, and leaves a field the client SENT alone — including an explicit 0.
-func mergeStallSettingsFromCurrent(inRow *db.TenantSettingsRow, want *apiv1.TenantSettings, cur db.TenantSettingsRow) {
+// mergeStallSettingsFromCurrent fills every nullable optional column the request OMITTED with the
+// value already stored, and leaves a field the client SENT alone — including an explicit 0.
+// When a full-form client explicitly cleared a field to blank, it names that field in clearFields,
+// which lets the nil reach Postgres as NULL (built-in default) instead of carrying cur forward.
+func mergeStallSettingsFromCurrent(inRow *db.TenantSettingsRow, want *apiv1.TenantSettings, cur db.TenantSettingsRow, clearFields ...string) {
 	if inRow == nil {
 		return
 	}
+	clear := make(map[string]bool, len(clearFields))
+	for _, f := range clearFields {
+		if k := strings.TrimSpace(f); k != "" {
+			clear[k] = true
+		}
+	}
 	if want == nil {
-		inRow.StallNoProgressWindowSeconds = cur.StallNoProgressWindowSeconds
-		inRow.StallNoFileDiffWindowSeconds = cur.StallNoFileDiffWindowSeconds
-		inRow.StallTextLoopWindowSeconds = cur.StallTextLoopWindowSeconds
-		inRow.StallRepetitionCount = cur.StallRepetitionCount
-		inRow.StallRepetitionWindowSeconds = cur.StallRepetitionWindowSeconds
-		inRow.StallNudgeMax = cur.StallNudgeMax
-		inRow.StallNudgeReplyWindowSeconds = cur.StallNudgeReplyWindowSeconds
-		inRow.StallNudgeCooldownSeconds = cur.StallNudgeCooldownSeconds
-		inRow.StallToolHangSeconds = cur.StallToolHangSeconds
+		if !clear["stall_no_progress_window_seconds"] {
+			inRow.StallNoProgressWindowSeconds = cur.StallNoProgressWindowSeconds
+		}
+		if !clear["stall_no_file_diff_window_seconds"] {
+			inRow.StallNoFileDiffWindowSeconds = cur.StallNoFileDiffWindowSeconds
+		}
+		if !clear["stall_text_loop_window_seconds"] {
+			inRow.StallTextLoopWindowSeconds = cur.StallTextLoopWindowSeconds
+		}
+		if !clear["stall_repetition_count"] {
+			inRow.StallRepetitionCount = cur.StallRepetitionCount
+		}
+		if !clear["stall_repetition_window_seconds"] {
+			inRow.StallRepetitionWindowSeconds = cur.StallRepetitionWindowSeconds
+		}
+		if !clear["stall_nudge_max"] {
+			inRow.StallNudgeMax = cur.StallNudgeMax
+		}
+		if !clear["stall_nudge_reply_window_seconds"] {
+			inRow.StallNudgeReplyWindowSeconds = cur.StallNudgeReplyWindowSeconds
+		}
+		if !clear["stall_nudge_cooldown_seconds"] {
+			inRow.StallNudgeCooldownSeconds = cur.StallNudgeCooldownSeconds
+		}
+		if !clear["stall_tool_hang_seconds"] {
+			inRow.StallToolHangSeconds = cur.StallToolHangSeconds
+		}
+		if !clear["stall_ask_no_tool_window_seconds"] {
+			inRow.StallAskNoToolWindowSeconds = cur.StallAskNoToolWindowSeconds
+		}
+		if !clear["stall_ask_tool_wedge_seconds"] {
+			inRow.StallAskToolWedgeSeconds = cur.StallAskToolWedgeSeconds
+		}
+		if !clear["max_tool_output_bytes"] {
+			inRow.MaxToolOutputBytes = cur.MaxToolOutputBytes
+		}
+		if !clear["context_editing_keep_tool_calls"] {
+			inRow.ContextEditingKeepToolCalls = cur.ContextEditingKeepToolCalls
+		}
+		if !clear["execution_retention_keep"] {
+			inRow.ExecutionRetentionKeep = cur.ExecutionRetentionKeep
+		}
 		return
 	}
-	if want.StallNoProgressWindowSeconds == nil {
+	if want.StallNoProgressWindowSeconds == nil && !clear["stall_no_progress_window_seconds"] {
 		inRow.StallNoProgressWindowSeconds = cur.StallNoProgressWindowSeconds
 	}
-	if want.StallNoFileDiffWindowSeconds == nil {
+	if want.StallNoFileDiffWindowSeconds == nil && !clear["stall_no_file_diff_window_seconds"] {
 		inRow.StallNoFileDiffWindowSeconds = cur.StallNoFileDiffWindowSeconds
 	}
-	if want.StallTextLoopWindowSeconds == nil {
+	if want.StallTextLoopWindowSeconds == nil && !clear["stall_text_loop_window_seconds"] {
 		inRow.StallTextLoopWindowSeconds = cur.StallTextLoopWindowSeconds
 	}
-	if want.StallRepetitionCount == nil {
+	if want.StallRepetitionCount == nil && !clear["stall_repetition_count"] {
 		inRow.StallRepetitionCount = cur.StallRepetitionCount
 	}
-	if want.StallRepetitionWindowSeconds == nil {
+	if want.StallRepetitionWindowSeconds == nil && !clear["stall_repetition_window_seconds"] {
 		inRow.StallRepetitionWindowSeconds = cur.StallRepetitionWindowSeconds
 	}
-	if want.StallNudgeMax == nil {
+	if want.StallNudgeMax == nil && !clear["stall_nudge_max"] {
 		inRow.StallNudgeMax = cur.StallNudgeMax
 	}
-	if want.StallNudgeReplyWindowSeconds == nil {
+	if want.StallNudgeReplyWindowSeconds == nil && !clear["stall_nudge_reply_window_seconds"] {
 		inRow.StallNudgeReplyWindowSeconds = cur.StallNudgeReplyWindowSeconds
 	}
-	if want.StallNudgeCooldownSeconds == nil {
+	if want.StallNudgeCooldownSeconds == nil && !clear["stall_nudge_cooldown_seconds"] {
 		inRow.StallNudgeCooldownSeconds = cur.StallNudgeCooldownSeconds
 	}
-	if want.StallToolHangSeconds == nil {
+	if want.StallToolHangSeconds == nil && !clear["stall_tool_hang_seconds"] {
 		inRow.StallToolHangSeconds = cur.StallToolHangSeconds
 	}
+	if want.StallAskNoToolWindowSeconds == nil && !clear["stall_ask_no_tool_window_seconds"] {
+		inRow.StallAskNoToolWindowSeconds = cur.StallAskNoToolWindowSeconds
+	}
+	if want.StallAskToolWedgeSeconds == nil && !clear["stall_ask_tool_wedge_seconds"] {
+		inRow.StallAskToolWedgeSeconds = cur.StallAskToolWedgeSeconds
+	}
+	if want.MaxToolOutputBytes == nil && !clear["max_tool_output_bytes"] {
+		inRow.MaxToolOutputBytes = cur.MaxToolOutputBytes
+	}
+	if want.ContextEditingKeepToolCalls == nil && !clear["context_editing_keep_tool_calls"] {
+		inRow.ContextEditingKeepToolCalls = cur.ContextEditingKeepToolCalls
+	}
+	if want.ExecutionRetentionKeep == nil && !clear["execution_retention_keep"] {
+		inRow.ExecutionRetentionKeep = cur.ExecutionRetentionKeep
+	}
+}
+
+// applyBudgetOverridesFromCurrent seeds the typed budget ladder from the CURRENT row and then overlays the
+// client's default_budget_overrides on top.
+//
+// WHY IT SEEDS FROM CURRENT RATHER THAN FROM ZERO. db.BudgetJSON() is an ALLOWLIST: it rebuilds the
+// document from the ladder's known fields, so whatever the ladder cannot represent is DROPPED from the
+// document written back to the row. Starting from a zero Budget therefore deleted every key the ladder did
+// not model — the request was accepted, the row was stored without those keys, and the next read returned a
+// document in which they no longer existed, so the settings form came back BLANK after a save.
+//
+// This is the same defect as the client-side forms rebuilding a document they only partly model; it simply
+// lived in the service. Seeding from the current ladder fixes it structurally: the overlay can only add or
+// replace keys, never remove one the client did not mention. It also keeps a partial update from clearing a
+// gate that the request never named, matching every other field's merge semantics in this function.
+func applyBudgetOverridesFromCurrent(inRow *db.TenantSettingsRow, cur db.TenantSettingsRow) error {
+	inRow.Budget = cur.Budget
+	return inRow.ApplyBudgetJSON(inRow.DefaultBudgetOverrides)
 }
 
 func settingsProtoToRow(s *apiv1.TenantSettings) db.TenantSettingsRow {
@@ -319,6 +416,10 @@ func settingsProtoToRow(s *apiv1.TenantSettings) db.TenantSettingsRow {
 		StallNudgeReplyWindowSeconds:     s.StallNudgeReplyWindowSeconds,
 		StallNudgeCooldownSeconds:        s.StallNudgeCooldownSeconds,
 		StallToolHangSeconds:             s.StallToolHangSeconds,
+		StallAskNoToolWindowSeconds:      s.StallAskNoToolWindowSeconds,
+		StallAskToolWedgeSeconds:         s.StallAskToolWedgeSeconds,
+		MaxToolOutputBytes:               s.MaxToolOutputBytes,
+		ContextEditingKeepToolCalls:      s.ContextEditingKeepToolCalls,
 		DefaultBudgetOverrides:           []byte(budget),
 		ExecutionReapGraceSeconds:        s.ExecutionReapGraceSeconds,
 		ExecutionReapConsecutiveFailures: s.ExecutionReapConsecutiveFailures,
@@ -337,6 +438,8 @@ func settingsProtoToRow(s *apiv1.TenantSettings) db.TenantSettingsRow {
 		ExecutionRetentionVacuum:         s.ExecutionRetentionVacuum,
 		ExecutionRetentionTimeoutSeconds: s.ExecutionRetentionTimeoutSeconds,
 		OutboxRetentionDays:              s.OutboxRetentionDays,
+		AntigravityAuthMethod:            s.AntigravityAuthMethod,
+		AntigravityShareTelemetry:        s.AntigravityShareTelemetry,
 		MaxConcurrentRuns:                maxConcurrentRuns,
 		MaxConcurrentRunsSet:             maxConcurrentRunsSet,
 		SessionAccessTokenTtlSeconds:     s.SessionAccessTokenTtlSeconds,
@@ -452,6 +555,9 @@ func validateStallSettings(ts *apiv1.TenantSettings) error {
 		{"stall_nudge_reply_window_seconds", ts.StallNudgeReplyWindowSeconds},
 		{"stall_nudge_cooldown_seconds", ts.StallNudgeCooldownSeconds},
 		{"stall_tool_hang_seconds", ts.StallToolHangSeconds},
+		{"stall_ask_no_tool_window_seconds", ts.StallAskNoToolWindowSeconds},
+		{"stall_ask_tool_wedge_seconds", ts.StallAskToolWedgeSeconds},
+		{"max_tool_output_bytes", ts.MaxToolOutputBytes},
 	}
 	for _, f := range seconds {
 		if f.v != nil && *f.v < 0 {
@@ -464,6 +570,7 @@ func validateStallSettings(ts *apiv1.TenantSettings) error {
 	}{
 		{"stall_repetition_count", ts.StallRepetitionCount},
 		{"stall_nudge_max", ts.StallNudgeMax},
+		{"context_editing_keep_tool_calls", ts.ContextEditingKeepToolCalls},
 	}
 	for _, f := range counts {
 		if f.v != nil && *f.v < 0 {
@@ -471,6 +578,15 @@ func validateStallSettings(ts *apiv1.TenantSettings) error {
 		}
 	}
 	return nil
+}
+
+// validateAntigravitySettings rejects an auth method that is not one of the four the ACP server
+// accepts. "" is VALID here (it means "leave unchanged"); the DB layer normalizes it on INSERT.
+func validateAntigravitySettings(ts *apiv1.TenantSettings) error {
+	if ts == nil {
+		return nil
+	}
+	return authmethod.Validate(ts.AntigravityAuthMethod)
 }
 
 // Session TTL validation constants.

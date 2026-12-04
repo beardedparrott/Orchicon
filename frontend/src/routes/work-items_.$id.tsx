@@ -21,6 +21,7 @@ import { EntityYamlView } from "@/components/EntityYamlView";
 import { FileBrowser } from "@/components/FileBrowser";
 import { Markdown } from "@/components/markdown";
 import { SecretsPicker } from "@/components/SecretsPicker";
+import { MCPServerDenyPicker } from "@/components/DisabledServerPicker";
 import { RuntimeImageSelect } from "@/components/RuntimeImageSelect";
 import {
   ExecutionModeSelect,
@@ -46,7 +47,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { KindPill, PositionBadge, RecurringBadge } from "@/components/work-items/work-item-badges";
 import { WorkItemParentSelect } from "@/components/work-items/work-item-parent-select";
 import { computeSequencePositions } from "@/components/work-items/sequence-utils";
-import { kindLabel, kindMeta, statusMeta, isTerminal, showRecurringBadge, MANUALLY_UNMOVABLE_STATUSES } from "@/components/work-items/work-item-meta";
+import { kindLabel, kindMeta, statusMeta, statusDomainString, isTerminal, showRecurringBadge, MANUALLY_UNMOVABLE_STATUSES } from "@/components/work-items/work-item-meta";
 import { cn } from "@/lib/utils";
 import { Timestamp } from "@bufbuild/protobuf";
 import { RecurringSchedule, WorkItemKind, WorkItemStatus } from "@/api/gen/orchicon/api/v1/work_item_pb";
@@ -98,6 +99,7 @@ function WorkItemDetailPage() {
   const [editKind, setEditKind] = useState(0);
   const [editContextFiles, setEditContextFiles] = useState<string[]>([]);
   const [editSecretIds, setEditSecretIds] = useState<string[]>([]);
+  const [editDisabledMcpServers, setEditDisabledMcpServers] = useState<string[]>([]);
 
   const { data: workflows } = useListWorkflows({ status: 2, templatesOnly: true }); // published templates only
 
@@ -352,6 +354,7 @@ function WorkItemDetailPage() {
                 setEditKind(item.kind);
                 setEditContextFiles(item.contextFiles ?? []);
                 setEditSecretIds(item.secretIds ?? []);
+                setEditDisabledMcpServers(item.disabledMcpServers ?? []);
                 setEditing(true);
               }}
             >
@@ -422,6 +425,7 @@ function WorkItemDetailPage() {
                       kind: kindChanging ? editKind : undefined,
                       contextFiles: { files: editContextFiles },
                       secretIds: { ids: editSecretIds },
+                      disabledMcpServers: { names: editDisabledMcpServers },
                       recurringSchedule: kindChanging && (editKind === WorkItemKind.EPIC || editKind === WorkItemKind.FEATURE)
                           ? new RecurringSchedule()
                           : undefined,
@@ -515,18 +519,11 @@ function WorkItemDetailPage() {
             } as Record<number, string>)[item.kind] ?? "unknown",
             project_id: item.projectId,
             parent_id: item.parentId || undefined,
-            status: ({
-              [WorkItemStatus.PENDING]: "pending",
-              [WorkItemStatus.SCHEDULED]: "scheduled",
-              [WorkItemStatus.READY]: "ready",
-              [WorkItemStatus.ASSIGNED]: "assigned",
-              [WorkItemStatus.RUNNING]: "running",
-              [WorkItemStatus.SUCCEEDED]: "succeeded",
-              [WorkItemStatus.FAILED]: "failed",
-              [WorkItemStatus.CANCELLED]: "cancelled",
-              [WorkItemStatus.RECOVERING]: "recovering",
-              [WorkItemStatus.RECURRING]: "recurring",
-            } as Record<number, string>)[item.status] ?? "unknown",
+            // THE SHARED MAP, not a fourth hand-built copy. This inline Record omitted
+            // checkpointing, blocked, skipped and archived — and `paused` when it was added — so a
+            // paused item reported status "unknown" here while the list showed "paused". Derived
+            // from the enum so a new status is covered without anyone remembering to edit it.
+            status: statusDomainString(item.status),
             priority: item.priority,
             description: item.description || undefined,
             acceptance_criteria: item.acceptanceCriteria || undefined,
@@ -721,21 +718,17 @@ function WorkItemDetailPage() {
                   <option value={WorkItemStatus.RECOVERING}>recovering</option>
                   <option value={WorkItemStatus.SCHEDULED}>scheduled</option>
                   <option value={WorkItemStatus.RECURRING}>recurring</option>
+                  {/* PAUSED joins the operator-settable options. CANCELLED and SKIPPED were
+                      already here; paused is the same kind of gesture — a deliberate park the
+                      operator may also apply or lift by hand. */}
+                  <option value={WorkItemStatus.PAUSED}>paused</option>
                 </select>
               ) : (
-                ({
-                  [WorkItemStatus.PENDING]: "pending",
-                  [WorkItemStatus.SCHEDULED]: "scheduled",
-                  [WorkItemStatus.READY]: "ready",
-                  [WorkItemStatus.ASSIGNED]: "assigned",
-                  [WorkItemStatus.RUNNING]: "running",
-                  [WorkItemStatus.SUCCEEDED]: "succeeded",
-                  [WorkItemStatus.FAILED]: "failed",
-                  [WorkItemStatus.CANCELLED]: "cancelled",
-                  [WorkItemStatus.SKIPPED]: "skipped",
-                  [WorkItemStatus.RECOVERING]: "recovering",
-                  [WorkItemStatus.RECURRING]: "recurring",
-                } as Record<number, string>)[item.status] ?? "unknown"
+                // DERIVED, NOT LISTED. This was the FIFTH hand-built status map in the app and
+                // the one the operator actually saw: it omitted checkpointing and paused, so the
+                // Status tile on the detail page read "unknown" for a paused item while the list
+                // showed "paused". A derived map cannot omit a status.
+                statusDomainString(item.status)
               )}
             </CardTitle>
           </CardHeader>
@@ -1123,6 +1116,40 @@ function WorkItemDetailPage() {
             <SecretsPicker value={editSecretIds} onChange={setEditSecretIds} />
           </CardContent>
         </Card>
+      )}
+
+      {/* Disabled MCP servers — per-item denylist. Unlike secrets it changes run behaviour, so the read
+          view lists it too. */}
+      {editing ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Disabled MCP servers</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <MCPServerDenyPicker
+              projectId={editProjectId || item.projectId}
+              value={editDisabledMcpServers}
+              onChange={setEditDisabledMcpServers}
+            />
+          </CardContent>
+        </Card>
+      ) : (
+        (item.disabledMcpServers?.length ?? 0) > 0 && (
+          <Card>
+            <CardHeader>
+              <CardTitle>Disabled MCP servers</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="flex flex-wrap gap-1" data-testid="disabled-mcp-servers">
+                {item.disabledMcpServers.map((n) => (
+                  <span key={n} className="rounded border border-border/60 px-2 py-0.5 font-mono text-xs">
+                    {n}
+                  </span>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        )
       )}
 
       {/* Project (editable) */}

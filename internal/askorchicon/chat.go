@@ -937,6 +937,8 @@ func (s *Service) startConversationTurnOpts(ctx context.Context, tenantID, convI
 		}
 		return "", nil, nil, connect.NewError(connect.CodeInternal, err)
 	}
+	// Warm the in-memory fullsend cache from the loaded conversation row at turn start.
+	s.fullsend.Set(conv.ID, conv.Fullsend)
 
 	// THE MODE RIDES THE TURN'S CONTEXT, from here to the tool boundary.
 	ctx = withAskMode(ctx, conv.Mode)
@@ -1058,6 +1060,12 @@ func (s *Service) startConversationTurnOpts(ctx context.Context, tenantID, convI
 	// AND WHICH ONE THIS CHAT IS IN, which is a different statement from the list below: the operator's
 	// "we should add context to all three modes to know which chat belongs to which project folder".
 	convProject := s.conversationProjectContext(ctx, tenantID, conv)
+	// AND THE PROJECT'S CONTEXT FILES, inlined. The worker path has always done this; Ask named the
+	// directory and shipped — so a context file explaining how to reach the dev plane reached every
+	// worker and NO Ask conversation. Same renderer, so the two cannot drift.
+	if ctxFiles := s.projectContextFilesSection(ctx, tenantID, conv); ctxFiles != "" {
+		convProject = convProject + "\n" + ctxFiles
+	}
 	// AND THIS CONVERSATION'S SKILLS — the SELECTABLE skill artifacts, rendered by the ONE shared
 	// platform renderer (contextfiles.RenderManifest) over the union of the conversation's skill_files.
 	skillsSection := s.skillManifestSection(ctx, tenantID, conv)
@@ -1162,6 +1170,14 @@ func (s *Service) startConversationTurnOpts(ctx context.Context, tenantID, convI
 				attachments:            attachments,
 				onStreamEvent:          onStreamEvent,
 				stallNoProgressSeconds: settings.StallNoProgressWindowSeconds,
+				stall: askStallSettings{
+					NoToolSeconds:        settings.StallAskNoToolWindowSeconds,
+					ToolWedgeSeconds:     settings.StallAskToolWedgeSeconds,
+					RepetitionCount:      settings.StallRepetitionCount,
+					RepetitionSeconds:    settings.StallRepetitionWindowSeconds,
+					NudgeMax:             settings.StallNudgeMax,
+					NudgeReplyWindowSecs: settings.StallNudgeReplyWindowSeconds,
+				},
 				onPartial:              onPartial,
 				ledger:                 turnLedger,
 			})
@@ -1530,6 +1546,9 @@ type turnCollectOpts struct {
 	// stallNoProgressSeconds is the tenant's stall_no_progress_window_seconds read at dispatch time (0
 	// when unset).
 	stallNoProgressSeconds *int64
+	// stall is the rest of the tenant's Ask stall settings (no-tool window, tool-wedge window,
+	// repetition, nudge budget), read at dispatch time alongside stallNoProgressSeconds.
+	stall askStallSettings
 	// onPartial mirrors the running turn's collected text/reasoning into the acked assistant message
 	// row (throttled by the caller) so a client that lost the live stream — refresh, another tab.
 	onPartial func(text string, reasoning []string)
@@ -1561,6 +1580,10 @@ type turnAttemptResult struct {
 	// wedgeTool names the tool whose call wedged (set only for turnToolWedge).
 	wedgeTool string
 	err       error
+	// endedOnTool reports that the adapter closed the turn (idle) while the LAST thing the model did was
+	// issue or resolve a tool call: no assistant text followed it. lastTool names that tool.
+	endedOnTool bool
+	lastTool    string
 }
 
 // collectConversationReply is the detached reply collector for one chat turn.
@@ -1615,6 +1638,10 @@ func (s *Service) collectConversationReply(ctx context.Context, c turnCollectOpt
 	// contextLimitRetried reports whether this turn has ALREADY spent its one context-limit retry
 	// (chatlimit.go).
 	contextLimitRetried := false
+	// continuations counts the ended-on-a-tool-result re-prompts this turn has spent (see
+	// shouldContinueAfterTool); carried holds the text the turn produced before each one.
+	continuations := 0
+	var carried string
 
 	for {
 		res := s.runOneTurnAttempt(ctx, window, c, sid, system, recreated)
@@ -1630,7 +1657,23 @@ func (s *Service) collectConversationReply(ctx context.Context, c turnCollectOpt
 		}
 		switch res.kind {
 		case turnCollected:
-			return res.text, reasoning, sid, nil
+			// THE ADAPTER-AGNOSTIC GUARD AGAINST A TURN THAT SIMPLY STOPS AFTER A TOOL. Every adapter maps its own
+			// "turn over" signal (claude `result`, agy `end_turn`, opencode `session.idle`) to the one `idle` event
+			// this collector treats as final. A model can emit that signal straight after a tool result with no
+			// text — the operator then sees the chat end mid-work. One bounded re-prompt, same session, same
+			// ledger, so the turn continues instead of ending.
+			if s.shouldContinueAfterTool(ctx, c, res, continuations) {
+				continuations++
+				s.log.Warn("ask orchicon turn ended right after a tool call with no answer — re-prompting once",
+					"conversation", c.convID, "session", sid, "model", c.modelRef, "last_tool", res.lastTool, "continuation", continuations)
+				if res.text != "" {
+					carried += res.text + "\n\n"
+				}
+				c.userMsg = endedOnToolContinuationPrompt
+				c.attachments = nil
+				continue
+			}
+			return carried + res.text, reasoning, sid, nil
 		case turnFailed:
 			// CONTEXT-LIMIT RECOVERY (chatlimit.go). HIDE THE ERROR ONLY WHEN IT WORKED.
 			if !contextLimitRetried && isContextLimitFailure(res.err) {
@@ -1782,6 +1825,9 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 
 	var reply strings.Builder
 	var reasoning []string
+	// endedOnTool / lastTool track whether the model's last act was a tool call (see turnAttemptResult).
+	var endedOnTool bool
+	var lastTool string
 	// observedInjections is how many injections have already been accounted for in THIS attempt.
 	var observedInjections int64
 	// Live-delta buffers for the partial-reply mirror: completed parts are authoritative
@@ -1869,6 +1915,7 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 	// Stall detection (ADR-ASK-1): a model that hangs mid-generation (no events) or loops on the same
 	// tool call trips the monitor, which aborts the serve session NOW and fails the turn with a clear.
 	monitor := newChatStallMonitor(c.modelRef, c.stallNoProgressSeconds)
+	monitor.configure(c.stall)
 	// AND TELL IT WHICH CALLS IT CANNOT JUDGE BY SILENCE.
 	if inProcessToolRunner(c.client) {
 		monitor.setLocallyBoundedTools(hostSuiteToolNames)
@@ -1944,6 +1991,12 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 				return turnAttemptResult{kind: turnToolWedge, text: finalText, reasoning: finalReasoning, wedgeTool: tool, err: fmt.Errorf("tool %s did not respond", tool)}
 			}
 			if reason := monitor.stallReason(); reason != "" {
+				// NUDGE BEFORE ABORT. A model that merely went quiet is often recovered by a hidden message into its
+				// live session (the same thing executions do); only when the budget is spent, or the adapter cannot take
+				// a mid-turn message, does the turn end.
+				if s.sendStallNudge(ctx, c, sid, monitor, reason) {
+					continue
+				}
 				// The model has stopped making progress: interrupt it NOW (the same abort the Stop button uses) and
 				// fail the turn with a clear, retryable message that names the model.
 				_ = c.client.AbortConversationSession(context.WithoutCancel(subCtx), sid)
@@ -2018,7 +2071,8 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 							"conversation", c.convID, "injections", seq, "age", time.Since(s.turns.injectionAcceptedAt(c.convID, c.token)).String())
 					}
 					finalText, finalReasoning := settleAttempt()
-					return turnAttemptResult{kind: turnCollected, text: strings.TrimSpace(finalText), reasoning: finalReasoning}
+					return turnAttemptResult{kind: turnCollected, text: strings.TrimSpace(finalText), reasoning: finalReasoning,
+						endedOnTool: endedOnTool, lastTool: lastTool}
 				}
 			case "question":
 				// THE PAUSE.
@@ -2090,6 +2144,9 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 						// emitText is the DEMUXED clean-text seam: a folded think body never reaches this callback, so
 						// forwarding it streams the answer as it is typed WITHOUT leaking thinking tags into the visible.
 						func(t string) {
+							if t != "" {
+								endedOnTool = false
+							}
 							liveText.WriteString(t)
 							if c.onStreamEvent != nil {
 								c.onStreamEvent(&apiv1.ChatStreamResponse{
@@ -2128,6 +2185,7 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 				}
 				monitor.observeToolStart(evt.Text)
 				progress()
+				endedOnTool, lastTool = true, evt.Text
 				// Live tool ledger: the call is recorded the moment it is issued (not at completion) and mirrored
 				// immediately, so a session killed while the tool runs still shows the call.
 				c.ledger.recordStart(evt.Text)
@@ -2142,6 +2200,7 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 					continue
 				}
 				c.ledger.recordToolResolution(evt.ToolName, evt.ArgsJSON, evt.Output, evt.IsError)
+				endedOnTool, lastTool = true, evt.ToolName
 				// This event is the ONLY resolution signal the native adapter sends — there is no
 				// LegacyEventFromBus "tool_use" part on this transport.
 				monitor.closeTool()
@@ -2157,6 +2216,11 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 				progress()
 				// Diff pipeline (AC 1): completed mutating tool_use parts on an Ask turn ledger file edits from
 				// real file-state snapshots — owner_kind ask_conversation, same ground truth executions record.
+				if evt.Type == "tool_use" {
+					// The opencode-shaped bus reports a tool as a `tool_use` part rather than a tool_result event.
+					lastToolName, _ := evt.Part["tool"].(string)
+					endedOnTool, lastTool = true, lastToolName
+				}
 				if evt.Type == "tool_use" && s.fileEditHook != nil {
 					toolName, _ := evt.Part["tool"].(string)
 					state, _ := evt.Part["state"].(map[string]any)
@@ -2191,6 +2255,7 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 					}
 					ct := cleanText.String()
 					if ct != "" {
+						endedOnTool = false
 						reply.WriteString(ct)
 						reply.WriteString("\n\n")
 					}
@@ -2630,6 +2695,40 @@ func (s *Service) skillManifestSection(ctx context.Context, tenantID string, con
 	// ManifestPolicySkill, NOT the default: a skill is the operator's instruction set, so its CONTENTS
 	// are inlined regardless of size.
 	return contextfiles.RenderManifestWithPolicy("# Skills", union, projectDir, contextfiles.ManifestPolicySkill)
+}
+
+// projectContextFilesSection inlines the project's CONTEXT FILES into an Ask turn.
+//
+// THE WORKER SIDE HAS ALWAYS DONE THIS — buildCompositePrompt calls readProjectContextFiles, which
+// renders the project's context_files as "# Project context". Ask did NOT: conversationProjectContext
+// NAMES the project directory, and skillManifestSection inlines skill_files, but a project's
+// context_files were never inlined anywhere in an Ask turn.
+//
+// The consequence was exactly what the operator hit: a context file written so that workers know how
+// to reach the dev plane was invisible to Ask, even though the same file is in every worker's prompt.
+// One project, two populations, one of them blind to half the project's context.
+//
+// The SAME shared renderer as the worker path (contextfiles.RenderManifest) so the two cannot drift.
+func (s *Service) projectContextFilesSection(ctx context.Context, tenantID string, conv db.ConversationRow) string {
+	if conv.ProjectID == "" {
+		return ""
+	}
+	p, err := conversationProjectRow(ctx, s.pool, tenantID, conv.ProjectID)
+	if err != nil || len(p.ContextFiles) == 0 {
+		return ""
+	}
+	var files []string
+	if err := json.Unmarshal(p.ContextFiles, &files); err != nil || len(files) == 0 {
+		return ""
+	}
+	// Out-of-project paths are dropped by the same rule the worker path and skill section use — a
+	// context file is project context, and one pointing outside the project is not.
+	if err := contextfiles.ValidateWithin(files, p.ProjectDir); err != nil {
+		s.log.Info("dropping out-of-project context files from the Ask system prompt",
+			"conversation", conv.ID, "error", err.Error())
+		return ""
+	}
+	return contextfiles.RenderManifest("# Project context", files, p.ProjectDir)
 }
 
 func (s *Service) conversationProjectContext(ctx context.Context, tenantID string, conv db.ConversationRow) string {
