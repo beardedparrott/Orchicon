@@ -847,7 +847,7 @@ func (s *askSession) resolveMCP(ctx context.Context, tenantID string) ([]acp.MCP
 			"conversation", s.convID, "error", err)
 		servers = []acp.MCPServer{builtin}
 	} else {
-		servers, err = s.b.renderMCP(tenant.WithID(ctx, tenantID), tenantID, res, builtin)
+		servers, err = s.b.renderMCP(tenant.WithID(ctx, tenantID), tenantID, res, builtin, claude.HookBinaryFor(false))
 		if err != nil {
 			s.log.Warn("antigravity ask: MCP rendering failed — only the built-in Orchicon server is registered",
 				"conversation", s.convID, "error", err)
