@@ -328,7 +328,9 @@ Orchicon/
 ├── buf.yaml                     # Buf lint config
 ├── ARCHITECTURE.md              # ← This file: architecture, development, deployment, ops
 ├── USERGUIDE.md                 # Operator's guide: install + every screen in the GUI and TUI
-├── LICENSE                      # Custom license (non-commercial)
+├── LICENSE                      # Orchicon Community License (OCL-1.0), source-available
+├── LICENSING.md                 # plain-language licensing guide
+├── COMMERCIAL-LICENSE.md        # commercial agreement framework (draft)
 ├── Makefile                     # All targets: build, test, gen, instance-*, ci
 ├── opencode.jsonc               # Opencode tool configuration
 ├── README.md                    # Project introduction & quick start
@@ -832,6 +834,18 @@ than discarded:
 
 
 ---
+
+## Ask turn accounting and stall handling
+
+**Usage rows.** Every Ask turn ends with one usage row keyed by the conversation id, which is what both clients' composer strips read (tokens, cache ratio, cost, context). How the row is written depends on the adapter: opencode-shaped sessions emit `step_finish` parts that the shared collector records (`askorchicon.recordTurnUsage`); the antigravity and claude adapters record their own row from their terminal event through the bridge's usage recorder (`internal/antigravity/ask_mapper.go`, `internal/claude/ask_usage.go`). In both, the row carries the turn's *spend* (tokens, cost) and a separate `ContextTokens` figure for window occupancy. Spend is cumulative across every model request in a tool loop, so occupancy is taken from the **last request** (for claude, the last assistant message's input + cache read + cache write), never from the aggregate. A new adapter whose Ask path emits neither `step_finish` nor its own row shows no stats; the claude adapter was exactly that until v0.7.0.
+
+**Stall handling.** The collector's stall monitor (`internal/askorchicon/stall.go`) trips on total silence (a no-tool window and a with-tool window), a repeated identical tool call, or a tool open past the wedge window. A trip no longer aborts the turn immediately: `sendStallNudge` (`chat_nudge.go`) first sends a **hidden**, non-persisted message into the live session (escalating wording, bounded by `stall_nudge_max` and `stall_nudge_reply_window_seconds`, Ask defaults 2 and 120s), and the turn aborts with the retryable stall error only when the budget is spent or the adapter has no prompt queue. The windows are tenant settings (`stall_no_progress_window_seconds`, `stall_ask_no_tool_window_seconds`, `stall_ask_tool_wedge_seconds`, plus the shared repetition and nudge settings); the `ORCHICON_ASK_*` environment variables still override them. A turn that goes idle straight after a tool call is re-prompted once (`chat_continuation.go`, `ORCHICON_ASK_ENDED_ON_TOOL_CONTINUATIONS`).
+
+## Ops Deck and run control
+
+The Ops Deck is a read model plus controls over workflow runs. `WorkflowService.GetOpsSnapshot` assembles the whole view in one call from batch readers (lanes, step beads, incoming items, attention rows, vitals), scoped to the caller's tenant and project filter, and gated on `workflow:read`; the handler is tested for N+1 queries. `ExecutionService.StreamOpsPulse` is the live half: one tenant-wide stream of coalesced "doing now" pulses (at most one per execution per second), fed by the single broker consumer that every execution stream now shares. The GUI (`/ops-deck`) and the TUI source on the Overview screen both consume the same two RPCs, so they cannot disagree.
+
+Run control is `PauseWorkflowRun` / `ResumeWorkflowRun` plus restart and abort. Pause leaves the run non-terminal and keeps its worktree; the workflow and worktree reconcilers each have an explicit branch that leaves a `paused` run alone, because falling through to the failed/aborted arm would reclaim the branch. Abort marks the work item `failed`, not `cancelled`, because `cancelled` is terminal-non-replayable and triggers branch deletion.
 
 ## Operator Setup (Adapters)
 
@@ -1686,6 +1700,7 @@ Runner strategy and the local `make desktop-*` targets are documented in
 | `ORCHICON_COMPACT_MAX` | `1` | Max compactions per execution. The spend accumulator is cumulative, so once a budget is tripped it stays tripped — capping at 1 prevents re-collapsing the fresh post-compact summary every turn. 0 disables compaction entirely |
 | `ORCHICON_FOLLOWUP_REPLY_WINDOW` | `30m` | Async follow-up reply window; the collected reply is written when it lands within this bound |
 | `ORCHICON_ASK_REPLY_WINDOW` | `30m` | Ask Orchicon detached reply window; a turn that goes quiet for this bound is persisted as a timeout error message. A turn **parked on a permission/question card is exempt** — the operator is what it is waiting on, so the window re-arms and the registry's TTL sweep spares it (see §Ask Orchicon consent), and the turn ends on a decision or a stop rather than on a timer |
+| `ORCHICON_ASK_ENDED_ON_TOOL_CONTINUATIONS` | `1` | Ask Orchicon: how many times a turn that an adapter closes straight after a tool call (no text after it) is re-prompted on the same session to continue. `0` disables the guard. Skipped after `ask_user`, with a card open, or after a cancel (`internal/askorchicon/chat_continuation.go`) |
 | `ORCHICON_ASK_TIMEOUT` | `60s` | Ask Orchicon send-accept bound: how long a turn's attempt waits for the serve to accept the sent message once subscribed. A wedged serve fails fast instead of silently queuing |
 | `ORCHICON_ASK_SERVE_DOWN_GRACE` | `15s` | Ask Orchicon serve-down fast-fail: how long a turn whose serve has NEVER accepted a connection keeps retrying before the reply is persisted as a serve-unavailable error (a serve that was live earlier keeps the full reply window for restart recovery) |
 | `ORCHICON_ASK_REATTACH_BACKOFF` | `2s` | Ask Orchicon pause between re-attach attempts after serve loss mid-reply (the collector retries inside the reply window) |
@@ -1942,9 +1957,20 @@ fi
 
 ## License
 
-Copyright © 2026 beardedparrott. All rights reserved.
+Orchicon is **source-available** under the [Orchicon Community License (OCL-1.0)](./LICENSE). It is not
+OSI-approved open-source software.
 
-This software is provided free of charge for personal and non-commercial use. You may use, copy, and modify it for your own non-commercial purposes. Redistribution, sublicensing, or integration into commercial products that generate revenue requires explicit written permission from the owner. See the [LICENSE](./LICENSE) file for the full terms.
+- **Free for individuals**: personal projects, independent professional and freelance work, and building
+  and selling your own applications and businesses with Orchicon as a tool, including on an
+  employer-provided computer, as long as the work is your own and not done on your employer's behalf.
+- **Commercial license required for organizations**: company engineering, automation, internal
+  operations and products, regardless of how many people or installations are involved.
+- **Separate written agreement** to redistribute, embed, host or white-label Orchicon itself.
+
+Orchicon stays self-hosted and provider-independent: no required account, license server, telemetry or
+token billing. See [LICENSING.md](./LICENSING.md) for a plain-language guide with examples and
+[COMMERCIAL-LICENSE.md](./COMMERCIAL-LICENSE.md) for the commercial agreement framework. Commercial
+inquiries: support@orchicon.dev.
 
 ### Third-party notices
 

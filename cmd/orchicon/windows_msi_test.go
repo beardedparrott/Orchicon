@@ -928,7 +928,7 @@ func TestMSILicensePageCarriesOurLicenseText(t *testing.T) {
 			"  placeholder when it is unset, which is exactly the reported symptom.")
 	}
 
-	// (3) NOT APACHE. The repository's LICENSE is a custom non-commercial grant.
+	// (3) NOT APACHE. The repository's LICENSE is the custom, source-available Orchicon Community License (OCL-1.0).
 	rtfRaw := readMSIFile(t, "..", "..", "deploy", "desktop", "windows", "LICENSE.rtf")
 	page := collapseSpace(rtfPlainText(rtfRaw))
 	for _, foreign := range []string{"apache license", "apache.org/licenses", "version 2.0"} {

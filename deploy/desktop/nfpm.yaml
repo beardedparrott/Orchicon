@@ -16,7 +16,7 @@ arch: amd64
 platform: linux
 homepage: https://orchicon.dev
 version: ${ORCHICON_VERSION}
-license: Apache-2.0
+license: Orchicon Community License (OCL-1.0)
 section: devel
 priority: optional
 maintainer: Orchicon <noreply@orchicon.dev>

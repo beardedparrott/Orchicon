@@ -18,13 +18,20 @@ If none of the above applies, no further reading is required.
 
 ## License
 
-Copyright © 2026 beardedparrott. All rights reserved.
+Orchicon is **source-available** under the [Orchicon Community License (OCL-1.0)](./LICENSE). It is not
+OSI-approved open-source software.
 
-This software is provided free of charge for personal and non-commercial
-use. You may use, copy, and modify it for your own non-commercial
-purposes. Redistribution, sublicensing, or integration into commercial
-products that generate revenue requires explicit written permission from
-the owner. See the [LICENSE](./LICENSE) file for the full terms.
+- **Free for individuals**: personal projects, independent professional and freelance work, and building
+  and selling your own applications and businesses with Orchicon as a tool, including on an
+  employer-provided computer, as long as the work is your own and not done on your employer's behalf.
+- **Commercial license required for organizations**: company engineering, automation, internal
+  operations and products, regardless of how many people or installations are involved.
+- **Separate written agreement** to redistribute, embed, host or white-label Orchicon itself.
+
+Orchicon stays self-hosted and provider-independent: no required account, license server, telemetry or
+token billing. See [LICENSING.md](./LICENSING.md) for a plain-language guide with examples and
+[COMMERCIAL-LICENSE.md](./COMMERCIAL-LICENSE.md) for the commercial agreement framework. Commercial
+inquiries: support@orchicon.dev.
 
 ## Documentation map
 
