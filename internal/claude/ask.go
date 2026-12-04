@@ -934,7 +934,10 @@ func (s *askSession) retireChild() {
 	proc, cancel := s.proc, s.liveCancel
 	s.proc, s.liveCancel, s.alive = nil, nil, false
 	s.liveCtx = nil
+	// TAKE the channel: a second retire of the same child is a no-op, so the close can never
+	// double-fire (a spawn installs a fresh channel for the new child).
 	retired := s.retired
+	s.retired = nil
 	s.tools = make(map[string]askToolCall)
 	s.pending = make(map[string]struct{})
 	s.mu.Unlock()

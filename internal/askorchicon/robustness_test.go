@@ -31,7 +31,7 @@ func TestToolWedgeDetectsUnresolvedTool(t *testing.T) {
 	base := time.Now()
 	m.now = func() time.Time { return base }
 
-	m.observeToolStart("list_projects")
+	m.observeToolStart("list_projects", "")
 
 	// Within the window: not wedged.
 	m.now = func() time.Time { return base.Add(2 * time.Second) }
@@ -53,7 +53,7 @@ func TestToolWedgeClearedByActivity(t *testing.T) {
 	base := time.Now()
 	m.now = func() time.Time { return base }
 
-	m.observeToolStart("list_projects")
+	m.observeToolStart("list_projects", "")
 	// A completed text part means the model moved past the tool: close it.
 	m.now = func() time.Time { return base.Add(3 * time.Second) }
 	m.observe("text", nil)

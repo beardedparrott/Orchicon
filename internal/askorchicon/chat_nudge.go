@@ -35,8 +35,9 @@ func (s *Service) sendStallNudge(ctx context.Context, c turnCollectOpts, sid str
 		return false
 	}
 	// The collector must expect work from the session: without this a stale idle that was already in flight
-	// would be taken as the turn's completion (see injectionIdleGrace).
-	s.turns.noteInjection(c.convID, c.token)
+	// would be taken as the turn's completion (see injectionIdleGrace). A queued-turn adapter (claude CLI)
+	// runs the nudge as its own turn and owes one further idle, so it is counted the same way.
+	s.turns.noteInjection(c.convID, c.token, queuedPromptsRunAsTurns(c.client))
 	monitor.nudged()
 	s.log.Warn("ask orchicon turn stalled — sent a hidden nudge",
 		"conversation", c.convID, "session", sid, "model", c.modelRef, "reason", reason, "nudge", monitor.nudgeCount())
