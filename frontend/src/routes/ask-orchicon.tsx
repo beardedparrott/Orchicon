@@ -89,6 +89,11 @@ import { useToast, useToastStore } from "@/components/ui/toast";
 import { MessageActions } from "@/components/ask/MessageActions";
 import { MessageAction, modeForAction, restoresComposer, type MessageActionValue } from "@/lib/ask-message-actions";
 import { COMPACT_COMMAND, parseComposerCommand } from "@/lib/composer-command";
+import {
+  interjectStreamState,
+  shouldSendLockGuard,
+  turnStartedStreamState,
+} from "@/lib/ask-composer-send";
 import { bubbleKindFor } from "@/lib/ask-bubble";
 import {
   anchorLiveReply,
@@ -1807,8 +1812,12 @@ function AskOrchiconPage() {
         for await (const chunk of stream) {
           if (chunk.event.case === "turnStarted") {
             const assistantMessageId = chunk.event.value.assistantMessageId;
+            // KEEP the transcript when the ack carries the reply the slot was
+            // already showing (the normal interject case): clearing it here would
+            // blank the in-flight reply mid-turn.
             setStream(convId, (prev) => ({
               ...prev,
+              ...(turnStartedStreamState(prev, assistantMessageId).keepItems ? {} : { items: [] }),
               pendingReplyId: assistantMessageId,
               reconnecting: false,
             }));
@@ -1973,15 +1982,17 @@ function AskOrchiconPage() {
   // therefore keeps pointing at the message the operator was already watching.
   const interjectStreaming = useCallback(
     async (convId: string, text: string, attachments?: AttachmentInput[]): Promise<boolean> => {
+      // PRESERVE the running reply's identity and transcript until the ack
+      // arrives: clearing pendingReplyId/items here made a pre-ack failure drop
+      // isStreaming with the interjection lost (see lib/ask-composer-send).
       setStream(convId, (prev) => ({
         ...prev,
+        ...interjectStreamState(prev),
         optimisticUserMsg: text,
         isStreaming: true,
         isThinking: true,
         reconnecting: false,
-        pendingReplyId: null,
         sentText: text,
-        items: [],
       }));
       sentTextRef.current[convId] = text;
       return runStream(convId, text, attachments, "interject");
@@ -3152,6 +3163,7 @@ function AskOrchiconPage() {
                 onSend={handleSendMessage}
                 onStop={handleStopStreaming}
                 isStreaming={isStreaming}
+                pendingReplyId={activeConvId ? streams[activeConvId]?.pendingReplyId ?? null : null}
                 textareaRef={composerInputRef}
                 placeholder="Ask Orchicon Anything..."
                 mode={localMode}
@@ -3956,6 +3968,10 @@ function ChatInputField({
   onSend,
   onStop,
   isStreaming,
+  // Null when nothing is awaiting a turn-start ack, or when no conversation id
+  // is known — `shouldSendLockGuard` keeps the ack guard on in that case, since
+  // a null id is treated as an unacked stream.
+  pendingReplyId = null,
   placeholder = "Ask Orchicon anything...",
   mode = ConversationMode.BRAINSTORM,
   onModeChange,
@@ -3975,6 +3991,10 @@ function ChatInputField({
   onSend: (text: string, attachments?: AttachmentInput[]) => Promise<boolean>;
   onStop: () => void;
   isStreaming: boolean;
+  // pendingReplyId is this conversation's acked reply id (streams[convId].pendingReplyId),
+  // supplied so the send-lock can distinguish "a turn the server owns" from "a double-click
+  // before the ack" — the guard that used to wedge the composer (see lib/ask-composer-send).
+  pendingReplyId?: string | null;
   placeholder?: string;
   mode?: ConversationMode;
   onModeChange?: (mode: ConversationMode) => void;
@@ -4154,7 +4174,14 @@ function ChatInputField({
     // swallow every interject attempt mid-reply — the box already cleared on
     // submit, so a submit during a stream IS a deliberate interject
     // (interrupt + redirect), not an accidental duplicate.
-    if (sending && !isStreaming) return;
+    // THE LOCK GUARDS ONLY THE PRE-ACK WINDOW (see lib/ask-composer-send).
+    // While a turn is streaming, a submit is a deliberate interject. Once the
+    // turn is acked (pendingReplyId), the server owns it. Only a second
+    // submit while the first still awaits its ack is a double-click to swallow.
+    // This keeps `sending` from wedging the composer across the whole stream
+    // lifetime — a stop, a conversation switch, or a stream ending before the
+    // `for await` unwound no longer blocks Send/Enter until a page refresh.
+    if (shouldSendLockGuard(sending, isStreaming, pendingReplyId)) return;
     if (pendingReads > 0) {
       useToastStore.getState().push({ kind: "info", message: `Still loading ${pendingReads} file(s)...` });
       return;
