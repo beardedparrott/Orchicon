@@ -30,13 +30,7 @@
 
 ## v0.7.1
 
-### Fix: Antigravity (`agy`) turns no longer fail when an attached MCP server repeats a tool name
-Some MCP servers (Unity's, for one, which lists 166 tools) publish several tools under the same name, and `agy` refuses to build an executor when two tools collide, so any Antigravity turn with such a server attached failed immediately. Third-party stdio MCP servers are now launched through a small `orchicon mcp-proxy` wrapper that passes traffic through untouched and de-duplicates the tool list, so the same server now loads cleanly.
-
-### Fix: the Ask composer no longer pushes the mode toggle off the edge
-On the new-chat screen a long project name or model name could overflow the composer and shove the mode toggle out of view. The composer is wider, and the model and project chips truncate instead of crowding the Send button.
-
-## v0.7.0
+v0.7.1 replaces v0.7.0, which was withdrawn: everything that shipped in v0.7.0 is below, plus two fixes.
 
 ### Changed: Orchicon is now source-available under the Orchicon Community License
 Orchicon is free for individuals and licensed commercially for organizations. Individuals can run it, read it, modify it for their own use, and use it to build and sell their own applications and businesses, including independent freelance work and personal projects on an employer's computer. A company that uses it for its own engineering, automation or operations needs a commercial license, however many people or installations are involved. Embedding, redistributing, hosting or white-labeling Orchicon itself needs a separate written agreement. Nothing changes in the software: it stays self-hosted and provider-independent, with no account, license server, telemetry or token billing. The website's pricing tiers now say what is free and what is commercial, and `LICENSING.md` explains it in plain language with examples. The license text is a first version that has not yet had a legal review, and applies to v0.7.0 onward; earlier releases keep the license they shipped with.
@@ -78,6 +72,12 @@ The macOS desktop job in the canary build sometimes lost its runner and sat for 
 - **Opencode stores** that cannot be opened are repaired instead of retried for hours.
 - **Ask transcript order, conversation previews and the answered-card state** now settle correctly in both clients.
 - **CLI tokens live in the OS keyring**, and API Keys got a clearer screen with filtering.
+
+### Fix: Antigravity (`agy`) turns no longer fail when an attached MCP server repeats a tool name
+Some MCP servers (Unity's, for one, which lists 166 tools) publish several tools under the same name, and `agy` refuses to build an executor when two tools collide, so any Antigravity turn with such a server attached failed immediately. Third-party stdio MCP servers are now launched through a small `orchicon mcp-proxy` wrapper that passes traffic through untouched and de-duplicates the tool list, so the same server now loads cleanly.
+
+### Fix: the Ask composer no longer pushes the mode toggle off the edge
+On the new-chat screen a long project name or model name could overflow the composer and shove the mode toggle out of view. The composer is wider, and the model and project chips truncate instead of crowding the Send button.
 
 ## v0.6.17
 
