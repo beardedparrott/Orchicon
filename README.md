@@ -40,9 +40,12 @@ The documentation lives at the project root:
 
 ## Last Release Changes
 
-- **Data retention you configure, and it actually gives disk back**: Orchicon keeps a bounded history instead of growing forever, and the Settings screen now says how much to keep.
-- **Recurring work items from Ask Orchicon**: You can now have an Ask session create a **_recurring_** work item — "every morning at nine", "hourly while I am debugging", "each Monday" — in **Brainstorm** and **Iteration**, not just a one-shot item.
-- **Find and bulk-manage conversations, in both clients**: The conversations rail can now **search** — by title *and* by the last message, which matters because most titles here are generated, so the line you actually remember is usually in the message, not the name.
+- **Antigravity (`agy`) is a first-class adapter**: Google's Antigravity CLI now runs everywhere the other adapters do.
+- **the Ops Deck**: A single live view of what the plane is doing right now, in the web GUI (Overview → Ops Deck) and the terminal client.
+- **pause, resume and restart that keep your work**: Pausing a run now checkpoints its executions and keeps the worktree and every commit, and resuming picks up in place.
+- **a file browser beside your work**: A file rail on Ask and on execution pages shows the project tree with syntax highlighting and Markdown preview, and there is a full three-pane **Files** page under Work.
+- **switch MCP servers off per work item**: Every enabled MCP server loads its full tool list into every model turn, which is expensive for servers a task never uses.
+- **a stalled Ask conversation gets a nudge before it is stopped**: An Ask turn that went quiet used to be killed on the spot, and the conversation just stopped.
 
 Full details: [release notes on GitHub](https://github.com/beardedparrott/Orchicon/releases).
 
