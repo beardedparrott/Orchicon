@@ -14,7 +14,7 @@ import {
   resolveProjectLink,
 } from "./projectLinks";
 
-const DIR = "/home/dev/game";
+const DIR = "/home/ops/game";
 
 describe("parseLineRange", () => {
   it("reads the single-line and range forms", () => {
@@ -80,9 +80,9 @@ describe("resolveProjectLink — file:// URLs", () => {
 
   it("refuses one OUTSIDE projectDir — the browser must not become a file browser", () => {
     expect(resolveProjectLink("file:///etc/passwd", DIR)).toBeNull();
-    expect(resolveProjectLink("file:///home/dev/other/secret.txt", DIR)).toBeNull();
+    expect(resolveProjectLink("file:///home/ops/other/secret.txt", DIR)).toBeNull();
     // A sibling whose name merely starts with the project's name is NOT inside it.
-    expect(resolveProjectLink(`file:///home/dev/gamehouse/x.ts`, DIR)).toBeNull();
+    expect(resolveProjectLink(`file:///home/ops/gamehouse/x.ts`, DIR)).toBeNull();
     expect(resolveProjectLink("file:///", DIR)).toBeNull();
   });
 });

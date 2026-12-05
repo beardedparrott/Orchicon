@@ -7,7 +7,7 @@
 //
 // THE PROBLEM IT SOLVES. A model asked to reference the operator's own work writes what it
 // sees on its own filesystem: `monster_1796495999669.jpg`, `./src/main.ts`, or
-// `file:///home/dev/game/art/hero.png`. None of those survive react-markdown's URL
+// `file:///home/ops/game/art/hero.png`. None of those survive react-markdown's URL
 // sanitiser (media.tsx's isSafeMediaSrc rejects relative paths and `file://` on purpose —
 // see the rejection list there), so today they render as `[image not rendered: …]` and
 // dead anchors. This module resolves them against the BOUND PROJECT and returns a
@@ -131,7 +131,7 @@ function normaliseRel(p: string): string {
  * underDir — is `abs` the directory `dir`, or inside it?
  *
  * Both are trimmed of trailing separators first, and the comparison is done on the segment
- * boundary so `/home/dev/gamehouse/x.ts` is NOT under `/home/dev/game` (a string-prefix
+ * boundary so `/home/ops/gamehouse/x.ts` is NOT under `/home/ops/game` (a string-prefix
  * check would say it was).
  */
 function underDir(abs: string, dir: string): boolean {
