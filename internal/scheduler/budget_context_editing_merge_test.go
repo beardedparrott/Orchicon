@@ -38,3 +38,31 @@ func TestWorkerContextEditingBlockReplacesTenantBlock(t *testing.T) {
 		t.Error("tenant trigger_tokens leaked into the worker's replaced block")
 	}
 }
+
+// TestWorkerContextEditingBeatsTheTenantColumn pins the precedence the session comment always promised:
+// a worker that defines its own context_editing block wins over the tenant's typed column, including a
+// worker value of 0 (clearing off). Without this the tenant column was layered back over it.
+func TestWorkerContextEditingBeatsTheTenantColumn(t *testing.T) {
+	tenant := int32(50)
+	cases := []struct {
+		name   string
+		worker string
+		want   *int32
+	}{
+		{"worker switches it off", `{"context_editing":{"keep_tool_calls":0}}`, nil},
+		{"worker sets its own", `{"context_editing":{"keep_tool_calls":20,"trigger_tokens":150000}}`, nil},
+		{"worker silent on editing keeps the tenant column", `{"tool_call_count":50}`, &tenant},
+		{"empty override keeps the tenant column", `{}`, &tenant},
+		{"no override keeps the tenant column", ``, &tenant},
+		{"unparseable override keeps the tenant column", `not json`, &tenant},
+	}
+	for _, c := range cases {
+		got := resolveContextEditingKeep(&tenant, []byte(c.worker))
+		if (got == nil) != (c.want == nil) || (got != nil && *got != *c.want) {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+	if got := resolveContextEditingKeep(nil, []byte(`{}`)); got != nil {
+		t.Errorf("no tenant column and no worker block must stay unset, got %v", *got)
+	}
+}
