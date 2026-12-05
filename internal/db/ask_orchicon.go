@@ -81,7 +81,7 @@ type AgentConfigRow struct {
 // conversationCols is the column list every conversation query returns, in scanConversation's
 // order.
 var conversationCols = []string{
-	"id", "tenant_id", "title", "model_ref", "session_id", "mode", "project_id", "skill_files", "fullsend", "created_at", "updated_at",
+	"id", "tenant_id", "title", "model_ref", "session_id", "mode", "project_id", "skill_files", "disabled_mcp_servers", "fullsend", "created_at", "updated_at",
 }
 
 // conversationSelect renders conversationCols for a query, optionally qualified (the LIST query aliases the
@@ -109,7 +109,7 @@ func CreateConversation(ctx context.Context, tx pgx.Tx, c ConversationRow) (Conv
 	row := c
 	err := tx.QueryRow(ctx, q, c.ID, c.TenantID, c.Title, c.ModelRef, c.Mode, c.ProjectID, c.SkillFiles).Scan(
 		&row.ID, &row.TenantID, &row.Title, &row.ModelRef, &row.SessionID, &row.Mode, &row.ProjectID, &row.SkillFiles,
-		&row.Fullsend, &row.CreatedAt, &row.UpdatedAt,
+		&row.DisabledMCPServers, &row.Fullsend, &row.CreatedAt, &row.UpdatedAt,
 	)
 	if err != nil {
 		return ConversationRow{}, fmt.Errorf("db: create conversation: %w", err)
