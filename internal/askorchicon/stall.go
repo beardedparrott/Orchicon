@@ -271,16 +271,21 @@ func (m *chatStallMonitor) setChildTimesOwnTools(v bool) {
 	m.childTimesOwnTools = v
 }
 
-// closeToolID closes the open tool ONLY when its id matches the open call (tool_result carries the
-// same call id the tool_use part carried). A non-matching or id-less result leaves the open call open
-// — a false close would strand a genuinely wedged tool with no clock at all.
-func (m *chatStallMonitor) closeToolID(id string) {
+// resolveToolResult resolves the open tool call from a `tool_result` event, pairing on the call id
+// when BOTH sides carry one.
+//
+// THE PAIRING GUARDS ONE DIRECTION ONLY, on purpose. A result whose id names a DIFFERENT call leaves
+// the open call open — closing it would strand the call that is actually still running with no clock
+// at all. But an UNPAIRED result (no id on either side, or a start the transport never announced with
+// an id — opencode's tool_part carries none) still resolves the slot, because a resolved call left
+// looking open is what trips the no-progress window and aborts a healthy turn.
+func (m *chatStallMonitor) resolveToolResult(id string) {
 	if m == nil {
 		return
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if id == "" || m.openToolID == "" || m.openToolID != id {
+	if id != "" && m.openToolID != "" && m.openToolID != id {
 		return
 	}
 	m.closeToolLocked()
@@ -312,14 +317,12 @@ func (m *chatStallMonitor) observe(etype string, part map[string]any) {
 		m.probePending = false
 		// A completed text/reasoning/step boundary closes any open tool: the
 		// model moved past it, so it is not wedged.
-		m.openToolTime = time.Time{}
-		m.openToolName = ""
+		m.closeToolLocked()
 	case "tool_use":
 		m.lastActivity = now
 		m.probePending = false
 		// A completed tool_use resolves the open tool.
-		m.openToolTime = time.Time{}
-		m.openToolName = ""
+		m.closeToolLocked()
 		// Signature = tool name + args.
 		tool, _ := part["tool"].(string)
 		var args any

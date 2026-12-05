@@ -359,24 +359,30 @@ func (r *turnRegistry) injectionAcceptedAt(convID string, token uint64) time.Tim
 	return time.Time{}
 }
 
-// absorbQueuedInjection consumes ONE queued injection owed by an adapter whose queued prompts run
-// as their own turns (scheduler.SessionQueuesTurns): it decrements the pending count by one and
-// reports whether an injection is STILL owed. The pending count was taken at noteInjection; the
-// first `idle` after it is the FIRST turn's own completion, and the queued turn still owes one more
-// idle before the conversation is final.
-func (r *turnRegistry) absorbQueuedInjection(convID string, token uint64) (owed bool) {
+// absorbQueuedInjection consumes ONE owed idle for an adapter whose queued prompts run as their own
+// turns (scheduler.SessionQueuesTurns) and reports whether this `idle` WAS owed — i.e. whether the
+// collector must KEEP collecting because a queued turn has not run yet.
+//
+// WHY IT REPORTS THE CONSUMED IDLE AND NOT WHAT REMAINS. The owed count is taken at noteInjection,
+// when the injection is ACCEPTED. The `idle` that arrives while it is still outstanding is the FIRST
+// turn's own completion: the queued prompt is answered AFTER it, with a result of its own. So the
+// accounting is "an idle that lands while an injection is outstanding is absorbed", and a second
+// idle — the queued turn's — finds nothing owed and finalizes the turn. Counting what REMAINS after
+// the decrement instead would drop the very idle that was owed, finalizing the turn at the first
+// one, which is the bug this exists to fix.
+func (r *turnRegistry) absorbQueuedInjection(convID string, token uint64) (absorbed bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if entry, ok := r.turns[convID]; ok && entry.token == token {
-		if entry.queuedInjectionsOwed > 0 {
-			entry.queuedInjectionsOwed--
-		}
-		r.turns[convID] = entry
+	entry, ok := r.turns[convID]
+	if !ok || entry.token != token {
+		return false
 	}
-	if entry, ok := r.turns[convID]; ok && entry.token == token {
-		return entry.queuedInjectionsOwed > 0
+	if entry.queuedInjectionsOwed <= 0 {
+		return false
 	}
-	return false
+	entry.queuedInjectionsOwed--
+	r.turns[convID] = entry
+	return true
 }
 
 // injectionIdleGrace is how long after an accepted injection an idle is treated as STALE rather
@@ -1219,8 +1225,8 @@ func (s *Service) startConversationTurnOpts(ctx context.Context, tenantID, convI
 					NudgeMax:             settings.StallNudgeMax,
 					NudgeReplyWindowSecs: settings.StallNudgeReplyWindowSeconds,
 				},
-				onPartial:              onPartial,
-				ledger:                 turnLedger,
+				onPartial: onPartial,
+				ledger:    turnLedger,
 			})
 			// Drain the partial mirror before finalizing: stop the flusher, wait for any in-flight write, then
 			// write whatever is still dirty so the finalize below is the LAST write to the row.
@@ -2111,7 +2117,7 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 					// queued turn's own idle arrives. This is what stops a mid-turn injection from
 					// being dropped when the first turn's idle lands — the 2s grace below cannot:
 					// a turn that runs longer than the grace after the injection expires it.
-					if queuedPromptsRunAsTurns(c.client) && s.turns.absorbQueuedInjection(c.convID, c.token) {
+					if s.turns.absorbQueuedInjection(c.convID, c.token) {
 						s.log.Info("ask orchicon idle absorbed — a queued injection still owes a turn",
 							"conversation", c.convID, "seq", s.turns.injectionSeq(c.convID, c.token))
 						continue
@@ -2242,9 +2248,10 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 				if !sent {
 					continue
 				}
-				// THE ID, so a later `tool_result` carrying the SAME id resolves it; an
-				// id-less result (or a mismatch) must NOT close the call — a false close
-				// would strand the actual open one with no clock at all.
+				// THE ID, so the `tool_result` that resolves this call can be PAIRED with it
+				// (monitor.resolveToolResult below). An id-less start still opens the clock — a
+				// resolution that carries no id (or none this call opened) must NOT close
+				// some OTHER open call, which would strand the real one with no clock at all.
 				monitor.observeToolStart(evt.Text, evt.ToolCallID)
 				progress()
 				endedOnTool, lastTool = true, evt.Text
@@ -2263,9 +2270,15 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 				}
 				c.ledger.recordToolResolution(evt.ToolName, evt.ArgsJSON, evt.Output, evt.IsError)
 				endedOnTool, lastTool = true, evt.ToolName
-				// This event is the ONLY resolution signal the native adapter sends — there is no
-				// LegacyEventFromBus "tool_use" part on this transport.
-				monitor.closeTool()
+				// RESOLVE THE CALL THAT WAS OPENED, PAIRED BY ID. This event is the ONLY
+				// resolution signal the native adapter sends (there is no LegacyEventFromBus
+				// "tool_use" part on that transport), and claude pairs its own tool_use part
+				// with it. An UNPAIRED result still resolves the open call — an adapter that
+				// announces a start without an id (opencode's tool_part carries no id) would
+				// otherwise leave a resolved call looking open until the no-progress window
+				// tripped. The pairing only guards the reverse case: a result that names a
+				// DIFFERENT call must not close the one that is actually still running.
+				monitor.resolveToolResult(evt.ToolCallID)
 				// A RESOLVED TOOL IS FORWARD MOTION, and the monitor's clocks measure the absence of exactly that.
 				progress()
 			case "part":

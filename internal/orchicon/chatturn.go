@@ -1064,7 +1064,15 @@ func (b *NativeBridge) drainOneRound(ctx context.Context, bus *chatBus, stream T
 			roundReasoning.WriteString(e.Text)
 			bus.emit(scheduler.SessionEvent{Kind: "delta", Type: "reasoning", Text: e.Text, IsReasoning: true})
 		case ToolCall:
-			bus.emit(scheduler.SessionEvent{Kind: "tool_part", Type: "tool", Text: e.Name})
+			// The call id travels with the start so a tool_result carrying the SAME id can
+			// pair with it (see askorchicon's closeToolID); an empty id leaves the call
+			// open until some resolution arrives.
+			bus.emit(scheduler.SessionEvent{
+				Kind:       "tool_part",
+				Type:       "tool",
+				Text:       e.Name,
+				ToolCallID: e.ToolCallID,
+			})
 			calls = append(calls, e)
 		case StreamError:
 			bus.emit(scheduler.SessionEvent{Kind: "error", Type: "error", Text: e.Err.Error()})

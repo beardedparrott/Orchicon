@@ -1143,7 +1143,17 @@ func (s *askSession) handleLine(ctx context.Context, line []byte) {
 			// semantics), which would leave the monitor blind to a tool at work and drop
 			// it to the shorter no-tool window. `tool_part` (as the native adapter
 			// emits) re-opens it; `tool_result` below closes it.
-			s.busEmit(scheduler.SessionEvent{Kind: "tool_part", Type: "tool", Text: tu.Name})
+			//
+			// THE CALL ID TRAVELS WITH IT, because the resolution half pairs on it:
+			// closeToolID only closes the open call when the tool_result carries the SAME
+			// id. An id-less start would leave a resolved call looking open for the whole
+			// no-progress window.
+			s.busEmit(scheduler.SessionEvent{
+				Kind:       "tool_part",
+				Type:       "tool",
+				Text:       tu.Name,
+				ToolCallID: tu.ID,
+			})
 		}
 
 	case "user":
