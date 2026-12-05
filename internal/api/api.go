@@ -147,6 +147,16 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 	projSvc := project.New(deps.Pool, deps.Log, deps.Subscriber)
 	mux.Handle(apiv1connect.NewProjectServiceHandler(projSvc, interceptorOpt))
 
+	// Designer Mode media surfaces (this run). Both are plain http.Handlers mounted on the SAME
+	// authenticated chain as everything else: publicPaths is an explicit allowlist, so these
+	// /api/v1/... routes require a bearer credential automatically. They do NOT go through the RBAC
+	// interceptor (that is Connect-only), so each checks the entitlement itself — the media handler
+	// checks project:read, the blob handler authorizes on the tenant prefix of the ref.
+	// TUI-EXCLUDED BY DESIGN: neither endpoint is wired into the TUI; a terminal cannot render or
+	// edit sprites/SVG/HTML, which is what these two exist for.
+	mux.Handle("GET /api/v1/projects/{id}/media", projSvc.MediaHandler())
+	mux.Handle("GET /api/v1/blobs/{ref...}", newBlobHandler(deps.BlobStore, deps.Log))
+
 	// CategoryService (first-class categories).
 	catSvc := category.New(deps.Pool, deps.Log)
 	mux.Handle(apiv1connect.NewCategoryServiceHandler(catSvc, interceptorOpt))
@@ -447,7 +457,6 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 	// There is no tenant-only fallback and no anonymous path into tenant-scoped data, and it is the
 	// ONLY handler chain this package returns — there is no outer mux (see the historical note above).
 	h := middleware.ResolveAuth(mux, deps.AuthHandler.Issuer(), deps.AuthHandler.Resolver(), deps.Log)
-	_ = blobstore.ErrNotFound
 	return h
 }
 
