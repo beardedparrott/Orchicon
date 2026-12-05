@@ -28,6 +28,16 @@ service ProjectService {
   // Capped at 2 MiB (truncated=true beyond); binary files (NUL in the first 8 KiB)
   // return is_binary=true and empty content.
   rpc ReadProjectFile(ReadProjectFileRequest) returns (ReadProjectFileResponse);
+  // WriteProjectFile writes text or base64/binary bytes to a regular file
+  // inside project_dir, hard-contained the same way ReadProjectFile is
+  // (contextfiles.ResolveWithin + protectedpath.Roots/StateRoots). The write is
+  // atomic (temp file + rename), refuses .git internals, and emits a
+  // project.file_written audit entry (never the content). Capped at 16 MiB.
+  //
+  // TUI-EXCLUDED BY DESIGN: this exists for Designer Mode, a web/desktop
+  // surface that renders and edits sprites, SVGs, and HTML. A terminal cannot
+  // render those, so no TUI code path calls this — see MediaHandler too.
+  rpc WriteProjectFile(WriteProjectFileRequest) returns (WriteProjectFileResponse);
 }
 
 message CreateProjectResponse {
