@@ -33,6 +33,25 @@ describe("planSave — project assets", () => {
     expect(planSave({ asset: project("a.html"), kind: "html", projectId: "p" })).toMatchObject({ mode: "text" });
   });
 
+  it("redirects a .jpg/.jpeg save to a sibling .png — the editor cannot encode JPEG", () => {
+    // Writing PNG bytes into a file named .jpg would leave the operator a file their own tools
+    // reject, so the save goes to the sibling PNG and the toast names it.
+    expect(planSave({ asset: project("art/hero.jpg"), kind: "pixel", projectId: "p" })).toEqual({
+      ok: true,
+      path: "art/hero.png",
+      mode: "png",
+    });
+    expect(planSave({ asset: project("art/hero.jpeg"), kind: "pixel", projectId: "p" })).toEqual({
+      ok: true,
+      path: "art/hero.png",
+      mode: "png",
+    });
+    // A .png is left alone, and a .jpg text asset (nonsensical, but harmless) is redirected too.
+    expect(planSave({ asset: project("art/hero.png"), kind: "pixel", projectId: "p" })).toMatchObject({
+      path: "art/hero.png",
+    });
+  });
+
   it("routes .aseprite to the sidecar pair", () => {
     // The Designer reads .aseprite but does not write it; it saves the PNG + JSON
     // pair Aseprite imports, and says so.

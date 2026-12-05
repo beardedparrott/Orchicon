@@ -16,6 +16,7 @@ import {
   MarkdownProjectContext,
   type MarkdownProjectValue,
 } from "@/components/markdownProjectContext";
+import type { LineRange } from "@/lib/projectLinks";
 
 // This project sets no vitest `globals`, so @testing-library/react's automatic cleanup never runs;
 // without this the previous test's DOM leaks into the next one's queries.
@@ -149,14 +150,18 @@ describe("Markdown img with a project bound", () => {
   // The project value is shared by every test in this block so the spies accumulate across them —
   // without this, "not.toHaveBeenCalled()" would be disproved by the PREVIOUS test's click.
   beforeEach(() => {
-    project.onOpenFile.mockClear();
-    project.onOpenInDesigner.mockClear();
+    onOpenFile.mockClear();
+    onOpenInDesigner.mockClear();
   });
+  // Held in their own consts, NOT only inside the annotated object: `MarkdownProjectValue` types the
+  // callbacks as plain functions, so `project.onOpenFile.mockClear()` would not compile.
+  const onOpenFile = vi.fn<(path: string, range: LineRange | null) => void>();
+  const onOpenInDesigner = vi.fn<(path: string) => void>();
   const project: MarkdownProjectValue = {
     projectId: "p1",
     projectDir: "/proj",
-    onOpenFile: vi.fn(),
-    onOpenInDesigner: vi.fn(),
+    onOpenFile,
+    onOpenInDesigner,
   };
   const renderWith = (children: string) =>
     render(
@@ -180,14 +185,14 @@ describe("Markdown img with a project bound", () => {
     fireEvent.click(img);
     fireEvent.click(screen.getByTestId("open-in-designer"));
     // The PATH, not the media URL: the Designer's Save writes back to art/hero.png.
-    expect(project.onOpenInDesigner).toHaveBeenCalledWith("art/hero.png");
+    expect(onOpenInDesigner).toHaveBeenCalledWith("art/hero.png");
   });
 
   it("opens an /api/v1/ image's Designer action with the path decoded from its own URL", () => {
     renderWith(`![chart](/api/v1/projects/p1/media?path=art%2Fchart.png)`);
     fireEvent.click(screen.getByAltText("chart"));
     fireEvent.click(screen.getByTestId("open-in-designer"));
-    expect(project.onOpenInDesigner).toHaveBeenCalledWith("art/chart.png");
+    expect(onOpenInDesigner).toHaveBeenCalledWith("art/chart.png");
   });
 
   it("still refuses a file:// image OUTSIDE projectDir — containment is not optional", () => {
@@ -195,7 +200,7 @@ describe("Markdown img with a project bound", () => {
     // browser into a file browser for whatever a model wrote.
     renderWith(`![secret](file:///etc/passwd.png)`);
     expect(screen.queryByTestId("markdown-img-refused")).not.toBeNull();
-    expect(project.onOpenInDesigner).not.toHaveBeenCalled();
+    expect(onOpenInDesigner).not.toHaveBeenCalled();
   });
 
   it("still refuses a javascript: and a ..-escaping image", () => {

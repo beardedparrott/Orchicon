@@ -42,6 +42,23 @@ describe("baseName", () => {
 });
 
 describe("designerKindFor", () => {
+  it("maps .jpg/.jpeg and image/jpeg onto the pixel surface", () => {
+    // The link policy sends .jpg/.jpeg to the Designer, and raster.ts decodes them with the
+    // platform decoder — nothing about the pixel editor is PNG-specific.
+    expect(designerKindFor("art/hero.jpg")).toBe("pixel");
+    expect(designerKindFor("art/hero.jpeg")).toBe("pixel");
+    expect(designerKindFor("art/hero.JPG")).toBe("pixel");
+    // kindForExt takes the EXTENSION only — the mime type is designerKindFor's second job.
+    expect(kindForExt(".jpg")).toBe("pixel");
+    expect(kindForExt("jpeg")).toBe("pixel");
+    expect(designerKindFor("hero.jpg", "image/jpeg")).toBe("pixel");
+  });
+
+  it("lists the jpg extensions among the ones the Designer opens", () => {
+    expect(DESIGNER_EXTS).toContain(".jpg");
+    expect(DESIGNER_EXTS).toContain(".jpeg");
+  });
+
   it("maps every AC4 extension to its surface", () => {
     expect(designerKindFor("a.svg")).toBe("svg");
     expect(designerKindFor("a.html")).toBe("html");

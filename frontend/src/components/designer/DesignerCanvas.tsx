@@ -34,6 +34,22 @@ import { PixelEditor } from "./PixelEditor";
 import { SvgDesigner } from "./SvgDesigner";
 import { useDesignerAsset } from "./useDesignerAsset";
 import { planSave, sidecarPaths } from "./designerSave";
+import {
+  clearDraft,
+  deserializeDoc,
+  loadDraft,
+  saveDraft,
+  serializeDoc,
+} from "./designerDraft";
+
+/**
+ * DRAFT_DEBOUNCE_MS — how long an edit waits before it is written to the draft store.
+ *
+ * 500 ms is the usual "settled" window: long enough that a burst of keystrokes in the SVG source
+ * pane costs one localStorage write rather than one per character, short enough that an operator who
+ * closes the tab immediately after typing still keeps the edit.
+ */
+const DRAFT_DEBOUNCE_MS = 500;
 
 export interface DesignerCanvasProps {
   asset: DesignerAsset | null;
@@ -66,6 +82,38 @@ export function DesignerCanvas({
   const [savePathInput, setSavePathInput] = useState("");
   const [noteOpen, setNoteOpen] = useState(false);
   const [saveAsOpen, setSaveAsOpen] = useState(false);
+  /**
+   * draftActive drives the "Draft (unsaved)" badge. It is true while the working copy holds an edit
+   * the operator has NOT saved — set on the first edit, on a restored draft, and cleared on save or
+   * on "Discard Draft".
+   */
+  const [draftActive, setDraftActive] = useState(false);
+  /**
+   * reloadNonce re-runs the seed effect so "Discard Draft" can re-read the file from disk. Bumping
+   * it is the only way to get the ON-DISK bytes back into a canvas whose parsed key is already set.
+   */
+  const [reloadNonce, setReloadNonce] = useState(0);
+  /**
+   * dirty — the working copy differs from what is on disk. Kept in a REF, not state: it is read by
+   * effects and timers that must see the value NOW, and flipping it must not re-render the canvas
+   * on every keystroke.
+   */
+  const dirtyRef = useRef(false);
+  /**
+   * latest — the working copy as of the most recent render, so `flushDraft` can write it from a
+   * timer or an unmount cleanup that has no access to the current closure's values.
+   */
+  const latestRef = useRef<{
+    key: string | null;
+    projectId: string;
+    path: string;
+    kind: string | null;
+    text: string;
+    doc: SpriteDoc | null;
+  }>({ key: null, projectId: "", path: "", kind: null, text: "", doc: null });
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Keys already told about a full draft store — the notice fires once per asset, not per keystroke. */
+  const quotaNotifiedRef = useRef<Set<string>>(new Set());
   const seededKey = useRef<string | null>(null);
   // The asset whose bytes have ALREADY been turned into a document. Separate from
   // `seededKey` on purpose: the two fire at different times. Seeding happens on the
@@ -86,19 +134,88 @@ export function DesignerCanvas({
   const isText = kind === "svg" || kind === "html";
   const currentText = textDraft ?? (isText ? state.text : "");
 
+  // The working copy, refreshed on every render so a timer or an unmount cleanup can flush it.
+  // Assigned during render (not in an effect) because the effects that read it run after this one.
+  latestRef.current = {
+    key,
+    projectId,
+    path: asset?.source === "project" ? asset.path : "",
+    kind,
+    text: currentText,
+    doc,
+  };
+
+  /**
+   * flushDraft — write the current working copy to the draft store, if it is dirty.
+   *
+   * THE ONLY WRITER IS localStorage: this never calls WriteProjectFile. An unsaved edit is a
+   * suggestion, not a decision, so the file in project_dir is untouched until the operator presses
+   * Save. Called from the debounce timer, from the asset-switch reset (BEFORE the reset wipes the
+   * values), from the pagehide listener, and from unmount.
+   */
+  const flushDraft = useCallback(() => {
+    if (debounceRef.current !== null) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
+    const l = latestRef.current;
+    if (!dirtyRef.current || !l.key || !l.projectId || !l.path) return;
+    const draft =
+      l.kind === "pixel" && l.doc
+        ? ({ kind: "sprite", doc: serializeDoc(l.doc) } as const)
+        : ({ kind: "text", text: l.text } as const);
+    const result = saveDraft(l.projectId, l.path, draft);
+    if (result === "quota" && !quotaNotifiedRef.current.has(l.key)) {
+      quotaNotifiedRef.current.add(l.key);
+      onNotice?.("Draft too large to keep locally — Save to keep your edits.", "info");
+    }
+  }, [onNotice]);
+
+  /** scheduleDraft — debounce a pending flush so a burst of edits costs one write. */
+  const scheduleDraft = useCallback(() => {
+    if (debounceRef.current !== null) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => {
+      debounceRef.current = null;
+      flushDraft();
+    }, DRAFT_DEBOUNCE_MS);
+  }, [flushDraft]);
+
   // (Re)seed the working copy when a DIFFERENT asset is opened. Keyed on the asset
   // key rather than the loaded state, so a refetch of the same file does not drop
   // the operator's unsaved edit.
   useEffect(() => {
     if (!asset || !key) return;
     if (seededKey.current !== key) {
+      // Flush the PREVIOUS asset's working copy FIRST: switching files is exactly when an unsaved
+      // edit is easiest to lose, and everything below resets the values it reads.
+      flushDraft();
       seededKey.current = key;
       parsedKey.current = null;
+      dirtyRef.current = false;
       setTextDraft(null);
       setSavePathInput("");
       setNoteOpen(false);
       setSaveAsOpen(false);
       setDoc(null);
+
+      // Restore THIS file's draft, if one exists. Project assets only: a chat attachment has no
+      // projectId:path identity to file it under, and its edits are never persisted.
+      const path = asset.source === "project" ? asset.path : "";
+      const draft = asset.source === "project" && projectId && path ? loadDraft(projectId, path) : null;
+      if (draft?.kind === "text") {
+        setTextDraft(draft.text);
+        dirtyRef.current = true;
+        setDraftActive(true);
+      } else if (draft?.kind === "sprite") {
+        setDoc(deserializeDoc(draft.doc));
+        // Mark the key parsed so the bytes-arrived branch below does NOT overwrite the restored
+        // document with the on-disk version — that would silently discard the operator's work.
+        parsedKey.current = key;
+        dirtyRef.current = true;
+        setDraftActive(true);
+      } else {
+        setDraftActive(false);
+      }
     }
     // Only a pixel asset is parsed. A text asset's document IS its text, which
     // `useDesignerAsset` hands back decoded; feeding SVG source to `loadDoc` would
@@ -119,23 +236,56 @@ export function DesignerCanvas({
     })
       .then((parsed) => setDoc(parsed))
       .catch(() => setDoc(blankDoc()));
-  }, [asset, key, kind, state.bytes]);
+  }, [asset, key, kind, state.bytes, projectId, flushDraft, reloadNonce]);
 
   const handleText = useCallback(
     (next: string) => {
       setTextDraft(next);
+      latestRef.current.text = next;
+      if (asset?.source === "project" && projectId) {
+        dirtyRef.current = true;
+        setDraftActive(true);
+        scheduleDraft();
+      }
       if (asset?.source === "project" && onTextChange) onTextChange(asset.path, next);
     },
-    [asset, onTextChange],
+    [asset, onTextChange, projectId, scheduleDraft],
   );
 
   const handleDoc = useCallback(
     (next: SpriteDoc) => {
       setDoc(next);
+      latestRef.current.doc = next;
+      if (asset?.source === "project" && projectId) {
+        dirtyRef.current = true;
+        setDraftActive(true);
+        scheduleDraft();
+      }
       if (asset?.source === "project" && onDocChange) onDocChange(asset.path, next);
     },
-    [asset, onDocChange],
+    [asset, onDocChange, projectId, scheduleDraft],
   );
+
+  /**
+   * discardDraft — throw the draft away and show the file as it is on disk.
+   *
+   * Bumping `reloadNonce` re-runs the seed effect, and clearing `parsedKey` lets the pixel bytes be
+   * parsed again; without both, a discarded sprite would keep showing the discarded pixels.
+   */
+  const discardDraft = useCallback(() => {
+    if (debounceRef.current !== null) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
+    if (asset?.source === "project" && asset.path && projectId) clearDraft(projectId, asset.path);
+    quotaNotifiedRef.current.delete(asset ? assetKey(asset) : "");
+    dirtyRef.current = false;
+    setTextDraft(null);
+    setDoc(null);
+    parsedKey.current = null;
+    setDraftActive(false);
+    setReloadNonce((n) => n + 1);
+  }, [asset, projectId]);
 
   // ---- export / save ----------------------------------------------------
 
@@ -258,6 +408,11 @@ export function DesignerCanvas({
           createParents: true,
         });
       }
+      // The save IS the operator's decision, so the draft that stood in for it is now stale: drop
+      // it and clear the badge. Leaving it would restore over the file they just wrote.
+      clearDraft(projectId, plan.path);
+      dirtyRef.current = false;
+      setDraftActive(false);
       onNotice?.(`Saved ${plan.path}`, "success");
     } catch (err) {
       onNotice?.(err instanceof Error ? err.message : "The edit could not be saved.", "error");
@@ -275,6 +430,21 @@ export function DesignerCanvas({
     onNotice,
     write,
   ]);
+
+  // Flush a pending draft when the tab is hidden or closed. `pagehide` is the reliable one on
+  // mobile Safari (where `beforeunload` does not fire); `beforeunload` covers a desktop reload.
+  useEffect(() => {
+    const onLeave = () => flushDraft();
+    window.addEventListener("pagehide", onLeave);
+    window.addEventListener("beforeunload", onLeave);
+    return () => {
+      window.removeEventListener("pagehide", onLeave);
+      window.removeEventListener("beforeunload", onLeave);
+      // Closing the pane or unmounting the Designer is a "switching away" — the last chance to
+      // keep an edit the debounce timer has not written yet.
+      flushDraft();
+    };
+  }, [flushDraft]);
 
   // Cmd/Ctrl+S saves, but ONLY while the Designer has focus: a global handler
   // would hijack the browser's own save on every page.
@@ -368,6 +538,26 @@ export function DesignerCanvas({
         )}
 
         <div className="ml-auto flex items-center gap-1">
+          {draftActive && (
+            <>
+              <span
+                data-testid="designer-draft-badge"
+                className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300"
+                title="This edit is kept in your browser only. The file in project_dir is unchanged until you press Save."
+              >
+                Draft (unsaved)
+              </span>
+              <button
+                type="button"
+                onClick={discardDraft}
+                data-testid="designer-discard-draft"
+                title="Throw away the draft and show the saved file"
+                className="rounded px-1.5 py-0.5 text-[10px] text-muted-foreground underline underline-offset-2 hover:bg-accent hover:text-foreground"
+              >
+                Discard Draft
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={() => setSaveAsOpen((v) => !v)}

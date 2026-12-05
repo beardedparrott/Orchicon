@@ -12,12 +12,22 @@
 
 export type DesignerKind = "html" | "svg" | "pixel";
 
-/** Every extension the Designer can open, lower-case and dotted. */
+/**
+ * Every extension the Designer can open, lower-case and dotted.
+ *
+ * `.jpg`/`.jpeg` are HERE because the Designer's link policy sends them to this surface (see
+ * lib/projectLinks.ts DESIGNER_LINK_EXTS) and `raster.ts` decodes them through the platform's own
+ * image decoder — nothing about the pixel editor is PNG-specific. They are NOT written back as JPEG:
+ * the editor holds RGBA and encodes PNG, so `designerSave.planSave` redirects a `.jpg` save to a
+ * sibling `.png` rather than writing PNG bytes into a `.jpg`.
+ */
 export const DESIGNER_EXTS = [
   ".svg",
   ".html",
   ".htm",
   ".png",
+  ".jpg",
+  ".jpeg",
   ".gif",
   ".webp",
   ".aseprite",
@@ -29,6 +39,8 @@ const EXT_TO_KIND: Record<string, DesignerKind> = {
   ".html": "html",
   ".htm": "html",
   ".png": "pixel",
+  ".jpg": "pixel",
+  ".jpeg": "pixel",
   ".gif": "pixel",
   ".webp": "pixel",
   ".aseprite": "pixel",
@@ -40,6 +52,7 @@ const MIME_TO_KIND: Record<string, DesignerKind> = {
   "text/html": "html",
   "application/xhtml+xml": "html",
   "image/png": "pixel",
+  "image/jpeg": "pixel",
   "image/gif": "pixel",
   "image/webp": "pixel",
 };
