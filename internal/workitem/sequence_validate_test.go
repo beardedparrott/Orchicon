@@ -13,6 +13,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/db"
 	"github.com/beardedparrott/orchicon/internal/domain"
 	"github.com/beardedparrott/orchicon/internal/tenant"
+	"github.com/beardedparrott/orchicon/internal/workflow"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -737,4 +738,111 @@ func TestCreateScheduledWithoutWorkflowRejectedDB(t *testing.T) {
 	if got := bound.Msg.WorkItem.Status; got != apiv1.WorkItemStatus_WORK_ITEM_STATUS_SCHEDULED {
 		t.Fatalf("status = %v, want scheduled", got)
 	}
+}
+
+// TestControlSequenceRestartLeafAfterAbortDB (AC1) drives the real abort path: AbortRunInTx leaves
+// work_items.workflow_run_id pointing at the aborted run and the item failed, and a leaf RESTART
+// must be accepted anyway — only a LIVE (pending/running/paused) run may refuse it.
+func TestControlSequenceRestartLeafAfterAbortDB(t *testing.T) {
+	pool := validateParentTestPool(t)
+	ctx := tenant.WithID(context.Background(), validateParentTestTenant)
+	projID := validateParentProject(t, ctx, pool)
+	svc := New(pool, slog.New(slog.NewTextHandler(os.Stderr, nil)))
+	wf := seedPublishedWorkflowForTest(t, pool, projID, true)
+	leaf := createSequenceItem(t, pool, projID, domain.WorkItemKindTask, "Abort Leaf", nil, &wf, nil)
+
+	// Seed a run bound to the leaf and stamp it on the item.
+	now := time.Now().UTC()
+	ttx, err := pool.BeginTenantTx(ctx, validateParentTestTenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := db.CreateWorkflowRun(ctx, ttx.Tx, db.WorkflowRunRow{
+		ID: db.NewID(), TenantID: validateParentTestTenant,
+		WorkflowID: wf, WorkflowVersion: 1, ProjectID: projID,
+		Status: domain.WorkflowRunRunning, WorkItemID: leaf.ID,
+		RunContext: []byte("{}"), StartedAt: &now,
+	})
+	if err != nil {
+		t.Fatalf("create workflow run: %v", err)
+	}
+	if err := ttx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	setSequenceWorkItemField(t, pool, leaf.ID, func(f *db.UpdateWorkItemFields) {
+		rid := run.ID
+		status := domain.WorkItemRunning
+		f.WorkflowRunID = &rid
+		f.Status = &status
+	})
+
+	t.Run("running run blocks RESTART", func(t *testing.T) {
+		_, err := svc.ControlSequence(ctx, connect.NewRequest(&apiv1.ControlSequenceRequest{
+			Id: leaf.ID, Action: apiv1.SequenceAction_SEQUENCE_ACTION_RESTART,
+		}))
+		if err == nil || connect.CodeOf(err) != connect.CodeFailedPrecondition {
+			t.Fatalf("want FailedPrecondition while the bound run is running, got %v", err)
+		}
+	})
+
+	// Abort the run through the exact path the product uses.
+	atx, err := pool.BeginTenantTx(ctx, validateParentTestTenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workflow.AbortRunInTx(ctx, atx.Tx, validateParentTestTenant, run.ID, domain.WorkItemFailed); err != nil {
+		atx.Rollback(ctx)
+		t.Fatalf("AbortRunInTx: %v", err)
+	}
+	if err := atx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// The precondition AC1 names: the item still carries the aborted run's id.
+	gtx, err := pool.BeginTenantTx(ctx, validateParentTestTenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := db.GetWorkItem(ctx, gtx.Tx, validateParentTestTenant, leaf.ID)
+	gtx.Rollback(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.WorkflowRunID != run.ID {
+		t.Fatalf("workflow_run_id = %q, want the aborted run %q (the stale pointer this test is about)", after.WorkflowRunID, run.ID)
+	}
+	if after.Status != domain.WorkItemFailed {
+		t.Fatalf("status = %q, want %q after abort", after.Status, domain.WorkItemFailed)
+	}
+
+	var started []string
+	svc.SetStartWorkflowStarter(func(_ context.Context, _, _, _, wiID string) error {
+		started = append(started, wiID)
+		return nil
+	})
+	if _, err := svc.ControlSequence(ctx, connect.NewRequest(&apiv1.ControlSequenceRequest{
+		Id: leaf.ID, Action: apiv1.SequenceAction_SEQUENCE_ACTION_RESTART,
+	})); err != nil {
+		t.Fatalf("RESTART after abort must succeed, got %v", err)
+	}
+	if len(started) != 1 || started[0] != leaf.ID {
+		t.Fatalf("start starter received %v, want [%s]", started, leaf.ID)
+	}
+
+	t.Run("missing run does not block", func(t *testing.T) {
+		ghost := "run-" + db.NewID()
+		setSequenceWorkItemField(t, pool, leaf.ID, func(f *db.UpdateWorkItemFields) {
+			rid := ghost
+			f.WorkflowRunID = &rid
+		})
+		started = nil
+		if _, err := svc.ControlSequence(ctx, connect.NewRequest(&apiv1.ControlSequenceRequest{
+			Id: leaf.ID, Action: apiv1.SequenceAction_SEQUENCE_ACTION_RESTART,
+		})); err != nil {
+			t.Fatalf("RESTART with a stale pointer to a deleted run must succeed, got %v", err)
+		}
+		if len(started) != 1 || started[0] != leaf.ID {
+			t.Fatalf("start starter received %v, want [%s]", started, leaf.ID)
+		}
+	})
 }

@@ -434,7 +434,9 @@ function RunViewInner({ workflowId, runId }: { workflowId: string; runId: string
               Graph
             </Button>
           </div>
-          {run.status === 4 && (
+          {/* ABORTED is retryable server-side too: retryFailedRunInner (internal/workflow/run_control.go)
+              accepts both WorkflowRunFailed and WorkflowRunAborted. */}
+          {(run.status === WorkflowRunStatus.FAILED || run.status === WorkflowRunStatus.ABORTED) && (
             <Button
               variant="outline"
               onClick={() => retryFailed.mutateAsync({ runId })}
