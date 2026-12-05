@@ -2,11 +2,14 @@ package orchicon
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/beardedparrott/orchicon/internal/scheduler"
 )
 
 // OpenAICompatClient is the native Chat Completions wire client (D4): SSE streaming, tool_calls
@@ -91,6 +94,29 @@ type oaRequest struct {
 	Reasoning       string           `json:"reasoning,omitempty"`
 }
 
+// oaPart is one element of a multimodal OpenAI-compat content array. It used to be declared inside the
+// user-image branch of buildOpenAIRequest; it is now package-level so the user-image path and the
+// tool-result-image path share ONE shape (and so the URL is a named type rather than an anonymous struct
+// inlined twice).
+type oaPart struct {
+	Type     string      `json:"type"`
+	Text     string      `json:"text,omitempty"`
+	ImageURL *oaImageURL `json:"image_url,omitempty"`
+}
+
+// oaImageURL is the image_url element of an oaPart.
+type oaImageURL struct {
+	URL string `json:"url"`
+}
+
+// imageDataURL renders raw bytes as the data: URL the OpenAI-compat image_url part expects.
+func imageDataURL(mime string, data []byte) string {
+	if mime == "" {
+		mime = "image/png"
+	}
+	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
+}
+
 type oaStreamOptions struct {
 	IncludeUsage bool `json:"include_usage"`
 }
@@ -160,13 +186,34 @@ func buildOpenAIRequest(req TurnRequest, q Quirks) oaRequest {
 	for _, m := range req.Messages {
 		switch m.Role {
 		case RoleTool:
+			var imgs []oaPart
 			for _, c := range m.Content {
-				if c.ToolResult != nil {
-					or.Messages = append(or.Messages, oaMsg{
-						Role: "tool", ToolCallID: c.ToolResult.ToolCallID,
-						Content: c.ToolResult.Content, Name: toolNameForID(req, c.ToolResult.ToolCallID),
-					})
+				if c.ToolResult == nil {
+					continue
 				}
+				or.Messages = append(or.Messages, oaMsg{
+					Role: "tool", ToolCallID: c.ToolResult.ToolCallID,
+					Content: c.ToolResult.Content, Name: toolNameForID(req, c.ToolResult.ToolCallID),
+				})
+				for _, img := range c.ToolResult.Images {
+					if len(img.Data) == 0 || !scheduler.IsImageMIME(img.MimeType) {
+						continue
+					}
+					imgs = append(imgs, oaPart{Type: "image_url", ImageURL: &oaImageURL{URL: imageDataURL(img.MimeType, img.Data)}})
+				}
+			}
+			if len(imgs) > 0 {
+				// A `tool` message's content is a bare STRING, so an image cannot ride it. Anthropic expresses
+				// a tool image as a tool_result content array; the OpenAI-compat schema has no such thing, so
+				// the images go in ONE synthetic user message AFTER the tool results — the documented way to
+				// feed a tool's image back to a vision model. The `[image: name]` placeholder left in the tool
+				// result text is what ties a picture to the call that produced it.
+				//
+				// No capability gate here: OpenAICompatClient.Capabilities reports ImageInput:true (as does
+				// the Anthropic client) and buildOpenAIRequest receives no capability input. A profile that
+				// truly cannot take images must thread that through Quirks before this line grows a condition.
+				header := oaPart{Type: "text", Text: "Images returned by the tool call(s) above:"}
+				or.Messages = append(or.Messages, oaMsg{Role: "user", Content: append([]oaPart{header}, imgs...)})
 			}
 		case RoleAssistant:
 			om := oaMsg{Role: "assistant"}
@@ -199,22 +246,13 @@ func buildOpenAIRequest(req TurnRequest, q Quirks) oaRequest {
 				}
 			}
 			if hasImage {
-				type oaPart struct {
-					Type     string `json:"type"`
-					Text     string `json:"text,omitempty"`
-					ImageURL *struct {
-						URL string `json:"url"`
-					} `json:"image_url,omitempty"`
-				}
 				parts := []oaPart{}
 				for _, c := range m.Content {
 					switch {
 					case c.Text != nil:
 						parts = append(parts, oaPart{Type: "text", Text: *c.Text})
 					case c.Image != nil:
-						parts = append(parts, oaPart{Type: "image_url", ImageURL: &struct {
-							URL string `json:"url"`
-						}{URL: *c.Image}})
+						parts = append(parts, oaPart{Type: "image_url", ImageURL: &oaImageURL{URL: *c.Image}})
 					}
 				}
 				or.Messages = append(or.Messages, oaMsg{Role: "user", Content: parts})

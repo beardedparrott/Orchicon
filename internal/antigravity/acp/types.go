@@ -349,10 +349,16 @@ type ContentBlock struct {
 }
 
 // EmbeddedResource is ACP's embeddedContext resource: a URI plus its text.
+//
+// Blob is the RAW base64 of a binary resource's bytes (an image a tool produced). It is separate from
+// Text because a resource that carries bytes has no meaningful Text, and decoding one into Text would put
+// megabytes of base64 in a string field that every consumer treats as prose. Only the Ask media path reads
+// it; the worker transcript ignores it.
 type EmbeddedResource struct {
 	URI      string `json:"uri"`
 	Text     string `json:"text,omitempty"`
 	MimeType string `json:"mimeType,omitempty"`
+	Blob     string `json:"blob,omitempty"`
 }
 
 // TextBlock is a plain text prompt block.

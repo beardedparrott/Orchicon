@@ -64,8 +64,8 @@ func TestAFastToolIsReturnedUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a fast tool returned an error: %v", err)
 	}
-	if out != "the tool's own output" {
-		t.Fatalf("the tool's output was altered: %q", out)
+	if out.Text != "the tool's own output" {
+		t.Fatalf("the tool's output was altered: %q", out.Text)
 	}
 }
 

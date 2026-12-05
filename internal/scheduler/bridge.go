@@ -354,6 +354,13 @@ type SessionEvent struct {
 	ArgsJSON   string
 	Output     string
 	IsError    bool
+	// Media carries image output produced by the tool or turn (an MCP ImageContent, an Anthropic image
+	// block, an OpenCode `data:` file part, an ACP image content block). ToolCallID associates it with
+	// the tool result it came from when there is one; an opencode `part`/`file` event carries it without
+	// one. Output stays TEXT (with a `[image: name]` placeholder where an item was extracted) — bytes
+	// ride here, never inside Output, because events are passed in-process and a 10 MiB PNG in a
+	// string field is both a copy and an unbounded context cost.
+	Media []ChatAttachment
 	// --- Typed consent fields (Kind "permission") ---
 	Tool      string
 	Command   string
