@@ -100,11 +100,17 @@ func (f *fakeSessionClient) Subscribe(ctx context.Context, conversationID string
 		f.mu.Unlock()
 		return nil, errors.New("serve not reachable")
 	}
-	f.mu.Unlock()
 	if f.subscribeErr != nil {
+		f.mu.Unlock()
 		return nil, f.subscribeErr
 	}
 	// Reuse the live subscription (existing turn tests feed the stream the turn is draining).
+	//
+	// THE SWAP IS UNDER THE SAME LOCK closeLiveSub reads it under: a test that drops the subscription
+	// while the turn is being collected (TestCollectConversationReplyReattachIsBounded) races an
+	// unguarded re-subscribe here, which -race flags as a data race on the fake itself. The lock is
+	// STILL HELD from the serveDownFails check above (one Lock, one Unlock on every path).
+	defer f.mu.Unlock()
 	if f.sub == nil || isClosed(f.sub.done) {
 		f.sub = newFakeBusSub()
 		f.sbus = opencode.NewSessionBusFromSub(f.sub)

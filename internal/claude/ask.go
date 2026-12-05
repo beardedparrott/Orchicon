@@ -142,6 +142,10 @@ type askSession struct {
 	seeded  bool                   // whether the system prompt has been sent
 	// lastCtx is the latest request's context occupancy in tokens (see ask_usage.go); reset each turn.
 	lastCtx int64
+	// openTurns is how many user turns have been written to the LIVE child and not yet answered by a
+	// `result`. It is what lets prepareAskTurn recognise "a respawn now would kill the turn the
+	// operator is waiting on" and DEFER the project/MCP respawn to the next turn instead.
+	openTurns int
 
 	// liveCtx/liveCancel own the CHILD's lifetime, which is NOT the turn's.
 	liveCtx    context.Context
@@ -349,14 +353,27 @@ func (b *Bridge) prepareAskTurn(ctx context.Context, conversationID, sessionID, 
 		s.tenantID = tid
 		s.mu.Unlock()
 	}
+	// NEVER RESPAWN UNDER A RUNNING TURN. An interjection or a stall nudge reaches prepareAskTurn
+	// on the LIVE child; retiring it there would silently kill the operator's running turn. A
+	// change is therefore DEFERRED: s.projectID stays as it was, which is exactly what makes the
+	// NEXT turn re-detect the change and respawn then.
+	busy := s.turnOpen()
+
 	// The conversation's PROJECT, from the SAME stamped scope the native adapter reads
 	// (askmode.ConversationScope, stamped by askorchicon before dispatch).
 	if pid := askmode.ConversationScopeFromContext(ctx).ProjectID; strings.TrimSpace(pid) != "" {
 		s.mu.Lock()
 		changed := s.projectID != pid
-		s.projectID = pid
+		if changed && !busy {
+			s.projectID = pid
+		}
 		s.mu.Unlock()
-		if changed {
+		switch {
+		case !changed:
+		case busy:
+			slog.Default().Info("claude ask: the conversation's project changed mid-turn — the respawn is deferred to the next turn",
+				"conversation", conversationID, "project", pid)
+		default:
 			// THE CHILD'S MCP SET IS FIXED AT SPAWN.
 			slog.Default().Info("claude ask: the conversation's project changed — respawning to apply its MCP set",
 				"conversation", conversationID, "project", pid)
@@ -368,10 +385,16 @@ func (b *Bridge) prepareAskTurn(ctx context.Context, conversationID, sessionID, 
 	}
 	// AND A CHANGE THAT DID NOT COME FROM THE PROJECT: a server added to the conversation (or the
 	// project) since the live child was launched.
-	if s.sessionMCPStale() {
-		slog.Default().Info("claude ask: the conversation's MCP set changed — respawning the child to apply it",
-			"conversation", conversationID)
-		s.retireChild()
+	if stale := s.sessionMCPStale(); stale {
+		switch busy {
+		case true:
+			slog.Default().Info("claude ask: the conversation's MCP set changed mid-turn — the respawn is deferred to the next turn",
+				"conversation", conversationID)
+		default:
+			slog.Default().Info("claude ask: the conversation's MCP set changed — respawning the child to apply it",
+				"conversation", conversationID)
+			s.retireChild()
+		}
 	}
 
 	if err := s.ensureRunning(ctx); err != nil {
@@ -766,6 +789,9 @@ func (s *askSession) writeUserTurn(system string, content []map[string]any) erro
 	slog.Default().Info("claude ask: turn written to the child", "conversation", s.convID, "seeded", !seeded, "blocks", len(blocks))
 	s.mu.Lock()
 	s.seeded = true
+	// THE CHILD NOW OWES US A TURN: count it, so a later prepareAskTurn does not retire the child out
+	// from under the turn it is answering (an interjection or a stall nudge sends mid-turn).
+	s.openTurns++
 	s.mu.Unlock()
 	return nil
 }
@@ -939,6 +965,15 @@ func (s *askSession) teardown() {
 	s.stopConsentSocket()
 }
 
+// turnOpen reports whether the LIVE child has a user turn it has not answered with a `result` yet.
+// prepareAskTurn uses it to defer a project/MCP respawn instead of retiring the child that is
+// answering the turn an interjection or a nudge just wrote to it.
+func (s *askSession) turnOpen() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.openTurns > 0 && s.alive && s.proc != nil
+}
+
 // retireChild retires ONLY the current child process, its live context, and the per-turn
 // tool/pending tables — and NEVER the bus. A prepareAskTurn respawn needs exactly that: the
 // collector has already Subscribe'd (taking the bus BY VALUE) and must keep receiving the new
@@ -955,6 +990,8 @@ func (s *askSession) retireChild() {
 	s.retired = nil
 	s.tools = make(map[string]askToolCall)
 	s.pending = make(map[string]struct{})
+	// THE RETIRED CHILD OWES NO TURNS: the replacement starts clean.
+	s.openTurns = 0
 	s.mu.Unlock()
 	if retired == nil {
 		return
@@ -1002,6 +1039,8 @@ func (s *askSession) readLoop(ctx context.Context, proc ProcSession, bus *askBus
 		if s.proc == proc {
 			s.proc = nil
 			s.alive = false
+			// THIS CHILD IS GONE: every turn written to it can no longer be answered.
+			s.openTurns = 0
 		}
 		s.mu.Unlock()
 	}()
@@ -1186,6 +1225,10 @@ func (s *askSession) handleLine(ctx context.Context, line []byte) {
 		}
 		s.mu.Lock()
 		s.pending = make(map[string]struct{})
+		// THE CHILD ANSWERED A TURN, so the next prepareAskTurn may retire it.
+		if s.openTurns > 0 {
+			s.openTurns--
+		}
 		s.mu.Unlock()
 	}
 }
