@@ -242,7 +242,13 @@ export function useWriteProjectFile() {
     mutationFn: async (input: {
       id: string;
       path: string;
-      content: Uint8Array;
+      // Narrowed to Uint8Array<ArrayBuffer> to match the generated
+      // WriteProjectFileRequest.content field: proto3 bytes maps to the
+      // ArrayBuffer-backed view, and a Uint8Array<ArrayBufferLike> (which
+      // may be SharedArrayBuffer-backed) is not assignable to it. Callers
+      // that only have a wide view should copy it into a fresh ArrayBuffer
+      // (e.g. new Uint8Array(buf.slice())) rather than widen this signature.
+      content: Uint8Array<ArrayBuffer>;
       createParents?: boolean;
     }): Promise<WriteProjectFileResponse> =>
       projectClient.writeProjectFile({
