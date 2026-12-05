@@ -30,6 +30,8 @@ import {
   normaliseLayout,
   readLayout,
   resizeTarget,
+  separatorPairs,
+  showPaneAction,
   visiblePanes,
   writeLayout,
   type WorkspaceLayout,
@@ -202,6 +204,74 @@ describe("fill pane and resize clamping", () => {
     const l = openOf("files", "chat");
     expect(maxWidthFor(l, "files", 0)).toBe(Number.POSITIVE_INFINITY);
     expect(layoutReducer(l, { type: "resize", id: "files", width: 500, containerWidth: 0 }).widths.files).toBe(500);
+  });
+});
+
+describe("separatorPairs — one handle per gap in the row that is DRAWN", () => {
+  it("pairs each pane with its right neighbour, in render order", () => {
+    expect(separatorPairs(["files", "chat", "conversations"])).toEqual([
+      { leftId: "files", rightId: "chat", index: 1 },
+      { leftId: "chat", rightId: "conversations", index: 2 },
+    ]);
+  });
+
+  it("has no handle for a single pane, or for none", () => {
+    expect(separatorPairs([])).toEqual([]);
+    expect(separatorPairs(["chat"])).toEqual([]);
+  });
+
+  it("FOLLOWS A REORDER: the pairs are the row's adjacencies, not the bar's", () => {
+    // THE REGRESSION THIS GUARDS. A route that names a pair at a call site — ("chat",
+    // "conversations") — keeps rendering that handle after the operator swaps the two panes, so the
+    // handle sits between panes that are no longer adjacent; and once either pane leaves the row the
+    // helper returns null and the handle DISAPPEARS. With chat moved first, every handle went.
+    const l = openOf("files", "chat", "conversations");
+    const swapped = layoutReducer(l, { type: "move", id: "chat", dir: 1 });
+    const after = visiblePanes(swapped);
+    expect(after).toEqual(["files", "conversations", "chat"]);
+
+    const pairs = separatorPairs(after);
+    // One handle per gap — exactly right, whatever the order now says.
+    expect(pairs).toHaveLength(after.length - 1);
+    for (const pair of pairs) {
+      expect(after.indexOf(pair.rightId) - after.indexOf(pair.leftId)).toBe(1);
+    }
+    // The pair the old hardcoded call site would have rendered is no longer a real adjacency.
+    expect(pairs.some((p) => p.leftId === "chat" && p.rightId === "conversations")).toBe(false);
+  });
+
+  it("drops the handle of a pane that closed, keeping the gap it leaves", () => {
+    const l = openOf("files", "chat", "conversations");
+    const closed = layoutReducer(l, { type: "close", id: "chat" });
+    expect(separatorPairs(visiblePanes(closed))).toEqual([
+      { leftId: "files", rightId: "conversations", index: 1 },
+    ]);
+  });
+
+  it("is empty in narrow mode, where the row is one pane wide", () => {
+    // Four panes open, one drawn: there is no on-screen gap for a handle to sit in.
+    const l = openOf("files", "chat", "conversations");
+    expect(separatorPairs([l.active])).toEqual([]);
+  });
+
+  it("indexes from 1, so cssOrder 2i-1 lands a handle immediately before its pane", () => {
+    const pairs = separatorPairs(["files", "chat", "diffs", "designer"]);
+    expect(pairs.map((p) => p.index * 2 - 1)).toEqual([1, 3, 5]);
+  });
+});
+
+describe("showPaneAction — a click that is visible on a phone", () => {
+  it("only opens above 768px, where every open pane is on screen at once", () => {
+    expect(showPaneAction("designer", false)).toEqual({ type: "open", id: "designer" });
+  });
+
+  it("ACTIVATES below 768px, where the row draws the active pane alone", () => {
+    // A bare `open` here opens a pane the narrow row is not drawing: the bar lights up, nothing
+    // changes on screen, and the click reads as dead.
+    expect(showPaneAction("designer", true)).toEqual({ type: "setActive", id: "designer" });
+    const l = layoutReducer(openOf("chat"), showPaneAction("files", true));
+    expect(l.active).toBe("files");
+    expect(l.open.files).toBe(true);
   });
 });
 

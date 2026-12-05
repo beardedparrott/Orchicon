@@ -88,7 +88,27 @@ describe("panes are placed by CSS order and separated by a real handle", () => {
   it("puts a separator between ADJACENT visible panes, keyed by the pair", () => {
     expect(ask).toContain("<PaneSeparator");
     expect(ask).toContain("cssOrder={i * 2 - 1}");
-    expect(ask).toMatch(/separatorBetween\(visible\[0\][^)]*\)/);
+    // The pairs are DERIVED from the row's own pane list. See the next test for why a pair named at
+    // a call site is the defect this replaces.
+    expect(ask).toContain("separatorPairs(rowPanes)");
+    expect(ask).toContain("{rowPairs.map((pair) => separatorFor(pair))}");
+  });
+
+  it("derives the separators from the row, never from hardcoded pane pairs", () => {
+    // REGRESSION (PR review, AC1): the handles used to be four call sites naming pairs —
+    // separatorBetween(visible[0] ?? "files", "chat"), ("chat", "conversations"),
+    // ("conversations", "designer"), ("designer", "diffs"). The helper began
+    // `const i = visible.indexOf(rightId); if (i <= 0) return null;`, so ONE reorder (chat moved to
+    // the row's first position) made every handle return null and the row lost resizing entirely;
+    // and a pair whose left pane had moved away drew a handle in a gap it was not between.
+    expect(ask).not.toContain("separatorBetween(");
+    expect(ask).not.toMatch(/separatorFor\(\s*"[a-z]+"/);
+    // The pair list is derived from what the row ACTUALLY DRAWS — one pane below 768px, so no
+    // handle is drawn for a pane the operator cannot see.
+    expect(ask).toContain("const rowPanes = useMemo<PaneId[]>");
+    expect(ask).toContain(
+      "narrow ? (showPane(workspace.active) ? [workspace.active] : []) : visible",
+    );
   });
 
   it("clamps every separator against the ROW it is a child of", () => {
@@ -102,7 +122,7 @@ describe("panes are placed by CSS order and separated by a real handle", () => {
     expect(ask).toContain("maxWidthFor(workspace, target.id, rowWidth)");
     // And the separator itself is rendered once per adjacent pair, not once per pane.
     expect(ask).toContain("<PaneSeparator");
-    expect(ask).toContain("const separatorBetween = (leftId: PaneId, rightId: PaneId)");
+    expect(ask).toContain("const separatorFor = (pair: SeparatorPair) => {");
   });
 
   it("takes the fill pane's own width from the layout, not from state", () => {
@@ -130,7 +150,10 @@ describe("the row's states", () => {
     // A blank page with no affordance reads as a broken app rather than a closed workspace.
     expect(ask).toContain("visible.length === 0 && (");
     expect(ask).toContain('data-testid="workspace-empty"');
-    expect(ask).toContain('workspaceDispatch({ type: "open", id: "chat" })');
+    // Through showPaneAction: with every pane closed, `active` still names one that is now closed,
+    // so a bare `open` would reopen Chat while a narrow row keeps drawing nothing — the way back
+    // would be a no-op on a phone.
+    expect(ask).toContain('workspaceDispatch(showPaneAction("chat", narrow))');
   });
 
   it("shows exactly one pane below 768px and every open pane above it", () => {
@@ -144,7 +167,20 @@ describe("the opening the AC describes", () => {
     // it rather than re-implementing a close-then-open.
     expect(ask).toContain("claimDesignerAutoOpen(");
     expect(ask).not.toContain('setWorkbenchOpen(false)');
-    expect(ask).toContain('workspaceDispatch({ type: "open", id: "designer" })');
+    // The claim's own result is dispatched as `autoOpenDesigner` — the action that opens the
+    // Designer AND makes it the active pane below 768px. A bare `open` there opens a pane the narrow
+    // row is not drawing, so the AC's "auto-open Designer" would be invisible on a phone.
+    expect(ask).toContain('workspaceDispatch({ type: "autoOpenDesigner", narrow })');
+  });
+
+  it("shows a pane it opens, on narrow and wide screens alike", () => {
+    // Every "show me this pane" call site goes through showPaneAction, so none of them can forget
+    // that below 768px the row draws only the ACTIVE pane. The two bare `open` dispatches are the
+    // defect this replaces, so they are asserted absent rather than merely unreferenced.
+    expect(ask).toContain("showPaneAction(");
+    expect(ask).not.toContain('workspaceDispatch({ type: "open", id: "designer" })');
+    expect(ask).not.toContain('workspaceDispatch({ type: "open", id: "files" })');
+    expect(ask).not.toContain('workspaceDispatch({ type: "open", id: "chat" })');
   });
 
   it("MOD+SHIFT+E toggles the File View + Chat pair rather than one rail", () => {

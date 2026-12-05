@@ -170,8 +170,11 @@ import {
   maxWidthFor,
   minWidthFor,
   resizeTarget,
+  separatorPairs,
+  showPaneAction,
   visiblePanes,
   type PaneId,
+  type SeparatorPair,
 } from "@/components/workbench/workspaceLayout";
 import { useWorkspaceLayout } from "@/components/workbench/useWorkspaceLayout";
 import { DesignerCanvas } from "@/components/designer/DesignerCanvas";
@@ -2381,7 +2384,10 @@ function AskOrchiconPage() {
       narrow,
     );
     if (claim.claimed !== autoOpenClaim) setAutoOpenClaim(claim.claimed);
-    if (claim.layout !== workspace) workspaceDispatch({ type: "open", id: "designer" });
+    // THE NARROW RULE GOES WITH THE CLAIM: the reducer's `autoOpenDesigner` opens the Designer AND,
+    // below 768px, makes it the active pane — where a bare `open` would open a pane the row is not
+    // drawing, and the operator would see nothing happen after a finished turn.
+    if (claim.layout !== workspace) workspaceDispatch({ type: "autoOpenDesigner", narrow });
   }, [autoOpen.open, autoOpen.asset, workspace, autoOpenClaim, narrow, workspaceDispatch]);
 
   /**
@@ -2394,9 +2400,11 @@ function AskOrchiconPage() {
     (path: string) => {
       if (!effectiveProjectId) return;
       setManualAsset({ source: "project", projectId: effectiveProjectId, path });
-      workspaceDispatch({ type: "open", id: "designer" });
+      // showPaneAction, not a bare `open`: below 768px the row draws one pane, so the Designer has
+      // to become the ACTIVE pane for this click to be visible at all.
+      workspaceDispatch(showPaneAction("designer", narrow));
     },
-    [effectiveProjectId, workspaceDispatch],
+    [effectiveProjectId, narrow, workspaceDispatch],
   );
 
   /**
@@ -2409,7 +2417,8 @@ function AskOrchiconPage() {
     (path: string, range: LineRange | null) => {
       if (!effectiveProjectId) return;
       setFilePath(path);
-      workspaceDispatch({ type: "open", id: "files" });
+      // And the same narrow rule for File View — see showPaneAction.
+      workspaceDispatch(showPaneAction("files", narrow));
       // The range is carried by the LINK but FileRail's preview has no per-line elements to scroll
       // to yet, so it is reported rather than dropped: the operator at least sees WHICH lines the
       // link named. DECISION (revisitable): scroll once FileContent draws line elements.
@@ -2420,7 +2429,7 @@ function AskOrchiconPage() {
         });
       }
     },
-    [effectiveProjectId, setFilePath, workspaceDispatch],
+    [effectiveProjectId, narrow, setFilePath, workspaceDispatch],
   );
 
   /** A note about the active Designer file goes to the conversation as a message. */
@@ -2438,9 +2447,11 @@ function AskOrchiconPage() {
   const toggleWorkbench = useCallback(() => {
     const bothOpen = workspace.open.files && workspace.open.chat;
     for (const id of ["files", "chat"] as const) {
-      workspaceDispatch({ type: bothOpen ? "close" : "open", id });
+      // Opening goes through showPaneAction so the chord works on a narrow screen too, where an
+      // `open` alone would open panes the row is not drawing.
+      workspaceDispatch(bothOpen ? { type: "close", id } : showPaneAction(id, narrow));
     }
-  }, [workspace.open.files, workspace.open.chat, workspaceDispatch]);
+  }, [workspace.open.files, workspace.open.chat, narrow, workspaceDispatch]);
 
   // MOD+SHIFT+E TOGGLES THE WORKBENCH RAIL. NOT Mod+F (that is transcript search,
   // the effect above), NOT Escape (that denies a pending ask below), and never a
@@ -2695,6 +2706,21 @@ function AskOrchiconPage() {
     (id: PaneId) => (narrow ? workspace.active === id : workspace.open[id]),
     [narrow, workspace.active, workspace.open],
   );
+  /**
+   * rowPanes — the panes the row is ACTUALLY drawing, left to right.
+   *
+   * `visible` is the open set; the row is what that set looks like ON THIS SCREEN. Below 768px the
+   * row is one pane wide, so every gap between two panes is off-screen and there is nothing to put
+   * a handle between. Deriving the separators from THIS list — rather than from `visible` — is what
+   * stops a handle being drawn for a pane the operator cannot see.
+   */
+  const rowPanes = useMemo<PaneId[]>(
+    () => (narrow ? (showPane(workspace.active) ? [workspace.active] : []) : visible),
+    [narrow, showPane, workspace.active, visible],
+  );
+  // The gaps in that row, derived from the list itself (see separatorPairs). ONE source, so a
+  // reorder or a close can never leave a handle pointing at a pane that moved away from it.
+  const rowPairs = useMemo(() => separatorPairs(rowPanes), [rowPanes]);
   const fill = fillPane(workspace);
   // The row's own measured width — the clamp denominator for every separator.
   const rowWidth = useRailWidth(workspaceRowRef);
@@ -2725,24 +2751,32 @@ function AskOrchiconPage() {
   };
 
   /**
-   * separatorBetween — the resize handle between two ADJACENT visible panes, or null.
+   * separatorFor — the resize handle for ONE gap of the row, derived from `rowPairs`.
    *
    * The handle never computes its own limits: it reports an absolute width and `layoutReducer`'s
-   * resize case clamps it. `resizeTarget` says WHICH pane the drag drives and in which direction.
+   * resize case clamps it. `resizeTarget` says WHICH pane the drag drives and in which direction —
+   * and it can only be right because `pair.leftId` IS this gap's real left neighbour, whatever
+   * `order` says right now.
+   *
+   * WHY IT NEVER NAMES A PAIR ITSELF: the caller passes a pair that `separatorPairs(rowPanes)`
+   * produced, so the set of handles is exactly the set of gaps on screen. A call site naming two
+   * panes ("chat", "conversations") renders a handle in a gap a reorder has since moved, or none at
+   * all once one of the two leaves the row — which is how the row ends up with no resize handle.
    */
-  const separatorBetween = (leftId: PaneId, rightId: PaneId) => {
-    const i = visible.indexOf(rightId);
-    if (i <= 0) return null;
+  const separatorFor = (pair: SeparatorPair) => {
+    const { leftId, rightId, index: i } = pair;
     const target = resizeTarget(workspace, leftId, rightId);
     const current =
       target.id === fill
         ? Math.max(
             minWidthFor(target.id),
             rowWidth -
-              SEPARATOR_PX * Math.max(0, visible.length - 1) -
-              visible.reduce(
+              SEPARATOR_PX * Math.max(0, rowPanes.length - 1) -
+              rowPanes.reduce(
                 (sum, other) =>
-                  other === target.id || other === fill ? sum : sum + (rowWidths[other] ?? minWidthFor(other)),
+                  other === target.id || other === fill
+                    ? sum
+                    : sum + (rowWidths[other] ?? minWidthFor(other)),
                 0,
               ),
           )
@@ -2837,13 +2871,21 @@ function AskOrchiconPage() {
             </p>
             <button
               type="button"
-              onClick={() => workspaceDispatch({ type: "open", id: "chat" })}
+              // showPaneAction: with every pane closed, `active` still names a pane that is now
+              // closed, so a bare `open` would open Chat while the narrow row keeps drawing nothing.
+              onClick={() => workspaceDispatch(showPaneAction("chat", narrow))}
               className="rounded-md border border-border bg-accent/50 px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent"
             >
               Open Chat
             </button>
           </div>
         )}
+
+        {/* SEPARATORS — one per gap between two adjacent panes of the row that is drawn, rendered
+            here as ONE block because placement is by CSS `order`, not by DOM position. They used to
+            be four hardcoded pairs interleaved with the panes; that silently lost every handle the
+            moment a pane was reordered, because a pair names an adjacency the operator can change. */}
+        {rowPairs.map((pair) => separatorFor(pair))}
 
         {renderPane(
           "files",
@@ -2860,7 +2902,6 @@ function AskOrchiconPage() {
             onOpenInDesigner={openInDesignerAt}
           />,
         )}
-        {separatorBetween(visible[0] ?? "files", "chat")}
 
         {/* Main chat area — the fill pane when it is open, so it is the column that widens. */}
         {renderPane(
@@ -3421,7 +3462,6 @@ function AskOrchiconPage() {
         )}
         {/* Conversations — was a fixed 288px aside outside the row; it is now a pane like the
             other four, which is what makes the row five things the operator can arrange. */}
-        {separatorBetween("chat", "conversations")}
         {renderPane(
           "conversations",
           <aside
@@ -3712,7 +3752,6 @@ function AskOrchiconPage() {
           </aside>,
         )}
 
-        {separatorBetween("conversations", "designer")}
         {renderPane(
           "designer",
           <DesignerCanvas
@@ -3723,7 +3762,6 @@ function AskOrchiconPage() {
           />,
         )}
 
-        {separatorBetween("designer", "diffs")}
         {renderPane(
           "diffs",
           <DiffSidebar

@@ -175,6 +175,39 @@ export function visiblePanes(layout: WorkspaceLayout): PaneId[] {
   return layout.order.filter((id) => layout.open[id]);
 }
 
+/** One gap in the row: the two ADJACENT panes a resize handle sits between. */
+export interface SeparatorPair {
+  leftId: PaneId;
+  rightId: PaneId;
+  /** The RIGHT pane's index in the list it was derived from (see below). */
+  index: number;
+}
+
+/**
+ * separatorPairs — every gap between two adjacent panes of a rendered row.
+ *
+ * WHY IT TAKES A LIST AND NOT A LAYOUT: "adjacent" is a property of the row that is actually drawn,
+ * not of the layout. Above 768px that is every open pane (visiblePanes); below it the row shows ONE
+ * pane, so there are no gaps to fill even though four panes are open. Passing the list the renderer
+ * mounted is what keeps a separator from being drawn for a pane that is not on screen.
+ *
+ * WHY THE ROUTE MUST NOT NAME PAIRS ITSELF: which two panes are adjacent depends on `order` AND on
+ * which panes are open, and both change while the page is up. A hardcoded pair — ("chat",
+ * "conversations") — renders a handle in a gap a reorder moved, or none at all once the right pane
+ * leaves the row, and a handle whose left pane is no longer next to it resizes a pane the operator
+ * is not looking at. Deriving the pairs here is the only way reordering cannot lose a resize handle.
+ *
+ * `index` is what the CSS `order` comes from: a pane sits at 2×index and the handle immediately
+ * before it at 2×index-1 (see WorkspacePane.tsx).
+ */
+export function separatorPairs(panes: readonly PaneId[]): SeparatorPair[] {
+  const pairs: SeparatorPair[] = [];
+  for (let i = 1; i < panes.length; i += 1) {
+    pairs.push({ leftId: panes[i - 1]!, rightId: panes[i]!, index: i });
+  }
+  return pairs;
+}
+
 /**
  * fillPane — the one open pane that absorbs the leftover width.
  *
@@ -187,6 +220,23 @@ export function fillPane(layout: WorkspaceLayout): PaneId | null {
   if (vis.length === 0) return null;
   if (layout.open.chat) return "chat";
   return vis[vis.length - 1] ?? null;
+}
+
+/**
+ * showPaneAction — the action that puts a pane in FRONT of the operator.
+ *
+ * WHY `open` IS NOT ENOUGH ON ITS OWN: below 768px the row draws exactly one pane — `active` — so
+ * `{ type: "open" }` can open a pane the operator never sees: the bar lights up, the row does not
+ * change, and the click reads as dead. `setActive` opens AND shows, which is what a click means on a
+ * phone. Above 768px every open pane is on screen at once, so `open` is right and `setActive` would
+ * wrongly move the operator's focus to the pane they clicked while another keeps the width.
+ *
+ * Every "show me this pane" call site in the route goes through here, so the narrow rule cannot be
+ * forgotten at one of them (the auto-open effect uses `autoOpenDesigner` instead: it must also carry
+ * the once-per-asset claim).
+ */
+export function showPaneAction(id: PaneId, narrow: boolean): LayoutAction {
+  return narrow ? { type: "setActive", id } : { type: "open", id };
 }
 
 /** maxWidthFor — the widest a pane may become without starving another open pane. */
