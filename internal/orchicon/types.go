@@ -1,6 +1,10 @@
 package orchicon
 
-import "context"
+import (
+	"context"
+
+	"github.com/beardedparrott/orchicon/internal/scheduler"
+)
 
 // --- Normalized event model (D2) ------------------------------------------
 //
@@ -162,6 +166,12 @@ type ContentToolResult struct {
 	Content string
 	// IsError marks a failed tool execution.
 	IsError bool
+	// Images are image outputs the tool produced (an MCP ImageContent, a drawing tool's render).
+	// They travel SEPARATELY from Content: Content keeps a `[image: name]` placeholder so the model
+	// knows an image was produced, while the bytes ride here and are serialised back to a vision-capable
+	// provider (Anthropic image block, OpenAI-compat image_url part). Persisted history drops them
+	// (trimAskHistoryImages) — the durable copy lives in the blob store, not in the model context.
+	Images []scheduler.ChatAttachment
 }
 
 // Message is one conversation message. History marshaling strips assistant

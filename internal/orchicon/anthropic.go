@@ -2,6 +2,7 @@ package orchicon
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -74,8 +75,13 @@ type anthContent struct {
 	// tool_result (user)
 	ToolUseID  string `json:"tool_use_id,omitempty"`
 	ResultBody string `json:"-"`
-	haveResult bool
-	IsError    bool `json:"is_error,omitempty"`
+	// ResultImages are image outputs belonging to this tool_result. Anthropic's tool_result content may be
+	// an ARRAY of blocks, so an image is expressible here — unlike the OpenAI-compat `tool` role, whose
+	// content is a bare string. Serialised with json:"-": it is flattened into the array form by
+	// MarshalJSON, never emitted as a sibling `source` field (which would be meaningless on a tool_result).
+	ResultImages []anthImageSource `json:"-"`
+	haveResult   bool
+	IsError      bool `json:"is_error,omitempty"`
 
 	CacheControl *anthCacheCtrl `json:"cache_control,omitempty"`
 }
@@ -133,6 +139,21 @@ func marshalAnthropicHistory(messages []Message) []anthMessage {
 		case c.ToolResult != nil:
 			ac := anthContent{Type: "tool_result", ToolUseID: c.ToolResult.ToolCallID, IsError: c.ToolResult.IsError}
 			ac.ResultBody = c.ToolResult.Content
+			// Images the tool produced ride back so a vision-capable model can actually SEE what it drew.
+			// Anthropic reports ImageInput unconditionally (Capabilities), so no capability gate is needed
+			// on this path; the OpenAI-compat path has to synthesise a user message instead.
+			for _, img := range c.ToolResult.Images {
+				if len(img.Data) == 0 {
+					continue
+				}
+				mime := img.MimeType
+				if mime == "" {
+					mime = "image/png"
+				}
+				ac.ResultImages = append(ac.ResultImages, anthImageSource{
+					Type: "base64", MediaType: mime, Data: base64.StdEncoding.EncodeToString(img.Data),
+				})
+			}
 			ac.haveResult = true
 			am.Content = append(am.Content, ac)
 		}
@@ -190,8 +211,9 @@ func marshalAnthropicHistory(messages []Message) []anthMessage {
 	return out
 }
 
-// anthToolResultMarshal is a custom marshaler shim: tool_result content is a
-// bare string on the wire.
+// anthToolResultMarshal is a custom marshaler shim: tool_result content is a bare string on the wire,
+// UNLESS the result carried images — then it is the array form Anthropic documents for tool_result,
+// with the text block first (a text block is required when the array has more than one block).
 func (a anthContent) MarshalJSON() ([]byte, error) {
 	type alias anthContent
 	type wire struct {
@@ -200,7 +222,28 @@ func (a anthContent) MarshalJSON() ([]byte, error) {
 	}
 	w := wire{alias: alias(a)}
 	if a.haveResult {
-		w.Content = a.ResultBody
+		if len(a.ResultImages) == 0 {
+			w.Content = a.ResultBody
+		} else {
+			// TYPED BLOCKS, NOT map[string]any. encoding/json sorts map keys, so a map would render
+			// {"text":...,"type":...} — valid JSON the API accepts, but the wire order would then depend on
+			// a detail of the encoder rather than on the block shape Anthropic documents. A struct keeps the
+			// emitted order stable and readable in a logged request.
+			type textBlock struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			}
+			type imageBlock struct {
+				Type   string          `json:"type"`
+				Source anthImageSource `json:"source"`
+			}
+			blocks := make([]any, 0, len(a.ResultImages)+1)
+			blocks = append(blocks, textBlock{Type: "text", Text: a.ResultBody})
+			for _, src := range a.ResultImages {
+				blocks = append(blocks, imageBlock{Type: "image", Source: src})
+			}
+			w.Content = blocks
+		}
 	}
 	// drop the shim fields from JSON via alias (ResultBody has tag "-")
 	b, err := json.Marshal(w)
