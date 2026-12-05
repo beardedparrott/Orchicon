@@ -1,6 +1,9 @@
 import { memo, useState } from "react";
 import { Markdown } from "@/components/markdown";
 import { cn } from "@/lib/utils";
+import type { Attachment } from "@/api/gen/orchicon/api/v1/ask_orchicon_pb";
+import type { DesignerMedia } from "./media";
+import { AttachmentList } from "./media";
 import { CopyButton } from "./CopyButton";
 
 interface AssistantBubbleProps {
@@ -10,6 +13,24 @@ interface AssistantBubbleProps {
   className?: string;
   /** The active transcript-search query, so hits are marked where they are. */
   highlight?: string;
+  /**
+   * attachments is `ChatMessage.attachments` — the images and files the operator attached to the
+   * turn this reply answers, or that the server recorded against it.
+   *
+   * OPTIONAL AND ABSENT BY DEFAULT, which is the honest shape of today's data: Feature 1 (the
+   * media endpoints that fill this field) is not on this branch, so every row carries an empty
+   * list and renders exactly as it did before. Passing nothing costs one `undefined` check.
+   *
+   * IT IS DRAWN INSIDE THE `open` BLOCK AND IN BOTH THE MARKDOWN AND RAW VIEWS, because an
+   * attachment is not part of the text: collapsing a long reply or switching it to raw should not
+   * make the operator's own screenshot disappear from the transcript.
+   */
+  attachments?: Attachment[];
+  /**
+   * onOpenInDesigner is forwarded to each attachment tile. UNDEFINED by default, in which case the
+   * tile fires OPEN_IN_DESIGNER_EVENT — the documented seam Task 2.2 listens on (see chat/media.tsx).
+   */
+  onOpenInDesigner?: (m: DesignerMedia) => void;
 }
 
 export const AssistantBubble = memo(function AssistantBubble({
@@ -18,6 +39,8 @@ export const AssistantBubble = memo(function AssistantBubble({
   label = "Orchicon",
   className,
   highlight = "",
+  attachments,
+  onOpenInDesigner,
 }: AssistantBubbleProps) {
   const [open, setOpen] = useState(true);
   const [raw, setRaw] = useState(false);
@@ -77,6 +100,12 @@ export const AssistantBubble = memo(function AssistantBubble({
                 <Markdown highlight={highlight}>{text}</Markdown>
               )}
             </div>
+            {/* THE ATTACHMENTS, BELOW THE PROSE. Image ones become zoomable tiles, everything else a
+                metadata chip — the GUI and the TUI's `[media: …]` line both acknowledge every
+                attachment rather than dropping the ones they cannot play. */}
+            {attachments && attachments.length > 0 && (
+              <AttachmentList attachments={attachments} onOpenInDesigner={onOpenInDesigner} />
+            )}
           </div>
         )}
         {long && !open && (

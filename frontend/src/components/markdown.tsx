@@ -1,11 +1,12 @@
 import { Children, cloneElement, isValidElement, memo, useMemo } from "react";
-import type { ReactElement, ReactNode } from "react";
+import type { ImgHTMLAttributes, ReactElement, ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkEmoji from "remark-emoji";
 import remarkGfm from "remark-gfm";
 import type { Components } from "react-markdown";
 
 import { SearchHighlight } from "@/components/chat/SearchHighlight";
+import { MediaImage, isSafeMediaSrc, mediaUrlTransform, type DesignerMedia } from "@/components/chat/media";
 import { remarkHardBreaks } from "@/lib/remarkHardBreaks";
 import { cn } from "@/lib/utils";
 
@@ -38,13 +39,63 @@ function markChildren(children: ReactNode, query: string): ReactNode {
   });
 }
 
-/** componentsFor returns the renderer set, with text runs marked when a search query is active. */
-function componentsFor(query: string): Components {
+/**
+ * MarkdownImageProps is the img renderer's prop shape: every intrinsic <img> attribute react-markdown
+ * passes (src, alt, title, width, height) plus this feature's one addition.
+ */
+export interface MarkdownImageProps extends ImgHTMLAttributes<HTMLImageElement> {
+  /** Fired when the operator asks to edit the image. Undefined leaves the lightbox's default
+   *  OPEN_IN_DESIGNER_EVENT behaviour in place (see chat/media.tsx); Task 2.2 wires a listener. */
+  onOpenInDesigner?: (m: DesignerMedia) => void;
+}
+
+/**
+ * MarkdownImage is COMPONENTS.img: the ONLY renderer for an image in assistant prose.
+ *
+ * IT DOES NOT TRUST `src`. react-markdown's urlTransform (mediaUrlTransform) already blanks a
+ * rejected URL, but this renderer checks isSafeMediaSrc itself and, on failure, renders the alt text
+ * and nothing else. Two checks because they fail differently: the transform runs on EVERY url
+ * attribute in the document and cannot know which element it is decorating, while this check knows it
+ * is an image and can therefore show a legible fallback instead of a broken-image icon.
+ *
+ * A rejected src is a real case, not a hypothetical: the transcript carries text a model wrote, and a
+ * model that has been told to inline screenshots will produce `![x](javascript:…)`, `![x](foo.png)`
+ * or a `data:text/html` URI. The renderer's job is to draw nothing rather than to fetch something.
+ */
+export function MarkdownImage({ src, alt, onOpenInDesigner, ...rest }: MarkdownImageProps) {
+  if (!isSafeMediaSrc(src)) {
+    return (
+      <span className="text-xs text-muted-foreground" data-testid="markdown-img-refused">
+        [image not rendered: {alt || "unknown"}]
+      </span>
+    );
+  }
+  return (
+    <MediaImage
+      src={src}
+      alt={alt ?? ""}
+      name={rest.title ?? alt}
+      onOpenInDesigner={onOpenInDesigner}
+      className="my-1"
+    />
+  );
+}
+
+/**
+ * componentsFor returns the renderer set, with text runs marked when a search query is active and the
+ * img renderer carrying the caller's "Open in Designer" callback when it has one.
+ *
+ * IT SHORT-CIRCUITS TO THE SHARED OBJECT when there is nothing to override, so the overwhelmingly
+ * common case (no search, no Designer callback) hands react-markdown a STABLE reference and a memo
+ * that re-renders for a highlight change still cannot rebuild the tree.
+ */
+function componentsFor(query: string, onOpenInDesigner?: MarkdownImageProps["onOpenInDesigner"]): Components {
   const q = query.trim();
-  if (q === "") return COMPONENTS;
+  if (q === "" && !onOpenInDesigner) return COMPONENTS;
   const mark = (children: ReactNode) => markChildren(children, q);
   return {
     ...COMPONENTS,
+    img: (props) => <MarkdownImage {...props} onOpenInDesigner={onOpenInDesigner} />,
     // Every element that can HOLD prose. Inline spans (strong/em/a/code) are handled by the recursion
     // above, so only the containers need an entry.
     h1: ({ className, children, ...props }) => (
@@ -148,6 +199,10 @@ const COMPONENTS: Components = {
   hr: ({ className, ...props }) => (
     <hr className={cn("my-3 border-muted-foreground/20", className)} {...props} />
   ),
+  // THE img RENDERER. react-markdown's default draws every <img> it is handed, which is exactly the
+  // behaviour this feature exists to remove: a `javascript:` or `data:text/html` src that the model
+  // emitted must never become a fetch. MarkdownImage refuses those and shows the alt text instead.
+  img: (props) => <MarkdownImage {...props} />,
 };
 
 // Module-level plugin arrays so ReactMarkdown never sees a fresh array reference on re-render.
@@ -165,6 +220,7 @@ export const Markdown = memo(function Markdown({
   className,
   preserveBreaks = false,
   highlight = "",
+  onOpenInDesigner,
 }: {
   children?: string | null;
   className?: string;
@@ -185,15 +241,28 @@ export const Markdown = memo(function Markdown({
    * Empty (the default) renders exactly as before — see componentsFor.
    */
   highlight?: string;
+  /**
+   * onOpenInDesigner is passed to the img renderer, so an inline image in prose offers the same
+   * "Open in Designer" action an attachment tile does. UNDEFINED BY DEFAULT, and that is deliberate:
+   * the Designer tab is Task 2.2, so today the callback fires OPEN_IN_DESIGNER_EVENT and nothing is
+   * listening yet (chat/media.tsx). A page that wants a different seam passes its own.
+   */
+  onOpenInDesigner?: MarkdownImageProps["onOpenInDesigner"];
 }) {
-  const components = useMemo(() => componentsFor(highlight), [highlight]);
+  const components = useMemo(() => componentsFor(highlight, onOpenInDesigner), [highlight, onOpenInDesigner]);
   if (!children) return null;
   const remarkPlugins = preserveBreaks
     ? REMARK_PLUGINS_PRESERVE_BREAKS
     : REMARK_PLUGINS;
   return (
     <div className={cn("text-sm leading-relaxed break-words [overflow-wrap:anywhere]", className)}>
-      <ReactMarkdown components={components} remarkPlugins={remarkPlugins}>
+      {/* urlTransform is what makes a `data:image/…` src survive react-markdown's URL sanitiser —
+          without it the data-URI half of the allow-list is dead code (see chat/media.tsx). */}
+      <ReactMarkdown
+        components={components}
+        remarkPlugins={remarkPlugins}
+        urlTransform={mediaUrlTransform}
+      >
         {children}
       </ReactMarkdown>
     </div>
