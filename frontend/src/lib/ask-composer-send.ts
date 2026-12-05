@@ -17,15 +17,22 @@
  *    on submit) — never lock.
  *  - Once the turn has been acked (a pendingReplyId exists), the server owns the turn —
  *    never lock.
+ *  - When the stream slot is no longer owned by an in-flight turn (neither streaming nor
+ *    acked), the lock belongs to a stream that already ended — never lock. `sending` is
+ *    component-global and `onSend` resolves only when the stream ends, so without this a
+ *    switch to an idle conversation, or a stop, would leave the stale lock swallowing the
+ *    next Send until a page refresh.
  *  - Otherwise a second submit while one is still awaiting its ack is a double-click — lock.
  */
 export function shouldSendLockGuard(
   sending: boolean,
   isStreaming: boolean,
   pendingReplyId: string | null,
+  slotOwned = true,
 ): boolean {
   if (isStreaming) return false;
   if (pendingReplyId) return false;
+  if (!slotOwned) return false;
   return sending;
 }
 

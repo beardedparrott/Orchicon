@@ -46,14 +46,17 @@ func TestToolStartEmittedWhileToolInFlight(t *testing.T) {
 	// The assistant message ISSUES the Bash tool call; the tool_result arrives only later.
 	proc.push(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu-bash","name":"Bash","input":{"command":"sleep 5"}}]}}`)
 
-	// The tool_start event must arrive while the call is still in flight (no result yet).
-	var startName string
+	// The tool_start event must arrive while the call is still in flight (no result yet), carrying
+	// BOTH the tool name and the call id: the id is what lets the collector PAIR this start with the
+	// tool_result that resolves it (askorchicon's resolveToolResult), so a start without one would
+	// leave a resolved call looking open until the no-progress window tripped.
+	var startName, startID string
 	deadline := time.After(3 * time.Second)
 	for startName == "" {
 		select {
 		case evt := <-bus.Events():
 			if evt.Kind == "tool_part" {
-				startName = evt.Text
+				startName, startID = evt.Text, evt.ToolCallID
 			}
 		case <-deadline:
 			t.Fatal("no tool_part event arrived while the tool call was in flight")
@@ -61,6 +64,9 @@ func TestToolStartEmittedWhileToolInFlight(t *testing.T) {
 	}
 	if startName != "Bash" {
 		t.Errorf("tool_part.Text = %q, want the tool name \"Bash\"", startName)
+	}
+	if startID != "tu-bash" {
+		t.Errorf("tool_part.ToolCallID = %q, want the tool_use id \"tu-bash\" so the resolution pairs with it", startID)
 	}
 
 	// Now the resolution: a user message carrying the tool_result correlated by id.

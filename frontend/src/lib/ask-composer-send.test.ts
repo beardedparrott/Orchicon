@@ -35,6 +35,23 @@ describe("shouldSendLockGuard", () => {
   it("never locks when nothing is pending and nothing is streaming", () => {
     expect(shouldSendLockGuard(false, true, "reply-1")).toBe(false);
   });
+
+  it("releases the lock when the stream slot is no longer owned (switched conversation / stopped turn)", () => {
+    // THE OTHER HALF OF THE WEDGE: `sending` is component-global and onSend resolves
+    // only when the stream ends, so after a switch to an idle conversation (or a Stop)
+    // the stale lock must NOT swallow the next Send. The slot is the authority.
+    expect(shouldSendLockGuard(true, false, null, false)).toBe(false);
+  });
+
+  it("still locks a double-click while the slot IS owned and unacked", () => {
+    expect(shouldSendLockGuard(true, false, null, true)).toBe(true);
+  });
+
+  it("defaults to an owned slot, so an unknown slot keeps the double-click guard", () => {
+    // A caller that does not know the slot (the hero composer, no conversation yet)
+    // gets the conservative behaviour: only a real double-click is swallowed.
+    expect(shouldSendLockGuard(true, false, null)).toBe(true);
+  });
 });
 
 describe("interjectStreamState", () => {

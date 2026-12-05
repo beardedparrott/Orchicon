@@ -4167,6 +4167,12 @@ function ChatInputField({
   // cannot double-fire — but it is the PROGRESS rendering that fills the wait.
   const compactDisabled = compacting || compactBlocked !== "";
 
+  // Whether this conversation's stream slot is OWNED by an in-flight turn: a
+  // reply is streaming, or the server has acked one (pendingReplyId) and the
+  // turn may still be running. Anything else means the previous `sending`
+  // belongs to a stream that is no longer this slot's business.
+  const slotOwned = isStreaming || pendingReplyId !== null;
+
   const handleSubmit = useCallback(async () => {
     // The sending lock only guards a double-click on a FRESH send. While a
     // turn is streaming, `sending` stays true for the whole turn (onSend
@@ -4181,7 +4187,13 @@ function ChatInputField({
     // This keeps `sending` from wedging the composer across the whole stream
     // lifetime — a stop, a conversation switch, or a stream ending before the
     // `for await` unwound no longer blocks Send/Enter until a page refresh.
-    if (shouldSendLockGuard(sending, isStreaming, pendingReplyId)) return;
+    //
+    // THE LOCK IS ALSO RELEASED WHEN THE STREAM SLOT STOPS OWNING IT. `sending`
+    // is component-global and `onSend` resolves only when the stream ends, so a
+    // switch to an idle conversation (or a stop) would otherwise leave a stale
+    // lock behind and swallow the next Send. The slot is the authority: while it
+    // is idle, a submit is a FRESH send for whatever conversation is active.
+    if (shouldSendLockGuard(sending, isStreaming, pendingReplyId, slotOwned)) return;
     if (pendingReads > 0) {
       useToastStore.getState().push({ kind: "info", message: `Still loading ${pendingReads} file(s)...` });
       return;
@@ -4222,7 +4234,7 @@ function ChatInputField({
         setSending(false);
       }
     }
-  }, [sending, text, attachments, onSend, pendingReads, isStreaming, convId, onCompact, runCompact]);
+  }, [sending, text, attachments, onSend, pendingReads, isStreaming, pendingReplyId, slotOwned, convId, onCompact, runCompact]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
