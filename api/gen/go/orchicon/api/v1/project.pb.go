@@ -1347,6 +1347,139 @@ func (x *ReadProjectFileResponse) GetMediaType() string {
 	return ""
 }
 
+// WriteProjectFileRequest writes text or binary bytes to a regular file
+// inside a project's project_dir. Used by Designer Mode to save edited
+// sprites, SVGs, and HTML files back to disk. `content` is a bytes field:
+// JSON clients send it base64-encoded (the Connect-ES / proto3 JSON mapping),
+// which is exactly how binary payloads survive the wire.
+type WriteProjectFileRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // project id; the file is written inside its project_dir
+	// Path inside project_dir (absolute as echoed by FileTreeEntry.path, or relative).
+	// Resolved by contextfiles.ResolveWithin and checked against protectedpath.Roots /
+	// StateRoots, so a path that escapes project_dir or targets protected plane state is refused.
+	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// The bytes to write. Empty content truncates/creates an empty file.
+	Content []byte `protobuf:"bytes,3,opt,name=content,proto3" json:"content,omitempty"`
+	// create_parents creates missing parent directories along path when set;
+	// when unset, the parent directory must already exist.
+	CreateParents bool `protobuf:"varint,4,opt,name=create_parents,json=createParents,proto3" json:"create_parents,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WriteProjectFileRequest) Reset() {
+	*x = WriteProjectFileRequest{}
+	mi := &file_orchicon_api_v1_project_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WriteProjectFileRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WriteProjectFileRequest) ProtoMessage() {}
+
+func (x *WriteProjectFileRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orchicon_api_v1_project_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WriteProjectFileRequest.ProtoReflect.Descriptor instead.
+func (*WriteProjectFileRequest) Descriptor() ([]byte, []int) {
+	return file_orchicon_api_v1_project_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *WriteProjectFileRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *WriteProjectFileRequest) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *WriteProjectFileRequest) GetContent() []byte {
+	if x != nil {
+		return x.Content
+	}
+	return nil
+}
+
+func (x *WriteProjectFileRequest) GetCreateParents() bool {
+	if x != nil {
+		return x.CreateParents
+	}
+	return false
+}
+
+// WriteProjectFileResponse reports the size and modification time of the
+// file that was written.
+type WriteProjectFileResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Size          int64                  `protobuf:"varint,1,opt,name=size,proto3" json:"size,omitempty"`                              // bytes written
+	ModifiedAt    *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=modified_at,json=modifiedAt,proto3" json:"modified_at,omitempty"` // mtime after the atomic write
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WriteProjectFileResponse) Reset() {
+	*x = WriteProjectFileResponse{}
+	mi := &file_orchicon_api_v1_project_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WriteProjectFileResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WriteProjectFileResponse) ProtoMessage() {}
+
+func (x *WriteProjectFileResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_orchicon_api_v1_project_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WriteProjectFileResponse.ProtoReflect.Descriptor instead.
+func (*WriteProjectFileResponse) Descriptor() ([]byte, []int) {
+	return file_orchicon_api_v1_project_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *WriteProjectFileResponse) GetSize() int64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *WriteProjectFileResponse) GetModifiedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ModifiedAt
+	}
+	return nil
+}
+
 type ArchiveProjectRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -1356,7 +1489,7 @@ type ArchiveProjectRequest struct {
 
 func (x *ArchiveProjectRequest) Reset() {
 	*x = ArchiveProjectRequest{}
-	mi := &file_orchicon_api_v1_project_proto_msgTypes[14]
+	mi := &file_orchicon_api_v1_project_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1368,7 +1501,7 @@ func (x *ArchiveProjectRequest) String() string {
 func (*ArchiveProjectRequest) ProtoMessage() {}
 
 func (x *ArchiveProjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orchicon_api_v1_project_proto_msgTypes[14]
+	mi := &file_orchicon_api_v1_project_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1381,7 +1514,7 @@ func (x *ArchiveProjectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ArchiveProjectRequest.ProtoReflect.Descriptor instead.
 func (*ArchiveProjectRequest) Descriptor() ([]byte, []int) {
-	return file_orchicon_api_v1_project_proto_rawDescGZIP(), []int{14}
+	return file_orchicon_api_v1_project_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ArchiveProjectRequest) GetId() string {
@@ -1400,7 +1533,7 @@ type PauseProjectRequest struct {
 
 func (x *PauseProjectRequest) Reset() {
 	*x = PauseProjectRequest{}
-	mi := &file_orchicon_api_v1_project_proto_msgTypes[15]
+	mi := &file_orchicon_api_v1_project_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1412,7 +1545,7 @@ func (x *PauseProjectRequest) String() string {
 func (*PauseProjectRequest) ProtoMessage() {}
 
 func (x *PauseProjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orchicon_api_v1_project_proto_msgTypes[15]
+	mi := &file_orchicon_api_v1_project_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1425,7 +1558,7 @@ func (x *PauseProjectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PauseProjectRequest.ProtoReflect.Descriptor instead.
 func (*PauseProjectRequest) Descriptor() ([]byte, []int) {
-	return file_orchicon_api_v1_project_proto_rawDescGZIP(), []int{15}
+	return file_orchicon_api_v1_project_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *PauseProjectRequest) GetId() string {
@@ -1451,7 +1584,7 @@ type ProjectEvent struct {
 
 func (x *ProjectEvent) Reset() {
 	*x = ProjectEvent{}
-	mi := &file_orchicon_api_v1_project_proto_msgTypes[16]
+	mi := &file_orchicon_api_v1_project_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1463,7 +1596,7 @@ func (x *ProjectEvent) String() string {
 func (*ProjectEvent) ProtoMessage() {}
 
 func (x *ProjectEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_orchicon_api_v1_project_proto_msgTypes[16]
+	mi := &file_orchicon_api_v1_project_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1476,7 +1609,7 @@ func (x *ProjectEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectEvent.ProtoReflect.Descriptor instead.
 func (*ProjectEvent) Descriptor() ([]byte, []int) {
-	return file_orchicon_api_v1_project_proto_rawDescGZIP(), []int{16}
+	return file_orchicon_api_v1_project_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ProjectEvent) GetEventId() string {
@@ -1639,7 +1772,16 @@ const file_orchicon_api_v1_project_proto_rawDesc = "" +
 	"\ttruncated\x18\x04 \x01(\bR\ttruncated\x12\x1b\n" +
 	"\tis_binary\x18\x05 \x01(\bR\bisBinary\x12\x1d\n" +
 	"\n" +
-	"media_type\x18\x06 \x01(\tR\tmediaType\"'\n" +
+	"media_type\x18\x06 \x01(\tR\tmediaType\"~\n" +
+	"\x17WriteProjectFileRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\x12\x18\n" +
+	"\acontent\x18\x03 \x01(\fR\acontent\x12%\n" +
+	"\x0ecreate_parents\x18\x04 \x01(\bR\rcreateParents\"k\n" +
+	"\x18WriteProjectFileResponse\x12\x12\n" +
+	"\x04size\x18\x01 \x01(\x03R\x04size\x12;\n" +
+	"\vmodified_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"modifiedAt\"'\n" +
 	"\x15ArchiveProjectRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"%\n" +
 	"\x13PauseProjectRequest\x12\x0e\n" +
@@ -1685,7 +1827,7 @@ func file_orchicon_api_v1_project_proto_rawDescGZIP() []byte {
 }
 
 var file_orchicon_api_v1_project_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_orchicon_api_v1_project_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
+var file_orchicon_api_v1_project_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
 var file_orchicon_api_v1_project_proto_goTypes = []any{
 	(ProjectStatus)(0),               // 0: orchicon.api.v1.ProjectStatus
 	(GitStrategy)(0),                 // 1: orchicon.api.v1.GitStrategy
@@ -1704,20 +1846,22 @@ var file_orchicon_api_v1_project_proto_goTypes = []any{
 	(*ListProjectFilesResponse)(nil), // 14: orchicon.api.v1.ListProjectFilesResponse
 	(*ReadProjectFileRequest)(nil),   // 15: orchicon.api.v1.ReadProjectFileRequest
 	(*ReadProjectFileResponse)(nil),  // 16: orchicon.api.v1.ReadProjectFileResponse
-	(*ArchiveProjectRequest)(nil),    // 17: orchicon.api.v1.ArchiveProjectRequest
-	(*PauseProjectRequest)(nil),      // 18: orchicon.api.v1.PauseProjectRequest
-	(*ProjectEvent)(nil),             // 19: orchicon.api.v1.ProjectEvent
-	(*timestamppb.Timestamp)(nil),    // 20: google.protobuf.Timestamp
+	(*WriteProjectFileRequest)(nil),  // 17: orchicon.api.v1.WriteProjectFileRequest
+	(*WriteProjectFileResponse)(nil), // 18: orchicon.api.v1.WriteProjectFileResponse
+	(*ArchiveProjectRequest)(nil),    // 19: orchicon.api.v1.ArchiveProjectRequest
+	(*PauseProjectRequest)(nil),      // 20: orchicon.api.v1.PauseProjectRequest
+	(*ProjectEvent)(nil),             // 21: orchicon.api.v1.ProjectEvent
+	(*timestamppb.Timestamp)(nil),    // 22: google.protobuf.Timestamp
 }
 var file_orchicon_api_v1_project_proto_depIdxs = []int32{
 	3,  // 0: orchicon.api.v1.GoalFields.fields:type_name -> orchicon.api.v1.GoalField
 	0,  // 1: orchicon.api.v1.Project.status:type_name -> orchicon.api.v1.ProjectStatus
-	20, // 2: orchicon.api.v1.Project.created_at:type_name -> google.protobuf.Timestamp
-	20, // 3: orchicon.api.v1.Project.updated_at:type_name -> google.protobuf.Timestamp
+	22, // 2: orchicon.api.v1.Project.created_at:type_name -> google.protobuf.Timestamp
+	22, // 3: orchicon.api.v1.Project.updated_at:type_name -> google.protobuf.Timestamp
 	1,  // 4: orchicon.api.v1.Project.git_strategy:type_name -> orchicon.api.v1.GitStrategy
 	2,  // 5: orchicon.api.v1.Project.execution_mode:type_name -> orchicon.api.v1.ExecutionMode
 	7,  // 6: orchicon.api.v1.FileTreeEntry.children:type_name -> orchicon.api.v1.FileTreeEntry
-	20, // 7: orchicon.api.v1.FileTreeEntry.modified_at:type_name -> google.protobuf.Timestamp
+	22, // 7: orchicon.api.v1.FileTreeEntry.modified_at:type_name -> google.protobuf.Timestamp
 	3,  // 8: orchicon.api.v1.CreateProjectRequest.goals:type_name -> orchicon.api.v1.GoalField
 	1,  // 9: orchicon.api.v1.CreateProjectRequest.git_strategy:type_name -> orchicon.api.v1.GitStrategy
 	2,  // 10: orchicon.api.v1.CreateProjectRequest.execution_mode:type_name -> orchicon.api.v1.ExecutionMode
@@ -1729,13 +1873,14 @@ var file_orchicon_api_v1_project_proto_depIdxs = []int32{
 	2,  // 16: orchicon.api.v1.UpdateProjectRequest.execution_mode:type_name -> orchicon.api.v1.ExecutionMode
 	6,  // 17: orchicon.api.v1.UpdateProjectRequest.skill_files:type_name -> orchicon.api.v1.ContextFiles
 	7,  // 18: orchicon.api.v1.ListProjectFilesResponse.entries:type_name -> orchicon.api.v1.FileTreeEntry
-	20, // 19: orchicon.api.v1.ReadProjectFileResponse.modified_at:type_name -> google.protobuf.Timestamp
-	20, // 20: orchicon.api.v1.ProjectEvent.occurred_at:type_name -> google.protobuf.Timestamp
-	21, // [21:21] is the sub-list for method output_type
-	21, // [21:21] is the sub-list for method input_type
-	21, // [21:21] is the sub-list for extension type_name
-	21, // [21:21] is the sub-list for extension extendee
-	0,  // [0:21] is the sub-list for field type_name
+	22, // 19: orchicon.api.v1.ReadProjectFileResponse.modified_at:type_name -> google.protobuf.Timestamp
+	22, // 20: orchicon.api.v1.WriteProjectFileResponse.modified_at:type_name -> google.protobuf.Timestamp
+	22, // 21: orchicon.api.v1.ProjectEvent.occurred_at:type_name -> google.protobuf.Timestamp
+	22, // [22:22] is the sub-list for method output_type
+	22, // [22:22] is the sub-list for method input_type
+	22, // [22:22] is the sub-list for extension type_name
+	22, // [22:22] is the sub-list for extension extendee
+	0,  // [0:22] is the sub-list for field type_name
 }
 
 func init() { file_orchicon_api_v1_project_proto_init() }
@@ -1751,7 +1896,7 @@ func file_orchicon_api_v1_project_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_orchicon_api_v1_project_proto_rawDesc), len(file_orchicon_api_v1_project_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   17,
+			NumMessages:   19,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

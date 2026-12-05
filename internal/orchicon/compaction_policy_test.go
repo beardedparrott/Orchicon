@@ -204,18 +204,21 @@ func TestPrefixStabilityAcrossMemoryContents(t *testing.T) {
 	if !b1[0].Cache {
 		t.Errorf("block 0 must carry the cache breakpoint")
 	}
-	zone1, zone2 := "", ""
-	for _, blk := range b1[1:] {
-		zone1 += blk.Text
-	}
-	for _, blk := range b2[1:] {
-		zone2 += blk.Text
-	}
+	zone1 := s1.renderMutableZone()
+	zone2 := s2.renderMutableZone()
 	if !strings.Contains(zone1, "Alpha fact about caching") {
 		t.Errorf("session 1 digest missing from mutable zone")
 	}
 	if !strings.Contains(zone2, "Beta unrelated decision record") {
 		t.Errorf("session 2 digest missing from mutable zone")
+	}
+	m1 := s1.AssembleMessages()
+	m2 := s2.AssembleMessages()
+	if len(m1) == 0 || m1[len(m1)-1].Content[0].Text == nil || !strings.Contains(*m1[len(m1)-1].Content[0].Text, "Alpha fact about caching") {
+		t.Errorf("session 1 digest missing from tail message")
+	}
+	if len(m2) == 0 || m2[len(m2)-1].Content[0].Text == nil || !strings.Contains(*m2[len(m2)-1].Content[0].Text, "Beta unrelated decision record") {
+		t.Errorf("session 2 digest missing from tail message")
 	}
 }
 

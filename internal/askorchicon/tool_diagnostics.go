@@ -268,9 +268,12 @@ func toolUpdateSettings(ctx context.Context, pool *db.Pool, args json.RawMessage
 		StallToolHangSeconds             *int64   `json:"stall_tool_hang_seconds"`
 		StallAskNoToolWindowSeconds      *int64   `json:"stall_ask_no_tool_window_seconds"`
 		StallAskToolWedgeSeconds         *int64   `json:"stall_ask_tool_wedge_seconds"`
-		MaxToolOutputBytes               *int64   `json:"max_tool_output_bytes"`
-		ContextEditingKeepToolCalls      *int32   `json:"context_editing_keep_tool_calls"`
-		ClearFields                      []string `json:"clear_fields"`
+		MaxToolOutputBytes               *int64    `json:"max_tool_output_bytes"`
+		ContextEditingKeepToolCalls      *int32    `json:"context_editing_keep_tool_calls"`
+		ContextEditingTriggerTokens      *int64    `json:"context_editing_trigger_tokens"`
+		ContextEditingClearAtLeastTokens *int64    `json:"context_editing_clear_at_least_tokens"`
+		ContextEditingExcludeTools       *[]string `json:"context_editing_exclude_tools"`
+		ClearFields                      []string  `json:"clear_fields"`
 		DefaultBudgetOverrides           *string  `json:"default_budget_overrides"`
 		ExecutionReapGraceSeconds        int64    `json:"execution_reap_grace_seconds"`
 		ExecutionReapConsecutiveFailures int32    `json:"execution_reap_consecutive_failures"`
@@ -300,6 +303,8 @@ func toolUpdateSettings(ctx context.Context, pool *db.Pool, args json.RawMessage
 		{"stall_ask_no_tool_window_seconds", params.StallAskNoToolWindowSeconds},
 		{"stall_ask_tool_wedge_seconds", params.StallAskToolWedgeSeconds},
 		{"max_tool_output_bytes", params.MaxToolOutputBytes},
+		{"context_editing_trigger_tokens", params.ContextEditingTriggerTokens},
+		{"context_editing_clear_at_least_tokens", params.ContextEditingClearAtLeastTokens},
 	} {
 		if f.v != nil && *f.v < 0 {
 			return nil, fmt.Errorf("%s: must be blank (built-in default) or >= 0 (0 disables), got %d", f.name, *f.v)
@@ -336,6 +341,18 @@ func toolUpdateSettings(ctx context.Context, pool *db.Pool, args json.RawMessage
 	if params.DefaultBudgetOverrides != nil {
 		budget = []byte(*params.DefaultBudgetOverrides)
 	}
+	var excludeToolsJSON []byte
+	if params.ContextEditingExcludeTools != nil {
+		if len(*params.ContextEditingExcludeTools) == 0 {
+			excludeToolsJSON = []byte("[]")
+		} else {
+			var err error
+			excludeToolsJSON, err = json.Marshal(*params.ContextEditingExcludeTools)
+			if err != nil {
+				return nil, fmt.Errorf("invalid context_editing_exclude_tools: %w", err)
+			}
+		}
+	}
 	tenantID := tenant.FromContext(ctx)
 	ttx, err := pool.BeginTenantTx(ctx, tenantID)
 	if err != nil {
@@ -365,6 +382,9 @@ func toolUpdateSettings(ctx context.Context, pool *db.Pool, args json.RawMessage
 		StallAskToolWedgeSeconds:         params.StallAskToolWedgeSeconds,
 		MaxToolOutputBytes:               params.MaxToolOutputBytes,
 		ContextEditingKeepToolCalls:      params.ContextEditingKeepToolCalls,
+		ContextEditingTriggerTokens:      params.ContextEditingTriggerTokens,
+		ContextEditingClearAtLeastTokens: params.ContextEditingClearAtLeastTokens,
+		ContextEditingExcludeTools:       excludeToolsJSON,
 		DefaultBudgetOverrides:           budget,
 		ExecutionReapGraceSeconds:        params.ExecutionReapGraceSeconds,
 		ExecutionReapConsecutiveFailures: params.ExecutionReapConsecutiveFailures,
@@ -440,6 +460,15 @@ func toolUpdateSettings(ctx context.Context, pool *db.Pool, args json.RawMessage
 	}
 	if params.ContextEditingKeepToolCalls == nil && !clearSet["context_editing_keep_tool_calls"] {
 		inRow.ContextEditingKeepToolCalls = cur.ContextEditingKeepToolCalls
+	}
+	if params.ContextEditingTriggerTokens == nil && !clearSet["context_editing_trigger_tokens"] {
+		inRow.ContextEditingTriggerTokens = cur.ContextEditingTriggerTokens
+	}
+	if params.ContextEditingClearAtLeastTokens == nil && !clearSet["context_editing_clear_at_least_tokens"] {
+		inRow.ContextEditingClearAtLeastTokens = cur.ContextEditingClearAtLeastTokens
+	}
+	if params.ContextEditingExcludeTools == nil && !clearSet["context_editing_exclude_tools"] {
+		inRow.ContextEditingExcludeTools = cur.ContextEditingExcludeTools
 	}
 	if clearSet["execution_retention_keep"] {
 		inRow.ExecutionRetentionKeep = nil

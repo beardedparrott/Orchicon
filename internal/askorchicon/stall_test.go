@@ -209,7 +209,7 @@ func TestChatStallToolWedgeDoesNotCountConsentTime(t *testing.T) {
 
 	// The model issues a bash call, and the ask goes out. The operator reads it for two minutes — well past
 	// the window, because a human is not a stalled tool.
-	m.observeToolStart("bash")
+	m.observeToolStart("bash", "")
 	m.setAwaitingConsent(true)
 	m.now = func() time.Time { return base.Add(2 * time.Minute) }
 	if tool, wedged := m.toolWedge(); wedged {
@@ -258,7 +258,7 @@ func TestChatStallCloseToolEndsTheWedgeSlot(t *testing.T) {
 	base := time.Now()
 	m.now = func() time.Time { return base }
 
-	m.observeToolStart("bash")
+	m.observeToolStart("bash", "")
 	m.now = func() time.Time { return base.Add(5 * time.Minute) }
 	m.closeTool()
 
@@ -277,7 +277,7 @@ func TestChatStallLocallyBoundedToolIsNeverAWedge(t *testing.T) {
 	base := time.Now()
 	m.now = func() time.Time { return base }
 
-	m.observeToolStart("bash")
+	m.observeToolStart("bash", "")
 	// Ten minutes of silence from a build or a test suite — past bash's own default deadline, and past the
 	// wedge window several times over.
 	m.now = func() time.Time { return base.Add(10 * time.Minute) }
@@ -296,7 +296,7 @@ func TestChatStallUnboundedToolStillWedgesOnAnInProcessTransport(t *testing.T) {
 	base := time.Now()
 	m.now = func() time.Time { return base }
 
-	m.observeToolStart("mcp__sentry__list_issues")
+	m.observeToolStart("mcp__sentry__list_issues", "")
 	m.now = func() time.Time { return base.Add(time.Minute) }
 	tool, wedged := m.toolWedge()
 	if !wedged || tool != "mcp__sentry__list_issues" {
@@ -313,7 +313,7 @@ func TestChatStallServeSideTransportKeepsTheWedgeForEveryTool(t *testing.T) {
 	base := time.Now()
 	m.now = func() time.Time { return base }
 
-	m.observeToolStart("bash")
+	m.observeToolStart("bash", "")
 	m.now = func() time.Time { return base.Add(time.Minute) }
 	if _, wedged := m.toolWedge(); !wedged {
 		t.Fatal("a serve-side transport must keep the wedge: a call it dispatched is invisible to us, so silence is all we have")
@@ -357,7 +357,7 @@ func TestChatStallNoProgressDoesNotCountConsentTime(t *testing.T) {
 
 	// A bash call goes out and the ask is raised. The operator takes five minutes — far past the window,
 	// because a person reading a card is not a stalled model.
-	m.observeToolStart("bash")
+	m.observeToolStart("bash", "")
 	m.setAwaitingConsent(true)
 	m.now = func() time.Time { return base.Add(5 * time.Minute) }
 	if r := m.stallReason(); r != "" {
@@ -428,7 +428,7 @@ func TestChatStallNoProgressIsSuspendedWhileALocallyBoundedToolRuns(t *testing.T
 	base := time.Now()
 	m.now = func() time.Time { return base }
 
-	m.observeToolStart("bash")
+	m.observeToolStart("bash", "")
 	// A build runs for far longer than the window — and longer than bash's own default deadline, i.e.
 	// a call the operator allowed by giving it a bigger timeout.
 	m.now = func() time.Time { return base.Add(5 * time.Minute) }
@@ -463,7 +463,7 @@ func TestChatStallNoProgressStillJudgesANonLocalTool(t *testing.T) {
 	base := time.Now()
 	m.now = func() time.Time { return base }
 
-	m.observeToolStart("mcp__github__create_issue") // NOT in the host suite
+	m.observeToolStart("mcp__github__create_issue", "") // NOT in the host suite
 	m.now = func() time.Time { return base.Add(5 * time.Minute) }
 	if reason := m.stallReason(); !strings.HasPrefix(reason, "stalled:no_progress") {
 		t.Fatalf("stallReason = %q for a silent NON-local tool, want a no_progress trip — the exemption is "+
@@ -511,7 +511,7 @@ func TestChatStallNoToolSilenceTripsOnTheShortWindow(t *testing.T) {
 		m.lastActivity = base
 		// An open tool that this process does NOT time itself — the serve is running it, which is
 		// silent by design and detected by the wedge signal, not by this one.
-		m.observeToolStart("some_mcp_tool")
+		m.observeToolStart("some_mcp_tool", "")
 
 		m.now = func() time.Time { return base.Add(defaultAskStallNoToolNoProgressWindow + time.Second) }
 		if r := m.stallReason(); r != "" {

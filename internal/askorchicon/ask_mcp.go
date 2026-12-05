@@ -13,6 +13,8 @@ import (
 	"github.com/beardedparrott/orchicon/internal/askmode"
 	"github.com/beardedparrott/orchicon/internal/mcpclient"
 	"github.com/beardedparrott/orchicon/internal/mcpsettings"
+	"github.com/beardedparrott/orchicon/internal/orchicon"
+	"github.com/beardedparrott/orchicon/internal/scheduler"
 	"github.com/beardedparrott/orchicon/internal/tenant"
 )
 
@@ -22,6 +24,13 @@ type askMCPClient interface {
 	Defs() []mcpclient.ToolDef
 	Execute(ctx context.Context, name, argsJSON string) (string, error)
 	Close() error
+}
+
+// askMCPRichClient is the OPTIONAL richer client: one that can return a tool's IMAGES alongside its
+// text. mcpclient.Manager satisfies it; the interface is separate so a client (or a test fake) that
+// cannot draw keeps its unchanged two-method surface, and executeAskMCPRich degrades to Execute.
+type askMCPRichClient interface {
+	ExecuteRich(ctx context.Context, name, argsJSON string) (mcpclient.RichResult, error)
 }
 
 // askMCPConnect is the client-construction seam: it builds a manager and connects every spec.
@@ -370,14 +379,47 @@ func (s *Service) isAskMCPTool(ctx context.Context, name string) bool {
 // executeAskMCP routes one MCP tool call to the conversation's client, with the TURN's context so a
 // call is cancellable with the turn (the connection itself is not — it outlives the turn).
 func (s *Service) executeAskMCP(ctx context.Context, name, argsJSON string) (string, error) {
-	entry, err := s.askMCPFor(ctx)
+	out, err := s.executeAskMCPRich(ctx, name, argsJSON)
 	if err != nil {
 		return "", err
 	}
-	if entry == nil || entry.mgr == nil {
-		return "", fmt.Errorf("ask mcp: this conversation has no MCP client (the server %q is not available here)", name)
+	return out.Text, nil
+}
+
+// executeAskMCPRich is executeAskMCP keeping the images: a drawing server (aseprite, pixellab) returns
+// an image, and before this path the only place it could go was the result text as base64 JSON.
+//
+// It degrades to Execute for a client that does not implement the rich surface, so callers never need
+// to know which client they have.
+func (s *Service) executeAskMCPRich(ctx context.Context, name, argsJSON string) (orchicon.AskToolOutput, error) {
+	entry, err := s.askMCPFor(ctx)
+	if err != nil {
+		return orchicon.AskToolOutput{}, err
 	}
-	return entry.mgr.Execute(ctx, name, argsJSON)
+	if entry == nil || entry.mgr == nil {
+		return orchicon.AskToolOutput{}, fmt.Errorf("ask mcp: this conversation has no MCP client (the server %q is not available here)", name)
+	}
+	rich, ok := entry.mgr.(askMCPRichClient)
+	if !ok {
+		out, err := entry.mgr.Execute(ctx, name, argsJSON)
+		return orchicon.AskToolOutput{Text: out}, err
+	}
+	res, err := rich.ExecuteRich(ctx, name, argsJSON)
+	if err != nil {
+		return orchicon.AskToolOutput{}, err
+	}
+	out := orchicon.AskToolOutput{Text: res.Text}
+	for _, m := range res.Media {
+		if len(m.Data) == 0 {
+			continue
+		}
+		out.Images = append(out.Images, scheduler.ChatAttachment{
+			Name:     m.Name,
+			MimeType: m.MimeType,
+			Data:     m.Data,
+		})
+	}
+	return out, nil
 }
 
 // closeAskMCP tears down one conversation's MCP client: stdio children are terminated, HTTP

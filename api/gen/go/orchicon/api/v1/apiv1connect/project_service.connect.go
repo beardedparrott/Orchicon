@@ -72,6 +72,9 @@ const (
 	// ProjectServiceReadProjectFileProcedure is the fully-qualified name of the ProjectService's
 	// ReadProjectFile RPC.
 	ProjectServiceReadProjectFileProcedure = "/orchicon.api.v1.ProjectService/ReadProjectFile"
+	// ProjectServiceWriteProjectFileProcedure is the fully-qualified name of the ProjectService's
+	// WriteProjectFile RPC.
+	ProjectServiceWriteProjectFileProcedure = "/orchicon.api.v1.ProjectService/WriteProjectFile"
 )
 
 // ProjectServiceClient is a client for the orchicon.api.v1.ProjectService service.
@@ -94,6 +97,16 @@ type ProjectServiceClient interface {
 	// Capped at 2 MiB (truncated=true beyond); binary files (NUL in the first 8 KiB)
 	// return is_binary=true and empty content.
 	ReadProjectFile(context.Context, *connect.Request[v1.ReadProjectFileRequest]) (*connect.Response[v1.ReadProjectFileResponse], error)
+	// WriteProjectFile writes text or base64/binary bytes to a regular file
+	// inside project_dir, hard-contained the same way ReadProjectFile is
+	// (contextfiles.ResolveWithin + protectedpath.Roots/StateRoots). The write is
+	// atomic (temp file + rename), refuses .git internals, and emits a
+	// project.file_written audit entry (never the content). Capped at 16 MiB.
+	//
+	// TUI-EXCLUDED BY DESIGN: this exists for Designer Mode, a web/desktop
+	// surface that renders and edits sprites, SVGs, and HTML. A terminal cannot
+	// render those, so no TUI code path calls this — see MediaHandler too.
+	WriteProjectFile(context.Context, *connect.Request[v1.WriteProjectFileRequest]) (*connect.Response[v1.WriteProjectFileResponse], error)
 }
 
 // NewProjectServiceClient constructs a client for the orchicon.api.v1.ProjectService service. By
@@ -173,6 +186,12 @@ func NewProjectServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(projectServiceMethods.ByName("ReadProjectFile")),
 			connect.WithClientOptions(opts...),
 		),
+		writeProjectFile: connect.NewClient[v1.WriteProjectFileRequest, v1.WriteProjectFileResponse](
+			httpClient,
+			baseURL+ProjectServiceWriteProjectFileProcedure,
+			connect.WithSchema(projectServiceMethods.ByName("WriteProjectFile")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -189,6 +208,7 @@ type projectServiceClient struct {
 	streamProjectEvents *connect.Client[v1.StreamProjectEventsRequest, v1.StreamProjectEventsResponse]
 	listProjectFiles    *connect.Client[v1.ListProjectFilesRequest, v1.ListProjectFilesResponse]
 	readProjectFile     *connect.Client[v1.ReadProjectFileRequest, v1.ReadProjectFileResponse]
+	writeProjectFile    *connect.Client[v1.WriteProjectFileRequest, v1.WriteProjectFileResponse]
 }
 
 // CreateProject calls orchicon.api.v1.ProjectService.CreateProject.
@@ -246,6 +266,11 @@ func (c *projectServiceClient) ReadProjectFile(ctx context.Context, req *connect
 	return c.readProjectFile.CallUnary(ctx, req)
 }
 
+// WriteProjectFile calls orchicon.api.v1.ProjectService.WriteProjectFile.
+func (c *projectServiceClient) WriteProjectFile(ctx context.Context, req *connect.Request[v1.WriteProjectFileRequest]) (*connect.Response[v1.WriteProjectFileResponse], error) {
+	return c.writeProjectFile.CallUnary(ctx, req)
+}
+
 // ProjectServiceHandler is an implementation of the orchicon.api.v1.ProjectService service.
 type ProjectServiceHandler interface {
 	CreateProject(context.Context, *connect.Request[v1.CreateProjectRequest]) (*connect.Response[v1.CreateProjectResponse], error)
@@ -266,6 +291,16 @@ type ProjectServiceHandler interface {
 	// Capped at 2 MiB (truncated=true beyond); binary files (NUL in the first 8 KiB)
 	// return is_binary=true and empty content.
 	ReadProjectFile(context.Context, *connect.Request[v1.ReadProjectFileRequest]) (*connect.Response[v1.ReadProjectFileResponse], error)
+	// WriteProjectFile writes text or base64/binary bytes to a regular file
+	// inside project_dir, hard-contained the same way ReadProjectFile is
+	// (contextfiles.ResolveWithin + protectedpath.Roots/StateRoots). The write is
+	// atomic (temp file + rename), refuses .git internals, and emits a
+	// project.file_written audit entry (never the content). Capped at 16 MiB.
+	//
+	// TUI-EXCLUDED BY DESIGN: this exists for Designer Mode, a web/desktop
+	// surface that renders and edits sprites, SVGs, and HTML. A terminal cannot
+	// render those, so no TUI code path calls this — see MediaHandler too.
+	WriteProjectFile(context.Context, *connect.Request[v1.WriteProjectFileRequest]) (*connect.Response[v1.WriteProjectFileResponse], error)
 }
 
 // NewProjectServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -341,6 +376,12 @@ func NewProjectServiceHandler(svc ProjectServiceHandler, opts ...connect.Handler
 		connect.WithSchema(projectServiceMethods.ByName("ReadProjectFile")),
 		connect.WithHandlerOptions(opts...),
 	)
+	projectServiceWriteProjectFileHandler := connect.NewUnaryHandler(
+		ProjectServiceWriteProjectFileProcedure,
+		svc.WriteProjectFile,
+		connect.WithSchema(projectServiceMethods.ByName("WriteProjectFile")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/orchicon.api.v1.ProjectService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case ProjectServiceCreateProjectProcedure:
@@ -365,6 +406,8 @@ func NewProjectServiceHandler(svc ProjectServiceHandler, opts ...connect.Handler
 			projectServiceListProjectFilesHandler.ServeHTTP(w, r)
 		case ProjectServiceReadProjectFileProcedure:
 			projectServiceReadProjectFileHandler.ServeHTTP(w, r)
+		case ProjectServiceWriteProjectFileProcedure:
+			projectServiceWriteProjectFileHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -416,4 +459,8 @@ func (UnimplementedProjectServiceHandler) ListProjectFiles(context.Context, *con
 
 func (UnimplementedProjectServiceHandler) ReadProjectFile(context.Context, *connect.Request[v1.ReadProjectFileRequest]) (*connect.Response[v1.ReadProjectFileResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.ProjectService.ReadProjectFile is not implemented"))
+}
+
+func (UnimplementedProjectServiceHandler) WriteProjectFile(context.Context, *connect.Request[v1.WriteProjectFileRequest]) (*connect.Response[v1.WriteProjectFileResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.ProjectService.WriteProjectFile is not implemented"))
 }

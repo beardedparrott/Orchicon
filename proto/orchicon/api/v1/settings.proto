@@ -98,6 +98,22 @@ message TenantSettings {
   // New tenants default to 20; set 0 or clear (NULL) to disable.
   optional int32 context_editing_keep_tool_calls = 44;
 
+  // --- Context editing, batched ---
+  // Clearing one more old result every tool round rewrites an OLD message each round, which invalidates a
+  // provider's prefix cache from that message on (a local engine or an automatic-cache API then re-reads
+  // the whole window uncached each round). Batching clears rarely and in one go instead.
+  //
+  // Clear only once the prompt reaches this many tokens (absolute, input + cache-read), then clear the whole
+  // stale batch at once. Blank/0 = clear every tool round (the original behaviour).
+  optional int64 context_editing_trigger_tokens = 47;
+  // Skip a clear that would free fewer approximate tokens than this, because breaking the cache for a small
+  // saving costs more than it returns. Blank/0 = no floor.
+  optional int64 context_editing_clear_at_least_tokens = 48;
+  // Tools whose results are never cleared. UNSET = the memory tools (memory_search, memory_read,
+  // memory_list); present with no names = clear every tool's results. A message, not `repeated`, because
+  // proto3 cannot tell an unset list from an empty one and the two behave differently.
+  optional ToolNameList context_editing_exclude_tools = 49;
+
   // The per-tool-result cap in BYTES: how much of one tool's output stays in model context. The single
   // largest lever on per-turn cost, since every byte kept is re-sent on every later turn. Oversized output
   // is truncated head+tail and the full payload offloaded to .orchicon/outputs/<execution>/.
@@ -279,4 +295,10 @@ message TenantSettings {
 
   google.protobuf.Timestamp created_at = 100;
   google.protobuf.Timestamp updated_at = 101;
+}
+
+// ToolNameList wraps a list of tool names so "unset" and "empty" can be told apart (message fields have
+// presence; a bare repeated field does not).
+message ToolNameList {
+  repeated string names = 1;
 }
