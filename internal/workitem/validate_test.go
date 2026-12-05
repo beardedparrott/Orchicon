@@ -1442,3 +1442,28 @@ func TestSkippedStatusMapping(t *testing.T) {
 		t.Errorf("ValidateStatus('SKIPPED') = (%q, %v), want (\"skipped\", nil) (case-insensitive normalization)", got, err)
 	}
 }
+
+// TestRunStatusBlocksRestart is the pure half of the leaf-RESTART guard: only a LIVE workflow run
+// (pending/running/paused) still owns the item, so only those refuse a RESTART. A terminal run
+// (completed/failed/aborted) or an unknown/empty status has released it. This matters because
+// AbortWorkflow leaves work_items.workflow_run_id pointing at the aborted run.
+func TestRunStatusBlocksRestart(t *testing.T) {
+	cases := []struct {
+		status string
+		want   bool
+	}{
+		{domain.WorkflowRunPending, true},
+		{domain.WorkflowRunRunning, true},
+		{domain.WorkflowRunPaused, true},
+		{domain.WorkflowRunCompleted, false},
+		{domain.WorkflowRunFailed, false},
+		{domain.WorkflowRunAborted, false},
+		{"", false},
+		{"succeeded", false}, // not a real run status; must not accidentally block
+	}
+	for _, c := range cases {
+		if got := runStatusBlocksRestart(c.status); got != c.want {
+			t.Errorf("runStatusBlocksRestart(%q) = %v, want %v", c.status, got, c.want)
+		}
+	}
+}
