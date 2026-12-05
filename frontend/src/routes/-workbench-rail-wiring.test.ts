@@ -269,11 +269,27 @@ describe("auto-open on a model asset (AC4)", () => {
   });
 
   it("a finished turn opens the rail on the Designer tab", () => {
-    // applyAutoOpen is the pure rule (tested in workbenchState.test.ts); the route
+    // claimAutoOpen is the pure rule (tested in workbenchState.test.ts); the route
     // must call it and must route the result into the rail's open + tab state.
-    expect(ask).toContain("applyAutoOpen(");
-    expect(ask).toContain('setWorkbenchTabRaw(next.tab)');
-    expect(ask).toContain("return next.open;");
+    expect(ask).toContain("claimAutoOpen(");
+    expect(ask).toContain("setWorkbenchTabRaw(nextTab)");
+    expect(ask).toContain("setWorkbenchOpen(nextOpen)");
+  });
+
+  it("the auto-open is claimed once per asset, so it cannot fight a tab click", () => {
+    // REGRESSION (reviewer blocker #2): the effect used to re-apply on every render
+    // with the ACTIVE TAB as a dependency, so clicking Files after an auto-open put
+    // the operator straight back on Designer — the rail had no working tab bar.
+    // The claim is held in a ref keyed by the asset, and the early return is what
+    // stops the second application. Asserted at the source because this setup has
+    // no jsdom for routes; the pure half is proven in workbenchState.test.ts.
+    const start = ask.indexOf("const [manualAsset, setManualAsset]");
+    expect(start).toBeGreaterThan(-1);
+    const slice = ask.slice(start, start + 2400);
+    expect(slice).toContain("const autoOpenClaim = useRef<string | null>(null);");
+    expect(slice).toContain("autoOpenClaim.current");
+    // The claim must be keyed by the ASSET, not by the tab.
+    expect(slice).toContain("{ key: assetKey(a), kind }");
   });
 
   it("closing the rail clears an auto-open asset, so the next turn can re-open", () => {

@@ -163,12 +163,12 @@ import {
   WORKBENCH_SIDE_KEY,
   WORKBENCH_TAB_KEY,
   WORKBENCH_WIDTH_KEY,
-  applyAutoOpen,
+  claimAutoOpen,
   normaliseSide,
   normaliseTab,
 } from "@/components/workbench/workbenchState";
 import { useDesignerAutoOpen } from "@/components/designer/useDesignerAutoOpen";
-import type { DesignerAsset } from "@/lib/designer/asset";
+import { assetKey, type DesignerAsset } from "@/lib/designer/asset";
 import { designerKindFor } from "@/lib/designer/assetKind";
 import {
   FILE_RAIL_ARIA_KEYSHORTCUTS,
@@ -2371,27 +2371,56 @@ function AskOrchiconPage() {
   // The Designer's active asset: an auto-open from a finished turn, or a manual
   // "Open in Designer". The manual one wins, because the operator asked for it.
   const [manualAsset, setManualAsset] = useState<DesignerAsset | null>(null);
+  // The asset the auto-open rule has already been applied for (see the effect below).
+  const autoOpenClaim = useRef<string | null>(null);
   const autoOpen = useDesignerAutoOpen(messages, turnInFlight, effectiveProjectId);
   const designerAsset = manualAsset ?? autoOpen.asset;
 
   // AC4: a turn that produced a Designer asset opens the rail ON THE DESIGNER TAB.
-  // `applyAutoOpen` short-circuits when it is already there, so a second asset in
-  // the same turn cannot remount the editor and drop an unsaved edit.
+  //
+  // CLAIMED PER ASSET, WHICH IS THE WHOLE POINT. The obvious version of this effect
+  // re-applies whenever ANY dependency changes — and `safeWorkbenchTab` is one of
+  // them — so it fought the operator: click "Files" after a turn opened the
+  // Designer and the effect put them straight back on Designer, forever, as long as
+  // the auto-opened asset was still held. A tab the operator chose is never overruled
+  // by an asset they were shown once.
+  //
+  // The claim also covers the second asset of the same turn (`applyAutoOpen`, which
+  // `claimAutoOpen` delegates to, short-circuits when already open on Designer, so
+  // nothing remounts and no unsaved edit is dropped), and a MANUAL close is not
+  // undone: reopening the rail lands wherever the operator left it.
+  //
+  // The rule itself lives in `claimAutoOpen` (workbenchState) so it is unit-tested
+  // rather than inferred from a click — see workbenchState.test.ts.
   useEffect(() => {
     if (!autoOpen.open || !autoOpen.asset) return;
-    // applyAutoOpen decides on the KIND, which the asset does not carry: it is
-    // derived from the asset's own path (or, for a URL asset, its mime type).
     const a = autoOpen.asset;
+    // The rule decides on the KIND, which the asset does not carry: it is derived
+    // from the asset's own path (or, for a URL asset, its mime type).
     const kind = designerKindFor(
       a.source === "project" ? a.path : a.name,
       a.source === "url" ? a.mimeType : undefined,
     );
-    setWorkbenchOpen((prev) => {
-      const next = applyAutoOpen({ open: prev, tab: safeWorkbenchTab }, kind ? { kind } : null);
-      if (next.tab !== safeWorkbenchTab) setWorkbenchTabRaw(next.tab);
-      return next.open;
-    });
-  }, [autoOpen.open, autoOpen.asset, safeWorkbenchTab, setWorkbenchOpen, setWorkbenchTabRaw]);
+    if (!kind) return; // not a Designer asset (shouldn't happen) — leave the rail alone
+    const claim = claimAutoOpen(
+      { open: workbenchOpen, tab: safeWorkbenchTab },
+      { key: assetKey(a), kind },
+      autoOpenClaim.current,
+    );
+    if (claim.claimed !== autoOpenClaim.current) autoOpenClaim.current = claim.claimed;
+    const { open: nextOpen, tab: nextTab } = claim.state;
+    if (nextOpen && nextTab !== safeWorkbenchTab) {
+      setWorkbenchOpen(nextOpen);
+      setWorkbenchTabRaw(nextTab);
+    }
+  }, [
+    autoOpen.open,
+    autoOpen.asset,
+    workbenchOpen,
+    safeWorkbenchTab,
+    setWorkbenchOpen,
+    setWorkbenchTabRaw,
+  ]);
 
   /** "Open in Designer" from the Files pane or a chat bubble. */
   const openInDesignerAt = useCallback(

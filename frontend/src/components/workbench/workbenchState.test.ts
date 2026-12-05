@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   WORKBENCH_SIDE_KEY,
   applyAutoOpen,
+  claimAutoOpen,
   isWorkbenchSide,
   isWorkbenchTab,
   normaliseSide,
@@ -122,6 +123,54 @@ describe("applyAutoOpen", () => {
   it("is a no-op with no asset", () => {
     const state = { open: false, tab: "files" as const };
     expect(applyAutoOpen(state, null)).toBe(state);
+  });
+});
+
+describe("claimAutoOpen", () => {
+  const svg = { key: "project:p1:assets/hero.svg", kind: "svg" as const };
+
+  it("opens the rail on DESIGNER for an asset not yet claimed", () => {
+    expect(claimAutoOpen({ open: false, tab: "files" }, svg, null)).toEqual({
+      state: { open: true, tab: "designer" },
+      claimed: svg.key,
+    });
+  });
+
+  it("DOES NOT FIGHT THE OPERATOR: the same asset never re-opens after a tab click", () => {
+    // REGRESSION (reviewer blocker #2). The route's effect depends on the active tab,
+    // so without the claim it re-ran the moment the operator clicked Files and threw
+    // them back onto Designer — permanently, while that asset was held.
+    const afterFirstOpen = claimAutoOpen(
+      { open: false, tab: "files" },
+      svg,
+      null,
+    );
+    const afterTabClick = claimAutoOpen(
+      { open: true, tab: "files" },
+      svg,
+      afterFirstOpen.claimed,
+    );
+    // Identity: the state is returned untouched, so the route commits nothing.
+    expect(afterTabClick.state).toEqual({ open: true, tab: "files" });
+    expect(afterTabClick.claimed).toBe(svg.key);
+  });
+
+  it("leaves a rail the operator deliberately parked on Diffs alone", () => {
+    // Claimed, then the operator moves to Diffs: still no re-open.
+    const r = claimAutoOpen({ open: true, tab: "diffs" }, svg, svg.key);
+    expect(r.state).toEqual({ open: true, tab: "diffs" });
+  });
+
+  it("re-arms on a DIFFERENT asset (the next turn), and still lands on Designer", () => {
+    const other = { key: "project:p1:assets/hero2.svg", kind: "svg" as const };
+    const r = claimAutoOpen({ open: true, tab: "files" }, other, svg.key);
+    expect(r.state).toEqual({ open: true, tab: "designer" });
+    expect(r.claimed).toBe(other.key);
+  });
+
+  it("is a no-op with no asset, keeping the existing claim", () => {
+    const state = { open: true, tab: "files" as const };
+    expect(claimAutoOpen(state, null, svg.key)).toEqual({ state, claimed: svg.key });
   });
 });
 

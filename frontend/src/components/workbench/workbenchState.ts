@@ -108,6 +108,40 @@ export function applyAutoOpen(
   return { open: true, tab: "designer" };
 }
 
+export interface AutoOpenClaim {
+  /** The rail state to commit. Identity-equal to `from` when nothing changes. */
+  state: AutoOpenState;
+  /** The claim to remember, so the next effect run does not re-apply. */
+  claimed: string | null;
+}
+
+/**
+ * claimAutoOpen — apply a finished turn's auto-open AT MOST ONCE PER ASSET.
+ *
+ * WHY THE CLAIM EXISTS. A route that auto-opens in an effect and lists the ACTIVE
+ * TAB among its dependencies fights the operator: the turn opens the Designer, the
+ * operator clicks "Files", the effect re-runs (its tab dependency changed), and it
+ * throws them straight back onto Designer — for as long as that asset is held.
+ * The rail becomes a one-tab rail with no visible way out.
+ *
+ * So the rule is: an asset auto-opens the Designer ONCE. After that the operator's
+ * tab choice is final, and the claim is replaced when a DIFFERENT asset arrives (the
+ * next turn), which re-arms it without ever re-opening on an asset already shown.
+ *
+ * `claimed` is carried by the caller (a ref), never re-derived from the rail state:
+ * "the rail is on Designer" cannot distinguish "this asset opened it" from "the
+ * operator chose it", and that distinction is the entire bug.
+ */
+export function claimAutoOpen(
+  from: AutoOpenState,
+  asset: { key: string; kind: DesignerKind } | null,
+  claimed: string | null,
+): AutoOpenClaim {
+  // No asset, or one already shown: commit nothing and keep the claim as it is.
+  if (!asset || asset.key === claimed) return { state: from, claimed };
+  return { state: applyAutoOpen(from, { kind: asset.kind }), claimed: asset.key };
+}
+
 /**
  * railBorder — the border class for a docked rail.
  *

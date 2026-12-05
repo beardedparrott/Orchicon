@@ -69,6 +69,10 @@ export function DesignerCanvas({
   const seededKey = useRef<string | null>(null);
   // Declared before the Cmd/Ctrl+S effect below, which closes over it.
   const rootRef = useRef<HTMLDivElement>(null);
+  // The "Note" button. NotePopover is anchored to THIS, not to the canvas: the
+  // popover portals to <body> (the Designer pane is `overflow-hidden`), so it needs
+  // an element whose viewport rect it can measure against.
+  const noteButtonRef = useRef<HTMLButtonElement>(null);
 
   const key = asset ? assetKey(asset) : null;
 
@@ -371,6 +375,7 @@ export function DesignerCanvas({
             {write.isPending ? "Saving…" : "Save"}
           </button>
           <button
+            ref={noteButtonRef}
             type="button"
             onClick={() => setNoteOpen((v) => !v)}
             aria-expanded={noteOpen}
@@ -419,6 +424,7 @@ export function DesignerCanvas({
         onClose={() => setNoteOpen(false)}
         onSend={sendNote}
         contextLabel={contextLabel}
+        anchorRef={noteButtonRef}
       />
     </div>
   );

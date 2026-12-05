@@ -9,6 +9,8 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, fireEvent, act } from "@testing-library/react";
+import fs from "node:fs";
+import path from "node:path";
 
 import { NotePopover } from "./NotePopover";
 
@@ -133,6 +135,78 @@ describe("NotePopover", () => {
       fireEvent.keyDown(box, { key: "Enter", metaKey: true });
     });
     expect(onSend).toHaveBeenCalledWith("via keyboard");
+  });
+
+  it("PORTALS TO <body>, so the Designer pane's overflow-hidden cannot clip it", () => {
+    // REGRESSION (reviewer blocker #1). The box used to be `absolute right-0
+    // top-full` INSIDE the Designer pane, which is `overflow-hidden`: it rendered
+    // below a full-height canvas, off the bottom of the pane, so clicking "Note"
+    // appeared to do nothing. A body portal is the fix; assert the box is a direct
+    // child of <body> rather than of the render container.
+    const { container } = render(
+      <NotePopover open onClose={() => {}} onSend={async () => true} />,
+    );
+    const box = screen.getByTestId("designer-note-popover");
+    expect(box.parentElement).toBe(document.body);
+    expect(container.contains(box)).toBe(false);
+  });
+
+  it("is positioned by VIEWPORT coordinates, never by a pane-relative offset", () => {
+    // `top-full` and `absolute` are exactly what got clipped before, so the box's
+    // own CLASS LIST must not carry them; its placement is inline `position: fixed`
+    // computed from the anchor button's measured rect.
+    //
+    // Asserted on the className ATTRIBUTE, not on the whole file: this component's
+    // comments necessarily name the old classes to explain the fix, and a
+    // whole-file `not.toContain` would fail on its own documentation.
+    const src = fs.readFileSync(path.join(__dirname, "NotePopover.tsx"), "utf8");
+    expect(src).toContain("createPortal(box, document.body)");
+    const className = src.match(/className="([^"]*)"/g) ?? [];
+    expect(className.length).toBeGreaterThan(0);
+    for (const attr of className) {
+      expect(attr).not.toContain("absolute");
+      expect(attr).not.toContain("top-full");
+      expect(attr).not.toContain("bottom-full");
+    }
+  });
+
+  it("anchors to the Note button's rect, and clamps INSIDE the viewport", () => {
+    // jsdom has no layout (every rect is 0), so the anchor is a real element with a
+    // stubbed rect: a button flush against the BOTTOM edge, which is the case that
+    // used to place the box off-screen. The clamp must flip it upward and keep both
+    // coordinates within the window.
+    const anchor = document.createElement("button");
+    anchor.getBoundingClientRect = () =>
+      ({
+        bottom: window.innerHeight,
+        right: window.innerWidth,
+        top: window.innerHeight - 32,
+        left: window.innerWidth - 80,
+        width: 80,
+        height: 32,
+      }) as DOMRect;
+    document.body.appendChild(anchor);
+    const anchorRef = { current: anchor };
+    try {
+      render(<NotePopover open onClose={() => {}} onSend={async () => true} anchorRef={anchorRef} />);
+      const box = screen.getByTestId("designer-note-popover") as HTMLElement;
+      // Measured, not pending: the layout effect ran and produced coordinates.
+      expect(box.dataset.anchored).toBe("viewport");
+      const top = parseInt(box.style.top, 10);
+      const left = parseInt(box.style.left, 10);
+      expect(box.style.position).toBe("fixed");
+      expect(Number.isFinite(top)).toBe(true);
+      expect(Number.isFinite(left)).toBe(true);
+      // No room BELOW the anchor (it is flush with the bottom), so it must not be
+      // placed there; it is clamped back into the window instead.
+      expect(top).toBeGreaterThanOrEqual(0);
+      expect(top).toBeLessThanOrEqual(window.innerHeight);
+      expect(left).toBeGreaterThanOrEqual(0);
+      expect(left).toBeLessThanOrEqual(window.innerWidth);
+    } finally {
+      anchor.remove();
+      cleanup();
+    }
   });
 
   it("exposes itself as a dialog named for its purpose", () => {
