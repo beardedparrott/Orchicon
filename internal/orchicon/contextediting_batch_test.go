@@ -206,3 +206,34 @@ func TestRearmStopsAKeepWindowLargerThanTheTriggerFromClearingEveryRound(t *test
 		t.Fatalf("re-arming should keep clears rare even when keep > trigger: batched=%d per-round=%d", batched, perRound)
 	}
 }
+
+// TestWorkerOverrideDocumentsDriveThePolicy pins the end of the chain: the document the reconciler hands a
+// session (tenant default merged with the worker's override, see scheduler.mergeBudgets, where the worker's
+// context_editing block replaces the tenant's) must produce the policy the operator asked for.
+func TestWorkerOverrideDocumentsDriveThePolicy(t *testing.T) {
+	// A worker that switches clearing off, whatever the tenant default says.
+	off := contextEditPolicyFromSettings([]byte(`{"tool_call_count":300,"context_editing":{"keep_tool_calls":0}}`))
+	if off.KeepToolCalls != 0 {
+		t.Errorf("worker override keep_tool_calls=0 must disable clearing, got keep=%d", off.KeepToolCalls)
+	}
+	if cleared, _, why := applyContextEditing(ceHistoryOf(40), off, &contextEditState{}); cleared != 0 || why != "disabled" {
+		t.Errorf("a disabled policy must not touch the history: cleared=%d reason=%q", cleared, why)
+	}
+
+	// A local-model worker that batches and protects recalled memory.
+	local := contextEditPolicyFromSettings([]byte(
+		`{"context_editing":{"keep_tool_calls":20,"trigger_tokens":150000,"clear_at_least_tokens":10000,"exclude_tools":["memory_search","memory_read"]}}`))
+	if local.KeepToolCalls != 20 || local.TriggerTokens != 150000 || local.ClearAtLeastTokens != 10000 {
+		t.Fatalf("batching override not honoured: %+v", local)
+	}
+	// 4000-byte results: the 20 stale ones free ~20k tokens, above the 10k clear_at_least floor.
+	h := ceNamedPairs(40, "bash", 4000, "b")
+	st := &contextEditState{occupancy: 149999}
+	if cleared, _, why := applyContextEditing(h, local, st); cleared != 0 || why != "below_trigger" {
+		t.Errorf("below the trigger nothing may change: cleared=%d reason=%q", cleared, why)
+	}
+	st.occupancy = 150000
+	if cleared, _, _ := applyContextEditing(h, local, st); cleared != 20 {
+		t.Errorf("at the trigger the stale batch (40-20) clears at once, got %d", cleared)
+	}
+}
