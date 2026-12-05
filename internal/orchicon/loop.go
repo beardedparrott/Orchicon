@@ -232,7 +232,7 @@ func (s *Session) Run(ctx context.Context, callbacks scheduler.ExecutionCallback
 		req := TurnRequest{
 			Model:     s.identity.Model,
 			System:    s.AssembleSystem(),
-			Messages:  s.history,
+			Messages:  s.AssembleMessages(),
 			MaxTokens: s.turnMaxTokens(ctx),
 			// Stable per-execution session id for OpenCode Zen/Go (D1): the provider requires
 			// x-opencode-session per conversation; the session id == execution id.

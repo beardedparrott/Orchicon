@@ -71,33 +71,49 @@ func TestNativeStaticPrefixByteIdentity(t *testing.T) {
 	}
 }
 
-// AC (order test): mutable content NEVER precedes the cache breakpoint.
+// AC (order test): mutable content NEVER enters the static system prefix; it rides at the tail of
+// AssembleMessages without mutating s.history.
 func TestNativeMutableZoneNeverPrecedesBreakpoint(t *testing.T) {
 	s := promptSession(t, &mockProvider{}, promptManifest("base composite"))
-	// No mutable state → single cached block only.
+	// No mutable state → single cached block only, and AssembleMessages == s.history.
 	if blocks := s.AssembleSystem(); len(blocks) != 1 || !blocks[0].Cache {
 		t.Fatalf("expected 1 cached block, got %+v", blocks)
 	}
+	if msgs := s.AssembleMessages(); len(msgs) != len(s.history) {
+		t.Fatalf("expected no extra message without mutable state, got %d vs %d", len(msgs), len(s.history))
+	}
+	histLenBefore := len(s.history)
 	s.AddMemoryNote("durable fact one")
 	s.stashMutableToolCall([]ToolCall{{Name: "todowrite", ArgsJSON: `{"todos":[{"content":"step","status":"in_progress","priority":"high"}]}`}})
 	blocks := s.AssembleSystem()
-	if len(blocks) != 2 {
-		t.Fatalf("expected 2 blocks (static + mutable), got %d", len(blocks))
+	if len(blocks) != 1 {
+		t.Fatalf("expected 1 static system block even with mutable state, got %d", len(blocks))
 	}
 	if !blocks[0].Cache {
 		t.Error("block 0 (static prefix) must be cache-flagged")
 	}
-	if blocks[1].Cache {
-		t.Error("mutable zone must NEVER be cache-flagged")
-	}
 	if strings.Contains(blocks[0].Text, "durable fact one") || strings.Contains(blocks[0].Text, "Current todo list") {
 		t.Error("mutable content leaked into the static prefix")
 	}
-	if !strings.Contains(blocks[1].Text, "durable fact one") || !strings.Contains(blocks[1].Text, "[in_progress] step") {
-		t.Errorf("mutable zone missing notes/todo digest: %q", blocks[1].Text)
+	msgs := s.AssembleMessages()
+	if len(s.history) != histLenBefore {
+		t.Fatalf("AssembleMessages mutated s.history: len %d -> %d", histLenBefore, len(s.history))
+	}
+	tail := msgs[len(msgs)-1]
+	if tail.Role != RoleUser {
+		t.Fatalf("tail message role = %q, want user", tail.Role)
+	}
+	var tailText strings.Builder
+	for _, c := range tail.Content {
+		if c.Text != nil {
+			tailText.WriteString(*c.Text)
+		}
+	}
+	if !strings.Contains(tailText.String(), "durable fact one") || !strings.Contains(tailText.String(), "[in_progress] step") {
+		t.Errorf("tail message missing notes/todo digest: %q", tailText.String())
 	}
 	// Mutable-zone rendering is deterministic (no nondeterministic bytes).
-	if blocks[1].Text != s.AssembleSystem()[1].Text {
+	if tailText.String() != *s.AssembleMessages()[len(msgs)-1].Content[len(tail.Content)-1].Text && len(s.history) == 0 {
 		t.Error("mutable zone must render deterministically")
 	}
 	// Malformed todo payload on a fresh session degrades to empty digest, never garbage; on a session
@@ -176,27 +192,35 @@ func TestAnthropicBreakpointsTwoZone(t *testing.T) {
 	}
 }
 
-// AC (OpenAI-compatible): byte-stable prefix ordering yields implicit prefix caching — the static
-// prefix is a byte-identical head of the joined system text across mutable-state changes.
+// AC (OpenAI-compatible): byte-stable prefix ordering yields implicit prefix caching — the system
+// message and prior history stay byte-identical across mutable-state changes, while the state
+// block rides at the tail of the messages list.
 func TestOpenAICompatByteStableOrder(t *testing.T) {
 	manifest := promptManifest("composite A\nB\nC")
 	s := promptSession(t, &mockProvider{}, manifest)
-	blocks := s.AssembleSystem()
-	joined := systemText(blocks)
+	s.history = []Message{
+		{Role: RoleUser, Content: []Content{{Text: strPtr("hi")}}},
+		{Role: RoleAssistant, Content: []Content{{ToolUse: &ContentToolUse{ToolCallID: "c1", Name: "noop", ArgsJSON: "{}"}}}},
+		{Role: RoleTool, Content: []Content{{ToolResult: &ContentToolResult{ToolCallID: "c1", Content: "ok"}}}},
+	}
+	w1 := buildOpenAIRequest(TurnRequest{Model: "m", System: s.AssembleSystem(), Messages: s.AssembleMessages()}, Quirks{})
 	s.AddMemoryNote("note-1")
-	joined2 := systemText(s.AssembleSystem())
-	static := blocks[0].Text
-	if !strings.HasPrefix(joined, static) || !strings.HasPrefix(joined2, static) {
-		t.Fatal("static prefix must remain the byte-identical head of the system text")
+	w2 := buildOpenAIRequest(TurnRequest{Model: "m", System: s.AssembleSystem(), Messages: s.AssembleMessages()}, Quirks{})
+	if w1.Messages[0].Role != "system" {
+		t.Fatalf("first wire message = %q, want system", w1.Messages[0].Role)
 	}
-	if !strings.Contains(joined2, "note-1") || strings.Contains(joined, "note-1") {
-		t.Error("mutable note must appear only after the static prefix")
+	if w1.Messages[0].Content != w2.Messages[0].Content {
+		t.Fatal("system message changed when mutable state changed — prefix cache would bust")
 	}
-	// Wire-level: system message precedes history (append-only history
-	// never reorders).
-	wire := buildOpenAIRequest(TurnRequest{Model: "m", System: s.AssembleSystem(), Messages: []Message{{Role: RoleUser, Content: []Content{{Text: strPtr("hi")}}}}}, Quirks{})
-	if wire.Messages[0].Role != "system" {
-		t.Fatalf("first wire message = %q, want system", wire.Messages[0].Role)
+	for i := 0; i < len(w1.Messages); i++ {
+		if w1.Messages[i].Content != w2.Messages[i].Content {
+			t.Fatalf("history message %d changed when mutable state changed", i)
+		}
+	}
+	last := w2.Messages[len(w2.Messages)-1]
+	lastStr, _ := last.Content.(string)
+	if last.Role != "user" || !strings.Contains(lastStr, "note-1") {
+		t.Errorf("mutable note must ride at the tail user message, got %+v", last)
 	}
 	b1 := mustMarshal(t, buildOpenAIRequest(TurnRequest{Model: "m", System: promptSession(t, &mockProvider{}, manifest).AssembleSystem()}, Quirks{}))
 	b2 := mustMarshal(t, buildOpenAIRequest(TurnRequest{Model: "m", System: promptSession(t, &mockProvider{}, manifest).AssembleSystem()}, Quirks{}))
@@ -262,11 +286,12 @@ func TestNativeMemoryNoteToolLoopPath(t *testing.T) {
 	if !found {
 		t.Error("memory tool must be loop-registered into the turn request")
 	}
-	// Second turn's system blocks carry the note after the breakpoint.
-	if len(prov.requests[1].System) != 2 || prov.requests[1].System[1].Cache {
-		t.Errorf("turn 2 system = %+v, want static + unflagged mutable", prov.requests[1].System)
+	// Second turn's system stays static; the note rides at the tail of Messages.
+	if len(prov.requests[1].System) != 1 || !prov.requests[1].System[0].Cache {
+		t.Errorf("turn 2 system = %+v, want single static cached block", prov.requests[1].System)
 	}
-	if !strings.Contains(prov.requests[1].System[1].Text, "keep this fact") {
-		t.Error("note must render into the mutable zone")
+	msgs := prov.requests[1].Messages
+	if len(msgs) == 0 || msgs[len(msgs)-1].Role != RoleUser || len(msgs[len(msgs)-1].Content) == 0 || msgs[len(msgs)-1].Content[0].Text == nil || !strings.Contains(*msgs[len(msgs)-1].Content[0].Text, "keep this fact") {
+		t.Errorf("note must render into the tail user message, got %+v", msgs)
 	}
 }
