@@ -3,10 +3,12 @@ import { Code, ConnectError } from "@connectrpc/connect";
 
 import { projectClient } from "@/api/clients";
 import { projectKeys } from "@/api/projects";
+import { getAccessToken } from "@/auth/session";
 import type {
   FileTreeEntry,
   Project,
   ReadProjectFileResponse,
+  WriteProjectFileResponse,
 } from "@/api/gen/orchicon/api/v1/project_pb";
 
 // useListProjectDir fetches the immediate children of a directory.
@@ -150,6 +152,112 @@ export function useUpdateContextFiles() {
       // (the stored selection) — clear the file-tree cache too.
       qc.invalidateQueries({
         queryKey: [...projectKeys.all, "files", project.id],
+      });
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Designer Mode surfaces: WriteProjectFile + authed media/blob object URLs.
+//
+// WHY THESE ARE fetch(), NOT the Connect client: an <img src> (or a CSS
+// url()) cannot carry an Authorization header, and these endpoints require a
+// bearer credential. The only way to render a stored image from a protected
+// endpoint is to fetch it WITH the header and hand the result to the renderer
+// as an object URL. That is what the two helpers below do. They deliberately
+// do NOT refresh on 401 — a media fetch is a view concern, and the app shell's
+// session handling owns re-auth; mirroring clients.ts's interceptor here would
+// duplicate the refresh single-flight for no benefit.
+// ---------------------------------------------------------------------------
+
+// apiBaseUrl mirrors clients.ts transportOptions: same-origin in the browser,
+// a fixed localhost fallback under test/SSR so the helpers stay importable
+// outside a window.
+function apiBaseUrl(): string {
+  return typeof window !== "undefined"
+    ? window.location.origin
+    : "http://localhost:8080";
+}
+
+// blobRefUrl builds GET /api/v1/blobs/{ref}. Each ref SEGMENT is encoded
+// individually and the slashes survive: the ref is a path (ask_orchicon/<tenant>
+// /<conversation>/<name>), and encoding the whole string would turn every "/"
+// into %2F and 404 the route.
+export function blobRefUrl(ref: string): string {
+  const encoded = ref
+    .split("/")
+    .map((seg) => encodeURIComponent(seg))
+    .join("/");
+  return `${apiBaseUrl()}/api/v1/blobs/${encoded}`;
+}
+
+// mediaUrl builds GET /api/v1/projects/{id}/media?path={path}. The path is a
+// QUERY parameter, so it is encoded as a whole (slashes included).
+export function mediaUrl(projectId: string, path: string): string {
+  return `${apiBaseUrl()}/api/v1/projects/${encodeURIComponent(projectId)}/media?path=${encodeURIComponent(path)}`;
+}
+
+// fetchProjectMediaObjectURL fetches a project media file with the bearer and
+// returns an object URL for an <img>/<svg> element. The caller owns revoking
+// the URL (URL.revokeObjectURL) when the element unmounts.
+export async function fetchProjectMediaObjectURL(
+  projectId: string,
+  path: string,
+): Promise<string> {
+  const res = await fetch(mediaUrl(projectId, path), {
+    headers: {
+      ...(getAccessToken() ? { Authorization: `Bearer ${getAccessToken()}` } : {}),
+    },
+  });
+  if (!res.ok) {
+    throw new Error(`media fetch failed: ${res.status}`);
+  }
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
+}
+
+// fetchBlobObjectURL fetches an Ask attachment blob with the bearer and returns
+// an object URL. Same ownership contract as fetchProjectMediaObjectURL.
+export async function fetchBlobObjectURL(ref: string): Promise<string> {
+  const res = await fetch(blobRefUrl(ref), {
+    headers: {
+      ...(getAccessToken() ? { Authorization: `Bearer ${getAccessToken()}` } : {}),
+    },
+  });
+  if (!res.ok) {
+    throw new Error(`blob fetch failed: ${res.status}`);
+  }
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
+}
+
+// useWriteProjectFile saves edited content back to project_dir through the
+// WriteProjectFile RPC (Designer Mode). On success it invalidates BOTH the
+// directory listing (the file may be new) and the cached read-file body (the
+// bytes changed) — a stale body is the classic "I saved but still see the old
+// sprite" bug.
+export function useWriteProjectFile() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: {
+      id: string;
+      path: string;
+      content: Uint8Array;
+      createParents?: boolean;
+    }): Promise<WriteProjectFileResponse> =>
+      projectClient.writeProjectFile({
+        id: input.id,
+        path: input.path,
+        content: input.content,
+        createParents: input.createParents ?? false,
+      }),
+    onSuccess: (_res, input) => {
+      qc.invalidateQueries({
+        queryKey: [...projectKeys.all, "files", input.id],
+      });
+      qc.invalidateQueries({ queryKey: projectFileKeys.all(input.id) });
+      qc.invalidateQueries({
+        queryKey: projectFileKeys.read(input.id, input.path),
       });
     },
   });
