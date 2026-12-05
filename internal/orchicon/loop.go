@@ -335,6 +335,8 @@ func (s *Session) Run(ctx context.Context, callbacks scheduler.ExecutionCallback
 		// Price this turn's LIVE usage for the budget cost gate through the session model's resolved
 		// catalog/probe pricing (shared pipeline.
 		usage.CostUSD = s.priceUsage(ctx, usage)
+		// Prompt size of this request, for the context-editing trigger (same measure compaction uses).
+		s.ces.occupancy = usage.InputTokens + usage.CacheReadTokens
 		// Per-turn usage emission (D2, opencode step_finish parity).
 		if s.usageSink != nil {
 			s.usageSink(ctx, usage)
