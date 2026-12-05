@@ -559,7 +559,7 @@ const file_orchicon_api_v1_project_service_proto_rawDesc = "" +
 	"\x0e_from_sequence\"n\n" +
 	"\x1bStreamProjectEventsResponse\x123\n" +
 	"\x05event\x18\x01 \x01(\v2\x1d.orchicon.api.v1.ProjectEventR\x05event\x12\x1a\n" +
-	"\bsequence\x18\x02 \x01(\x03R\bsequence2\xcd\b\n" +
+	"\bsequence\x18\x02 \x01(\x03R\bsequence2\xb6\t\n" +
 	"\x0eProjectService\x12^\n" +
 	"\rCreateProject\x12%.orchicon.api.v1.CreateProjectRequest\x1a&.orchicon.api.v1.CreateProjectResponse\x12U\n" +
 	"\n" +
@@ -572,7 +572,8 @@ const file_orchicon_api_v1_project_service_proto_rawDesc = "" +
 	"\x0fActivateProject\x12'.orchicon.api.v1.ActivateProjectRequest\x1a(.orchicon.api.v1.ActivateProjectResponse\x12r\n" +
 	"\x13StreamProjectEvents\x12+.orchicon.api.v1.StreamProjectEventsRequest\x1a,.orchicon.api.v1.StreamProjectEventsResponse0\x01\x12g\n" +
 	"\x10ListProjectFiles\x12(.orchicon.api.v1.ListProjectFilesRequest\x1a).orchicon.api.v1.ListProjectFilesResponse\x12d\n" +
-	"\x0fReadProjectFile\x12'.orchicon.api.v1.ReadProjectFileRequest\x1a(.orchicon.api.v1.ReadProjectFileResponseB\xcd\x01\n" +
+	"\x0fReadProjectFile\x12'.orchicon.api.v1.ReadProjectFileRequest\x1a(.orchicon.api.v1.ReadProjectFileResponse\x12g\n" +
+	"\x10WriteProjectFile\x12(.orchicon.api.v1.WriteProjectFileRequest\x1a).orchicon.api.v1.WriteProjectFileResponseB\xcd\x01\n" +
 	"\x13com.orchicon.api.v1B\x13ProjectServiceProtoP\x01ZCgithub.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1;apiv1\xa2\x02\x03OAX\xaa\x02\x0fOrchicon.Api.V1\xca\x02\x0fOrchicon\\Api\\V1\xe2\x02\x1bOrchicon\\Api\\V1\\GPBMetadata\xea\x02\x11Orchicon::Api::V1b\x06proto3"
 
 var (
@@ -610,9 +611,11 @@ var file_orchicon_api_v1_project_service_proto_goTypes = []any{
 	(*PauseProjectRequest)(nil),         // 18: orchicon.api.v1.PauseProjectRequest
 	(*ListProjectFilesRequest)(nil),     // 19: orchicon.api.v1.ListProjectFilesRequest
 	(*ReadProjectFileRequest)(nil),      // 20: orchicon.api.v1.ReadProjectFileRequest
-	(*ListProjectsResponse)(nil),        // 21: orchicon.api.v1.ListProjectsResponse
-	(*ListProjectFilesResponse)(nil),    // 22: orchicon.api.v1.ListProjectFilesResponse
-	(*ReadProjectFileResponse)(nil),     // 23: orchicon.api.v1.ReadProjectFileResponse
+	(*WriteProjectFileRequest)(nil),     // 21: orchicon.api.v1.WriteProjectFileRequest
+	(*ListProjectsResponse)(nil),        // 22: orchicon.api.v1.ListProjectsResponse
+	(*ListProjectFilesResponse)(nil),    // 23: orchicon.api.v1.ListProjectFilesResponse
+	(*ReadProjectFileResponse)(nil),     // 24: orchicon.api.v1.ReadProjectFileResponse
+	(*WriteProjectFileResponse)(nil),    // 25: orchicon.api.v1.WriteProjectFileResponse
 }
 var file_orchicon_api_v1_project_service_proto_depIdxs = []int32{
 	11, // 0: orchicon.api.v1.CreateProjectResponse.project:type_name -> orchicon.api.v1.Project
@@ -633,19 +636,21 @@ var file_orchicon_api_v1_project_service_proto_depIdxs = []int32{
 	9,  // 15: orchicon.api.v1.ProjectService.StreamProjectEvents:input_type -> orchicon.api.v1.StreamProjectEventsRequest
 	19, // 16: orchicon.api.v1.ProjectService.ListProjectFiles:input_type -> orchicon.api.v1.ListProjectFilesRequest
 	20, // 17: orchicon.api.v1.ProjectService.ReadProjectFile:input_type -> orchicon.api.v1.ReadProjectFileRequest
-	0,  // 18: orchicon.api.v1.ProjectService.CreateProject:output_type -> orchicon.api.v1.CreateProjectResponse
-	1,  // 19: orchicon.api.v1.ProjectService.GetProject:output_type -> orchicon.api.v1.GetProjectResponse
-	21, // 20: orchicon.api.v1.ProjectService.ListProjects:output_type -> orchicon.api.v1.ListProjectsResponse
-	2,  // 21: orchicon.api.v1.ProjectService.UpdateProject:output_type -> orchicon.api.v1.UpdateProjectResponse
-	3,  // 22: orchicon.api.v1.ProjectService.ArchiveProject:output_type -> orchicon.api.v1.ArchiveProjectResponse
-	5,  // 23: orchicon.api.v1.ProjectService.DeleteProject:output_type -> orchicon.api.v1.DeleteProjectResponse
-	6,  // 24: orchicon.api.v1.ProjectService.PauseProject:output_type -> orchicon.api.v1.PauseProjectResponse
-	8,  // 25: orchicon.api.v1.ProjectService.ActivateProject:output_type -> orchicon.api.v1.ActivateProjectResponse
-	10, // 26: orchicon.api.v1.ProjectService.StreamProjectEvents:output_type -> orchicon.api.v1.StreamProjectEventsResponse
-	22, // 27: orchicon.api.v1.ProjectService.ListProjectFiles:output_type -> orchicon.api.v1.ListProjectFilesResponse
-	23, // 28: orchicon.api.v1.ProjectService.ReadProjectFile:output_type -> orchicon.api.v1.ReadProjectFileResponse
-	18, // [18:29] is the sub-list for method output_type
-	7,  // [7:18] is the sub-list for method input_type
+	21, // 18: orchicon.api.v1.ProjectService.WriteProjectFile:input_type -> orchicon.api.v1.WriteProjectFileRequest
+	0,  // 19: orchicon.api.v1.ProjectService.CreateProject:output_type -> orchicon.api.v1.CreateProjectResponse
+	1,  // 20: orchicon.api.v1.ProjectService.GetProject:output_type -> orchicon.api.v1.GetProjectResponse
+	22, // 21: orchicon.api.v1.ProjectService.ListProjects:output_type -> orchicon.api.v1.ListProjectsResponse
+	2,  // 22: orchicon.api.v1.ProjectService.UpdateProject:output_type -> orchicon.api.v1.UpdateProjectResponse
+	3,  // 23: orchicon.api.v1.ProjectService.ArchiveProject:output_type -> orchicon.api.v1.ArchiveProjectResponse
+	5,  // 24: orchicon.api.v1.ProjectService.DeleteProject:output_type -> orchicon.api.v1.DeleteProjectResponse
+	6,  // 25: orchicon.api.v1.ProjectService.PauseProject:output_type -> orchicon.api.v1.PauseProjectResponse
+	8,  // 26: orchicon.api.v1.ProjectService.ActivateProject:output_type -> orchicon.api.v1.ActivateProjectResponse
+	10, // 27: orchicon.api.v1.ProjectService.StreamProjectEvents:output_type -> orchicon.api.v1.StreamProjectEventsResponse
+	23, // 28: orchicon.api.v1.ProjectService.ListProjectFiles:output_type -> orchicon.api.v1.ListProjectFilesResponse
+	24, // 29: orchicon.api.v1.ProjectService.ReadProjectFile:output_type -> orchicon.api.v1.ReadProjectFileResponse
+	25, // 30: orchicon.api.v1.ProjectService.WriteProjectFile:output_type -> orchicon.api.v1.WriteProjectFileResponse
+	19, // [19:31] is the sub-list for method output_type
+	7,  // [7:19] is the sub-list for method input_type
 	7,  // [7:7] is the sub-list for extension type_name
 	7,  // [7:7] is the sub-list for extension extendee
 	0,  // [0:7] is the sub-list for field type_name

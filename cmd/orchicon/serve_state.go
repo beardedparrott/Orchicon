@@ -189,6 +189,9 @@ func withFrontend(apiHandler http.Handler, log *slog.Logger) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
 		if strings.HasPrefix(path, "/orchicon.api.v1") ||
+			// Plane REST surface (blobs, project media): the SPA fallback below would answer these
+			// with index.html, so a media fetch would silently parse HTML as an image.
+			strings.HasPrefix(path, "/api/v1/") ||
 			strings.HasPrefix(path, "/auth/") ||
 			// A REAL ENDPOINT THAT THE UI CANNOT READ IS WORSE THAN A MISSING ONE: the fetch succeeds, the
 			// status is 200, and the only symptom is "unknown".

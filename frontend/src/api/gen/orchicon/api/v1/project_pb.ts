@@ -1126,6 +1126,128 @@ export class ReadProjectFileResponse extends Message<ReadProjectFileResponse> {
 }
 
 /**
+ * WriteProjectFileRequest writes text or binary bytes to a regular file
+ * inside a project's project_dir. Used by Designer Mode to save edited
+ * sprites, SVGs, and HTML files back to disk. `content` is a bytes field:
+ * JSON clients send it base64-encoded (the Connect-ES / proto3 JSON mapping),
+ * which is exactly how binary payloads survive the wire.
+ *
+ * @generated from message orchicon.api.v1.WriteProjectFileRequest
+ */
+export class WriteProjectFileRequest extends Message<WriteProjectFileRequest> {
+  /**
+   * project id; the file is written inside its project_dir
+   *
+   * @generated from field: string id = 1;
+   */
+  id = "";
+
+  /**
+   * Path inside project_dir (absolute as echoed by FileTreeEntry.path, or relative).
+   * Resolved by contextfiles.ResolveWithin and checked against protectedpath.Roots /
+   * StateRoots, so a path that escapes project_dir or targets protected plane state is refused.
+   *
+   * @generated from field: string path = 2;
+   */
+  path = "";
+
+  /**
+   * The bytes to write. Empty content truncates/creates an empty file.
+   *
+   * @generated from field: bytes content = 3;
+   */
+  content = new Uint8Array(0);
+
+  /**
+   * create_parents creates missing parent directories along path when set;
+   * when unset, the parent directory must already exist.
+   *
+   * @generated from field: bool create_parents = 4;
+   */
+  createParents = false;
+
+  constructor(data?: PartialMessage<WriteProjectFileRequest>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.WriteProjectFileRequest";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "path", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 3, name: "content", kind: "scalar", T: 12 /* ScalarType.BYTES */ },
+    { no: 4, name: "create_parents", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): WriteProjectFileRequest {
+    return new WriteProjectFileRequest().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): WriteProjectFileRequest {
+    return new WriteProjectFileRequest().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): WriteProjectFileRequest {
+    return new WriteProjectFileRequest().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: WriteProjectFileRequest | PlainMessage<WriteProjectFileRequest> | undefined, b: WriteProjectFileRequest | PlainMessage<WriteProjectFileRequest> | undefined): boolean {
+    return proto3.util.equals(WriteProjectFileRequest, a, b);
+  }
+}
+
+/**
+ * WriteProjectFileResponse reports the size and modification time of the
+ * file that was written.
+ *
+ * @generated from message orchicon.api.v1.WriteProjectFileResponse
+ */
+export class WriteProjectFileResponse extends Message<WriteProjectFileResponse> {
+  /**
+   * bytes written
+   *
+   * @generated from field: int64 size = 1;
+   */
+  size = protoInt64.zero;
+
+  /**
+   * mtime after the atomic write
+   *
+   * @generated from field: google.protobuf.Timestamp modified_at = 2;
+   */
+  modifiedAt?: Timestamp;
+
+  constructor(data?: PartialMessage<WriteProjectFileResponse>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.WriteProjectFileResponse";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "size", kind: "scalar", T: 3 /* ScalarType.INT64 */ },
+    { no: 2, name: "modified_at", kind: "message", T: Timestamp },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): WriteProjectFileResponse {
+    return new WriteProjectFileResponse().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): WriteProjectFileResponse {
+    return new WriteProjectFileResponse().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): WriteProjectFileResponse {
+    return new WriteProjectFileResponse().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: WriteProjectFileResponse | PlainMessage<WriteProjectFileResponse> | undefined, b: WriteProjectFileResponse | PlainMessage<WriteProjectFileResponse> | undefined): boolean {
+    return proto3.util.equals(WriteProjectFileResponse, a, b);
+  }
+}
+
+/**
  * @generated from message orchicon.api.v1.ArchiveProjectRequest
  */
 export class ArchiveProjectRequest extends Message<ArchiveProjectRequest> {
