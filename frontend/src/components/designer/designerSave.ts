@@ -53,9 +53,12 @@ export function planSave(input: PlanSaveInput): PlanSaveResult {
     return { ok: false, reason: "No project bound — open a project to save edits." };
   }
 
-  // A project asset always saves back to its own path.
+  // A project asset always saves back to its own path — EXCEPT a JPEG, which cannot be
+  // encoded at all (see jpegSaveTarget), so it redirects to a sibling PNG.
   if (asset.source === "project") {
     if (!asset.path) return { ok: false, reason: "This asset has no path to save to." };
+    const jpeg = jpegSaveTarget(asset.path);
+    if (jpeg) return { ok: true, path: jpeg, mode: "png" };
     return { ok: true, path: asset.path, mode: modeForKind(kind, asset.path) };
   }
 
@@ -74,6 +77,21 @@ export function planSave(input: PlanSaveInput): PlanSaveResult {
     return { ok: false, reason: "That is not a valid project-relative path." };
   }
   return { ok: true, path, mode: modeForKind(kind, path) };
+}
+
+/**
+ * jpegSaveTarget — where a `.jpg`/`.jpeg` asset's save actually goes, or "" when it isn't one.
+ *
+ * WHY NOT OVERWRITE: the pixel editor holds RGBA and encodes PNG (lib/designer/png.ts); there is no
+ * JPEG encoder here, and writing PNG bytes into a file named `.jpg` would leave the operator with a
+ * file their tools reject. So the save goes to the sibling `<base>.png` and the caller names it in
+ * the toast — an honest new file beats a corrupt one. DECISION (revisitable) if a JPEG encoder ever
+ * lands in the Designer.
+ */
+export function jpegSaveTarget(path: string): string {
+  const ext = extOf(path);
+  if (ext !== ".jpg" && ext !== ".jpeg") return "";
+  return `${path.replace(/\.(jpg|jpeg)$/i, "")}.png`;
 }
 
 /**

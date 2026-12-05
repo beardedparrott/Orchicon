@@ -7,13 +7,12 @@
 //    two-rail clamp. Every assertion about that page below is unchanged by Task
 //    1.1, and asserting it is what proves the merge did not reach into it.
 //
-//  - The ASK page now mounts ONE unified WorkbenchRail (Files | Diffs |
-//    Designer). The file rail survives there as a PANE (FileRail with
-//    layout="embedded"), so its keys are the pane's own and the rail's width and
-//    open flag belong to the rail. Those assertions live in
-//    -workbench-rail-wiring.test.ts; what this file pins is that the OLD ask keys
-//    are gone (a stale value would keep a dead rail alive) and that the pane's
-//    own state still persists.
+//  - The ASK page now mounts FIVE panes in one row (File View, Chat, Diff View, Designer,
+//    Conversations) — there is no rail at all. The file rail survives there as a PANE (FileRail
+//    with layout="embedded"), so its keys are the pane's own and its width and open flag belong
+//    to the shared workspace layout. Those assertions live in -workspace-layout-wiring.test.ts;
+//    what this file pins is that the OLD ask keys are gone (a stale value would keep a dead
+//    rail alive) and that the pane's own state still persists.
 //
 // Repo idiom for route-level contracts is a source assertion (there is no jsdom
 // in this Vitest setup); the pure clamp maths is proven in lib/diff, and route
@@ -98,13 +97,12 @@ describe("the Ask page: the rail's keys are gone, the PANE's survive", () => {
     expect(ask).toContain('"ask-orchicon:selectedPath"');
   });
 
-  it("seeds the unified rail's width from the shared default constant", () => {
-    // The rail's width comes from workbenchState's own constant, still defaulted
-    // from RAIL_DEFAULT_WIDTH — a literal here would drift from both rails' old
-    // default and from the clamp's expectations.
-    expect(ask).toMatch(
-      /usePersistentState<number>\(\s*\n?\s*WORKBENCH_WIDTH_KEY,\s*RAIL_DEFAULT_WIDTH,/,
-    );
+  it("seeds pane widths from the workspace layout module, not from a route literal", () => {
+    // The rail is gone: widths come from workspaceLayout's own DEFAULT_LAYOUT and are clamped
+    // against the row there. A route-level width literal would be a second source of truth.
+    expect(ask).toContain("useWorkspaceLayout()");
+    expect(ask).not.toContain("WORKBENCH_WIDTH_KEY");
+    expect(ask).not.toContain("RAIL_DEFAULT_WIDTH");
   });
 
   it("neither page's key family can be produced by a suffix of the other's", () => {
@@ -156,12 +154,17 @@ describe("the execution page wires its rails to the SHARED row and clamp", () =>
 });
 
 describe("the Ask page renders the file rail as an EMBEDDED pane, not a rail", () => {
-  it("passes the embedded layout and gates it on the Files tab", () => {
+  it("passes the embedded layout and is mounted only while its pane is open", () => {
     const mount = fileRailMount(ask);
     expect(mount).toContain('layout="embedded"');
-    // Gated on the rail being open AND the Files tab selected: the pane's 5 s root
-    // listing poll must stop when the tab is not looking at it.
-    expect(mount).toContain('open={workbenchOpen && safeWorkbenchTab === "files"}');
+    // The pane itself is gated by `showPane(id)` in renderPane, so FileRail is NOT mounted while
+    // the pane is closed — its 5 s root listing poll stops with it. `open` is a bare prop because
+    // being mounted IS being open now.
+    expect(ask).toContain("showPane(id) ? (");
+    expect(mount).toContain("open");
+    // Code, not comments: the name may still appear in a comment explaining the old wiring.
+    expect(ask).not.toMatch(/\{workbenchOpen[^}]*\}/);
+    expect(ask).not.toContain("<WorkbenchRail");
   });
 
   it("resolves the pane's project from the view's effective project", () => {
@@ -175,15 +178,22 @@ describe("the Ask page renders the file rail as an EMBEDDED pane, not a rail", (
     expect(diffSidebarMount(ask)).not.toContain("pairedWidth");
   });
 
-  it("still sits before the fixed conversations panel", () => {
-    // The clamp reserves room for that panel, so the rail must precede it.
+  it("sits inside the pane row, before the conversations pane", () => {
+    // Both are panes of the same row now, so the ordering assertion is about the row rather than
+    // about a fixed 288px aside the clamp had to reserve room for.
+    const rowIdx = ask.indexOf("ref={workspaceRowRef}");
+    expect(rowIdx).toBeGreaterThan(-1);
+    expect(fileRailIndex(ask)).toBeGreaterThan(rowIdx);
     expect(fileRailIndex(ask)).toBeLessThan(ask.indexOf('id="conversation-history-panel"'));
   });
 });
 
 describe("the toggle: one control on Ask, two on the execution page", () => {
-  it("Ask renders exactly one workbench toggle", () => {
-    expect(ask.match(/ask-workbench-trigger/g)).toHaveLength(1);
+  it("Ask's rail toggle is gone — the activity bar's five buttons replaced it", () => {
+    // One trigger for a rail became five toggles for five panes. A leftover single trigger would
+    // be a second control for the same thing (the problem the rail's one button fixed).
+    expect(ask).not.toContain("ask-workbench-trigger");
+    expect(ask).toContain("<ActivityBar");
   });
 
   it("Ask's two lookalike rail toggles are gone", () => {
@@ -312,7 +322,7 @@ describe("file rail height bound (rail branch only)", () => {
   });
 
   it("the embedded branch renders no width, handle or height of its own", () => {
-    // WorkbenchRail owns all three for an embedded pane; a width style here would
+    // The pane row owns all three for an embedded pane; a width style here would
     // fight the rail's own inline width, and a second resize handle inside a tab
     // would be a control that does nothing.
     const embedded = branch(

@@ -22,6 +22,11 @@ import { defaultUrlTransform } from "react-markdown";
 
 import type { Attachment } from "@/api/gen/orchicon/api/v1/ask_orchicon_pb";
 import { cn } from "@/lib/utils";
+import {
+  isInlineImagePath,
+  projectMediaUrl,
+  resolveProjectLink,
+} from "@/lib/projectLinks";
 
 // ----------------------------------------------------------------------------------------------
 // 1. WHAT IS SAFE TO FETCH, AND WHAT COUNTS AS AN IMAGE
@@ -113,6 +118,47 @@ export function mediaUrlTransform(url: string, key: string): string {
   return defaultUrlTransform(url);
 }
 
+/**
+ * makeMediaUrlTransform — mediaUrlTransform, widened for a page that has a project bound.
+ *
+ * WHY A FACTORY: the plain `mediaUrlTransform` is stateless and right for every page that has no
+ * project. The Ask page needs one more rule — a path the model wrote (`foo.png`, `./src/a.ts`,
+ * `file:///proj/art/hero.png`) is not "unsafe", it is simply UNRESOLVED, and resolving it needs the
+ * project's id and directory. Rather than teach the shared hook about projects, the page supplies them
+ * here and everything else keeps the stateless hook byte-for-byte.
+ *
+ * TWO KEYS ARE HANDLED:
+ *   - `src` of an INLINE IMAGE extension resolves to `/api/v1/projects/{id}/media?path=…`, which
+ *     isSafeMediaSrc already allows, so the image renders inline instead of as
+ *     `[image not rendered: …]`. A non-image or unresolvable src is left to mediaUrlTransform, which
+ *     refuses it.
+ *   - `href` of a RESOLVABLE project link (or any `file:` URL) is returned RAW rather than passed to
+ *     defaultUrlTransform, which would blank it to "" and turn the link into a dead anchor pointing
+ *     at the current route. The `a` renderer in markdown.tsx is what turns it into an in-app button —
+ *     it never emits `href={file:…}`, so nothing here can put a `file://` link on screen.
+ */
+export function makeMediaUrlTransform(
+  ctx: { projectId: string; projectDir: string } | null,
+): (url: string, key: string) => string {
+  const id = ctx?.projectId?.trim() ?? "";
+  const dir = ctx?.projectDir ?? "";
+  return (url: string, key: string): string => {
+    if (id === "") return mediaUrlTransform(url, key);
+    if (key === "src") {
+      const link = resolveProjectLink(url, dir);
+      if (link && isInlineImagePath(link.path)) return projectMediaUrl(id, link.path);
+      return mediaUrlTransform(url, key);
+    }
+    if (key === "href") {
+      // A `file:` URL or a resolvable project path is for the in-app renderer. Returning it raw is
+      // safe precisely because the renderer replaces the anchor with a button.
+      if (/^file:/i.test(url.trim()) || resolveProjectLink(url, dir)) return url;
+      return defaultUrlTransform(url);
+    }
+    return mediaUrlTransform(url, key);
+  };
+}
+
 /** normaliseMime lower-cases a MIME type and folds the `image/jpg` misspelling onto jpeg. */
 export function normaliseMime(mime: string): string {
   const m = (mime ?? "").trim().toLowerCase();
@@ -161,14 +207,14 @@ export function formatBytes(n: number): string {
 /**
  * OPEN_IN_DESIGNER_EVENT is the window event a media tile fires when the operator asks to edit it.
  *
- * IT HAS NO LISTENER YET, AND THAT IS DELIBERATE. The Designer tab and its `WorkbenchRail` are
- * Task 2.2; this feature is the one that gives that tab something to open ON. Firing a named
- * CustomEvent is the seam: Task 2.2 adds one `window.addEventListener(OPEN_IN_DESIGNER_EVENT, …)`
- * in ask-orchicon.tsx that opens the rail on the Designer tab, and nothing here changes.
+ * IT HAS A LISTENER: `useDesignerAutoOpen` (components/designer/useDesignerAutoOpen.ts) watches for
+ * it and hands the media to the Designer as a URL asset. Firing a named CustomEvent is why a media
+ * tile can be rendered by any component — a chat bubble, a tool card, an inline markdown image —
+ * without any of them knowing where the Designer lives or which pane it sits in.
  *
- * WHAT THIS IS NOT: a prop drilled down from the page. That would put a knob with no consumer
- * through three component signatures for a feature that does not exist yet, and the drill-down
- * would have to be unwound when 2.2 lands.
+ * WHAT THIS IS NOT: a prop drilled down from the page. A tile deep inside a transcript would need
+ * the rail's open state and tab through four component signatures, and every new host of a tile
+ * would have to thread them again.
  */
 export const OPEN_IN_DESIGNER_EVENT = "orchicon:open-in-designer";
 

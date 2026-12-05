@@ -1,5 +1,14 @@
 import { createRoute, useNavigate } from "@tanstack/react-router";
-import { memo, useState, useCallback, useRef, useEffect, useMemo, type MutableRefObject } from "react";
+import {
+  memo,
+  useState,
+  useCallback,
+  useRef,
+  useEffect,
+  useMemo,
+  type MutableRefObject,
+  type ReactNode,
+} from "react";
 import {
   Plus,
   Trash2,
@@ -16,8 +25,6 @@ import {
   MessageSquare,
   PanelRight,
   PanelRightClose,
-  PanelLeft,
-  PanelLeftClose,
   History,
   Sparkles,
   Search,
@@ -152,21 +159,31 @@ import { SessionGrants } from "@/components/ask/SessionGrants";
 import { ConversationScopeDisclosure } from "@/components/ask/ConversationScopeDisclosure";
 import { CreateCategoryDialog } from "@/components/CreateCategoryDialog";
 import { DiffSidebar, type DiffTab } from "@/components/diffs/DiffSidebar";
+import { ActivityBar } from "@/components/workbench/ActivityBar";
+import { PaneSeparator, WorkspacePane } from "@/components/workbench/WorkspacePane";
 import {
-  TAB_LABELS,
-  WorkbenchRail,
-  type WorkbenchSide,
-  type WorkbenchTab,
-} from "@/components/workbench/WorkbenchRail";
+  PANE_LABELS,
+  SEPARATOR_PX,
+  claimDesignerAutoOpen,
+  effectiveWidths,
+  fillPane,
+  maxWidthFor,
+  minWidthFor,
+  resizeTarget,
+  separatorPairs,
+  showPaneAction,
+  visiblePanes,
+  type PaneId,
+  type SeparatorPair,
+} from "@/components/workbench/workspaceLayout";
+import { useWorkspaceLayout } from "@/components/workbench/useWorkspaceLayout";
+import { DesignerCanvas } from "@/components/designer/DesignerCanvas";
 import {
-  WORKBENCH_OPEN_KEY,
-  WORKBENCH_SIDE_KEY,
-  WORKBENCH_TAB_KEY,
-  WORKBENCH_WIDTH_KEY,
-  claimAutoOpen,
-  normaliseSide,
-  normaliseTab,
-} from "@/components/workbench/workbenchState";
+  MarkdownProjectContext,
+  type MarkdownProjectValue,
+} from "@/components/markdownProjectContext";
+import { useIsNarrow } from "@/lib/diff/useIsNarrow";
+import type { LineRange } from "@/lib/projectLinks";
 import { useDesignerAutoOpen } from "@/components/designer/useDesignerAutoOpen";
 import { assetKey, type DesignerAsset } from "@/lib/designer/asset";
 import { designerKindFor } from "@/lib/designer/assetKind";
@@ -179,7 +196,6 @@ import {
 } from "@/components/files";
 import { answeredTurnToAttach } from "@/lib/ask-reply-attach";
 import { usePersistentState } from "@/lib/diff/usePersistentState";
-import { RAIL_DEFAULT_WIDTH } from "@/lib/diff/railResize";
 import {
   DndContext,
   DragOverlay,
@@ -512,22 +528,6 @@ function AskOrchiconPage() {
 
   // Category preferences for conversations (seed into Software Development once)
   const convPrefs = useCategoryPreferences("conversations");
-  const [panelCollapsed, setPanelCollapsed] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem("orchicon_conversation_panel_collapsed") === "true";
-    } catch {
-      return false;
-    }
-  });
-  const togglePanel = useCallback(() => {
-    setPanelCollapsed((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem("orchicon_conversation_panel_collapsed", String(next));
-      } catch { /* storage may be disabled (private mode) — collapse state is best-effort */ }
-      return next;
-    });
-  }, []);
 
   // Diff sidebar state — persisted per page so it survives navigation within
   // the session (per acceptance criteria). Closed is the default for
@@ -540,10 +540,9 @@ function AskOrchiconPage() {
   // flags and their two widths — one rail now, one open flag, one width (below).
   const [diffTab, setDiffTab] = usePersistentState<DiffTab>("ask-orchicon:tab", "diff");
   const [diffPath, setDiffPath] = usePersistentState("ask-orchicon:selectedPath", "");
-  // `diffRowRef` is the flex row the rail is a child of; the rail clamps its width
-  // against that row's measured width so the chat column beside it can never be
-  // squeezed out.
-  const diffRowRef = useRef<HTMLDivElement>(null);
+  // `workspaceRowRef` is the flex row the five panes live in; every separator clamps against
+  // that row's MEASURED width, so no pane can squeeze a neighbour out of sight.
+  const workspaceRowRef = useRef<HTMLDivElement>(null);
 
   const [fileTab, setFileTab] = usePersistentState<FileRailTab>("ask-orchicon:fileTab", "tree");
   const [filePath, setFilePath] = usePersistentState("ask-orchicon:fileSelectedPath", "");
@@ -2335,44 +2334,20 @@ function AskOrchiconPage() {
   // would poll a closed rail forever; and without a project there is nothing to
   // browse. `fileOpen` itself is deliberately NOT cleared when the project goes
   // away, so the rail reappears once the conversation is bound again.
-  // ---- THE UNIFIED WORKBENCH RAIL -------------------------------------------
+  // ---- THE MULTI-PANE WORKSPACE ---------------------------------------------
   //
-  // The two rails above are now PANE SLOTS inside one tabbed, dockable rail
-  // (Files | Diffs | Designer). Their state stays host-owned and persisted — this
-  // block only adds the rail's own three keys, each under its OWN name so it cannot
-  // collide with the pane keys above.
-  const [workbenchOpen, setWorkbenchOpen] = usePersistentState(
-    WORKBENCH_OPEN_KEY,
-    false,
-  );
-  const [workbenchTab, setWorkbenchTabRaw] = usePersistentState<WorkbenchTab>(
-    WORKBENCH_TAB_KEY,
-    "files",
-  );
-  const [workbenchSide, setWorkbenchSide] = usePersistentState<WorkbenchSide>(
-    WORKBENCH_SIDE_KEY,
-    "right",
-  );
-  const [workbenchWidth, setWorkbenchWidth] = usePersistentState<number>(
-    WORKBENCH_WIDTH_KEY,
-    RAIL_DEFAULT_WIDTH,
-  );
-
-  // A persisted value can be garbage (an older build, a hand-edited key). Sanitise
-  // on read rather than trusting it, so a bad value falls back instead of rendering
-  // no tab at all.
-  const safeWorkbenchTab = normaliseTab(workbenchTab);
-  const safeWorkbenchSide = normaliseSide(workbenchSide);
-  const setWorkbenchTab = useCallback(
-    (t: WorkbenchTab) => setWorkbenchTabRaw(normaliseTab(t)),
-    [setWorkbenchTabRaw],
-  );
+  // Five panes (File View, Chat, Diff View, Designer, Conversations), each opened and
+  // closed by its own ActivityBar button, side by side, resizable and reorderable. `order`,
+  // `open`, `widths` and `active` all live in ONE persisted object (see workspaceLayout.ts),
+  // which replaces the old rail's four keys — open flag, active tab, side and width.
+  const { layout: workspace, dispatch: workspaceDispatch } = useWorkspaceLayout();
+  const narrow = useIsNarrow();
 
   // The Designer's active asset: an auto-open from a finished turn, or a manual
   // "Open in Designer". The manual one wins, because the operator asked for it.
   const [manualAsset, setManualAsset] = useState<DesignerAsset | null>(null);
   // The asset the auto-open rule has already been applied for (see the effect below).
-  const autoOpenClaim = useRef<string | null>(null);
+  const [autoOpenClaim, setAutoOpenClaim] = useState<string | null>(null);
   const autoOpen = useDesignerAutoOpen(messages, turnInFlight, effectiveProjectId);
   const designerAsset = manualAsset ?? autoOpen.asset;
 
@@ -2390,8 +2365,8 @@ function AskOrchiconPage() {
   // nothing remounts and no unsaved edit is dropped), and a MANUAL close is not
   // undone: reopening the rail lands wherever the operator left it.
   //
-  // The rule itself lives in `claimAutoOpen` (workbenchState) so it is unit-tested
-  // rather than inferred from a click — see workbenchState.test.ts.
+  // The rule itself lives in `claimDesignerAutoOpen` (workspaceLayout) so it is unit-tested
+  // rather than inferred from a click — see workspaceLayout.test.ts.
   useEffect(() => {
     if (!autoOpen.open || !autoOpen.asset) return;
     const a = autoOpen.asset;
@@ -2401,36 +2376,60 @@ function AskOrchiconPage() {
       a.source === "project" ? a.path : a.name,
       a.source === "url" ? a.mimeType : undefined,
     );
-    if (!kind) return; // not a Designer asset (shouldn't happen) — leave the rail alone
-    const claim = claimAutoOpen(
-      { open: workbenchOpen, tab: safeWorkbenchTab },
-      { key: assetKey(a), kind },
-      autoOpenClaim.current,
+    if (!kind) return; // not a Designer asset (shouldn't happen) — leave the workspace alone
+    const claim = claimDesignerAutoOpen(
+      workspace,
+      { key: assetKey(a) },
+      autoOpenClaim,
+      narrow,
     );
-    if (claim.claimed !== autoOpenClaim.current) autoOpenClaim.current = claim.claimed;
-    const { open: nextOpen, tab: nextTab } = claim.state;
-    if (nextOpen && nextTab !== safeWorkbenchTab) {
-      setWorkbenchOpen(nextOpen);
-      setWorkbenchTabRaw(nextTab);
-    }
-  }, [
-    autoOpen.open,
-    autoOpen.asset,
-    workbenchOpen,
-    safeWorkbenchTab,
-    setWorkbenchOpen,
-    setWorkbenchTabRaw,
-  ]);
+    if (claim.claimed !== autoOpenClaim) setAutoOpenClaim(claim.claimed);
+    // THE NARROW RULE GOES WITH THE CLAIM: the reducer's `autoOpenDesigner` opens the Designer AND,
+    // below 768px, makes it the active pane — where a bare `open` would open a pane the row is not
+    // drawing, and the operator would see nothing happen after a finished turn.
+    if (claim.layout !== workspace) workspaceDispatch({ type: "autoOpenDesigner", narrow });
+  }, [autoOpen.open, autoOpen.asset, workspace, autoOpenClaim, narrow, workspaceDispatch]);
 
-  /** "Open in Designer" from the Files pane or a chat bubble. */
+  /**
+   * "Open in Designer" from the Files pane, a chat bubble, or a markdown link.
+   *
+   * IT DOES NOT CLOSE ANYTHING ELSE. That is the AC1 rule, and it lives in the reducer
+   * (`autoOpenDesigner`) rather than here, so it is unit-tested rather than inferred.
+   */
   const openInDesignerAt = useCallback(
     (path: string) => {
       if (!effectiveProjectId) return;
       setManualAsset({ source: "project", projectId: effectiveProjectId, path });
-      setWorkbenchTabRaw("designer");
-      setWorkbenchOpen(true);
+      // showPaneAction, not a bare `open`: below 768px the row draws one pane, so the Designer has
+      // to become the ACTIVE pane for this click to be visible at all.
+      workspaceDispatch(showPaneAction("designer", narrow));
     },
-    [effectiveProjectId, setWorkbenchTabRaw, setWorkbenchOpen],
+    [effectiveProjectId, narrow, workspaceDispatch],
+  );
+
+  /**
+   * "Open in File View" from a markdown link or a chat bubble.
+   *
+   * A line range is carried alongside the path because the link had one: `[entry](src/a.ts#L10-L20)`
+   * that opens at line 1 has thrown away the half of the sentence that named the range.
+   */
+  const openInFileView = useCallback(
+    (path: string, range: LineRange | null) => {
+      if (!effectiveProjectId) return;
+      setFilePath(path);
+      // And the same narrow rule for File View — see showPaneAction.
+      workspaceDispatch(showPaneAction("files", narrow));
+      // The range is carried by the LINK but FileRail's preview has no per-line elements to scroll
+      // to yet, so it is reported rather than dropped: the operator at least sees WHICH lines the
+      // link named. DECISION (revisitable): scroll once FileContent draws line elements.
+      if (range) {
+        useToastStore.getState().push({
+          kind: "info",
+          message: `Opened ${path} — the link also pointed at lines ${range.start}-${range.end}.`,
+        });
+      }
+    },
+    [effectiveProjectId, narrow, setFilePath, workspaceDispatch],
   );
 
   /** A note about the active Designer file goes to the conversation as a message. */
@@ -2440,14 +2439,19 @@ function AskOrchiconPage() {
   );
 
   /**
-   * Toggle the unified rail. The Files TAB still needs a project (its tree lists
-   * one), but the Designer and Diffs panes do not — so the rail opens regardless,
-   * and only the Files pane is gated. That is strictly better than the old pair of
-   * toggles, where the file-rail button went dead with no project at all.
+   * MOD+SHIFT+E's action: open File View and Chat if BOTH are closed, otherwise close both.
+   *
+   * The chord used to toggle ONE rail. With five panes there is no single thing to toggle, so it
+   * toggles the pair an operator wants together — the file tree beside the transcript.
    */
   const toggleWorkbench = useCallback(() => {
-    setWorkbenchOpen((prev) => !prev);
-  }, [setWorkbenchOpen]);
+    const bothOpen = workspace.open.files && workspace.open.chat;
+    for (const id of ["files", "chat"] as const) {
+      // Opening goes through showPaneAction so the chord works on a narrow screen too, where an
+      // `open` alone would open panes the row is not drawing.
+      workspaceDispatch(bothOpen ? { type: "close", id } : showPaneAction(id, narrow));
+    }
+  }, [workspace.open.files, workspace.open.chat, narrow, workspaceDispatch]);
 
   // MOD+SHIFT+E TOGGLES THE WORKBENCH RAIL. NOT Mod+F (that is transcript search,
   // the effect above), NOT Escape (that denies a pending ask below), and never a
@@ -2691,16 +2695,218 @@ function AskOrchiconPage() {
   // nothing follows. The card now reads its own result instead, so the variable is
   // gone rather than left as a second, wrong source of truth.)
 
-  return (
-    <div ref={diffRowRef} className="flex flex-1 min-h-0 h-full items-stretch gap-0 min-w-0 overflow-hidden">
-      {/* Left diff rail — slide-out file-edit + diff side-by-side view.
-          First flex child; the chat column is flex-1 min-w-0 so it keeps
-          width as the rail opens. Distinct from the right conversation panel. */}
+  // ---- THE PANES -------------------------------------------------------------
+  //
+  // `visible` is the open panes in render order, and EVERY position below is derived from it: a
+  // pane's CSS order, its neighbours' move buttons, and which separator sits between which two.
+  const visible = useMemo(() => visiblePanes(workspace), [workspace]);
+  // Below 768px the row shows exactly one pane — the active one. Side-by-side panes on a phone is
+  // two unreadable slivers, so the bar becomes a tab strip and the row becomes one pane wide.
+  const showPane = useCallback(
+    (id: PaneId) => (narrow ? workspace.active === id : workspace.open[id]),
+    [narrow, workspace.active, workspace.open],
+  );
+  /**
+   * rowPanes — the panes the row is ACTUALLY drawing, left to right.
+   *
+   * `visible` is the open set; the row is what that set looks like ON THIS SCREEN. Below 768px the
+   * row is one pane wide, so every gap between two panes is off-screen and there is nothing to put
+   * a handle between. Deriving the separators from THIS list — rather than from `visible` — is what
+   * stops a handle being drawn for a pane the operator cannot see.
+   */
+  const rowPanes = useMemo<PaneId[]>(
+    () => (narrow ? (showPane(workspace.active) ? [workspace.active] : []) : visible),
+    [narrow, showPane, workspace.active, visible],
+  );
+  // The gaps in that row, derived from the list itself (see separatorPairs). ONE source, so a
+  // reorder or a close can never leave a handle pointing at a pane that moved away from it.
+  const rowPairs = useMemo(() => separatorPairs(rowPanes), [rowPanes]);
+  const fill = fillPane(workspace);
+  // The row's own measured width — the clamp denominator for every separator.
+  const rowWidth = useRailWidth(workspaceRowRef);
+  // Widths for THIS row: fixed panes shrink proportionally when the row is too narrow, and the
+  // shrink happens HERE (at render) rather than in state, so a narrow window never destroys the
+  // operator's widths. See effectiveWidths.
+  const rowWidths = useMemo(() => effectiveWidths(workspace, rowWidth), [workspace, rowWidth]);
 
-      {/* Main chat area — centered column.
-          This flex-1 cell between the two rails is the surface the two-rail
-          proof measures (AC3): >= MIN_CHAT_WIDTH (360px) with both rails open. */}
-      <div className="flex flex-1 flex-col min-h-0 min-w-0" data-testid="ask-chat-column">
+  /** chromeOf — the WorkspacePane props for a pane that IS on screen. */
+  const chromeOf = (id: PaneId) => {
+    const i = Math.max(0, visible.indexOf(id));
+    return {
+      id,
+      title: PANE_LABELS[id],
+      // 2i, so a separator at 2i-1 lands immediately before it. A fixed DOM order with CSS `order`
+      // is what keeps a reorder from REMOUNTING a pane (see WorkspacePane.tsx).
+      cssOrder: i * 2,
+      // The fill pane has no fixed width: it takes whatever the fixed panes leave.
+      width: id === fill ? undefined : (rowWidths[id] ?? minWidthFor(id)),
+      minWidth: minWidthFor(id),
+      canMoveLeft: i > 0,
+      canMoveRight: i >= 0 && i < visible.length - 1,
+      onMove: (dir: -1 | 1) => workspaceDispatch({ type: "move", id, dir }),
+      onClose: () => workspaceDispatch({ type: "close", id }),
+      onDropPane: (dragged: PaneId) => workspaceDispatch({ type: "reorder", id: dragged, toIndex: i }),
+      draggable: !narrow,
+    };
+  };
+
+  /**
+   * separatorFor — the resize handle for ONE gap of the row, derived from `rowPairs`.
+   *
+   * The handle never computes its own limits: it reports an absolute width and `layoutReducer`'s
+   * resize case clamps it. `resizeTarget` says WHICH pane the drag drives and in which direction —
+   * and it can only be right because `pair.leftId` IS this gap's real left neighbour, whatever
+   * `order` says right now.
+   *
+   * WHY IT NEVER NAMES A PAIR ITSELF: the caller passes a pair that `separatorPairs(rowPanes)`
+   * produced, so the set of handles is exactly the set of gaps on screen. A call site naming two
+   * panes ("chat", "conversations") renders a handle in a gap a reorder has since moved, or none at
+   * all once one of the two leaves the row — which is how the row ends up with no resize handle.
+   */
+  const separatorFor = (pair: SeparatorPair) => {
+    const { leftId, rightId, index: i } = pair;
+    const target = resizeTarget(workspace, leftId, rightId);
+    const current =
+      target.id === fill
+        ? Math.max(
+            minWidthFor(target.id),
+            rowWidth -
+              SEPARATOR_PX * Math.max(0, rowPanes.length - 1) -
+              rowPanes.reduce(
+                (sum, other) =>
+                  other === target.id || other === fill
+                    ? sum
+                    : sum + (rowWidths[other] ?? minWidthFor(other)),
+                0,
+              ),
+          )
+        : (rowWidths[target.id] ?? minWidthFor(target.id));
+    return (
+      <PaneSeparator
+        key={`sep-${leftId}-${rightId}`}
+        cssOrder={i * 2 - 1}
+        label={`Resize ${PANE_LABELS[target.id]}`}
+        value={current}
+        min={minWidthFor(target.id)}
+        max={maxWidthFor(workspace, target.id, rowWidth)}
+        startWidth={current}
+        sign={target.sign}
+        onResize={(width) =>
+          workspaceDispatch({
+            type: "resize",
+            id: target.id,
+            width,
+            containerWidth: rowWidth,
+          })
+        }
+      />
+    );
+  };
+
+  /** renderPane — one WorkspacePane, or nothing when the pane is closed. */
+  const renderPane = (id: PaneId, body: ReactNode) =>
+    showPane(id) ? (
+      <WorkspacePane key={id} {...chromeOf(id)}>
+        {body}
+      </WorkspacePane>
+    ) : null;
+
+  /**
+   * projectDirFor — the bound project's own directory on the operator's disk.
+   *
+   * THE MARKDOWN LINK CONTRACT NEEDS IT: `file://` links and absolute paths can only be resolved
+   * against a known root, and the containment check ("is this inside the project?") is meaningless
+   * without one. Null when the record is missing or carries no directory — which degrades to
+   * "file:// links are inert text" rather than a wrong guess.
+   */
+  const projectDirFor = useCallback(
+    (projectId: string, list: readonly { id: string; projectDir?: string }[] | undefined) =>
+      list?.find((p) => p.id === projectId)?.projectDir ?? "",
+    [],
+  );
+
+  // The markdown contract for this page: any <Markdown> inside it can resolve a project-relative or
+  // file:// path and open it in a pane. Provided here so the bubbles stay prop-free.
+  const markdownProject = useMemo<MarkdownProjectValue | null>(
+    () =>
+      effectiveProjectId
+        ? {
+            projectId: effectiveProjectId,
+            projectDir: projectDirFor(effectiveProjectId, projects),
+            onOpenFile: openInFileView,
+            onOpenInDesigner: openInDesignerAt,
+          }
+        : null,
+    [effectiveProjectId, projects, openInFileView, openInDesignerAt],
+  );
+
+  return (
+    <MarkdownProjectContext.Provider value={markdownProject}>
+    <div className="flex flex-1 min-h-0 h-full items-stretch gap-0 min-w-0 overflow-hidden">
+      {/* THE ACTIVITY BAR IS THE FIRST CHILD, and it is what makes the page a workspace rather than
+          a chat with drawers: five buttons, each opening and closing its own pane. */}
+      <ActivityBar
+        layout={workspace}
+        narrow={narrow}
+        onToggle={(id) => workspaceDispatch({ type: "toggle", id })}
+        onSelect={(id) => workspaceDispatch({ type: "setActive", id })}
+      />
+
+      {/* THE PANE ROW. Panes are placed with CSS `order` and a FIXED DOM order, so reordering never
+          remounts one — which would reload the Designer's iframe and drop the file tree. */}
+      <div
+        ref={workspaceRowRef}
+        data-testid="workspace-row"
+        className="relative flex flex-1 min-h-0 min-w-0 items-stretch gap-0 overflow-hidden"
+      >
+        {visible.length === 0 && (
+          /* THE EMPTY STATE: every pane closed. It has to say so AND offer a way back, because a
+             blank page with no affordance reads as a broken app rather than a closed workspace. */
+          <div
+            data-testid="workspace-empty"
+            className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center"
+          >
+            <p className="text-sm text-muted-foreground">
+              All panes are closed. Open one from the bar to keep working.
+            </p>
+            <button
+              type="button"
+              // showPaneAction: with every pane closed, `active` still names a pane that is now
+              // closed, so a bare `open` would open Chat while the narrow row keeps drawing nothing.
+              onClick={() => workspaceDispatch(showPaneAction("chat", narrow))}
+              className="rounded-md border border-border bg-accent/50 px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent"
+            >
+              Open Chat
+            </button>
+          </div>
+        )}
+
+        {/* SEPARATORS — one per gap between two adjacent panes of the row that is drawn, rendered
+            here as ONE block because placement is by CSS `order`, not by DOM position. They used to
+            be four hardcoded pairs interleaved with the panes; that silently lost every handle the
+            moment a pane was reordered, because a pair names an adjacency the operator can change. */}
+        {rowPairs.map((pair) => separatorFor(pair))}
+
+        {renderPane(
+          "files",
+          <FileRail
+            projectId={effectiveProjectId}
+            open
+            onClose={() => workspaceDispatch({ type: "close", id: "files" })}
+            tab={fileTab}
+            onTabChange={setFileTab}
+            selectedPath={filePath}
+            onSelectPath={setFilePath}
+            layout="embedded"
+            side={narrow ? "left" : "left"}
+            onOpenInDesigner={openInDesignerAt}
+          />,
+        )}
+
+        {/* Main chat area — the fill pane when it is open, so it is the column that widens. */}
+        {renderPane(
+          "chat",
+          <div className="flex flex-1 flex-col min-h-0 min-w-0" data-testid="ask-chat-column">
         {!activeConvId ? (
           /* --- Greeting state: centered + header on mobile --- */
           <div className="flex flex-1 flex-col min-h-0">
@@ -2798,38 +3004,18 @@ function AskOrchiconPage() {
                 >
                   <PanelRight aria-hidden="true" className="h-5 w-5" />
                 </button>
-                {/* ---- ONE WORKBENCH TOGGLE ----
-                    This replaces TWO lookalike buttons (a PanelLeft pair and a
-                    PanelRight pair) that told the operator nothing about which of
-                    the two rails they controlled. One button, one label naming the
-                    ACTIVE TAB, and the icon flips with the rail's own open state.
-
-                    The aria-label carries the tab so a screen-reader user knows what
-                    opens, and `aria-keyshortcuts` keeps the chord discoverable now
-                    that one chord drives the whole rail. */}
-                <button
-                  type="button"
-                  onClick={toggleWorkbench}
-                  aria-label={`Toggle workbench (${TAB_LABELS[safeWorkbenchTab]})`}
-                  aria-expanded={workbenchOpen}
+                {/* THE WORKBENCH TOGGLE IS GONE ON PURPOSE. There used to be one button
+                    per rail, then one for the unified rail; now the far-left ActivityBar
+                    opens each pane individually, so a second control for the same thing
+                    would be a second source of truth. The MOD+SHIFT+E chord still works
+                    (see `toggleWorkbench`) and is still announced here for discoverability. */}
+                <span
+                  className="sr-only"
                   aria-keyshortcuts={FILE_RAIL_ARIA_KEYSHORTCUTS}
-                  title={`Workbench — ${TAB_LABELS[safeWorkbenchTab]} (${FILE_RAIL_CHORD_HINT})`}
-                  data-testid="ask-workbench-trigger"
-                  data-active-tab={safeWorkbenchTab}
-                  className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl glass-panel border border-black/10 dark:border-white/10 text-muted-foreground hover:text-foreground shrink-0"
+                  data-testid="ask-workbench-chord-hint"
                 >
-                  {workbenchOpen ? (
-                    safeWorkbenchSide === "right" ? (
-                      <PanelRightClose aria-hidden="true" className="h-5 w-5" />
-                    ) : (
-                      <PanelLeftClose aria-hidden="true" className="h-5 w-5" />
-                    )
-                  ) : safeWorkbenchSide === "right" ? (
-                    <PanelRight aria-hidden="true" className="h-5 w-5" />
-                  ) : (
-                    <PanelLeft aria-hidden="true" className="h-5 w-5" />
-                  )}
-                </button>
+                  {`Toggle File View and Chat (${FILE_RAIL_CHORD_HINT})`}
+                </span>
                 <h2 className="text-sm font-medium truncate">
                   {activeConv?.title || "Ask Orchicon"}
                 </h2>
@@ -3272,83 +3458,17 @@ function AskOrchiconPage() {
             </div>
           </div>
         )}
-      </div>
-
-      {/* Right file rail — the chat column's NEXT sibling (so its
-          previousElementSibling is the chat) and PRECEDING the fixed
-          conversations panel, which is what makes the row
-          [diff rail | chat | file rail | 288px aside]. It shares `diffRowRef`
-          with the diff rail and each passes the other's width, so the shared
-          two-rail clamp keeps the chat column at MIN_CHAT_WIDTH. */}
-      {/* ---- THE UNIFIED WORKBENCH RAIL (Files | Diffs | Designer) ----
-          One rail, one width, one resize handle, one dock toggle — replacing the
-          two independent rails and their two lookalike header buttons.
-
-          It is mounted ONCE, after the chat column, and `order` moves it: -1 to
-          dock LEFT, 0 to dock RIGHT. Mounting it in two conditional places would
-          remount it on every dock flip and drop the Files pane's tree.
-
-          The Diffs pane is `open` (the rail decides whether it is on screen) and
-          `embedded`, so DiffSidebar renders no header, resize handle or close
-          button of its own; the Files pane likewise uses FileRail's embedded
-          layout. The rail's width is clamped against `diffRowRef` — the row it is
-          a child of — so the chat column beside it keeps MIN_CHAT_WIDTH. */}
-      <WorkbenchRail
-        open={workbenchOpen}
-        onClose={() => {
-          setWorkbenchOpen(false);
-          // A manual close clears an auto-open asset, so the next turn can re-open
-          // the Designer instead of the rail reopening on a stale file.
-          setManualAsset(null);
-        }}
-        tab={safeWorkbenchTab}
-        onTabChange={setWorkbenchTab}
-        side={safeWorkbenchSide}
-        onSideChange={setWorkbenchSide}
-        containerRef={diffRowRef}
-        width={workbenchWidth}
-        onWidthChange={setWorkbenchWidth}
-        // Docking is a flex ORDER, not a second mount: -1 puts the rail before the
-        // chat column, 0 after it. Two conditional mounts would remount the rail on
-        // every dock flip and drop the Files tree and any unsaved Designer edit.
-        order={safeWorkbenchSide === "left" ? -1 : 0}
-        filePane={
-          <FileRail
-            projectId={effectiveProjectId}
-            open={workbenchOpen && safeWorkbenchTab === "files"}
-            onClose={() => setWorkbenchOpen(false)}
-            tab={fileTab}
-            onTabChange={setFileTab}
-            selectedPath={filePath}
-            onSelectPath={setFilePath}
-            layout="embedded"
-            side={safeWorkbenchSide}
-            onOpenInDesigner={openInDesignerAt}
-          />
-        }
-        diffPane={
-          <DiffSidebar
-            open={workbenchOpen && safeWorkbenchTab === "diffs"}
-            onClose={() => setWorkbenchOpen(false)}
-            ownerKind="ask_conversation"
-            ownerId={activeConvId ?? ""}
-            isLive={isStreaming}
-            title="Diff"
-            tab={diffTab}
-            onTabChange={setDiffTab}
-            selectedPath={diffPath}
-            onSelectPath={setDiffPath}
-            embedded
-          />
-        }
-        projectId={effectiveProjectId}
-        designerAsset={designerAsset}
-        onSendNote={sendDesignerNote}
-      />
-
-      {/* Right sidebar — conversations panel (w-72 glass-panel, route-local per ADR-0.1) */}
-      {!panelCollapsed ? (
-        <aside id="conversation-history-panel" data-testid="conversation-history-panel" className="hidden lg:flex w-72 glass-panel rounded-2xl flex-col overflow-hidden border border-black/10 dark:border-white/10 shadow-2xl relative z-20 shrink-0 h-full max-h-full">
+          </div>,
+        )}
+        {/* Conversations — was a fixed 288px aside outside the row; it is now a pane like the
+            other four, which is what makes the row five things the operator can arrange. */}
+        {renderPane(
+          "conversations",
+          <aside
+            id="conversation-history-panel"
+            data-testid="conversation-history-panel"
+            className="flex h-full w-full flex-col overflow-hidden glass-panel"
+          >
           {/* THE HEADER IS TWO ROWS, and that is a FIX rather than a style choice.
               The panel is w-72 (288px) with 14px of padding, so it has 260px of content — and this row was
               carrying a title, a scope dropdown AND three 44px buttons, which needs roughly 410. `justify-between`
@@ -3384,16 +3504,6 @@ function AskOrchiconPage() {
                 >
                   <Plus aria-hidden="true" className="w-4 h-4" />
                 </Link>
-                <button
-                  onClick={togglePanel}
-                  aria-expanded={!panelCollapsed}
-                  aria-controls="conversation-history-panel"
-                  aria-label={panelCollapsed ? "Expand conversation history" : "Collapse conversation history"}
-                  className="flex h-8 w-8 items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent rounded-md transition focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/30"
-                  title="Collapse Panel"
-                >
-                  <PanelRightClose aria-hidden="true" className="w-4 h-4" />
-                </button>
               </div>
             </div>
             {/* THE PROJECT SCOPE DROPDOWN. The operator: "a dropdown at the top of the conversation bar that
@@ -3639,19 +3749,36 @@ function AskOrchiconPage() {
               <span>View All History</span>
             </button>
           </div>
-        </aside>
-      ) : (
-        <button
-          onClick={togglePanel}
-          aria-expanded={!panelCollapsed}
-          aria-controls="conversation-history-panel"
-          aria-label="Expand conversation history"
-          title="Expand Conversations"
-          className="hidden lg:flex h-fit p-2 glass-panel rounded-xl text-muted-foreground hover:text-foreground hover:bg-accent transition self-start focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/30"
-        >
-          <PanelRight aria-hidden="true" className="h-4 w-4" />
-        </button>
-      )}
+          </aside>,
+        )}
+
+        {renderPane(
+          "designer",
+          <DesignerCanvas
+            asset={designerAsset}
+            projectId={effectiveProjectId ?? ""}
+            onSendNote={sendDesignerNote}
+            onNotice={(message, kind) => useToastStore.getState().push({ kind, message })}
+          />,
+        )}
+
+        {renderPane(
+          "diffs",
+          <DiffSidebar
+            open
+            onClose={() => workspaceDispatch({ type: "close", id: "diffs" })}
+            ownerKind="ask_conversation"
+            ownerId={activeConvId ?? ""}
+            isLive={isStreaming}
+            title="Diff"
+            tab={diffTab}
+            onTabChange={setDiffTab}
+            selectedPath={diffPath}
+            onSelectPath={setDiffPath}
+            embedded
+          />,
+        )}
+      </div>
 
       {/* Mobile conversation sheet — route-scoped, lg:hidden per ADR-M10-01 */}
       {mobileSheetOpen && (
@@ -3725,6 +3852,7 @@ function AskOrchiconPage() {
         existingNames={convPrefs.state.categories.map((c) => c.name)}
       />
     </div>
+    </MarkdownProjectContext.Provider>
   );
 }
 
