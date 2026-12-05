@@ -28,6 +28,11 @@ const SVG =
   "<rect width='64' height='64' fill='#1e293b'/>" +
   "<circle cx='32' cy='32' r='18' fill='#38bdf8'/></svg>";
 
+/** A real HTML page, for the HTML half of the URL-asset load assertions. */
+const HTML =
+  "<!doctype html><html><head><title>Hero</title></head>" +
+  "<body><h1>Hero</h1><p>a landing page</p></body></html>";
+
 /**
  * Prove there are no mocked RPCs, the same way the file-browser spec does: every RPC the page
  * issues must come back FROM THE FIXTURE PLANE, which stamps its own header on the response.
@@ -60,8 +65,13 @@ async function signIn(page: Page) {
  * drives the shipped listener rather than calling into it, and the rail's auto-open effect then
  * receives a real DesignerAsset. That is what makes this a statement about the wiring.
  */
-async function openDesignerAsset(page: Page, name = "hero.svg", mime = "image/svg+xml") {
-  const src = "data:" + mime + ";base64," + Buffer.from(SVG).toString("base64");
+async function openDesignerAsset(
+  page: Page,
+  name = "hero.svg",
+  mime = "image/svg+xml",
+  content = SVG,
+) {
+  const src = "data:" + mime + ";base64," + Buffer.from(content).toString("base64");
   await page.evaluate(
     ([s, n, m]) => {
       window.dispatchEvent(
@@ -84,7 +94,42 @@ test.describe("AC4 — auto-open lands on the Designer tab", () => {
     await expect(page.getByTestId("workbench-pane-designer")).toBeVisible();
     await expect(page.getByTestId("designer-canvas")).toHaveAttribute("data-kind", "svg");
     await expect(page.getByTestId("designer-asset-name")).toContainText("hero.svg");
+
+    // THE BLOCKER QA REPORTED, asserted at the surface. Earlier this test stopped at
+    // "the rail is on the Designer tab", which a BLANK asset also satisfies — so an
+    // empty editor and a broken preview passed it. A URL/data-URI asset must arrive
+    // with its DECODED text in the editor and a preview that actually resolves.
+    const source = page.getByTestId("designer-svg-source");
+    await expect(source).toHaveValue(SVG, { timeout: 20_000 });
+
+    // The preview is a data: image URL built from that source. Assert it resolves to
+    // a drawn image (naturalWidth > 0), not merely that an <img> element exists.
+    const preview = page.getByTestId("designer-svg-preview");
+    await expect(preview).toBeVisible();
+    await expect
+      .poll(
+        () => preview.evaluate((el) => (el as HTMLImageElement).naturalWidth),
+        { timeout: 20_000 },
+      )
+      .toBeGreaterThan(0);
+
     await page.screenshot({ path: `${SHOTS}/ac4-auto-open-designer.png` });
+  });
+
+  test("a URL HTML attachment opens with its source and a sandboxed preview", async ({ page }) => {
+    observeRPCs(page);
+    await signIn(page);
+    // The second half of the same blocker: HTML assets opened blank too.
+    await openDesignerAsset(page, "index.html", "text/html", HTML);
+
+    await expect(page.getByTestId("designer-canvas")).toHaveAttribute("data-kind", "html");
+    const source = page.getByTestId("designer-html-source");
+    await expect(source).toHaveValue(HTML, { timeout: 20_000 });
+
+    const frame = page.getByTestId("designer-html-preview");
+    await expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+    await expect(frame).not.toHaveAttribute("sandbox", /allow-same-origin/);
+    await page.screenshot({ path: `${SHOTS}/ac4-url-html-loaded.png` });
   });
 });
 
