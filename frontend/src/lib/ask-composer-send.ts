@@ -47,10 +47,10 @@ export function shouldSendLockGuard(
  * the ack carries the RUNNING turn's assistantMessageId anyway, so the slot keeps pointing at
  * the same reply.
  */
-export function interjectStreamState(prev: {
+export function interjectStreamState<T>(prev: {
   pendingReplyId: string | null;
-  items: unknown[];
-}): { pendingReplyId: string | null; items: any[] } {
+  items: T[];
+}): { pendingReplyId: string | null; items: T[] } {
   return {
     pendingReplyId: prev.pendingReplyId,
     items: prev.items,
