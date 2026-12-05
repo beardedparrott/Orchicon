@@ -1973,10 +1973,25 @@ func (s *Service) ControlSequence(ctx context.Context, req *connect.Request[apiv
 				return nil, connect.NewError(connect.CodeInvalidArgument,
 					errors.New("cannot START a leaf work item with no workflow bound"))
 			}
-			if current.WorkflowRunID != "" || IsActiveRunStatus(current.Status) ||
+			if IsActiveRunStatus(current.Status) ||
 				current.Status == domain.WorkItemReady || current.Status == domain.WorkItemAssigned {
 				return nil, connect.NewError(connect.CodeFailedPrecondition,
 					errors.New("cannot START a work item that is already running or queued for dispatch — STOP it first"))
+			}
+			// A stale workflow_run_id must NOT block RESTART: AbortWorkflow leaves the item
+			// failed while the pointer still names the aborted run, which used to make abort
+			// a one-way door. Only a LIVE run still owns the item.
+			if current.WorkflowRunID != "" {
+				boundRun, err := db.GetWorkflowRun(ctx, ttx.Tx, tenantID, current.WorkflowRunID)
+				switch {
+				case errors.Is(err, db.ErrNotFound):
+					// stale pointer to a deleted run — nothing owns the item.
+				case err != nil:
+					return nil, mapDBError(err)
+				case runStatusBlocksRestart(boundRun.Status):
+					return nil, connect.NewError(connect.CodeFailedPrecondition,
+						errors.New("cannot START a work item that is already running or queued for dispatch — STOP it first"))
+				}
 			}
 			if s.startWorkflowFn == nil {
 				return nil, connect.NewError(connect.CodeUnavailable, errors.New("workflow starter not wired"))
