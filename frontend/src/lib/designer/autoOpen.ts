@@ -1,0 +1,114 @@
+// autoOpen — decide whether a finished turn should open the Designer, and on what.
+//
+// THE RULE: a turn that produced or edited a file the Designer can render, or that
+// emitted an image attachment, opens the Designer on that asset. Everything else
+// leaves the rail alone — opening a side panel on every turn is the fastest way to
+// make an operator disable it.
+//
+// WHY A PURE MODULE: the route's effect is a handful of lines, but the DECISION is
+// the part worth pinning. "Does a turn mentioning a README.md open the Designer?"
+// has one right answer and it is easy to get wrong in an effect.
+
+import { designerKindFor, type DesignerKind } from "./assetKind";
+
+/**
+ * A tool result's image attachment, as the chat's tool blocks carry them.
+ * Deliberately structural: the route passes through whatever the block holds.
+ */
+export interface ToolImage {
+  src?: string;
+  url?: string;
+  mimeType?: string;
+  name?: string;
+}
+
+export interface AutoOpenCandidate {
+  /** Project-relative path of a created/edited file, when there is one. */
+  path?: string;
+  /** Its MIME type, when known. */
+  mimeType?: string;
+  /** Tool-result images (an MCP image block, a screenshot). */
+  images?: ToolImage[];
+  /**
+   * Free text to scan for a path. A model that writes `assets/hero.svg` in prose
+   * and never emits a structured file event should still open the Designer.
+   */
+  text?: string;
+}
+
+export interface AutoOpenDecision {
+  /** True when the Designer should open. */
+  open: boolean;
+  /** The Designer surface to open, if any. */
+  kind: DesignerKind | null;
+  /** The path to load ("" for a URL-only attachment). */
+  path: string;
+  /** A src to load when there is no project path (an MCP image). */
+  src: string;
+  /** Why it opened — surfaced in the log, and useful when QA asks. */
+  reason: string;
+}
+
+/** A path mentioned in free text: `assets/hero.svg` or `hero.svg`, quoted or bare. */
+const PATH_IN_TEXT = /([\w./~-]+\.(?:svg|html|htm|png|gif|webp|aseprite|ase))\b/i;
+
+const NO: AutoOpenDecision = { open: false, kind: null, path: "", src: "", reason: "" };
+
+/**
+ * autoOpenDecision — the whole rule, in one pure function.
+ *
+ * PRECEDENCE: a structured file event beats a tool image beats a path in prose.
+ * A turn that both edited `hero.svg` and attached a screenshot should open the
+ * sprite the model wrote, not the screenshot.
+ */
+export function autoOpenDecision(cand: AutoOpenCandidate): AutoOpenDecision {
+  // 1. A structured path (a WriteProjectFile / FileEdit / media write).
+  const path = (cand.path ?? "").trim();
+  if (path) {
+    const kind = designerKindFor(path, cand.mimeType);
+    if (kind) {
+      return { open: true, kind, path, src: "", reason: `file ${path}` };
+    }
+    // A path the Designer cannot render must NOT open it, even though the turn
+    // produced a file: the Files tab is the right place for a `.md`.
+    return { ...NO, reason: `${path} is not a Designer asset` };
+  }
+
+  // 2. A tool/MCP image attachment.
+  for (const img of cand.images ?? []) {
+    const src = (img.src ?? img.url ?? "").trim();
+    if (!src) continue;
+    const kind = designerKindFor(img.name ?? "", img.mimeType) ?? "pixel";
+    return {
+      open: true,
+      kind,
+      path: "",
+      src,
+      reason: `image attachment${img.mimeType ? ` (${img.mimeType})` : ""}`,
+    };
+  }
+
+  // 3. A path named in the turn's text.
+  const text = cand.text ?? "";
+  if (text) {
+    const m = PATH_IN_TEXT.exec(text);
+    const found = m?.[1];
+    if (found) {
+      const kind = designerKindFor(found);
+      if (kind) {
+        return { open: true, kind, path: found, src: "", reason: `mentioned ${found}` };
+      }
+    }
+  }
+
+  return NO;
+}
+
+/**
+ * shouldAutoOpen — the boolean view, for a caller that only needs the gate.
+ */
+export function shouldAutoOpen(cand: AutoOpenCandidate): boolean {
+  return autoOpenDecision(cand).open;
+}
+
+
