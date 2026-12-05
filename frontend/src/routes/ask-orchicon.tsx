@@ -153,6 +153,24 @@ import { ConversationScopeDisclosure } from "@/components/ask/ConversationScopeD
 import { CreateCategoryDialog } from "@/components/CreateCategoryDialog";
 import { DiffSidebar, type DiffTab } from "@/components/diffs/DiffSidebar";
 import {
+  TAB_LABELS,
+  WorkbenchRail,
+  type WorkbenchSide,
+  type WorkbenchTab,
+} from "@/components/workbench/WorkbenchRail";
+import {
+  WORKBENCH_OPEN_KEY,
+  WORKBENCH_SIDE_KEY,
+  WORKBENCH_TAB_KEY,
+  WORKBENCH_WIDTH_KEY,
+  applyAutoOpen,
+  normaliseSide,
+  normaliseTab,
+} from "@/components/workbench/workbenchState";
+import { useDesignerAutoOpen } from "@/components/designer/useDesignerAutoOpen";
+import type { DesignerAsset } from "@/lib/designer/asset";
+import { designerKindFor } from "@/lib/designer/assetKind";
+import {
   FILE_RAIL_ARIA_KEYSHORTCUTS,
   FILE_RAIL_CHORD_HINT,
   FileRail,
@@ -514,33 +532,22 @@ function AskOrchiconPage() {
   // Diff sidebar state — persisted per page so it survives navigation within
   // the session (per acceptance criteria). Closed is the default for
   // first-time users (usePersistentState reads the localStorage default).
-  const [diffOpen, setDiffOpen] = usePersistentState("ask-orchicon:open", false);
+  // ---- THE TWO PANES' OWN STATE ------------------------------------------
+  //
+  // These survived the rail merge because the PANES did not: the Diffs pane still
+  // remembers its sub-tab and selected path, and the Files pane still remembers
+  // its tree/file tab and selection. What went away is the two rails' own open
+  // flags and their two widths — one rail now, one open flag, one width (below).
   const [diffTab, setDiffTab] = usePersistentState<DiffTab>("ask-orchicon:tab", "diff");
   const [diffPath, setDiffPath] = usePersistentState("ask-orchicon:selectedPath", "");
-  // Rail width — same per-page persistence discipline as open/tab/selectedPath,
-  // under its OWN key so this page and the execution page cannot overwrite each
-  // other's width. `diffRowRef` is the flex row the rail is the first child of;
-  // the rail clamps its width against that row's measured width so the chat
-  // column beside it can never be squeezed out.
-  const [railWidth, setRailWidth] = usePersistentState<number>(
-    "ask-orchicon:railWidth",
-    RAIL_DEFAULT_WIDTH,
-  );
+  // `diffRowRef` is the flex row the rail is a child of; the rail clamps its width
+  // against that row's measured width so the chat column beside it can never be
+  // squeezed out.
   const diffRowRef = useRef<HTMLDivElement>(null);
-  const toggleDiffSidebar = useCallback(() => {
-    setDiffOpen((prev) => !prev);
-  }, [setDiffOpen]);
 
-  // File rail — the right-side file browser, under its OWN keys so it and the
-  // diff rail never overwrite each other's open/tab/path/width. Same host-owned
-  // persistence discipline as the diff rail above (the rail owns none of it).
-  const [fileOpen, setFileOpen] = usePersistentState("ask-orchicon:fileOpen", false);
   const [fileTab, setFileTab] = usePersistentState<FileRailTab>("ask-orchicon:fileTab", "tree");
   const [filePath, setFilePath] = usePersistentState("ask-orchicon:fileSelectedPath", "");
-  const [fileRailWidth, setFileRailWidth] = usePersistentState<number>(
-    "ask-orchicon:fileRailWidth",
-    RAIL_DEFAULT_WIDTH,
-  );
+
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const mobileTriggerRef = useRef<HTMLButtonElement | null>(null);
   const lastMobileTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -2328,26 +2335,105 @@ function AskOrchiconPage() {
   // would poll a closed rail forever; and without a project there is nothing to
   // browse. `fileOpen` itself is deliberately NOT cleared when the project goes
   // away, so the rail reappears once the conversation is bound again.
-  const fileVisible = fileOpen && !!effectiveProjectId;
-  const toggleFileRail = useCallback(() => {
-    if (!effectiveProjectId) return;
-    setFileOpen((prev) => !prev);
-  }, [effectiveProjectId, setFileOpen]);
+  // ---- THE UNIFIED WORKBENCH RAIL -------------------------------------------
+  //
+  // The two rails above are now PANE SLOTS inside one tabbed, dockable rail
+  // (Files | Diffs | Designer). Their state stays host-owned and persisted — this
+  // block only adds the rail's own three keys, each under its OWN name so it cannot
+  // collide with the pane keys above.
+  const [workbenchOpen, setWorkbenchOpen] = usePersistentState(
+    WORKBENCH_OPEN_KEY,
+    false,
+  );
+  const [workbenchTab, setWorkbenchTabRaw] = usePersistentState<WorkbenchTab>(
+    WORKBENCH_TAB_KEY,
+    "files",
+  );
+  const [workbenchSide, setWorkbenchSide] = usePersistentState<WorkbenchSide>(
+    WORKBENCH_SIDE_KEY,
+    "right",
+  );
+  const [workbenchWidth, setWorkbenchWidth] = usePersistentState<number>(
+    WORKBENCH_WIDTH_KEY,
+    RAIL_DEFAULT_WIDTH,
+  );
 
-  // MOD+SHIFT+E TOGGLES THE FILE RAIL. NOT Mod+F (that is transcript search, the
-  // effect above), NOT Escape (that denies a pending ask below), and never a bare
-  // printable key — `isFileRailChord` owns those rules and their collision audit
-  // (`components/files/fileRailChord.ts`). `preventDefault` runs only on a match
-  // so the chord cannot eat a keystroke another handler needed.
+  // A persisted value can be garbage (an older build, a hand-edited key). Sanitise
+  // on read rather than trusting it, so a bad value falls back instead of rendering
+  // no tab at all.
+  const safeWorkbenchTab = normaliseTab(workbenchTab);
+  const safeWorkbenchSide = normaliseSide(workbenchSide);
+  const setWorkbenchTab = useCallback(
+    (t: WorkbenchTab) => setWorkbenchTabRaw(normaliseTab(t)),
+    [setWorkbenchTabRaw],
+  );
+
+  // The Designer's active asset: an auto-open from a finished turn, or a manual
+  // "Open in Designer". The manual one wins, because the operator asked for it.
+  const [manualAsset, setManualAsset] = useState<DesignerAsset | null>(null);
+  const autoOpen = useDesignerAutoOpen(messages, turnInFlight, effectiveProjectId);
+  const designerAsset = manualAsset ?? autoOpen.asset;
+
+  // AC4: a turn that produced a Designer asset opens the rail ON THE DESIGNER TAB.
+  // `applyAutoOpen` short-circuits when it is already there, so a second asset in
+  // the same turn cannot remount the editor and drop an unsaved edit.
+  useEffect(() => {
+    if (!autoOpen.open || !autoOpen.asset) return;
+    // applyAutoOpen decides on the KIND, which the asset does not carry: it is
+    // derived from the asset's own path (or, for a URL asset, its mime type).
+    const a = autoOpen.asset;
+    const kind = designerKindFor(
+      a.source === "project" ? a.path : a.name,
+      a.source === "url" ? a.mimeType : undefined,
+    );
+    setWorkbenchOpen((prev) => {
+      const next = applyAutoOpen({ open: prev, tab: safeWorkbenchTab }, kind ? { kind } : null);
+      if (next.tab !== safeWorkbenchTab) setWorkbenchTabRaw(next.tab);
+      return next.open;
+    });
+  }, [autoOpen.open, autoOpen.asset, safeWorkbenchTab, setWorkbenchOpen, setWorkbenchTabRaw]);
+
+  /** "Open in Designer" from the Files pane or a chat bubble. */
+  const openInDesignerAt = useCallback(
+    (path: string) => {
+      if (!effectiveProjectId) return;
+      setManualAsset({ source: "project", projectId: effectiveProjectId, path });
+      setWorkbenchTabRaw("designer");
+      setWorkbenchOpen(true);
+    },
+    [effectiveProjectId, setWorkbenchTabRaw, setWorkbenchOpen],
+  );
+
+  /** A note about the active Designer file goes to the conversation as a message. */
+  const sendDesignerNote = useCallback(
+    async (text: string): Promise<boolean> => handleSendMessage(text),
+    [handleSendMessage],
+  );
+
+  /**
+   * Toggle the unified rail. The Files TAB still needs a project (its tree lists
+   * one), but the Designer and Diffs panes do not — so the rail opens regardless,
+   * and only the Files pane is gated. That is strictly better than the old pair of
+   * toggles, where the file-rail button went dead with no project at all.
+   */
+  const toggleWorkbench = useCallback(() => {
+    setWorkbenchOpen((prev) => !prev);
+  }, [setWorkbenchOpen]);
+
+  // MOD+SHIFT+E TOGGLES THE WORKBENCH RAIL. NOT Mod+F (that is transcript search,
+  // the effect above), NOT Escape (that denies a pending ask below), and never a
+  // bare printable key — `isFileRailChord` owns those rules and their collision
+  // audit (`components/files/fileRailChord.ts`). `preventDefault` runs only on a
+  // match so the chord cannot eat a keystroke another handler needed.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || !isFileRailChord(e)) return;
       e.preventDefault();
-      toggleFileRail();
+      toggleWorkbench();
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [toggleFileRail]);
+  }, [toggleWorkbench]);
 
   // The option list for the composer pill: the same choices the rail's move control offers, minus
   // "All projects" (a way to LOOK at the list, not a place to put a conversation).
@@ -2581,25 +2667,7 @@ function AskOrchiconPage() {
       {/* Left diff rail — slide-out file-edit + diff side-by-side view.
           First flex child; the chat column is flex-1 min-w-0 so it keeps
           width as the rail opens. Distinct from the right conversation panel. */}
-      <DiffSidebar
-        open={diffOpen}
-        onClose={() => setDiffOpen(false)}
-        ownerKind="ask_conversation"
-        ownerId={activeConvId ?? ""}
-        isLive={isStreaming}
-        title="Diff"
-        tab={diffTab}
-        onTabChange={setDiffTab}
-        selectedPath={diffPath}
-        onSelectPath={setDiffPath}
-        containerRef={diffRowRef}
-        width={railWidth}
-        onWidthChange={setRailWidth}
-        // The file rail's stored width whenever it is OPEN INLINE beside this
-        // rail — the shared two-rail clamp needs both widths to keep the chat
-        // column between them at MIN_CHAT_WIDTH.
-        pairedWidth={fileVisible ? fileRailWidth : null}
-      />
+
       {/* Main chat area — centered column.
           This flex-1 cell between the two rails is the surface the two-rail
           proof measures (AC3): >= MIN_CHAT_WIDTH (360px) with both rails open. */}
@@ -2701,44 +2769,36 @@ function AskOrchiconPage() {
                 >
                   <PanelRight aria-hidden="true" className="h-5 w-5" />
                 </button>
+                {/* ---- ONE WORKBENCH TOGGLE ----
+                    This replaces TWO lookalike buttons (a PanelLeft pair and a
+                    PanelRight pair) that told the operator nothing about which of
+                    the two rails they controlled. One button, one label naming the
+                    ACTIVE TAB, and the icon flips with the rail's own open state.
+
+                    The aria-label carries the tab so a screen-reader user knows what
+                    opens, and `aria-keyshortcuts` keeps the chord discoverable now
+                    that one chord drives the whole rail. */}
                 <button
                   type="button"
-                  onClick={toggleDiffSidebar}
-                  aria-label="Toggle diff sidebar"
-                  aria-expanded={diffOpen}
-                  data-testid="ask-diff-sidebar-trigger"
+                  onClick={toggleWorkbench}
+                  aria-label={`Toggle workbench (${TAB_LABELS[safeWorkbenchTab]})`}
+                  aria-expanded={workbenchOpen}
+                  aria-keyshortcuts={FILE_RAIL_ARIA_KEYSHORTCUTS}
+                  title={`Workbench — ${TAB_LABELS[safeWorkbenchTab]} (${FILE_RAIL_CHORD_HINT})`}
+                  data-testid="ask-workbench-trigger"
+                  data-active-tab={safeWorkbenchTab}
                   className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl glass-panel border border-black/10 dark:border-white/10 text-muted-foreground hover:text-foreground shrink-0"
                 >
-                  {diffOpen ? (
-                    <PanelLeftClose aria-hidden="true" className="h-5 w-5" />
+                  {workbenchOpen ? (
+                    safeWorkbenchSide === "right" ? (
+                      <PanelRightClose aria-hidden="true" className="h-5 w-5" />
+                    ) : (
+                      <PanelLeftClose aria-hidden="true" className="h-5 w-5" />
+                    )
+                  ) : safeWorkbenchSide === "right" ? (
+                    <PanelRight aria-hidden="true" className="h-5 w-5" />
                   ) : (
                     <PanelLeft aria-hidden="true" className="h-5 w-5" />
-                  )}
-                </button>
-                {/* The FILE rail's toggle, immediately beside the diff rail's so the
-                    two rails read as one pair of controls. Disabled (never hidden)
-                    when the conversation has no project: an affordance that
-                    disappears is a feature nobody can discover, while a disabled
-                    one with a title says exactly what is missing. */}
-                <button
-                  type="button"
-                  onClick={toggleFileRail}
-                  disabled={!effectiveProjectId}
-                  aria-label="Toggle file rail"
-                  aria-expanded={fileVisible}
-                  aria-keyshortcuts={FILE_RAIL_ARIA_KEYSHORTCUTS}
-                  title={
-                    effectiveProjectId
-                      ? `Files (${FILE_RAIL_CHORD_HINT})`
-                      : "No project bound to this conversation"
-                  }
-                  data-testid="ask-file-rail-trigger"
-                  className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl glass-panel border border-black/10 dark:border-white/10 text-muted-foreground hover:text-foreground shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {fileVisible ? (
-                    <PanelRightClose aria-hidden="true" className="h-5 w-5" />
-                  ) : (
-                    <PanelRight aria-hidden="true" className="h-5 w-5" />
                   )}
                 </button>
                 <h2 className="text-sm font-medium truncate">
@@ -3191,22 +3251,71 @@ function AskOrchiconPage() {
           [diff rail | chat | file rail | 288px aside]. It shares `diffRowRef`
           with the diff rail and each passes the other's width, so the shared
           two-rail clamp keeps the chat column at MIN_CHAT_WIDTH. */}
-      {fileVisible && (
-        <FileRail
-          projectId={effectiveProjectId}
-          open={fileVisible}
-          onClose={() => setFileOpen(false)}
-          tab={fileTab}
-          onTabChange={setFileTab}
-          selectedPath={filePath}
-          onSelectPath={setFilePath}
-          side="right"
-          containerRef={diffRowRef}
-          width={fileRailWidth}
-          onWidthChange={setFileRailWidth}
-          pairedWidth={diffOpen ? railWidth : null}
-        />
-      )}
+      {/* ---- THE UNIFIED WORKBENCH RAIL (Files | Diffs | Designer) ----
+          One rail, one width, one resize handle, one dock toggle — replacing the
+          two independent rails and their two lookalike header buttons.
+
+          It is mounted ONCE, after the chat column, and `order` moves it: -1 to
+          dock LEFT, 0 to dock RIGHT. Mounting it in two conditional places would
+          remount it on every dock flip and drop the Files pane's tree.
+
+          The Diffs pane is `open` (the rail decides whether it is on screen) and
+          `embedded`, so DiffSidebar renders no header, resize handle or close
+          button of its own; the Files pane likewise uses FileRail's embedded
+          layout. The rail's width is clamped against `diffRowRef` — the row it is
+          a child of — so the chat column beside it keeps MIN_CHAT_WIDTH. */}
+      <WorkbenchRail
+        open={workbenchOpen}
+        onClose={() => {
+          setWorkbenchOpen(false);
+          // A manual close clears an auto-open asset, so the next turn can re-open
+          // the Designer instead of the rail reopening on a stale file.
+          setManualAsset(null);
+        }}
+        tab={safeWorkbenchTab}
+        onTabChange={setWorkbenchTab}
+        side={safeWorkbenchSide}
+        onSideChange={setWorkbenchSide}
+        containerRef={diffRowRef}
+        width={workbenchWidth}
+        onWidthChange={setWorkbenchWidth}
+        // Docking is a flex ORDER, not a second mount: -1 puts the rail before the
+        // chat column, 0 after it. Two conditional mounts would remount the rail on
+        // every dock flip and drop the Files tree and any unsaved Designer edit.
+        order={safeWorkbenchSide === "left" ? -1 : 0}
+        filePane={
+          <FileRail
+            projectId={effectiveProjectId}
+            open={workbenchOpen && safeWorkbenchTab === "files"}
+            onClose={() => setWorkbenchOpen(false)}
+            tab={fileTab}
+            onTabChange={setFileTab}
+            selectedPath={filePath}
+            onSelectPath={setFilePath}
+            layout="embedded"
+            side={safeWorkbenchSide}
+            onOpenInDesigner={openInDesignerAt}
+          />
+        }
+        diffPane={
+          <DiffSidebar
+            open={workbenchOpen && safeWorkbenchTab === "diffs"}
+            onClose={() => setWorkbenchOpen(false)}
+            ownerKind="ask_conversation"
+            ownerId={activeConvId ?? ""}
+            isLive={isStreaming}
+            title="Diff"
+            tab={diffTab}
+            onTabChange={setDiffTab}
+            selectedPath={diffPath}
+            onSelectPath={setDiffPath}
+            embedded
+          />
+        }
+        projectId={effectiveProjectId}
+        designerAsset={designerAsset}
+        onSendNote={sendDesignerNote}
+      />
 
       {/* Right sidebar — conversations panel (w-72 glass-panel, route-local per ADR-0.1) */}
       {!panelCollapsed ? (

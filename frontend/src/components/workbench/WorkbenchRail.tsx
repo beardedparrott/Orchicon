@@ -82,6 +82,17 @@ export interface WorkbenchRailProps {
   onDesignerDocChange?: (path: string, doc: import("@/lib/designer/sprite").SpriteDoc) => void;
   onSendNote?: (text: string) => Promise<boolean>;
   onNotice?: (message: string, kind: "success" | "error" | "info") => void;
+
+  /**
+   * Flex `order` for docking. The host mounts the rail in ONE place (after the
+   * chat column) and moves it with this: -1 docks LEFT, 0 docks RIGHT.
+   *
+   * WHY NOT TWO MOUNTS: mounting the rail in two conditional places would remount
+   * it on every dock flip, dropping the Files pane's tree and the Designer's
+   * unsaved edit. The handle and the aside BOTH carry the order, or the handle
+   * would stay behind on the wrong side of the chat.
+   */
+  order?: number;
 }
 
 export function WorkbenchRail({
@@ -102,6 +113,7 @@ export function WorkbenchRail({
   onDesignerDocChange,
   onSendNote,
   onNotice,
+  order,
 }: WorkbenchRailProps) {
   const railRef = useRef<HTMLElement | null>(null);
   const narrow = useIsNarrow();
@@ -215,6 +227,7 @@ export function WorkbenchRail({
             "fixed inset-y-0 z-40 flex w-[min(100%,26rem)] flex-col overflow-hidden bg-background shadow-xl",
             side === "right" ? "right-0 border-l border-border/60" : "left-0 border-r border-border/60",
           )}
+          style={{ order }}
         >
           {body}
         </aside>
@@ -231,6 +244,9 @@ export function WorkbenchRail({
         "w-1 shrink-0 cursor-col-resize transition-colors hover:bg-ring/40 focus-visible:bg-ring",
         dragging && "bg-ring",
       )}
+      // The handle moves with the rail, or docking left would leave the handle
+      // trailing the chat column.
+      style={{ order }}
     />
   );
 
@@ -248,7 +264,7 @@ export function WorkbenchRail({
         // An INLINE width on the rail's own outer node: useRailResize observes this
         // same node, so its measured-width decision re-derives on every drag.
         // No CSS variable, no second source.
-        style={{ width: effectiveWidth }}
+        style={{ width: effectiveWidth, order }}
         className={cn(
           "flex h-full min-h-0 flex-col overflow-hidden bg-background/60",
           railBorder(side),
