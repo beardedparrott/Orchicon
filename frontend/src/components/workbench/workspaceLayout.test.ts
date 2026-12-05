@@ -278,7 +278,7 @@ describe("claimDesignerAutoOpen — once per asset, not once ever", () => {
   });
 
   it("DOES NOT FIGHT THE OPERATOR: a closed Designer stays closed for the same asset", () => {
-    let r = claimDesignerAutoOpen(openOf("chat"), { key: "a:1" }, null, false);
+    const r = claimDesignerAutoOpen(openOf("chat"), { key: "a:1" }, null, false);
     const closed = layoutReducer(r.layout, { type: "close", id: "designer" });
     const again = claimDesignerAutoOpen(closed, { key: "a:1" }, r.claimed, false);
     expect(again.layout.open.designer).toBe(false);

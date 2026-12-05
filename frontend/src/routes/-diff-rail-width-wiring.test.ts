@@ -7,12 +7,14 @@
 // would lose the container clamp (back to squeezing the chat column). Repo
 // idiom for route-level contracts is a source assertion (no jsdom here).
 //
-// SINCE TASK 1.1 THE TWO PAGES DIFFER. The execution page still mounts two
-// independent rails, each with its own width key. The Ask page mounts ONE
-// WorkbenchRail, so it has ONE width key — `WORKBENCH_WIDTH_KEY` from
-// workbenchState — and the two rails' old keys are gone from it entirely. Both
-// contracts are asserted below, because the interesting failure mode is a change
-// that fixes one page and silently drops the other's clamp.
+// THE TWO PAGES NOW DIFFER MORE THAN EVER. The execution page still mounts two
+// independent rails, each with its own width key and its own two-rail clamp.
+// The Ask page has NO rail at all: it mounts five panes in one row (see
+// -workspace-layout-wiring.test.ts), each pane's width coming from the shared
+// layout module and every separator clamping against the row. So the Ask side
+// of this file asserts the WORKSPACE's contract, and the execution side asserts
+// the old one — because the interesting failure mode is a change that fixes one
+// page and silently drops the other's clamp.
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
@@ -21,13 +23,12 @@ const ask = fs.readFileSync(path.join(__dirname, "ask-orchicon.tsx"), "utf8");
 const exec = fs.readFileSync(path.join(__dirname, "executions_.$id.tsx"), "utf8");
 
 describe("rail width is persisted per page under distinct keys", () => {
-  it("the Ask page persists the unified rail's width under the shared constant", () => {
-    // One rail now, so one width key — and it is the shared constant rather than a
-    // re-typed literal, so the rail, its tests and this file cannot drift.
-    expect(ask).toContain("WORKBENCH_WIDTH_KEY");
-    expect(ask).toMatch(
-      /usePersistentState<number>\(\s*\n?\s*WORKBENCH_WIDTH_KEY,\s*RAIL_DEFAULT_WIDTH,/,
-    );
+  it("the Ask page persists pane widths through the workspace layout module", () => {
+    // Five panes share ONE layout object, so there is no per-pane width key at all — see
+    // workspaceLayout.ts. The route must not invent a second source of truth for a width.
+    expect(ask).toContain("useWorkspaceLayout()");
+    expect(ask).not.toContain("WORKBENCH_WIDTH_KEY");
+    expect(ask).not.toContain("RAIL_DEFAULT_WIDTH");
   });
 
   it("the Ask page no longer persists the two dead rails' widths", () => {
@@ -48,22 +49,25 @@ describe("rail width is persisted per page under distinct keys", () => {
     expect(ask).not.toContain("execution:${id}:railWidth");
     expect(exec).not.toContain("ask-orchicon:railWidth");
     expect(exec).not.toContain("WORKBENCH_WIDTH_KEY");
+    expect(ask).not.toContain("WORKBENCH_WIDTH_KEY");
   });
 
-  it("both mounts seed the width from the shared default constant", () => {
+  it("the execution mount seeds its width from the shared default constant", () => {
     // A literal here would drift from RAIL_DEFAULT_WIDTH and from the clamp's
     // expectation of what a default rail reserves.
-    expect(ask).toContain("RAIL_DEFAULT_WIDTH");
     expect(exec).toContain("RAIL_DEFAULT_WIDTH");
   });
 });
 
 describe("both mounts give the rail its container clamp + width", () => {
-  it("the Ask page row is the rail's container and drives the width", () => {
-    expect(ask).toMatch(/<div ref=\{diffRowRef\}[^>]*>/);
-    expect(ask).toContain("containerRef={diffRowRef}");
-    expect(ask).toContain("width={workbenchWidth}");
-    expect(ask).toContain("onWidthChange={setWorkbenchWidth}");
+  it("the Ask pane row is every separator's container and drives their clamp", () => {
+    // The rail's containerRef is replaced by the row every separator measures: one node, read
+    // through useRailWidth, passed as the clamp denominator for all of them.
+    expect(ask).toMatch(/<div\s*\n?\s*ref=\{workspaceRowRef\}[^>]*>/);
+    expect(ask).toContain("const rowWidth = useRailWidth(workspaceRowRef)");
+    expect(ask).toContain("containerWidth: rowWidth");
+    expect(ask).not.toContain("containerRef={diffRowRef}");
+    expect(ask).not.toContain("width={workbenchWidth}");
   });
 
   it("the execution page row is the rail's container and drives the width", () => {
@@ -73,27 +77,30 @@ describe("both mounts give the rail its container clamp + width", () => {
     expect(exec).toContain("onWidthChange={setRailWidth}");
   });
 
-  it("clamps against the row each rail is a child of", () => {
+  it("the execution diff rail clamps against the row it is a child of", () => {
     // The clamp reserves MIN_CHAT_WIDTH out of THIS node's width, so the row must
-    // be the element that holds rail + chat side by side. On Ask the rail is moved
-    // by flex `order` rather than by DOM position, but it is still a child of the
-    // same row, so the assertion is about containment, not source order.
-    for (const [src, needle] of [
-      [ask, "<WorkbenchRail"],
-      [exec, "<DiffSidebar"],
-    ] as const) {
-      const refIdx = src.indexOf("ref={diffRowRef}");
-      const railIdx = src.indexOf(needle, refIdx);
-      expect(refIdx).toBeGreaterThan(-1);
-      expect(railIdx).toBeGreaterThan(refIdx);
-    }
+    // be the element that holds rail + chat side by side.
+    const refIdx = exec.indexOf("ref={diffRowRef}");
+    const railIdx = exec.indexOf("<DiffSidebar", refIdx);
+    expect(refIdx).toBeGreaterThan(-1);
+    expect(railIdx).toBeGreaterThan(refIdx);
   });
 
-  it("the Ask rail is docked by ORDER, not by a second mount", () => {
-    // Two conditional mounts would remount the rail on every dock flip and drop the
-    // Files tree and any unsaved Designer edit.
-    expect(ask.match(/<WorkbenchRail[\s/>]/g)).toHaveLength(1);
-    expect(ask).toContain('order={safeWorkbenchSide === "left" ? -1 : 0}');
+  it("the Ask panes are placed by flex order inside the row, not by DOM position", () => {
+    // Five panes reorder at runtime; a DOM move would remount them. Their position is CSS `order`,
+    // and the helper that renders them is defined above the return, so the assertion is that the
+    // row owns the ref and the helper's chrome carries the order — not that it follows it in source.
+    expect(ask).toContain("ref={workspaceRowRef}");
+    expect(ask).toContain("<WorkspacePane key={id} {...chromeOf(id)}>");
+    expect(ask).toContain("cssOrder: i * 2");
+  });
+
+  it("the Ask page has no rail to dock", () => {
+    // Docking a rail by flex `order` was the old answer to "reordering remounts it". The panes
+    // are ALL placed by CSS order now, so there is no side to dock and no second mount.
+    expect(ask).not.toContain("<WorkbenchRail");
+    expect(ask).not.toContain("safeWorkbenchSide");
+    expect(ask).toContain("cssOrder: i * 2");
   });
 
   it("the execution page still pairs its two rails' widths", () => {

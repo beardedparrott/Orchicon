@@ -11,7 +11,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-import { PaneSeparator, PaneSeparatorProps, WorkspacePane, PANE_DRAG_MIME } from "./WorkspacePane";
+import { PaneSeparator, WorkspacePane, PANE_DRAG_MIME } from "./WorkspacePane";
+import type { PaneSeparatorProps } from "./WorkspacePane";
 import { MIN_CHAT_WIDTH, MIN_PANE_WIDTH, SEPARATOR_PX } from "./workspaceLayout";
 
 afterEach(cleanup);
@@ -139,7 +140,7 @@ describe("WorkspacePane — sizing", () => {
 
 describe("WorkspacePane — drag to reorder", () => {
   it("sets the pane mime on dragStart", () => {
-    const { el } = renderPane();
+    renderPane();
     const grip = screen.getByTestId("pane-drag-files");
     expect(grip.getAttribute("draggable")).toBe("true");
     const store: Record<string, string> = {};
@@ -156,9 +157,9 @@ describe("WorkspacePane — drag to reorder", () => {
   });
 
   it("accepts a pane dropped on it and ignores a foreign drag", () => {
-    const { props, el } = renderPane();
+    const { props, el: pane } = renderPane();
 
-    fireEvent.drop(el, {
+    fireEvent.drop(pane, {
       dataTransfer: {
         getData: (mime: string) => (mime === PANE_DRAG_MIME ? "designer" : ""),
         types: [PANE_DRAG_MIME],
@@ -167,7 +168,7 @@ describe("WorkspacePane — drag to reorder", () => {
     expect(props.onDropPane).toHaveBeenCalledWith("designer");
 
     // An image dragged out of the file tree must NOT reorder anything.
-    fireEvent.drop(el, { dataTransfer: { getData: () => "", types: ["Files"] } });
+    fireEvent.drop(pane, { dataTransfer: { getData: () => "", types: ["Files"] } });
     expect(props.onDropPane).toHaveBeenCalledTimes(1);
   });
 

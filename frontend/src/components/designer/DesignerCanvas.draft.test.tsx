@@ -49,7 +49,7 @@ import type { DesignerAsset } from "@/lib/designer/asset";
 // Typed loosely on purpose: the canvas only awaits mutateAsync, and the test asserts on the ARGS.
 // A typed `vi.fn<(input: WriteInput) => Promise<unknown>>()` would repeat the generated shape here
 // and drift from it silently.
-const writeSpy = vi.fn(async (..._args: unknown[]) => ({ ok: true }) as never);
+const writeSpy = vi.fn(async () => ({ ok: true }) as never);
 
 const DISK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><circle r="8"/></svg>`;
 const EDITED_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64"/></svg>`;
@@ -166,7 +166,12 @@ describe("DesignerCanvas — an edit auto-saves to a draft, never to the file", 
     await waitFor(() => expect(writeSpy).toHaveBeenCalledTimes(1));
 
     // The write went to the asset's own path — a draft must never create `hero-1.svg`.
-    expect(writeSpy.mock.calls[0]![0]).toMatchObject({ id: "p1", path: "art/hero.svg" });
+    // The first argument is the WriteProjectFile input; the spy is untyped (see its declaration),
+    // so the call tuple reads as `unknown[]` and only the object shape is asserted.
+    const [input] = writeSpy.mock.calls[0] as unknown as [
+      { id?: string; path?: string },
+    ];
+    expect(input).toMatchObject({ id: "p1", path: "art/hero.svg" });
     expect(localStorage.getItem(draftKey("p1", "art/hero.svg"))).toBeNull();
     expect(screen.queryByTestId("designer-draft-badge")).toBeNull();
   });
