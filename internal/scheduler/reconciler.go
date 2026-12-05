@@ -991,7 +991,10 @@ func (r *TaskReconciler) startExecution(ctx context.Context, exec db.ExecutionRo
 	// JSON, which is derived from the ladder by an allowlist — a key with no column had nothing to
 	// rehydrate it on read, so a saved value was invisible on the next GetSettings.
 	maxToolOutput := tenantSettingsRow.MaxToolOutputBytes
-	keepToolCalls := tenantSettingsRow.ContextEditingKeepToolCalls
+	keepToolCalls := resolveContextEditingKeep(tenantSettingsRow.ContextEditingKeepToolCalls, version.BudgetOverrides)
+	ceTrigger, ceClearAtLeast, ceExclude := resolveContextEditingBatching(
+		tenantSettingsRow.ContextEditingTriggerTokens, tenantSettingsRow.ContextEditingClearAtLeastTokens,
+		tenantSettingsRow.ContextEditingExcludeTools, version.BudgetOverrides)
 
 	manifest := ExecutionManifest{
 		DisabledMCPServers:           task.DisabledMCPServerList(),
@@ -1027,6 +1030,10 @@ func (r *TaskReconciler) startExecution(ctx context.Context, exec db.ExecutionRo
 		StallToolHangSeconds:         stallToolHang,
 		MaxToolOutputBytes:           maxToolOutput,
 		ContextEditingKeepToolCalls:  keepToolCalls,
+
+		ContextEditingTriggerTokens:      ceTrigger,
+		ContextEditingClearAtLeastTokens: ceClearAtLeast,
+		ContextEditingExcludeTools:       ceExclude,
 	}
 	if r.dispatcher == nil {
 		err := fmt.Errorf("no adapter dispatcher configured — the server must register at least one adapter bridge")
@@ -2442,6 +2449,40 @@ func mergeBudgets(tenantDefault, workerOverride []byte) []byte {
 		return workerOverride
 	}
 	return b
+}
+
+// resolveContextEditingKeep picks the typed tenant value that travels in the manifest. A worker that
+// defines its own `context_editing` block REPLACES the tenant's block (see mergeBudgets), so the tenant's
+// typed column must not be layered back over it. It used to be: the session overwrote the parsed
+// keep_tool_calls with the tenant column whenever that was > 0, which made a worker-level value, including 0
+// to switch clearing off for a local-model worker, a silent no-op while the tenant default was set.
+func resolveContextEditingKeep(tenantColumn *int32, workerOverride []byte) *int32 {
+	if workerDefinesContextEditing(workerOverride) {
+		return nil
+	}
+	return tenantColumn
+}
+
+// resolveContextEditingBatching is resolveContextEditingKeep for the batching knobs: the tenant columns
+// travel in the manifest unless the worker defines its own context_editing block, which replaces the tenant's.
+func resolveContextEditingBatching(trigger, clearAtLeast *int64, exclude []byte, workerOverride []byte) (*int64, *int64, []byte) {
+	if workerDefinesContextEditing(workerOverride) {
+		return nil, nil, nil
+	}
+	return trigger, clearAtLeast, exclude
+}
+
+// workerDefinesContextEditing reports whether a worker's budget_overrides carries a context_editing block.
+func workerDefinesContextEditing(workerOverride []byte) bool {
+	if len(workerOverride) == 0 {
+		return false
+	}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(workerOverride, &m) != nil {
+		return false
+	}
+	_, ok := m["context_editing"]
+	return ok
 }
 
 func strPtr(s string) *string { return &s }

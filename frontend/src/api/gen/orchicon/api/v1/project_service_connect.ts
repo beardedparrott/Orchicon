@@ -9,7 +9,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-import { ArchiveProjectRequest, CreateProjectRequest, GetProjectRequest, ListProjectFilesRequest, ListProjectFilesResponse, ListProjectsRequest, ListProjectsResponse, PauseProjectRequest, ReadProjectFileRequest, ReadProjectFileResponse, UpdateProjectRequest } from "./project_pb.js";
+import { ArchiveProjectRequest, CreateProjectRequest, GetProjectRequest, ListProjectFilesRequest, ListProjectFilesResponse, ListProjectsRequest, ListProjectsResponse, PauseProjectRequest, ReadProjectFileRequest, ReadProjectFileResponse, UpdateProjectRequest, WriteProjectFileRequest, WriteProjectFileResponse } from "./project_pb.js";
 import { ActivateProjectRequest, ActivateProjectResponse, ArchiveProjectResponse, CreateProjectResponse, DeleteProjectRequest, DeleteProjectResponse, GetProjectResponse, PauseProjectResponse, StreamProjectEventsRequest, StreamProjectEventsResponse, UpdateProjectResponse } from "./project_service_pb.js";
 import { MethodKind } from "@bufbuild/protobuf";
 
@@ -125,6 +125,25 @@ export const ProjectService = {
       name: "ReadProjectFile",
       I: ReadProjectFileRequest,
       O: ReadProjectFileResponse,
+      kind: MethodKind.Unary,
+    },
+    /**
+     * WriteProjectFile writes text or base64/binary bytes to a regular file
+     * inside project_dir, hard-contained the same way ReadProjectFile is
+     * (contextfiles.ResolveWithin + protectedpath.Roots/StateRoots). The write is
+     * atomic (temp file + rename), refuses .git internals, and emits a
+     * project.file_written audit entry (never the content). Capped at 16 MiB.
+     *
+     * TUI-EXCLUDED BY DESIGN: this exists for Designer Mode, a web/desktop
+     * surface that renders and edits sprites, SVGs, and HTML. A terminal cannot
+     * render those, so no TUI code path calls this — see MediaHandler too.
+     *
+     * @generated from rpc orchicon.api.v1.ProjectService.WriteProjectFile
+     */
+    writeProjectFile: {
+      name: "WriteProjectFile",
+      I: WriteProjectFileRequest,
+      O: WriteProjectFileResponse,
       kind: MethodKind.Unary,
     },
   }

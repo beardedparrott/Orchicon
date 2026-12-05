@@ -30,6 +30,12 @@ describe("Defaults tab saves the typed context-editing settings", () => {
     expect(payload).toMatch(/contextEditingKeepToolCalls:\s*\n?\s*draftKeepToolCalls\.trim\(\) === "" \? undefined/);
   });
 
+  it("sends contextEditingTriggerTokens, contextEditingClearAtLeastTokens, and contextEditingExcludeTools from their drafts", () => {
+    expect(payload).toMatch(/contextEditingTriggerTokens:\s*\n?\s*draftTriggerTokens\.trim\(\) === ""/);
+    expect(payload).toMatch(/contextEditingClearAtLeastTokens:\s*\n?\s*draftClearAtLeastTokens\.trim\(\) === ""/);
+    expect(payload).toMatch(/contextEditingExcludeTools:\s*\n?\s*draftExcludeTools\.trim\(\) === ""/);
+  });
+
   it("does not write the byte cap into the budget document any more", () => {
     expect(payload).toContain('"", // maxToolOutputBytes is a typed tenant setting now');
   });

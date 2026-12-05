@@ -119,6 +119,10 @@ type askSession struct {
 	model string
 	proc  ProcSession
 	bus   *askBus
+	// retired is closed when the CURRENT child is retired (replaced by a respawn, or the session
+	// torn down) so the child's readLoop wakes immediately instead of blocking. Nil when no child
+	// has been spawned yet. Guarded by mu.
+	retired chan struct{}
 	guard *guard.Guard // the OS-level execution shim on this session's PATH
 	// modeFile is this conversation's Ask mode file (see modegate.go). The hook
 	// reads it per tool call; this session rewrites it per TURN.
@@ -138,6 +142,10 @@ type askSession struct {
 	seeded  bool                   // whether the system prompt has been sent
 	// lastCtx is the latest request's context occupancy in tokens (see ask_usage.go); reset each turn.
 	lastCtx int64
+	// openTurns is how many user turns have been written to the LIVE child and not yet answered by a
+	// `result`. It is what lets prepareAskTurn recognise "a respawn now would kill the turn the
+	// operator is waiting on" and DEFER the project/MCP respawn to the next turn instead.
+	openTurns int
 
 	// liveCtx/liveCancel own the CHILD's lifetime, which is NOT the turn's.
 	liveCtx    context.Context
@@ -265,6 +273,21 @@ func (b *Bridge) CreateConversationSession(_ context.Context, conversationID, _ 
 // opencode or native adapters are the ones that steer.
 func (b *Bridge) QueuesPrompts() bool { return true }
 
+// QueuedPromptsRunAsTurns implements scheduler.SessionQueuesTurns and answers TRUE: Claude does NOT
+// absorb a queued stdin turn mid-step — it holds the prompt and runs it as its OWN turn, with its own
+// result frame, only once the current turn closes. The collector therefore owes exactly one more
+// absorbed idle per accepted injection; finalizing at the first turn's result would close the turn
+// before the queued reply is ever asked for.
+func (b *Bridge) QueuedPromptsRunAsTurns() bool { return true }
+
+// ToolsTimedByChild implements scheduler.ChildTimesOwnTools and answers TRUE for Claude: the child
+// process owns the tool timing. Claude emits one assistant content block per tool call (tool_use),
+// which handleLine turns into a "tool_part" SessionEvent when the tool STARTS and a "tool_result"
+// event when it FINISHES — the monitor's observe()/closeTool() pair brackets exactly that window.
+// The collector then keeps the long no-progress clock alive across a long-running tool instead of
+// treating the tool's silence as no progress and nudging/aborting a healthy Bash or MCP call.
+func (b *Bridge) ToolsTimedByChild() bool { return true }
+
 // SendTurnMessage implements scheduler.ChatTurnClient: append a user turn to the
 // conversation's live child, spawning it on the first message.
 func (b *Bridge) SendTurnMessage(ctx context.Context, conversationID, sessionID, system, modelRef, text string) error {
@@ -330,26 +353,48 @@ func (b *Bridge) prepareAskTurn(ctx context.Context, conversationID, sessionID, 
 		s.tenantID = tid
 		s.mu.Unlock()
 	}
+	// NEVER RESPAWN UNDER A RUNNING TURN. An interjection or a stall nudge reaches prepareAskTurn
+	// on the LIVE child; retiring it there would silently kill the operator's running turn. A
+	// change is therefore DEFERRED: s.projectID stays as it was, which is exactly what makes the
+	// NEXT turn re-detect the change and respawn then.
+	busy := s.turnOpen()
+
 	// The conversation's PROJECT, from the SAME stamped scope the native adapter reads
 	// (askmode.ConversationScope, stamped by askorchicon before dispatch).
 	if pid := askmode.ConversationScopeFromContext(ctx).ProjectID; strings.TrimSpace(pid) != "" {
 		s.mu.Lock()
 		changed := s.projectID != pid
-		s.projectID = pid
+		if changed && !busy {
+			s.projectID = pid
+		}
 		s.mu.Unlock()
-		if changed {
+		switch {
+		case !changed:
+		case busy:
+			slog.Default().Info("claude ask: the conversation's project changed mid-turn — the respawn is deferred to the next turn",
+				"conversation", conversationID, "project", pid)
+		default:
 			// THE CHILD'S MCP SET IS FIXED AT SPAWN.
 			slog.Default().Info("claude ask: the conversation's project changed — respawning to apply its MCP set",
 				"conversation", conversationID, "project", pid)
-			s.teardown()
+			// RETIRE THE CHILD, NOT THE SESSION: the collector may already have
+			// Subscribe'd this turn and taken the bus by value; closing it here would strand
+			// the respawned child on a nil bus and force a spurious turnReattach.
+			s.retireChild()
 		}
 	}
 	// AND A CHANGE THAT DID NOT COME FROM THE PROJECT: a server added to the conversation (or the
 	// project) since the live child was launched.
-	if s.sessionMCPStale() {
-		slog.Default().Info("claude ask: the conversation's MCP set changed — respawning the child to apply it",
-			"conversation", conversationID)
-		s.teardown()
+	if stale := s.sessionMCPStale(); stale {
+		switch busy {
+		case true:
+			slog.Default().Info("claude ask: the conversation's MCP set changed mid-turn — the respawn is deferred to the next turn",
+				"conversation", conversationID)
+		default:
+			slog.Default().Info("claude ask: the conversation's MCP set changed — respawning the child to apply it",
+				"conversation", conversationID)
+			s.retireChild()
+		}
 	}
 
 	if err := s.ensureRunning(ctx); err != nil {
@@ -560,6 +605,12 @@ func (s *askSession) ensureRunning(ctx context.Context) error {
 	s.mu.Lock()
 	s.proc = proc
 	s.alive = true
+	// AND THE BUS FOLLOWS THE CHILD: a mid-turn respawn retires the previous child WITHOUT closing
+	// the bus (see retireChild), so the freshly spawned child inherits the SAME bus and the
+	// collector's Subscribe — which took the bus by value — keeps delivering its events. A FRESH
+	// retired channel belongs to THIS child; the previous one's readLoop watches its own.
+	s.retired = make(chan struct{})
+	bus := s.bus
 	s.signalSpawnDoneLocked()
 	s.mu.Unlock()
 
@@ -568,7 +619,7 @@ func (s *askSession) ensureRunning(ctx context.Context) error {
 	slog.Default().Info("claude ask: spawned the session child",
 		"conversation", s.convID, "session", sid, "dir", s.askDir, "argv0", argv[0])
 
-	go s.readLoop(liveCtx, proc)
+	go s.readLoop(liveCtx, proc, bus)
 	return nil
 }
 
@@ -738,6 +789,9 @@ func (s *askSession) writeUserTurn(system string, content []map[string]any) erro
 	slog.Default().Info("claude ask: turn written to the child", "conversation", s.convID, "seeded", !seeded, "blocks", len(blocks))
 	s.mu.Lock()
 	s.seeded = true
+	// THE CHILD NOW OWES US A TURN: count it, so a later prepareAskTurn does not retire the child out
+	// from under the turn it is answering (an interjection or a stall nudge sends mid-turn).
+	s.openTurns++
 	s.mu.Unlock()
 	return nil
 }
@@ -885,21 +939,18 @@ func (s *askSession) abort() {
 
 // teardown retires the conversation's child entirely (a recreate).
 func (s *askSession) teardown() {
+	// THE FULL TEARDOWN: the session is going away, so the bus goes with it. A MID-TURN
+	// respawn goes through retireChild instead, which keeps the bus alive for the next child.
+	s.retireChild()
+
 	s.mu.Lock()
-	proc, cancel := s.proc, s.liveCancel
-	s.proc, s.liveCancel, s.alive = nil, nil, false
-	s.liveCtx = nil
 	bus := s.bus
 	s.bus = nil
-	s.tools = make(map[string]askToolCall)
-	s.pending = make(map[string]struct{})
+	retired := s.retired
+	s.retired = nil
 	s.mu.Unlock()
-
-	if cancel != nil {
-		cancel()
-	}
-	if proc != nil {
-		_ = proc.Close()
+	if retired != nil {
+		close(retired)
 	}
 	if bus != nil {
 		bus.Close()
@@ -912,6 +963,48 @@ func (s *askSession) teardown() {
 	}
 	// AND THE SOCKET GOES WITH THE SESSION.
 	s.stopConsentSocket()
+}
+
+// turnOpen reports whether the LIVE child has a user turn it has not answered with a `result` yet.
+// prepareAskTurn uses it to defer a project/MCP respawn instead of retiring the child that is
+// answering the turn an interjection or a nudge just wrote to it.
+func (s *askSession) turnOpen() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.openTurns > 0 && s.alive && s.proc != nil
+}
+
+// retireChild retires ONLY the current child process, its live context, and the per-turn
+// tool/pending tables — and NEVER the bus. A prepareAskTurn respawn needs exactly that: the
+// collector has already Subscribe'd (taking the bus BY VALUE) and must keep receiving the new
+// child's events on the same bus; closing it here used to strand the respawned child on a nil bus
+// and force a spurious turnReattach, dropping every in-flight injection.
+func (s *askSession) retireChild() {
+	s.mu.Lock()
+	proc, cancel := s.proc, s.liveCancel
+	s.proc, s.liveCancel, s.alive = nil, nil, false
+	s.liveCtx = nil
+	// TAKE the channel: a second retire of the same child is a no-op, so the close can never
+	// double-fire (a spawn installs a fresh channel for the new child).
+	retired := s.retired
+	s.retired = nil
+	s.tools = make(map[string]askToolCall)
+	s.pending = make(map[string]struct{})
+	// THE RETIRED CHILD OWES NO TURNS: the replacement starts clean.
+	s.openTurns = 0
+	s.mu.Unlock()
+	if retired == nil {
+		return
+	}
+
+	if cancel != nil {
+		cancel()
+	}
+	if proc != nil {
+		_ = proc.Close()
+	}
+	// Closing wakes the retired child's readLoop (see readLoop) immediately.
+	close(retired)
 }
 
 // CloseAsk tears down every Ask conversation. It is the shutdown seam the server
@@ -935,32 +1028,60 @@ func (b *Bridge) CloseAsk() {
 
 // readLoop decodes the child's stdout lines until it ends, mapping each onto the
 // session bus.
-func (s *askSession) readLoop(ctx context.Context, proc ProcSession) {
+// readLoop owns the child until either the child ends or THIS SESSION replaces it. `bus` is captured
+// at spawn so the loop keeps emitting to the bus that existed when it started — even after a
+// mid-turn respawn replaced s.bus — and `retired` is closed by retireChild so a REPLACED loop wakes
+// immediately instead of blocking on its (cancelled) context.
+func (s *askSession) readLoop(ctx context.Context, proc ProcSession, bus *askBus) {
 	// THE DEFER IS THE FIX.
 	defer func() {
 		s.mu.Lock()
 		if s.proc == proc {
 			s.proc = nil
 			s.alive = false
+			// THIS CHILD IS GONE: every turn written to it can no longer be answered.
+			s.openTurns = 0
 		}
 		s.mu.Unlock()
 	}()
 
 	lines := proc.Lines()
+	// The retired channel captured at spawn: THIS child's retire signal. A respawn replaces
+	// s.retired with a fresh channel, so an old loop must not watch it (or block forever).
+	s.mu.Lock()
+	retired := s.retired
+	s.mu.Unlock()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-retired:
+			// This child was REPLACED (a prepareAskTurn respawn). It is not a failure and
+			// its exit is not the conversation's end: the successor child is already
+			// running on the same bus. Emitting "the session ended" here would abort the
+			// live turn.
+			return
 		case line, ok := <-lines:
 			if !ok {
-				// The child ended.
+				// The child ended — UNLESS the session already replaced it (retireChild
+				// cleared s.proc before closing `retired`).
+				s.mu.Lock()
+				replaced := s.proc != proc
+				s.mu.Unlock()
+				if replaced {
+					return
+				}
 				tail := s.stderrTail(proc)
 				slog.Default().Warn("claude ask: the session child exited", "conversation", s.convID, "stderr", tail)
 				msg := "claude ask: the session ended"
 				if tail != "" {
 					msg += " — " + tail
 				}
-				s.busEmit(scheduler.SessionEvent{Kind: "error", Text: msg})
+				// To THIS CHILD's bus: the loop must not republish to a newer bus a
+				// respawn installed after it.
+				if bus != nil {
+					bus.emit(scheduler.SessionEvent{Kind: "error", Text: msg})
+				}
 				return
 			}
 			s.handleLine(ctx, line)
@@ -1055,6 +1176,23 @@ func (s *askSession) handleLine(ctx context.Context, line []byte) {
 					"state":  map[string]any{"input": tu.Input},
 				},
 			})
+			// THEN the tool-start event the stall monitor keys on: `part/tool_use`
+			// is emitted at ISSUE here, and askorchicon's observe("tool_use") treats a
+			// tool_use part as a COMPLETED part and CLEARS openToolTime (opencode
+			// semantics), which would leave the monitor blind to a tool at work and drop
+			// it to the shorter no-tool window. `tool_part` (as the native adapter
+			// emits) re-opens it; `tool_result` below closes it.
+			//
+			// THE CALL ID TRAVELS WITH IT, because the resolution half pairs on it:
+			// closeToolID only closes the open call when the tool_result carries the SAME
+			// id. An id-less start would leave a resolved call looking open for the whole
+			// no-progress window.
+			s.busEmit(scheduler.SessionEvent{
+				Kind:       "tool_part",
+				Type:       "tool",
+				Text:       tu.Name,
+				ToolCallID: tu.ID,
+			})
 		}
 
 	case "user":
@@ -1091,6 +1229,10 @@ func (s *askSession) handleLine(ctx context.Context, line []byte) {
 		}
 		s.mu.Lock()
 		s.pending = make(map[string]struct{})
+		// THE CHILD ANSWERED A TURN, so the next prepareAskTurn may retire it.
+		if s.openTurns > 0 {
+			s.openTurns--
+		}
 		s.mu.Unlock()
 	}
 }

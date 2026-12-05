@@ -10,8 +10,10 @@ import (
 // proxyPrefixes are the paths the shell forwards to the plane.
 var proxyPrefixes = []string{
 	"/orchicon.api.v1", // every generated Connect-ES service
-	"/auth/",           // login / refresh / session — the cookie path auth needs
-	"/grafana",         // the telemetry iframe's dashboards
+	"/api/v1/",         // plane REST surface (blobs, project media): without this the SPA fallback
+	// would answer a media fetch with index.html, and the browser would parse HTML as an image
+	"/auth/",   // login / refresh / session — the cookie path auth needs
+	"/grafana", // the telemetry iframe's dashboards
 	"/healthz",
 	"/versionz",
 	"/enginez", // container-engine availability (internal/api/api.go mux.Handle)

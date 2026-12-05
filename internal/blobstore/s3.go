@@ -11,6 +11,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awscfg "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 )
 
 // S3Store implements Store over S3-compatible storage (AWS S3, MinIO, etc.).
@@ -94,6 +95,14 @@ func (s *S3Store) Get(ctx context.Context, ref string) (io.ReadCloser, error) {
 		Bucket: aws.String(s.bucket), Key: aws.String(key),
 	})
 	if err != nil {
+		// Not-found parity with LocalStore: the HTTP blob endpoint maps errors.Is(err,
+		// blobstore.ErrNotFound) to 404, and the raw S3 GetObject error is not ErrNotFound.
+		// Map the SDK's NoSuchKey (the canonical "object does not exist" signal for GetObject)
+		// onto the same sentinel so both backends 404 identically.
+		var noSuchKey *types.NoSuchKey
+		if errors.As(err, &noSuchKey) {
+			return nil, fmt.Errorf("blobstore: %w: %s", ErrNotFound, ref)
+		}
 		return nil, fmt.Errorf("blobstore: s3 get: %w", err)
 	}
 	return out.Body, nil
