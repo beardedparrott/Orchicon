@@ -491,6 +491,9 @@ function DefaultsTab() {
   // Context hygiene: typed tenant settings (not budget-JSON keys), same as every other field here.
   // Context editing drops BYTES (free, deterministic) where compaction rewrites MEANING (a model call).
   const [draftKeepToolCalls, setDraftKeepToolCalls] = useState("");
+  const [draftTriggerTokens, setDraftTriggerTokens] = useState("");
+  const [draftClearAtLeastTokens, setDraftClearAtLeastTokens] = useState("");
+  const [draftExcludeTools, setDraftExcludeTools] = useState("");
   const [draftMaxToolOutputBytes, setDraftMaxToolOutputBytes] = useState("");
   const [draftCompactTiers, setDraftCompactTiers] = useState<CompactTiers>(defaultCompactTiers);
   const [draftWarn, setDraftWarn] = useState<BudgetWarnings>(emptyWarnings);
@@ -540,6 +543,15 @@ function DefaultsTab() {
       setDraftBudgetToolCalls(budget.toolCallCount);
       setDraftCompactMaxTurns(budget.compactMaxTurns);
       setDraftKeepToolCalls(String(settings.contextEditingKeepToolCalls ?? ""));
+      setDraftTriggerTokens(String(settings.contextEditingTriggerTokens ?? ""));
+      setDraftClearAtLeastTokens(String(settings.contextEditingClearAtLeastTokens ?? ""));
+      setDraftExcludeTools(
+        settings.contextEditingExcludeTools
+          ? settings.contextEditingExcludeTools.names.length === 0
+            ? "[]"
+            : settings.contextEditingExcludeTools.names.join(", ")
+          : "",
+      );
       setDraftMaxToolOutputBytes(String(settings.maxToolOutputBytes ?? ""));
       setDraftCompactTiers(budget.compactTiers);
       setDraftWarn(budget.warnings);
@@ -607,6 +619,9 @@ function DefaultsTab() {
     markClear("stall_ask_tool_wedge_seconds", draftAskToolWedge);
     markClear("max_tool_output_bytes", draftMaxToolOutputBytes);
     markClear("context_editing_keep_tool_calls", draftKeepToolCalls);
+    markClear("context_editing_trigger_tokens", draftTriggerTokens);
+    markClear("context_editing_clear_at_least_tokens", draftClearAtLeastTokens);
+    markClear("context_editing_exclude_tools", draftExcludeTools);
     markClear("execution_retention_keep", draftRetentionKeep);
 
     try {
@@ -662,6 +677,26 @@ function DefaultsTab() {
               : BigInt(parseInt(draftMaxToolOutputBytes) || 0),
           contextEditingKeepToolCalls:
             draftKeepToolCalls.trim() === "" ? undefined : parseInt(draftKeepToolCalls) || 0,
+          contextEditingTriggerTokens:
+            draftTriggerTokens.trim() === ""
+              ? undefined
+              : BigInt(parseInt(draftTriggerTokens) || 0),
+          contextEditingClearAtLeastTokens:
+            draftClearAtLeastTokens.trim() === ""
+              ? undefined
+              : BigInt(parseInt(draftClearAtLeastTokens) || 0),
+          contextEditingExcludeTools:
+            draftExcludeTools.trim() === ""
+              ? undefined
+              : {
+                  names:
+                    draftExcludeTools.trim() === "[]"
+                      ? []
+                      : draftExcludeTools
+                          .split(",")
+                          .map((s) => s.trim())
+                          .filter(Boolean),
+                },
           executionRetentionTimeoutSeconds: parseInt(draftRetentionTimeout) || 0,
           outboxRetentionDays: parseInt(draftOutboxRetentionDays) || 0,
           antigravityAuthMethod: draftAntigravityAuthMethod,
@@ -880,6 +915,30 @@ function DefaultsTab() {
               onChange={setDraftKeepToolCalls}
               placeholder="20 (0 or empty = off)"
             />
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <StallField
+                label="Batch trigger (tokens)"
+                description="Prompt size (input + cache-read) that triggers clearing a batch of older tool results. Keeps the prompt prefix stable between clears. 0 or empty = per-round clearing."
+                value={draftTriggerTokens}
+                onChange={setDraftTriggerTokens}
+                placeholder="0 or empty = per-round"
+              />
+              <StallField
+                label="Clear at least (tokens)"
+                description="Minimum tokens a batch clear must free before any stub is written. Prevents thrashing the prefix for tiny savings. 0 or empty = no floor."
+                value={draftClearAtLeastTokens}
+                onChange={setDraftClearAtLeastTokens}
+                placeholder="0 or empty = no floor"
+              />
+              <StallField
+                label="Exclude tools"
+                description="Comma-separated tool names whose results are never stubbed. Empty = built-in memory tools; [] = exclude nothing."
+                value={draftExcludeTools}
+                onChange={setDraftExcludeTools}
+                placeholder="empty = memory tools; [] = none"
+              />
+            </div>
 
             <BudgetWarningsEditor
               value={draftWarn}
