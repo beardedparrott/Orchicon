@@ -1539,6 +1539,9 @@ func (m *Model) settingsForm() *kit2.Form {
 		// Both are typed columns, like every other setting on this screen: a JSON-only key has nothing to
 		// rehydrate it on read, so a saved value came back blank.
 		kit2.FieldSpec{Name: "context_editing_keep_tool_calls", Label: "Context editing - keep last N tool results", Kind: kit2.KNumber, Initial: dimInitial32(s.ContextEditingKeepToolCalls), Placeholder: "20 by default for new tenants; 0 or blank = off"},
+		kit2.FieldSpec{Name: "context_editing_trigger_tokens", Label: "Context editing - trigger tokens", Kind: kit2.KNumber, Initial: stallDimInitial(s.ContextEditingTriggerTokens), Placeholder: "0 or blank = per-round clearing; e.g. 150000"},
+		kit2.FieldSpec{Name: "context_editing_clear_at_least_tokens", Label: "Context editing - clear at least tokens", Kind: kit2.KNumber, Initial: stallDimInitial(s.ContextEditingClearAtLeastTokens), Placeholder: "0 or blank = no floor; e.g. 10000"},
+		kit2.FieldSpec{Name: "context_editing_exclude_tools", Label: "Context editing - exclude tools", Kind: kit2.KText, Initial: excludeToolsInitial(s.ContextEditingExcludeTools), Placeholder: "blank = memory tools; [] = none; comma-separated"},
 		kit2.FieldSpec{Name: "max_tool_output_bytes", Label: "Tool output cap (bytes)", Kind: kit2.KNumber, Initial: stallDimInitial(s.MaxToolOutputBytes), Placeholder: "blank = 131072 (128 KiB); head+tail kept, full output on disk"},
 		kit2.FieldSpec{Name: "memory_enabled", Label: "Memory enabled", Kind: kit2.KCheckbox, Initial: bi("memory_enabled", "")},
 		kit2.FieldSpec{Name: "memory_digest_entries", Label: "Memory digest entries", Kind: kit2.KNumber, Initial: bi("memory_digest_entries", ""), Placeholder: "how many digest entries are carried"},
@@ -1593,6 +1596,9 @@ func (m *Model) settingsForm() *kit2.Form {
 		out.StallAskToolWedgeSeconds = optI64(v["stall_ask_tool_wedge_seconds"])
 		out.MaxToolOutputBytes = optI64(v["max_tool_output_bytes"])
 		out.ContextEditingKeepToolCalls = optI32(v["context_editing_keep_tool_calls"])
+		out.ContextEditingTriggerTokens = optI64(v["context_editing_trigger_tokens"])
+		out.ContextEditingClearAtLeastTokens = optI64(v["context_editing_clear_at_least_tokens"])
+		out.ContextEditingExcludeTools = parseExcludeTools(v["context_editing_exclude_tools"])
 		// Full-form save: every nullable field left blank is named in clearFields so the server
 		// resets a previously stored value (including 0 = disabled) back to NULL (built-in default).
 		var clearFields []string
@@ -1610,6 +1616,9 @@ func (m *Model) settingsForm() *kit2.Form {
 			"stall_ask_tool_wedge_seconds",
 			"max_tool_output_bytes",
 			"context_editing_keep_tool_calls",
+			"context_editing_trigger_tokens",
+			"context_editing_clear_at_least_tokens",
+			"context_editing_exclude_tools",
 			"execution_retention_keep",
 		} {
 			if strings.TrimSpace(v[name]) == "" {
@@ -2473,6 +2482,33 @@ func optI32(s string) *int32 {
 		return &n
 	}
 	return nil
+}
+
+func excludeToolsInitial(l *apiv1.ToolNameList) string {
+	if l == nil {
+		return ""
+	}
+	if len(l.Names) == 0 {
+		return "[]"
+	}
+	return strings.Join(l.Names, ", ")
+}
+
+func parseExcludeTools(s string) *apiv1.ToolNameList {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return nil
+	}
+	if trimmed == "[]" {
+		return &apiv1.ToolNameList{Names: []string{}}
+	}
+	var names []string
+	for _, part := range strings.Split(trimmed, ",") {
+		if name := strings.TrimSpace(part); name != "" {
+			names = append(names, name)
+		}
+	}
+	return &apiv1.ToolNameList{Names: names}
 }
 
 // stallDimInitial renders a stall window into its form field: BLANK for "the tenant left this
