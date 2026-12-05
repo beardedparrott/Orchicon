@@ -2,155 +2,190 @@ package project
 
 import (
 	"context"
-	"encoding/json"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"connectrpc.com/connect"
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
+	"github.com/beardedparrott/orchicon/internal/audit"
+	"github.com/beardedparrott/orchicon/internal/contextfiles"
 	"github.com/beardedparrott/orchicon/internal/db"
 	"github.com/beardedparrott/orchicon/internal/protectedpath"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-// maxWriteBytes bounds one WriteProjectFile payload (16 MiB). ReadProjectFile caps what a client
-// may ASK for at 2 MiB; writing needs a different number because a Designer-Mode sprite sheet or an
-// exported SVG is legitimately larger than what a read path inlines into a response body. It is
-// still a bound: the handler is a network endpoint, and unbounded is not a policy.
+// maxWriteBytes bounds one WriteProjectFile payload (16 MiB). ReadProjectFile caps what a client may
+// ASK for at 2 MiB; writing needs a different number because a Designer-Mode sprite sheet or an
+// exported SVG is legitimately larger than what a read path inlines into a response body. It is still
+// a bound: the handler is a network endpoint, and unbounded is not a policy. Exceeding it is
+// CodeResourceExhausted, the precise code for "the request was too large".
 const maxWriteBytes = 16 << 20 // 16 MiB
+
+// writeResult is the DB-free outcome of one successful writeProjectFile call. It carries exactly the
+// fields the audit snapshot needs — Rel/Size/SHA256/Created — so the snapshot construction is a pure
+// function that can be unit-tested without a database (asserting it never contains content).
+type writeResult struct {
+	Rel     string    // path relative to project_dir, for the audit trail
+	Size    int64     // bytes written
+	ModTime time.Time // mtime after the atomic write
+	Created bool      // true when the file did not exist before (create_parents may have created dirs)
+	SHA256  string    // hex digest of the written content
+}
 
 // writeProjectFile writes content to path inside projectDir, atomically.
 //
 // It is the filesystem half of the WriteProjectFile RPC; the RPC adds the tenant lookup and the
-// audit row. Split this way so the containment rules are testable without a database.
+// audit row. Split this way so the containment rules are testable without a database (AC3 evidence).
 //
 // THE CONTAINMENT IS resolveProjectTarget, THE SAME FUNCTION readProjectFile and media.go call.
 // A write endpoint that re-implements the read's checks is the exact failure mode the extraction in
 // readfile.go exists to prevent, and the write path is where a missed check turns into a destroyed
 // file rather than a leaked one.
 //
-// WHAT IS ATOMIC, AND WHAT THAT BUYS. The bytes go to a temp file in the TARGET'S OWN DIRECTORY —
-// not /tmp, so the rename stays on one filesystem and cannot fail with EXDEV — then fsync, then
-// os.Rename over the target. A reader therefore sees either the whole old file or the whole new
-// one, never a half-written sprite. Rename is atomic per-filesystem; that is the whole trick.
+// THE SYMLINKED-PARENT GAP (plan §0): contextfiles.ResolveWithin only EvalSymlinks the FULL target
+// when it EXISTS. A not-yet-existing file under a symlinked parent therefore passes lexically — and
+// create_parents would then CREATE it outside project_dir. So after the parent exists we re-verify
+// the REAL parent: EvalSymlinks(parent) must resolve within the real root and must not sit inside
+// protected plane state. This closes the gap the read path never has to worry about because the read
+// path never creates directories.
+//
+// WHAT IS ATOMIC. The bytes go to a temp file in the TARGET'S OWN DIRECTORY — not /tmp, so the
+// rename stays on one filesystem and cannot fail with EXDEV — then fsync, then os.Rename over the
+// target. A reader therefore sees either the whole old file or the whole new one, never a half-written
+// sprite. Rename is atomic per-filesystem; that is the whole trick.
 //
 // WHAT IS REFUSED BEYOND CONTAINMENT:
 //   - a path with any `.git` component: this RPC edits project files, and writing into the object
 //     database corrupts the repository's history in a way `git status` cannot see coming.
-//   - a target whose PARENT is protected (when create_parents creates it) or not a directory.
+//   - target == root (the project_dir itself is not a file).
+//   - an existing target that is a symlink or otherwise not a regular file.
 //   - content over maxWriteBytes.
-func writeProjectFile(projectDir, path string, content []byte, createParents bool) (*apiv1.WriteProjectFileResponse, error) {
-	absRoot, target, err := resolveProjectTarget(projectDir, path)
-	if err != nil {
-		return nil, err
-	}
+func writeProjectFile(projectDir, path string, content []byte, createParents bool) (writeResult, error) {
 	if len(content) > maxWriteBytes {
-		return nil, connect.NewError(connect.CodeInvalidArgument,
+		return writeResult{}, connect.NewError(connect.CodeResourceExhausted,
 			fmt.Errorf("content exceeds the %d byte write limit", maxWriteBytes))
 	}
+	absRoot, target, err := resolveProjectTarget(projectDir, path)
+	if err != nil {
+		return writeResult{}, err
+	}
+	if target == absRoot {
+		return writeResult{}, connect.NewError(connect.CodeInvalidArgument, errors.New("path must name a file"))
+	}
 	if hasGitComponent(absRoot, target) {
-		return nil, connect.NewError(connect.CodeInvalidArgument,
+		return writeResult{}, connect.NewError(connect.CodeInvalidArgument,
 			errors.New("path is inside .git; project files only, never repository internals"))
 	}
 
 	dir := filepath.Dir(target)
-	parentInfo, err := os.Stat(dir)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			if !createParents {
-				return nil, connect.NewError(connect.CodeNotFound, errors.New("file not found"))
-			}
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				return nil, connect.NewError(connect.CodeInternal, errors.New("create parent directory failed"))
-			}
-			if pi, serr := os.Stat(dir); serr != nil {
-				return nil, connect.NewError(connect.CodeInternal, errors.New("create parent directory failed"))
-			} else {
-				parentInfo = pi
-			}
+	parentInfo, perr := os.Stat(dir)
+	if perr != nil {
+		if !errors.Is(perr, os.ErrNotExist) {
+			return writeResult{}, connect.NewError(connect.CodeInternal, errors.New("write file failed"))
+		}
+		if !createParents {
+			return writeResult{}, connect.NewError(connect.CodeNotFound, errors.New("parent directory not found"))
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return writeResult{}, connect.NewError(connect.CodeInternal, errors.New("create parent directory failed"))
+		}
+		if pi, serr := os.Stat(dir); serr != nil {
+			return writeResult{}, connect.NewError(connect.CodeInternal, errors.New("create parent directory failed"))
 		} else {
-			return nil, connect.NewError(connect.CodeInternal, errors.New("write file failed"))
+			parentInfo = pi
 		}
 	}
 	if !parentInfo.IsDir() {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("path is not under a directory"))
-	}
-	// A directory created moments ago by create_parents is checked with the SAME roots as the read
-	// path: containment of the file alone says nothing about the directory that had to be created to
-	// hold it, and that directory is the one that can point back at protected plane state.
-	if err := assertNotProtected(target); err != nil {
-		return nil, err
+		return writeResult{}, connect.NewError(connect.CodeInvalidArgument, errors.New("path is not under a directory"))
 	}
 
-	// Preserve the existing file's mode so a save does not silently widen (or narrow) permissions on
-	// a file someone else manages; new files are 0644.
+	// THE SYMLINKED-PARENT GAP. A directory that create_parents just created (or that already existed
+	// as a symlink) is re-verified with the REAL root: containment of the FILE alone says nothing about
+	// the directory that holds it, and that directory is the one that can point back outside project_dir
+	// or at protected plane state. This is the check the read path never needs because it never creates.
+	realRoot, rerr := filepath.EvalSymlinks(absRoot)
+	if rerr != nil {
+		return writeResult{}, connect.NewError(connect.CodeInternal, errors.New("write file failed"))
+	}
+	realParent, pe := filepath.EvalSymlinks(dir)
+	if pe != nil {
+		return writeResult{}, connect.NewError(connect.CodeInternal, errors.New("write file failed"))
+	}
+	if _, werr := contextfiles.ResolveWithin(realRoot, realParent); werr != nil {
+		return writeResult{}, connect.NewError(connect.CodeInvalidArgument, errors.New("path is outside the project directory"))
+	}
+	if protectedpath.WithinAny(realParent, protectedpath.StateRoots("")) != "" {
+		return writeResult{}, connect.NewError(connect.CodeInvalidArgument, errors.New("path is inside protected plane state"))
+	}
+
+	// An existing target must be a regular file, not a symlink or a device. Lstat (not Stat) so a
+	// symlink to a regular file is still caught: the write must not follow a link out of the root.
+	created := true
 	mode := os.FileMode(0o644)
-	if info, serr := os.Lstat(target); serr == nil && info.Mode().IsRegular() {
-		mode = info.Mode().Perm()
+	if li, lerr := os.Lstat(target); lerr == nil {
+		if !li.Mode().IsRegular() {
+			return writeResult{}, connect.NewError(connect.CodeInvalidArgument, errNotRegular)
+		}
+		created = false
+		// Preserve the existing file's mode so a save does not silently widen (or narrow) permissions
+		// on a file someone else manages.
+		mode = li.Mode().Perm()
+	} else if !errors.Is(lerr, os.ErrNotExist) {
+		return writeResult{}, connect.NewError(connect.CodeInternal, errors.New("write file failed"))
 	}
 
+	digest := sha256.Sum256(content)
 	tmp, err := os.CreateTemp(dir, ".orchicon-write-*")
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, errors.New("write file failed"))
+		return writeResult{}, connect.NewError(connect.CodeInternal, errors.New("write file failed"))
 	}
 	tmpName := tmp.Name()
 	// Any failure before the rename leaves a temp file behind: remove it, or a repeated failed save
-	// litters the project directory with invisible dotfiles nobody can attribute.
-	committed := false
-	defer func() {
-		if !committed {
-			_ = os.Remove(tmpName)
-		}
-	}()
+	// litters the project directory with invisible dotfiles nobody can attribute. No-op after success.
+	defer func() { _ = os.Remove(tmpName) }()
 
 	if _, werr := tmp.Write(content); werr != nil {
 		_ = tmp.Close()
-		return nil, connect.NewError(connect.CodeInternal, errors.New("write file failed"))
+		return writeResult{}, connect.NewError(connect.CodeInternal, errors.New("write file failed"))
 	}
-	// fsync BEFORE the rename: without it the directory entry can be durable while the bytes are
-	// still in page cache, which is how a "successful" save turns into a zero-byte file after a
-	// crash — and a crash is exactly when the operator most needs to trust the answer.
+	// fsync BEFORE the rename: without it the directory entry can be durable while the bytes are still
+	// in page cache, which is how a "successful" save turns into a zero-byte file after a crash — and a
+	// crash is exactly when the operator most needs to trust the answer.
 	if ferr := tmp.Sync(); ferr != nil {
 		_ = tmp.Close()
-		return nil, connect.NewError(connect.CodeInternal, errors.New("write file failed"))
+		return writeResult{}, connect.NewError(connect.CodeInternal, errors.New("write file failed"))
 	}
 	if cerr := tmp.Close(); cerr != nil {
-		return nil, connect.NewError(connect.CodeInternal, errors.New("write file failed"))
+		return writeResult{}, connect.NewError(connect.CodeInternal, errors.New("write file failed"))
 	}
 	if err := os.Chmod(tmpName, mode); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, errors.New("write file failed"))
+		return writeResult{}, connect.NewError(connect.CodeInternal, errors.New("write file failed"))
 	}
 	if err := os.Rename(tmpName, target); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, errors.New("write file failed"))
+		return writeResult{}, connect.NewError(connect.CodeInternal, errors.New("write file failed"))
 	}
-	committed = true
 
 	info, err := os.Lstat(target)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, errors.New("write file failed"))
+		return writeResult{}, connect.NewError(connect.CodeInternal, errors.New("write file failed"))
 	}
-	return &apiv1.WriteProjectFileResponse{
-		Size:       info.Size(),
-		ModifiedAt: timestamppb.New(info.ModTime()),
+	rel, rerr := filepath.Rel(absRoot, target)
+	if rerr != nil {
+		rel = strings.TrimSpace(path)
+	}
+	return writeResult{
+		Rel:     rel,
+		Size:    info.Size(),
+		ModTime: info.ModTime(),
+		Created: created,
+		SHA256:  hex.EncodeToString(digest[:]),
 	}, nil
-}
-
-// assertNotProtected refuses a target that resolves into protected plane state. The read path gets
-// this from resolveProjectTarget; the write path repeats it AFTER create_parents has run, because a
-// freshly created parent directory is a new thing to check and the read path never creates anything.
-func assertNotProtected(target string) error {
-	if protectedpath.WithinAny(target, protectedpath.StateRoots("")) != "" {
-		return connect.NewError(connect.CodeInvalidArgument, errors.New("path is inside protected plane state"))
-	}
-	if real, err := filepath.EvalSymlinks(filepath.Dir(target)); err == nil {
-		if protectedpath.WithinAny(real, protectedpath.StateRoots("")) != "" {
-			return connect.NewError(connect.CodeInvalidArgument, errors.New("path is inside protected plane state"))
-		}
-	}
-	return nil
 }
 
 // hasGitComponent reports whether target sits under a `.git` directory inside root. Checked
@@ -169,6 +204,19 @@ func hasGitComponent(root, target string) bool {
 	return false
 }
 
+// fileWrittenAuditSnapshot builds the audit `after` projection for one successful write. It carries
+// the path, size, created flag and content digest — NEVER the content itself, which is the one thing
+// an audit table must not become a copy of. Kept as a pure function so the "no content" invariant is
+// unit-testable without a database.
+func fileWrittenAuditSnapshot(res writeResult) map[string]any {
+	return map[string]any{
+		"path":    res.Rel,
+		"size":    res.Size,
+		"created": res.Created,
+		"sha256":  res.SHA256,
+	}
+}
+
 // WriteProjectFile writes bytes to a regular file inside the project's project_dir.
 //
 // THE TENANT SCOPING IS THE LOOKUP, NOT THE CHECK. project_dir comes from a tenant-scoped
@@ -176,9 +224,9 @@ func hasGitComponent(root, target string) bool {
 // gets NotFound and never reaches the filesystem, so the containment rules cannot be talked into
 // serving a directory the caller has no business naming.
 //
-// TUI-EXCLUDED BY DESIGN: Designer Mode is a web/desktop surface that renders sprites, SVGs and
-// HTML. A terminal has no renderer for any of them, so this RPC is deliberately not wired into the
-// TUI — the same reason MediaHandler is not.
+// TUI-EXCLUDED BY DESIGN: Designer Mode is a web/desktop surface that renders sprites, SVGs and HTML.
+// A terminal has no renderer for any of them, so this RPC is deliberately not wired into the TUI —
+// the same reason MediaHandler is not.
 func (s *Service) WriteProjectFile(ctx context.Context, req *connect.Request[apiv1.WriteProjectFileRequest]) (*connect.Response[apiv1.WriteProjectFileResponse], error) {
 	tenantID, err := requireTenant(ctx)
 	if err != nil {
@@ -187,80 +235,49 @@ func (s *Service) WriteProjectFile(ctx context.Context, req *connect.Request[api
 	if req.Msg.Id == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id must not be empty"))
 	}
+	if len(req.Msg.Content) > maxWriteBytes {
+		return nil, connect.NewError(connect.CodeResourceExhausted,
+			fmt.Errorf("content exceeds the %d byte write limit", maxWriteBytes))
+	}
 
-	// Read the project (tenant-scoped) in its own transaction, then leave it: the file write is not
-	// a database operation, and holding a tx across a 16 MiB fsync would pin a connection for the
-	// duration of the disk I/O.
+	// One tenant-scoped transaction for the project read AND the audit row: the audit must be in the
+	// same tx as the read so a failure rolls back consistently. The file write itself happens between
+	// the read and the commit — it is not a database operation, but keeping it inside the tx window
+	// means a committed tx always has a matching file write.
 	ttx, err := s.pool.BeginTenantTx(ctx, tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	var projectDir string
-	var p db.ProjectRow
-	p, err = db.GetProject(ctx, ttx.Tx, tenantID, req.Msg.Id)
+	defer ttx.Rollback(ctx)
+
+	p, err := db.GetProject(ctx, ttx.Tx, tenantID, req.Msg.Id)
 	if err != nil {
-		ttx.Rollback(ctx)
 		return nil, mapDBError(err)
 	}
-	projectDir = p.ProjectDir
-	if err := ttx.Commit(ctx); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("commit: %w", err))
-	}
-	if projectDir == "" {
+	if strings.TrimSpace(p.ProjectDir) == "" {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("project_dir is not set on this project"))
 	}
 
-	resp, err := writeProjectFile(projectDir, req.Msg.Path, req.Msg.Content, req.Msg.CreateParents)
+	res, err := writeProjectFile(p.ProjectDir, req.Msg.Path, req.Msg.Content, req.Msg.CreateParents)
 	if err != nil {
 		return nil, err
 	}
 
-	// THE AUDIT ROW IS WRITTEN AFTER THE FILE, IN ITS OWN TRANSACTION. That order is deliberate: the
-	// write has either happened or not by now, and a failed audit must not claim the file changed
-	// when it did. The snapshot carries the path, size and mtime — NEVER content, which is the one
-	// thing an audit table must not become a copy of.
-	if err := s.recordFileWrite(ctx, tenantID, p, displayPath(projectDir, req.Msg.Path), resp); err != nil {
-		// The file is written; say so plainly rather than rolling the RPC back into a lie. The row is
-		// recoverable, the edit is not.
+	// THE AUDIT ROW IS WRITTEN AFTER THE FILE, IN THE SAME TX, THEN COMMITTED. The write has either
+	// happened or not by now. If the audit/commit fails the file IS already written, so the RPC
+	// returns Internal but logs a WARN naming the project + path — the row is recoverable, the edit is
+	// not, and silently swallowing the failure would hide a real problem.
+	snapshot := audit.Snapshot(fileWrittenAuditSnapshot(res))
+	if aerr := recordAudit(ctx, ttx.Tx, tenantID, "project.file_written", "project", p.ID, nil, snapshot); aerr != nil {
 		s.log.Warn("WriteProjectFile: audit row failed (file was written)",
-			"project", p.ID, "error", err)
+			"project", p.ID, "path", res.Rel, "error", aerr)
 	}
-	return connect.NewResponse(resp), nil
-}
+	if err := ttx.Commit(ctx); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("commit: %w", err))
+	}
 
-// recordFileWrite writes the project.file_written audit row for one successful write.
-func (s *Service) recordFileWrite(ctx context.Context, tenantID string, p db.ProjectRow, relPath string, resp *apiv1.WriteProjectFileResponse) error {
-	ttx, err := s.pool.BeginTenantTx(ctx, tenantID)
-	if err != nil {
-		return err
-	}
-	defer ttx.Rollback(ctx)
-	snapshot, jerr := json.Marshal(map[string]any{
-		"project_id":  p.ID,
-		"path":        relPath,
-		"size":        resp.Size,
-		"modified_at": resp.ModifiedAt.AsTime().UTC(),
-	})
-	if jerr != nil {
-		return jerr
-	}
-	if err := recordAudit(ctx, ttx.Tx, tenantID, "project.file_written", "project", p.ID, nil, json.RawMessage(snapshot)); err != nil {
-		return err
-	}
-	return ttx.Commit(ctx)
-}
-
-// displayPath renders a write path relative to project_dir for the audit trail, falling back to the
-// caller's own string when the two are not lexically related. The absolute path stays out of the
-// audit row so a row cannot become a map of the operator's filesystem.
-func displayPath(projectDir, path string) string {
-	if rel, err := filepath.Rel(projectDir, path); err == nil && !strings.HasPrefix(rel, "..") {
-		return rel
-	}
-	if abs, aerr := filepath.Abs(path); aerr == nil {
-		if rel, err := filepath.Rel(projectDir, abs); err == nil && !strings.HasPrefix(rel, "..") {
-			return rel
-		}
-	}
-	return strings.TrimSpace(path)
+	return connect.NewResponse(&apiv1.WriteProjectFileResponse{
+		Size:       res.Size,
+		ModifiedAt: timestamppb.New(res.ModTime),
+	}), nil
 }

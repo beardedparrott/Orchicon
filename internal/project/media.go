@@ -3,12 +3,10 @@ package project
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"connectrpc.com/connect"
@@ -18,7 +16,7 @@ import (
 )
 
 // mediaExtensions is the allowlist of file extensions the media endpoint will serve, mapped to the
-// Content-Type a browser/renderer expects. An extension OUTSIDE this set is refused with 403 — the
+// Content-Type a browser/renderer expects. An extension OUTSIDE this set is refused with 415 — the
 // endpoint serves media, not arbitrary project files, so a request for notes.txt never reaches the
 // filesystem at all. The mapping is explicit rather than mime.TypeByExtension so a .svg is always
 // image/svg+xml regardless of what the host's mime.types happens to say.
@@ -32,137 +30,183 @@ var mediaExtensions = map[string]string{
 	".aseprite": "application/octet-stream",
 }
 
+// maxMediaBytes caps one served media file (64 MiB). A sprite sheet or exported SVG can be large,
+// but an unbounded stream from a network endpoint is a denial-of-service vector.
+const maxMediaBytes = 64 << 20
+
+// Sentinel errors the media path returns so mediaHTTPStatus can map them to precise HTTP codes
+// without inspecting message text.
+var (
+	// ErrUnsupportedMedia is returned when the requested extension is outside the allowlist.
+	ErrUnsupportedMedia = errors.New("unsupported media type")
+	// ErrMediaTooLarge is returned when the target file exceeds maxMediaBytes.
+	ErrMediaTooLarge = errors.New("media file too large")
+	// errNotRegular is returned when the target is not a regular file (directory, device, …).
+	errNotRegular = errors.New("path is not a regular file")
+)
+
+// openProjectMedia is the DB-FREE core of media serving: it applies the extension allowlist, the
+// shared containment gate (resolveProjectTarget), the regular-file and size checks, and opens the
+// file. Split out so the containment rules are unit-testable without a database (the AC2 evidence).
+//
+// THE CONTAINMENT IS resolveProjectTarget — the SAME function readProjectFile and writeProjectFile
+// call. A media endpoint that re-implements the checks is the failure mode the extraction exists to
+// prevent, and a media leak is as bad as a write leak: the caller sees the file's bytes.
+func openProjectMedia(projectDir, reqPath string) (*os.File, os.FileInfo, string, error) {
+	ext := strings.ToLower(filepath.Ext(reqPath))
+	contentType, allowed := mediaExtensions[ext]
+	if !allowed {
+		return nil, nil, "", ErrUnsupportedMedia
+	}
+	_, target, err := resolveProjectTarget(projectDir, reqPath)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil, "", errNotRegular
+	}
+	if info.Size() > maxMediaBytes {
+		return nil, nil, "", ErrMediaTooLarge
+	}
+	f, err := os.Open(target)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	// Re-stat the OPENED descriptor: the target could have been swapped between Stat and Open.
+	fi, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, nil, "", err
+	}
+	if !fi.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, nil, "", errNotRegular
+	}
+	return f, fi, contentType, nil
+}
+
+// mediaHTTPStatus maps a media error to an HTTP status code (plan Decision 9). Containment
+// violations (resolveProjectTarget's InvalidArgument) map to 403 so the AC's "rejecting" is
+// unambiguous and distinguishable in tests; the media-specific sentinels get their precise codes.
+func mediaHTTPStatus(err error) int {
+	switch {
+	case errors.Is(err, ErrUnsupportedMedia):
+		return http.StatusUnsupportedMediaType // 415
+	case errors.Is(err, ErrMediaTooLarge):
+		return http.StatusRequestEntityTooLarge // 413
+	case errors.Is(err, errNotRegular):
+		return http.StatusBadRequest // 400
+	}
+	var ce *connect.Error
+	if errors.As(err, &ce) {
+		switch ce.Code() {
+		case connect.CodeInvalidArgument:
+			// outside the project directory, or inside protected plane state.
+			return http.StatusForbidden // 403
+		case connect.CodeNotFound:
+			return http.StatusNotFound // 404
+		case connect.CodeFailedPrecondition:
+			// project_dir unset / not accessible / protected root.
+			return http.StatusConflict // 409
+		case connect.CodePermissionDenied:
+			return http.StatusForbidden // 403
+		}
+		return http.StatusInternalServerError
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return http.StatusNotFound
+	}
+	return http.StatusInternalServerError
+}
+
 // MediaHandler serves authenticated media files from a project's project_dir at
 // GET /api/v1/projects/{id}/media?path=...
 //
-// It is mounted behind the auth middleware, so the tenant is always in the context. It does NOT
-// rely on the Connect RBAC interceptor (which only fires for RPC procedures); it checks the
-// project:read entitlement explicitly — the same entitlement ReadProjectFile requires.
-//
-// THE CONTAINMENT IS resolveProjectTarget, the SAME function readProjectFile and writeProjectFile
-// call. A media endpoint that re-implements the checks is the failure mode the extraction exists to
-// prevent, and a media leak is as bad as a write leak: the caller sees the file's bytes.
+// It is mounted behind the auth middleware, so the tenant is always in the context. It does NOT rely
+// on the Connect RBAC interceptor (which only fires for RPC procedures); it checks the project:read
+// entitlement explicitly — the same entitlement ReadProjectFile requires.
 //
 // TUI-EXCLUDED BY DESIGN: media serving exists for Designer Mode, a web/desktop surface that renders
 // sprites, SVGs, and HTML. A terminal has no renderer for any of them, so this handler is
 // deliberately not wired into the TUI.
-type MediaHandler struct {
-	pool *db.Pool
-	log  *slog.Logger
-}
-
-// NewMediaHandler constructs a MediaHandler over the pool.
-func NewMediaHandler(pool *db.Pool, log *slog.Logger) *MediaHandler {
-	return &MediaHandler{pool: pool, log: log}
-}
-
-// ServeHTTP implements http.Handler for GET /api/v1/projects/{id}/media?path=...
-func (h *MediaHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	ctx := r.Context()
-
-	// 1. Tenant must be present (the auth middleware sets it).
-	tenantID := tenant.FromContext(ctx)
-	if tenantID == "" {
-		http.Error(w, "unauthenticated", http.StatusUnauthorized)
-		return
-	}
-
-	// 2. Entitlement check. This is an HTTP endpoint, not a Connect RPC, so the RBAC interceptor
-	//    does not fire here; project:read is checked explicitly.
-	ident, ok := auth.FromContext(ctx)
-	if !ok || !ident.HasEntitlement("project:read") {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-
-	// 3. Project ID from the URL path (Go 1.22+ ServeMux wildcard {id}).
-	projectID := r.PathValue("id")
-	if projectID == "" {
-		http.Error(w, "project id required", http.StatusBadRequest)
-		return
-	}
-
-	// 4. Path query parameter.
-	filePath := r.URL.Query().Get("path")
-	if strings.TrimSpace(filePath) == "" {
-		http.Error(w, "path query parameter required", http.StatusBadRequest)
-		return
-	}
-
-	// 5. Extension allowlist, checked BEFORE any filesystem access so a request for a non-media
-	//    file is refused without touching the disk.
-	ext := strings.ToLower(filepath.Ext(filePath))
-	mediaType, allowed := mediaExtensions[ext]
-	if !allowed {
-		http.Error(w, "unsupported media type", http.StatusForbidden)
-		return
-	}
-
-	// 6. Look up the project (tenant-scoped) to get project_dir. The tenant scoping IS the
-	//    authorization: a caller naming another tenant's project id gets NotFound and never reaches
-	//    the filesystem.
-	projectDir, err := h.projectDir(ctx, tenantID, projectID)
-	if err != nil {
-		h.writeProjectError(w, err)
-		return
-	}
-	if strings.TrimSpace(projectDir) == "" {
-		http.Error(w, "project_dir is not set on this project", http.StatusConflict)
-		return
-	}
-
-	// 7. Containment: resolve the path within project_dir through the shared gate. resolveProjectTarget
-	//    returns a *connect.Error with a FIXED message (never the path), so the message is safe to
-	//    surface; the code decides the status.
-	_, target, err := resolveProjectTarget(projectDir, filePath)
-	if err != nil {
-		h.writeConnectError(w, err)
-		return
-	}
-
-	// 8. Stream the file. Stat first so Content-Length is set and a non-regular file (e.g. a
-	//    directory) is refused without blocking on open.
-	info, err := os.Stat(target)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			http.Error(w, "file not found", http.StatusNotFound)
-		} else {
-			h.log.Error("media: stat", "error", err)
-			http.Error(w, "internal error", http.StatusInternalServerError)
+func (s *Service) MediaHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
 		}
-		return
-	}
-	if !info.Mode().IsRegular() {
-		http.Error(w, "path is not a regular file", http.StatusForbidden)
-		return
-	}
-	f, err := os.Open(target)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			http.Error(w, "file not found", http.StatusNotFound)
-		} else {
-			h.log.Error("media: open", "error", err)
-			http.Error(w, "internal error", http.StatusInternalServerError)
-		}
-		return
-	}
-	defer f.Close()
+		ctx := r.Context()
 
-	w.Header().Set("Content-Type", mediaType)
-	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
-	// No Cache-Control: media files can be edited via WriteProjectFile, so they are NOT immutable.
-	// The browser revalidates on each navigation. (The blob endpoint, by contrast, IS immutable.)
-	_, _ = io.Copy(w, f)
+		// 1. Tenant must be present (the auth middleware sets it).
+		tenantID := tenant.FromContext(ctx)
+		if tenantID == "" {
+			http.Error(w, "unauthenticated", http.StatusUnauthorized)
+			return
+		}
+
+		// 2. Entitlement check. This is an HTTP endpoint, not a Connect RPC, so the RBAC interceptor
+		//    does not fire here; project:read is checked explicitly. Done BEFORE any DB access so a
+		//    forbidden caller never opens a transaction.
+		ident, ok := auth.FromContext(ctx)
+		if !ok || !ident.HasEntitlement("project:read") {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+
+		// 3. Project ID from the URL path (Go 1.22+ ServeMux wildcard {id}).
+		projectID := r.PathValue("id")
+		if projectID == "" {
+			http.Error(w, "project id required", http.StatusBadRequest)
+			return
+		}
+
+		// 4. Path query parameter.
+		filePath := r.URL.Query().Get("path")
+		if strings.TrimSpace(filePath) == "" {
+			http.Error(w, "path query parameter required", http.StatusBadRequest)
+			return
+		}
+
+		// 5. Look up the project (tenant-scoped) to get project_dir. The tenant scoping IS the
+		//    authorization: a caller naming another tenant's project id gets NotFound and never
+		//    reaches the filesystem.
+		projectDir, err := s.mediaProjectDir(ctx, tenantID, projectID)
+		if err != nil {
+			writeMediaError(w, s.log, err)
+			return
+		}
+		if strings.TrimSpace(projectDir) == "" {
+			http.Error(w, "project_dir is not set on this project", http.StatusConflict)
+			return
+		}
+
+		// 6. Open through the contained, allowlisted core.
+		f, info, contentType, err := openProjectMedia(projectDir, filePath)
+		if err != nil {
+			writeMediaError(w, s.log, err)
+			return
+		}
+		defer f.Close()
+
+		w.Header().Set("Content-Type", contentType)
+		// Media files are mutable (Designer saves), so they are NOT immutable: private + no-cache so
+		// the browser revalidates. http.ServeContent adds Last-Modified / If-Modified-Since / Range.
+		w.Header().Set("Cache-Control", "private, no-cache")
+		// Same-origin SVG with script is a stored-XSS vector against the plane; sandbox the document.
+		if contentType == "image/svg+xml" || strings.HasPrefix(contentType, "text/html") {
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox")
+		}
+		http.ServeContent(w, r, filepath.Base(filePath), info.ModTime(), f)
+	})
 }
 
-// projectDir resolves project_dir for id within tenantID, or returns a mapped error. The tenant
-// scoping is the authorization boundary.
-func (h *MediaHandler) projectDir(ctx context.Context, tenantID, projectID string) (string, error) {
-	ttx, err := h.pool.BeginTenantTx(ctx, tenantID)
+// mediaProjectDir resolves project_dir for id within tenantID, or returns a mapped error.
+func (s *Service) mediaProjectDir(ctx context.Context, tenantID, projectID string) (string, error) {
+	ttx, err := s.pool.BeginTenantTx(ctx, tenantID)
 	if err != nil {
 		return "", connect.NewError(connect.CodeInternal, err)
 	}
@@ -177,35 +221,18 @@ func (h *MediaHandler) projectDir(ctx context.Context, tenantID, projectID strin
 	return p.ProjectDir, nil
 }
 
-// writeProjectError maps a projectDir-lookup error to an HTTP status.
-func (h *MediaHandler) writeProjectError(w http.ResponseWriter, err error) {
-	var ce *connect.Error
-	if errors.As(err, &ce) {
-		switch ce.Code() {
-		case connect.CodeNotFound:
-			http.Error(w, "project not found", http.StatusNotFound)
-			return
+// writeMediaError maps a media error to an HTTP response. The connect message is already fixed
+// (never a path), so it is safe to surface; anything unexpected is logged and genericised.
+func writeMediaError(w http.ResponseWriter, log *slog.Logger, err error) {
+	status := mediaHTTPStatus(err)
+	switch status {
+	case http.StatusForbidden, http.StatusNotFound, http.StatusConflict,
+		http.StatusUnsupportedMediaType, http.StatusRequestEntityTooLarge, http.StatusBadRequest:
+		http.Error(w, err.Error(), status)
+	default:
+		if log != nil {
+			log.Error("media: serve", "error", err)
 		}
+		http.Error(w, "internal error", http.StatusInternalServerError)
 	}
-	h.log.Error("media: project lookup", "error", err)
-	http.Error(w, "internal error", http.StatusInternalServerError)
-}
-
-// writeConnectError maps a connect error from resolveProjectTarget to an HTTP status. Only the code
-// is used; the message is already fixed and never leaks a path.
-func (h *MediaHandler) writeConnectError(w http.ResponseWriter, err error) {
-	var ce *connect.Error
-	if errors.As(err, &ce) {
-		switch ce.Code() {
-		case connect.CodeInvalidArgument:
-			// outside the project directory, empty path, or inside protected plane state.
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		case connect.CodeFailedPrecondition:
-			// project_dir not set / not accessible / protected location.
-			http.Error(w, "project directory not available", http.StatusConflict)
-			return
-		}
-	}
-	http.Error(w, "forbidden", http.StatusForbidden)
 }

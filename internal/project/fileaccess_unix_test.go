@@ -62,7 +62,7 @@ func TestListFilesInDirOutsideSymlinksNeutral(t *testing.T) {
 			if e.IsDir {
 				t.Errorf("%s: IsDir must be false for an outside-resolving symlink", e.Name)
 			}
-		if e.Size != 0 {
+			if e.Size != 0 {
 				t.Errorf("%s: Size must be 0, got %d", e.Name, e.Size)
 			}
 			if e.IsBinary {
