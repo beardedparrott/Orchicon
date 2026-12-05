@@ -46,7 +46,10 @@ import { draftKey } from "./designerDraft";
 import type { DesignerAsset } from "@/lib/designer/asset";
 
 /** writeSpy — the ONLY WriteProjectFile caller; every test asserts on it. */
-const writeSpy = vi.fn(async () => ({ ok: true }) as never);
+// Typed loosely on purpose: the canvas only awaits mutateAsync, and the test asserts on the ARGS.
+// A typed `vi.fn<(input: WriteInput) => Promise<unknown>>()` would repeat the generated shape here
+// and drift from it silently.
+const writeSpy = vi.fn(async (..._args: unknown[]) => ({ ok: true }) as never);
 
 const DISK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><circle r="8"/></svg>`;
 const EDITED_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64"/></svg>`;
