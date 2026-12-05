@@ -196,6 +196,14 @@ type SessionQueuesPrompts interface {
 	QueuesPrompts() bool
 }
 
+// SessionQueuesTurns is the OPTIONAL refinement of SessionQueuesPrompts for an adapter whose queued
+// prompt runs as its OWN turn after the current one ends (claude CLI: queue drained at `result`), so
+// every accepted injection is answered by exactly one further idle. Opencode/native steer the prompt
+// into the running turn and emit one idle in total, so they do not implement this.
+type SessionQueuesTurns interface {
+	QueuedPromptsRunAsTurns() bool
+}
+
 // SessionOwner is the OPTIONAL capability for an adapter that can identify whether a session id
 // belongs to it.
 type SessionOwnerKind interface {
@@ -210,6 +218,14 @@ type InProcessToolRunner interface {
 	// ToolsRunInProcess reports whether every tool call this transport emits is executed by the
 	// transport itself.
 	ToolsRunInProcess() bool
+}
+
+// ChildTimesOwnTools is the OPTIONAL capability for an adapter whose CHILD process executes the
+// model's tools under its own timeouts (claude CLI). Silence while such a tool is open is a tool at
+// work, not a transport that never answered, so the Ask tool-wedge recycle does not apply; the
+// no-progress window still bounds it.
+type ChildTimesOwnTools interface {
+	ToolsTimedByChild() bool
 }
 
 // NativeSessionIDPrefix is the tag the native (orchicon) bridge prepends to its synthetic session
