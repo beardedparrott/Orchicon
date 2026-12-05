@@ -1383,6 +1383,12 @@ func (s *Service) ContinueExecutionSession(ctx context.Context, req *connect.Req
 }
 
 // GetExecutionTodos returns the worker's most recent todo list for an execution.
+//
+// The list is scoped to THIS execution: the run-state todo snapshot (<projectDir>/.orchicon/<runID>/
+// todos.json) is only counted when this execution wrote it — validated against its started_at /
+// ended_at versus the file's mtime — and otherwise the execution's own transcript tool_use parts win.
+// An execution with no todowrite of its own therefore reports an empty list, so a resumed workflow run
+// does not open with the previous execution's all-completed todos still crossed off.
 func (s *Service) GetExecutionTodos(ctx context.Context, req *connect.Request[apiv1.GetExecutionTodosRequest]) (*connect.Response[apiv1.GetExecutionTodosResponse], error) {
 	tenantID, err := requireTenant(ctx)
 	if err != nil {
@@ -1398,11 +1404,14 @@ func (s *Service) GetExecutionTodos(ctx context.Context, req *connect.Request[ap
 	}
 	defer ttx.Rollback(ctx)
 
-	if items, ok := runStateTodos(ctx, ttx.Tx, tenantID, msg.ExecutionId); ok {
+	snap, snapMod, started, ended, snapOK := runStateTodos(ctx, ttx.Tx, tenantID, msg.ExecutionId)
+	// Fast path: the snapshot belongs to THIS execution, so it is the authoritative (and only) source
+	// for todowrites the transcript parser may not recognise. Skip the parts query entirely.
+	if snapOK && snapshotBelongsTo(snapMod, started, ended) {
 		if err := ttx.Commit(ctx); err != nil {
 			return nil, connect.NewError(connect.CodeInternal, err)
 		}
-		return connect.NewResponse(&apiv1.GetExecutionTodosResponse{Todos: todosFromSnapshot(items)}), nil
+		return connect.NewResponse(&apiv1.GetExecutionTodosResponse{Todos: todosFromSnapshot(snap)}), nil
 	}
 
 	parts, err := db.LatestToolUseParts(ctx, ttx.Tx, tenantID, msg.ExecutionId, 1000)
@@ -1412,24 +1421,37 @@ func (s *Service) GetExecutionTodos(ctx context.Context, req *connect.Request[ap
 	if err := ttx.Commit(ctx); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	return connect.NewResponse(&apiv1.GetExecutionTodosResponse{Todos: latestTodos(parts)}), nil
+	return connect.NewResponse(&apiv1.GetExecutionTodosResponse{
+		Todos: selectExecutionTodos(snap, snapMod, snapOK, started, ended, parts),
+	}), nil
 }
 
-// runStateTodos resolves an execution to its run's run-state todo snapshot.
-func runStateTodos(ctx context.Context, tx pgx.Tx, tenantID, execID string) ([]worktree.TodoItem, bool) {
+// runStateTodos resolves an execution to its run's run-state todo snapshot, together with the
+// execution's own lifetime and the snapshot file's modification time.
+//
+// The snapshot file lives at <projectDir>/.orchicon/<runID>/todos.json and is keyed by RUN, so every
+// execution on a run would otherwise see its predecessor's final list — a resumed run opens with the
+// previous step's all-completed todos already crossed off. The caller validates ownership with
+// snapshotBelongsTo (started/ended vs the file's mtime) before trusting `items`.
+func runStateTodos(ctx context.Context, tx pgx.Tx, tenantID, execID string) (
+	items []worktree.TodoItem, mod time.Time, started, ended *time.Time, ok bool) {
 	exec, err := db.GetExecution(ctx, tx, tenantID, execID)
 	if err != nil || exec.WorkflowRunID == "" {
-		return nil, false
+		return nil, time.Time{}, nil, nil, false
 	}
 	run, err := db.GetWorkflowRun(ctx, tx, tenantID, exec.WorkflowRunID)
 	if err != nil || run.ProjectID == "" {
-		return nil, false
+		return nil, time.Time{}, nil, nil, false
 	}
 	proj, err := db.GetProject(ctx, tx, tenantID, run.ProjectID)
 	if err != nil || proj.ProjectDir == "" {
-		return nil, false
+		return nil, time.Time{}, nil, nil, false
 	}
-	return worktree.ReadRunTodoSnapshot(worktree.RunStateDir(proj.ProjectDir, run.ID))
+	items, mod, ok = worktree.ReadRunTodoSnapshotStat(worktree.RunStateDir(proj.ProjectDir, run.ID))
+	if !ok {
+		return nil, time.Time{}, nil, nil, false
+	}
+	return items, mod, exec.StartedAt, exec.EndedAt, true
 }
 
 // composeFollowUpPrompt rebuilds the worker's composed system prompt for a follow-up session
