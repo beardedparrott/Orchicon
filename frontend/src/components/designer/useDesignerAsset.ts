@@ -10,7 +10,10 @@
 //    ReadProjectFile reports is_binary and returns an EMPTY body for those, so the
 //    media endpoint is the only way to get their bytes.
 //  - a URL asset (a chat attachment, an MCP image block) has no project path; it is
-//    fetched from its src, which may be a data: URI, an API path or a blob URL.
+//    fetched from its src, which may be a data: URI, an API path or a blob URL. Its
+//    BYTES still have to be DECODED: an SVG or HTML page arrives here as text bytes
+//    and the editor needs them as a string, exactly as ReadProjectFile's body would
+//    have given them.
 //
 // The result is `{status, kind, text?, bytes?, error?}`. `kind` comes from the
 // asset's own extension (with the mime type as fallback), so a caller can pick a
@@ -29,6 +32,19 @@ import { designerKindFor, extOf, type DesignerKind } from "@/lib/designer/assetK
 
 /** The kinds of asset that must be read as bytes rather than decoded text. */
 const BINARY_KINDS: readonly DesignerKind[] = ["pixel"];
+
+/** The kinds whose payload is a document, so fetched bytes must be decoded to text. */
+const TEXT_KINDS: readonly DesignerKind[] = ["svg", "html"];
+
+/**
+ * decodeText — the UTF-8 decode every text asset goes through.
+ *
+ * One place, so the project path and the URL path cannot drift into different
+ * decodings.
+ */
+function decodeText(bytes: Uint8Array): string {
+  return new TextDecoder().decode(bytes);
+}
 
 export interface DesignerAssetState {
   status: "idle" | "loading" | "ready" | "error";
@@ -117,7 +133,15 @@ export function useDesignerAsset(
           error: byteQuery.error instanceof Error ? byteQuery.error.message : String(byteQuery.error),
         };
       }
-      if (byteQuery.data) return { status: "ready", kind, text: "", bytes: byteQuery.data, error: null };
+      if (byteQuery.data) {
+        // THE URL TEXT BUG: a chat attachment's SVG/HTML arrives as bytes (a data:
+        // URI, a blob, an API path), so decoding to text is THIS path's job.
+        // Returning text: "" here is what made the Designer render an empty editor
+        // and a broken preview for "Open in Designer" and MCP image attachments —
+        // the bytes were in hand and never turned into a document.
+        const text = kind && TEXT_KINDS.includes(kind) ? decodeText(byteQuery.data) : "";
+        return { status: "ready", kind, text, bytes: byteQuery.data, error: null };
+      }
       return { status: "loading", kind, text: "", bytes: null, error: null };
     }
 
@@ -159,7 +183,7 @@ export function useDesignerAsset(
     return {
       status: "ready",
       kind,
-      text: new TextDecoder().decode(bytes),
+      text: decodeText(bytes),
       bytes,
       error: null,
     };

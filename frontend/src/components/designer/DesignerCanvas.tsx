@@ -67,6 +67,12 @@ export function DesignerCanvas({
   const [noteOpen, setNoteOpen] = useState(false);
   const [saveAsOpen, setSaveAsOpen] = useState(false);
   const seededKey = useRef<string | null>(null);
+  // The asset whose bytes have ALREADY been turned into a document. Separate from
+  // `seededKey` on purpose: the two fire at different times. Seeding happens on the
+  // key change (before the load), parsing happens when the bytes ARRIVE — one ref
+  // for both meant the parse was skipped forever, because the first pass sets the
+  // key with `bytes === null` and every later pass then looks like "already seeded".
+  const parsedKey = useRef<string | null>(null);
   // Declared before the Cmd/Ctrl+S effect below, which closes over it.
   const rootRef = useRef<HTMLDivElement>(null);
   // The "Note" button. NotePopover is anchored to THIS, not to the canvas: the
@@ -75,24 +81,37 @@ export function DesignerCanvas({
   const noteButtonRef = useRef<HTMLButtonElement>(null);
 
   const key = asset ? assetKey(asset) : null;
+  const kind = state.kind;
+  // Text assets are edited as text; pixel assets as a document.
+  const isText = kind === "svg" || kind === "html";
+  const currentText = textDraft ?? (isText ? state.text : "");
 
   // (Re)seed the working copy when a DIFFERENT asset is opened. Keyed on the asset
   // key rather than the loaded state, so a refetch of the same file does not drop
   // the operator's unsaved edit.
   useEffect(() => {
     if (!asset || !key) return;
-    if (seededKey.current === key) return;
-    seededKey.current = key;
-    setTextDraft(null);
-    setSavePathInput("");
-    setNoteOpen(false);
-    setSaveAsOpen(false);
-    setDoc(null);
-    if (!state.bytes) return;
+    if (seededKey.current !== key) {
+      seededKey.current = key;
+      parsedKey.current = null;
+      setTextDraft(null);
+      setSavePathInput("");
+      setNoteOpen(false);
+      setSaveAsOpen(false);
+      setDoc(null);
+    }
+    // Only a pixel asset is parsed. A text asset's document IS its text, which
+    // `useDesignerAsset` hands back decoded; feeding SVG source to `loadDoc` would
+    // throw and park the canvas on a blank sprite.
+    if (kind !== "pixel" || !state.bytes) return;
+    // Already parsed (and the operator may have edited it since), so do not redo it:
+    // a refetch of the same file must not drop their edits.
+    if (parsedKey.current === key) return;
+    parsedKey.current = key;
     // Parse eagerly: a `.gif`/`.png`/`.aseprite` needs its bytes decoded before the
     // pixel editor has anything to show, and doing it here keeps the render pure.
     void loadDoc({
-      path: assetPath(asset),
+      path: asset.source === "project" ? asset.path : asset.name,
       bytes: state.bytes,
       // Only a URL asset carries a mime type; a project asset's kind comes from
       // its own extension.
@@ -100,12 +119,7 @@ export function DesignerCanvas({
     })
       .then((parsed) => setDoc(parsed))
       .catch(() => setDoc(blankDoc()));
-  }, [asset, key, state.bytes]);
-
-  const kind = state.kind;
-  // Text assets are edited as text; pixel assets as a document.
-  const isText = kind === "svg" || kind === "html";
-  const currentText = textDraft ?? (isText ? state.text : "");
+  }, [asset, key, kind, state.bytes]);
 
   const handleText = useCallback(
     (next: string) => {
