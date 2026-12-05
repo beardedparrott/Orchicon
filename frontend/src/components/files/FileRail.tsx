@@ -42,11 +42,12 @@
 //    parent, sizes to content, and is merely clipped by `overflow-hidden`.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FolderTree, PanelRight, X } from "lucide-react";
+import { FolderTree, Palette, PanelRight, X } from "lucide-react";
 
 import { useListProjectDir, useReadProjectFile } from "@/api/projectFiles";
 import { useRailResize } from "@/lib/diff/useRailResize";
 import { RAIL_DEFAULT_WIDTH } from "@/lib/diff/railResize";
+import { isDesignerPath } from "@/lib/designer/assetKind";
 import { cn } from "@/lib/utils";
 
 import { FileContent } from "./FileContent";
@@ -103,7 +104,12 @@ function useIsWide(): boolean {
 }
 
 export type FileRailTab = "tree" | "file";
-export type FileRailLayout = "rail" | "page";
+/**
+ * "rail" (default) = a resizable inline panel; "page" = the full-page 1/2/3-pane
+ * browser; "embedded" = a pane inside ANOTHER rail (the WorkbenchRail's Files
+ * tab), which owns its own width, resize handle and close button.
+ */
+export type FileRailLayout = "rail" | "page" | "embedded";
 
 export interface FileRailProps {
   projectId: string;
@@ -134,6 +140,12 @@ export interface FileRailProps {
   pairedWidth?: number | null;
   /** Header label. */
   title?: string;
+  /**
+   * "Open in Designer" for the selected file. Rendered in the pane header ONLY
+   * when supplied AND the selected path is one the Designer can open, so a host
+   * that does not have a Designer tab simply does not pass it.
+   */
+  onOpenInDesigner?: (path: string) => void;
 }
 
 const noop = () => {};
@@ -153,6 +165,7 @@ export function FileRail({
   containerRef,
   pairedWidth,
   title = "Files",
+  onOpenInDesigner,
 }: FileRailProps) {
   // ---- hooks, all of them, unconditionally (see the header note) ----
   const narrow = useIsNarrow();
@@ -241,6 +254,12 @@ export function FileRail({
     <FileContent key={selectedPath || "none"} state={fileState} />
   );
 
+  // The Designer action appears only on the FILE pane (it acts on the selected
+  // file) and only for a path the Designer can actually open — a `.md` must not
+  // offer it, or the button promises a tab that will not open.
+  const showOpenInDesigner =
+    !!onOpenInDesigner && tab === "file" && !!selectedPath && isDesignerPath(selectedPath);
+
   const activePane = tab === "tree" ? treePane : filePane;
 
   // THE PAGE'S THIRD PANE COMES FROM THE SAME CONTRACT. `view` pins ONE half of
@@ -281,6 +300,24 @@ export function FileRail({
           <TabButton value="file" label="File" />
         </div>
       )}
+      {showOpenInDesigner && (
+        <button
+          type="button"
+          onClick={() => onOpenInDesigner?.(selectedPath)}
+          data-testid="file-rail-open-in-designer"
+          title="Open in Designer"
+          aria-label={`Open ${selectedPath} in Designer`}
+          className={cn(
+            "rounded p-1 text-muted-foreground transition hover:bg-accent hover:text-foreground",
+            !showTabs && !showClose && "ml-auto",
+          )}
+        >
+          {/* A palette icon rather than a second PanelRight: the rail toggle in
+              the page header uses PanelRight, and two lookalike buttons were the
+              very problem this change exists to remove. */}
+          <Palette aria-hidden="true" className="h-3.5 w-3.5" />
+        </button>
+      )}
       {showClose && (
         <button
           type="button"
@@ -296,6 +333,27 @@ export function FileRail({
       )}
     </div>
   );
+
+  // ---- embedded: a pane inside another rail ----
+  //
+  // The host (WorkbenchRail) owns the width, the resize handle and the close
+  // affordance, so this branch renders the header + banner + one pane and nothing
+  // else: no `width` style, no handle, no drawer. It is deliberately placed BEFORE
+  // the narrow-viewport drawer branch, because an embedded pane is never an
+  // overlay — the host decides where it lives.
+  if (layout === "embedded") {
+    return (
+      <div
+        data-layout="embedded"
+        data-testid="file-rail"
+        className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-background/60"
+      >
+        {header(true, true)}
+        {banner}
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{activePane}</div>
+      </div>
+    );
+  }
 
   // ---- drawer: narrow viewport, rail layout ----
   if (narrow && layout === "rail") {
