@@ -985,7 +985,11 @@ func (s *Service) conversationRowToProto(r db.ConversationRow, messageCount int,
 		ProjectId: r.ProjectID,
 		// SkillFiles is the SELECTABLE skill path array (real on-disk paths),
 		// DISTINCT from AgentConfig.skills (tenant-wide free-text prompt prose).
-		SkillFiles:                skillFilesFromJSON(r.SkillFiles),
+		SkillFiles: skillFilesFromJSON(r.SkillFiles),
+		// DisabledMcpServers is the PER-CONVERSATION MCP denylist (ids the operator switched off for this
+		// conversation only). Read straight off the row accessor: the project's own `enabled` flag is never
+		// involved, so a client can tell "off for this chat" from "off for the project".
+		DisabledMcpServers:        r.DisabledMCPServerList(),
 		MessageCount:              int32(messageCount),
 		LastMessagePreview:        lastPreview,
 		TurnInFlight:              st.inFlight,
@@ -1104,6 +1108,98 @@ func (s *Service) SetConversationSkillFiles(ctx context.Context, req *connect.Re
 	return connect.NewResponse(&apiv1.SetConversationSkillFilesResponse{
 		Conversation: s.conversationRowToProto(row, count, preview, s.turnStatus(row.ID, stallWindow)),
 	}), nil
+}
+
+// SetConversationDisabledMCPServers replaces a conversation's per-conversation MCP denylist (an empty list
+// clears it). This is the RPC behind the Scope popover's on/off toggle.
+//
+// It writes ONLY the conversation's own denylist: the server row's `enabled` flag is a project-level decision
+// and is never touched, so every other conversation in the project still resolves the server. The
+// conversation's MCP set is re-resolved on every turn, so a toggle reaches a conversation that is already
+// running on its NEXT turn — no restart, no push.
+//
+// Every id must be an MCP server VISIBLE TO THE CONVERSATION (its project's rows plus its own), read in the
+// same transaction as the write: an id outside that set is rejected rather than stored, so the denylist can
+// never name a server the conversation could not reach anyway.
+func (s *Service) SetConversationDisabledMCPServers(ctx context.Context, req *connect.Request[apiv1.SetConversationDisabledMCPServersRequest]) (*connect.Response[apiv1.SetConversationDisabledMCPServersResponse], error) {
+	tenantID, err := requireTenant(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if req.Msg.Id == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id must not be empty"))
+	}
+	ids := trimDedupeStrings(req.Msg.ServerIds)
+	ttx, err := s.pool.BeginTenantTx(ctx, tenantID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	defer ttx.Rollback(ctx)
+	// Read the conversation first so the visibility check runs against the project it is ACTUALLY in, in the
+	// same transaction as the write — the conversation's project cannot move between the check and the save.
+	current, err := db.GetConversation(ctx, ttx.Tx, tenantID, req.Msg.Id)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("conversation not found"))
+		}
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if len(ids) > 0 {
+		visible, err := db.ListMCPServersByOwner(ctx, ttx.Tx, tenantID, current.ProjectID, current.ID)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInternal, err)
+		}
+		known := make(map[string]bool, len(visible))
+		for _, v := range visible {
+			known[v.ID] = true
+		}
+		for _, id := range ids {
+			if !known[id] {
+				return nil, connect.NewError(connect.CodeInvalidArgument,
+					fmt.Errorf("unknown MCP server %q for this conversation", id))
+			}
+		}
+	}
+	idsJSON, err := json.Marshal(ids)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	row, err := db.SetConversationDisabledMCPServers(ctx, ttx.Tx, tenantID, req.Msg.Id, idsJSON)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("conversation not found"))
+		}
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if err := recordAudit(ctx, ttx.Tx, tenantID, "conversation.mcp_servers_disabled_changed", "conversation", row.ID,
+		nil, audit.Snapshot(map[string]any{"disabled_mcp_servers": ids})); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("audit conversation.mcp_servers_disabled_changed: %w", err))
+	}
+	if err := ttx.Commit(ctx); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	count, _ := db.CountConversationMessages(ctx, ttx.Tx, tenantID, row.ID)
+	preview, _ := db.LastMessagePreview(ctx, ttx.Tx, tenantID, row.ID)
+	stallWindow := s.chatStallWindow(ctx, ttx.Tx, tenantID)
+	return connect.NewResponse(&apiv1.SetConversationDisabledMCPServersResponse{
+		Conversation: s.conversationRowToProto(row, count, preview, s.turnStatus(row.ID, stallWindow)),
+	}), nil
+}
+
+// trimDedupeStrings trims each entry, drops empties and duplicates, preserving order. The denylist is
+// compared by id, so an entry arriving twice — or as " id " from a hand-built request — is one entry.
+func trimDedupeStrings(in []string) []string {
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		s = strings.TrimSpace(s)
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	return out
 }
 
 // skillFilesFromJSON best-effort decodes a conversation's skill_files JSONB column into the proto's repeated
