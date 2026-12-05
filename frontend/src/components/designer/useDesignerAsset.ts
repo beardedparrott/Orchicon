@@ -1,0 +1,167 @@
+// useDesignerAsset — read one Designer asset into text and/or bytes.
+//
+// WHY THE SOURCE DECIDES THE TRANSPORT, not the extension:
+//
+//  - a PROJECT TEXT asset (svg/html) comes from ReadProjectFile, which returns the
+//    body decoded and flags `isBinary` / `truncated`. A truncated body is NOT a
+//    usable document: editing it and saving would silently destroy the tail of the
+//    file, so it is an error here.
+//  - a PROJECT BINARY asset (png/gif/webp/aseprite) comes from the MEDIA endpoint.
+//    ReadProjectFile reports is_binary and returns an EMPTY body for those, so the
+//    media endpoint is the only way to get their bytes.
+//  - a URL asset (a chat attachment, an MCP image block) has no project path; it is
+//    fetched from its src, which may be a data: URI, an API path or a blob URL.
+//
+// The result is `{status, kind, text?, bytes?, error?}`. `kind` comes from the
+// asset's own extension (with the mime type as fallback), so a caller can pick a
+// surface without re-deriving it.
+
+import { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+
+import {
+  fetchMediaSrcBytes,
+  fetchProjectMediaBytes,
+  useReadProjectFile,
+} from "@/api/projectFiles";
+import { assetKey, type DesignerAsset } from "@/lib/designer/asset";
+import { designerKindFor, extOf, type DesignerKind } from "@/lib/designer/assetKind";
+
+/** The kinds of asset that must be read as bytes rather than decoded text. */
+const BINARY_KINDS: readonly DesignerKind[] = ["pixel"];
+
+export interface DesignerAssetState {
+  status: "idle" | "loading" | "ready" | "error";
+  /** Which surface should render this asset. */
+  kind: DesignerKind | null;
+  /** Decoded text, for svg/html. Empty for a binary asset. */
+  text: string;
+  /** Raw bytes, for every binary asset (and available for text too). */
+  bytes: Uint8Array | null;
+  /** A message an operator can act on, when status is "error". */
+  error: string | null;
+}
+
+/** The query key, exported so a cache-invalidating caller can name it. */
+export function designerAssetKey(asset: DesignerAsset): string {
+  return assetKey(asset);
+}
+
+/** True when the asset's bytes must come from the media endpoint. */
+export function needsBinaryTransport(asset: DesignerAsset): boolean {
+  const kind = designerKindFor(
+    asset.source === "project" ? asset.path : asset.name,
+    asset.source === "url" ? asset.mimeType : undefined,
+  );
+  return kind !== null && BINARY_KINDS.includes(kind);
+}
+
+/**
+ * useDesignerAsset — the load state for one asset.
+ *
+ * A null/undefined asset yields `idle` without firing a query, so a rail that mounts
+ * before the operator has picked anything does not hit the network.
+ */
+export function useDesignerAsset(
+  asset: DesignerAsset | null,
+  options: { enabled?: boolean } = {},
+): DesignerAssetState {
+  const enabled = (options.enabled ?? true) && !!asset;
+  const binary = asset ? needsBinaryTransport(asset) : false;
+  const kind: DesignerKind | null = asset
+    ? designerKindFor(
+        asset.source === "project" ? asset.path : asset.name,
+        asset.source === "url" ? asset.mimeType : undefined,
+      )
+    : null;
+
+  // Text path: only for a project asset that is not binary.
+  const textQuery = useReadProjectFile(
+    asset?.source === "project" && !binary ? asset.projectId : "",
+    asset?.source === "project" && !binary ? asset.path : "",
+    enabled && !!asset && asset.source === "project" && !binary,
+  );
+
+  // Byte path: project binaries through the media endpoint, URL assets through
+  // fetchMediaSrcBytes. One query, keyed by the asset, so switching files refetches
+  // and re-selecting the same file does not.
+  const byteQuery = useQuery({
+    queryKey: ["designer-asset", assetKey(asset ?? { source: "url", src: "", name: "", mimeType: "" })],
+    enabled:
+      enabled &&
+      !!asset &&
+      (binary || asset.source === "url") &&
+      // A URL asset with no src has nothing to fetch.
+      (asset.source === "project" || !!asset.src),
+    staleTime: 0,
+    retry: 0,
+    queryFn: async (): Promise<Uint8Array> => {
+      if (!asset) return new Uint8Array(0);
+      if (asset.source === "url") return fetchMediaSrcBytes(asset.src);
+      return fetchProjectMediaBytes(asset.projectId, asset.path);
+    },
+  });
+
+  return useMemo<DesignerAssetState>(() => {
+    if (!asset) return { status: "idle", kind: null, text: "", bytes: null, error: null };
+    if (!enabled) return { status: "idle", kind, text: "", bytes: null, error: null };
+
+    if (binary || asset.source === "url") {
+      if (byteQuery.isLoading) return { status: "loading", kind, text: "", bytes: null, error: null };
+      if (byteQuery.error) {
+        return {
+          status: "error",
+          kind,
+          text: "",
+          bytes: null,
+          error: byteQuery.error instanceof Error ? byteQuery.error.message : String(byteQuery.error),
+        };
+      }
+      if (byteQuery.data) return { status: "ready", kind, text: "", bytes: byteQuery.data, error: null };
+      return { status: "loading", kind, text: "", bytes: null, error: null };
+    }
+
+    // Project text.
+    if (textQuery.isLoading) return { status: "loading", kind, text: "", bytes: null, error: null };
+    if (textQuery.error) {
+      return {
+        status: "error",
+        kind,
+        text: "",
+        bytes: null,
+        error: textQuery.error instanceof Error ? textQuery.error.message : String(textQuery.error),
+      };
+    }
+    const data = textQuery.data;
+    if (!data) return { status: "loading", kind, text: "", bytes: null, error: null };
+    if (data.isBinary) {
+      // The media endpoint would have handled this; reaching here means the kind was
+      // inferred wrong, and silently showing an empty document would be worse.
+      return {
+        status: "error",
+        kind,
+        text: "",
+        bytes: null,
+        error: `${extOf(asset.source === "project" ? asset.path : "")} is binary — reload the Designer`,
+      };
+    }
+    if (data.truncated) {
+      // Editing a truncated document and saving would destroy its tail.
+      return {
+        status: "error",
+        kind,
+        text: "",
+        bytes: null,
+        error: "This file is too large for the Designer to open and edit safely.",
+      };
+    }
+    const bytes = data.content ? new Uint8Array(data.content) : new Uint8Array(0);
+    return {
+      status: "ready",
+      kind,
+      text: new TextDecoder().decode(bytes),
+      bytes,
+      error: null,
+    };
+  }, [asset, enabled, kind, binary, byteQuery.isLoading, byteQuery.error, byteQuery.data, textQuery]);
+}
