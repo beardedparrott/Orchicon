@@ -27,13 +27,6 @@ import {
 import { compressForTest } from "./testCompression";
 
 /** Little-endian helpers for building a spec-shaped file. */
-function u16(v: number): number[] {
-  return [v & 0xff, (v >> 8) & 0xff];
-}
-function i16(v: number): number[] {
-  // Two's complement, so a negative offset round-trips.
-  return u16(v < 0 ? v + 0x10000 : v);
-}
 function u32(v: number): number[] {
   return [v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >> 24) & 0xff];
 }

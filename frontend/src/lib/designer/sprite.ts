@@ -490,9 +490,13 @@ export interface OnionOptions {
   alpha?: number;
 }
 
-/** Previous frames ghost red-ish, next frames ghost blue-ish. */
-const ONION_BEFORE: RGBA = [255, 70, 70];
-const ONION_AFTER: RGBA = [70, 140, 255];
+/**
+ * Previous frames ghost red-ish, next frames ghost blue-ish. The alpha channel is
+ * present (RGBA is a 4-tuple) but the ghost's strength comes from `alpha`, not from
+ * this value, which is why both are fully opaque.
+ */
+const ONION_BEFORE: RGBA = [255, 70, 70, 255];
+const ONION_AFTER: RGBA = [70, 140, 255, 255];
 
 /**
  * onionSkin — the current frame's composite with faded, tinted ghosts of its

@@ -609,7 +609,10 @@ export function decodeGif(bytes: Uint8Array | ArrayBuffer): GifDecodeResult {
       pos = next;
 
       const total = iw * ih;
-      let indices = new Uint8Array(lzwDecode(data, minCodeSize, total));
+      // Explicitly the WIDE Uint8Array type: `deinterlace` returns a fresh buffer
+      // typed as Uint8Array<ArrayBufferLike>, and narrowing this to the
+      // ArrayBuffer-backed form makes the reassignment below a type error.
+      let indices: Uint8Array = new Uint8Array(lzwDecode(data, minCodeSize, total));
       if (indices.length < total) {
         const padded = new Uint8Array(total);
         padded.set(indices);

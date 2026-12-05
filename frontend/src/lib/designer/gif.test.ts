@@ -129,7 +129,10 @@ describe("decodeGif — against a real-world GIF", () => {
 
   it("accepts an ArrayBuffer as well as a Uint8Array", () => {
     const bytes = hexToBytes(PIL_GIF_HEX);
-    const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    // `TypedArray.slice()` widens to ArrayBufferLike, which the signature does not
+    // accept; a fresh copy into a definite ArrayBuffer is what the test means.
+    const ab = new ArrayBuffer(bytes.length);
+    new Uint8Array(ab).set(bytes);
     expect(decodeGif(ab).width).toBe(4);
   });
 });

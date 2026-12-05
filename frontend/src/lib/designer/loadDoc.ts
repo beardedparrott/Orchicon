@@ -86,7 +86,11 @@ export async function loadDoc(input: LoadDocInput): Promise<SpriteDoc> {
       sheetWidth: input.sheet.width,
       sheetHeight: input.sheet.height,
       json: parsed,
-      layerNames: parsed.layers?.map((l) => l.name).filter(Boolean),
+      // A type predicate, not `.filter(Boolean)`: that does not narrow
+      // (string | undefined)[] to string[] and the call site then fails to compile.
+      layerNames: parsed.layers
+        ?.map((l) => l?.name ?? "")
+        .filter((n): n is string => n.length > 0),
     });
   }
 
