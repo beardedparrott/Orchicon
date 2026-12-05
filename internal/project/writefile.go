@@ -50,10 +50,11 @@ type writeResult struct {
 //
 // THE SYMLINKED-PARENT GAP (plan §0): contextfiles.ResolveWithin only EvalSymlinks the FULL target
 // when it EXISTS. A not-yet-existing file under a symlinked parent therefore passes lexically — and
-// create_parents would then CREATE it outside project_dir. So after the parent exists we re-verify
-// the REAL parent: EvalSymlinks(parent) must resolve within the real root and must not sit inside
-// protected plane state. This closes the gap the read path never has to worry about because the read
-// path never creates directories.
+// create_parents would then CREATE it outside project_dir. So verifyParentWritable walks the parent's
+// ancestry component-by-component BEFORE creating anything, follows every symlink, and refuses a link
+// that escapes the real root or lands in protected plane state — with no filesystem mutation on
+// refusal. This closes the gap the read path never has to worry about because the read path never
+// creates directories.
 //
 // WHAT IS ATOMIC. The bytes go to a temp file in the TARGET'S OWN DIRECTORY — not /tmp, so the
 // rename stays on one filesystem and cannot fail with EXDEV — then fsync, then os.Rename over the
@@ -84,44 +85,24 @@ func writeProjectFile(projectDir, path string, content []byte, createParents boo
 	}
 
 	dir := filepath.Dir(target)
+	// Verify the parent BEFORE any directory is created, walking symlinks component-by-component.
+	// ResolveWithin's EvalSymlinks only sees the parent as it exists; a symlink anywhere in the
+	// parent's ANCESTRY is invisible to it, so MkdirAll first would CREATE the directory through a
+	// link that points outside the root before the refusal ever happened — a write side effect in a
+	// path that was supposed to be denied. The walk follows each symlink one level at a time, so a
+	// link that escapes the real root (or lands in protected plane state) is refused with no
+	// filesystem mutation at all; the walk's final gate re-checks the resolved parent as a second
+	// check for plain (non-escaping) links.
+	if err := verifyParentWritable(absRoot, dir, createParents); err != nil {
+		return writeResult{}, err
+	}
 	parentInfo, perr := os.Stat(dir)
 	if perr != nil {
-		if !errors.Is(perr, os.ErrNotExist) {
-			return writeResult{}, connect.NewError(connect.CodeInternal, errors.New("write file failed"))
-		}
-		if !createParents {
-			return writeResult{}, connect.NewError(connect.CodeNotFound, errors.New("parent directory not found"))
-		}
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return writeResult{}, connect.NewError(connect.CodeInternal, errors.New("create parent directory failed"))
-		}
-		if pi, serr := os.Stat(dir); serr != nil {
-			return writeResult{}, connect.NewError(connect.CodeInternal, errors.New("create parent directory failed"))
-		} else {
-			parentInfo = pi
-		}
+		// verifyParentWritable created it; a Stat failure here is genuinely internal.
+		return writeResult{}, connect.NewError(connect.CodeInternal, errors.New("write file failed"))
 	}
 	if !parentInfo.IsDir() {
 		return writeResult{}, connect.NewError(connect.CodeInvalidArgument, errors.New("path is not under a directory"))
-	}
-
-	// THE SYMLINKED-PARENT GAP. A directory that create_parents just created (or that already existed
-	// as a symlink) is re-verified with the REAL root: containment of the FILE alone says nothing about
-	// the directory that holds it, and that directory is the one that can point back outside project_dir
-	// or at protected plane state. This is the check the read path never needs because it never creates.
-	realRoot, rerr := filepath.EvalSymlinks(absRoot)
-	if rerr != nil {
-		return writeResult{}, connect.NewError(connect.CodeInternal, errors.New("write file failed"))
-	}
-	realParent, pe := filepath.EvalSymlinks(dir)
-	if pe != nil {
-		return writeResult{}, connect.NewError(connect.CodeInternal, errors.New("write file failed"))
-	}
-	if _, werr := contextfiles.ResolveWithin(realRoot, realParent); werr != nil {
-		return writeResult{}, connect.NewError(connect.CodeInvalidArgument, errors.New("path is outside the project directory"))
-	}
-	if protectedpath.WithinAny(realParent, protectedpath.StateRoots("")) != "" {
-		return writeResult{}, connect.NewError(connect.CodeInvalidArgument, errors.New("path is inside protected plane state"))
 	}
 
 	// An existing target must be a regular file, not a symlink or a device. Lstat (not Stat) so a
@@ -186,6 +167,94 @@ func writeProjectFile(projectDir, path string, content []byte, createParents boo
 		Created: created,
 		SHA256:  hex.EncodeToString(digest[:]),
 	}, nil
+}
+
+// verifyParentWritable gates the parent directory of a write BEFORE anything is created:
+//
+//   - the parent must exist, or create_parents must be set (else NotFound — "file not found" is
+//     the operator-friendly answer for a save into a missing folder);
+//   - every symlink in the parent's ancestry must be followed, and the FINAL real location must sit
+//     inside the real project root and outside protected plane state. Walking component-by-component
+//     is the point: EvalSymlinks(parent) alone cannot see a link buried in the parent's ANCESTRY,
+//     and MkdirAll would happily create the directory through such a link — a write side effect on a
+//     refused path. Nothing here mutates the filesystem on refusal.
+func verifyParentWritable(absRoot, dir string, createParents bool) error {
+	// Guard: dir must be the root or strictly under it. The caller's target came from
+	// ResolveWithin so this cannot fire in practice, but a future caller must not be able to walk
+	// an unrelated absolute path through this function.
+	if dir != absRoot && !strings.HasPrefix(dir, absRoot+string(filepath.Separator)) {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("path is outside the project directory"))
+	}
+	// Walk from the root down, resolving each component. cur is the real (symlink-resolved)
+	// location of the path walked so far.
+	cur := absRoot
+	rest := strings.TrimPrefix(dir, absRoot)
+	rest = strings.TrimPrefix(rest, string(filepath.Separator))
+	if rest == "" {
+		// dir IS the root: legal (a file written straight into project_dir).
+		return nil
+	}
+	for _, comp := range strings.Split(rest, string(filepath.Separator)) {
+		if comp == "" || comp == "." {
+			continue
+		}
+		candidate := filepath.Join(cur, comp)
+		info, err := os.Lstat(candidate)
+		switch {
+		case err == nil && info.Mode()&os.ModeSymlink != 0:
+			// Follow the link one level at a time so the walk stays anchored inside the root.
+			linkTarget, lerr := os.Readlink(candidate)
+			if lerr != nil {
+				return connect.NewError(connect.CodeInternal, errors.New("write file failed"))
+			}
+			if !filepath.IsAbs(linkTarget) {
+				linkTarget = filepath.Join(cur, linkTarget)
+			}
+			linkTarget = filepath.Clean(linkTarget)
+			realRoot, rerr := filepath.EvalSymlinks(absRoot)
+			if rerr != nil {
+				return connect.NewError(connect.CodeInternal, errors.New("write file failed"))
+			}
+			if _, werr := contextfiles.ResolveWithin(realRoot, linkTarget); werr != nil {
+				return connect.NewError(connect.CodeInvalidArgument, errors.New("path is outside the project directory"))
+			}
+			if protectedpath.WithinAny(linkTarget, protectedpath.StateRoots("")) != "" {
+				return connect.NewError(connect.CodeInvalidArgument, errors.New("path is inside protected plane state"))
+			}
+			cur = linkTarget
+		case err == nil && info.IsDir():
+			cur = candidate
+		case errors.Is(err, os.ErrNotExist):
+			if !createParents {
+				return connect.NewError(connect.CodeNotFound, errors.New("parent directory not found"))
+			}
+			if err := os.MkdirAll(candidate, 0o755); err != nil {
+				return connect.NewError(connect.CodeInternal, errors.New("create parent directory failed"))
+			}
+			cur = candidate
+		case err == nil:
+			// Exists but is neither a directory nor a symlink: the parent cannot be a directory.
+			return connect.NewError(connect.CodeInvalidArgument, errors.New("path is not under a directory"))
+		default:
+			return connect.NewError(connect.CodeInternal, errors.New("write file failed"))
+		}
+	}
+	// Final gate on the resolved parent itself (belt and braces for links followed above).
+	realParent, pe := filepath.EvalSymlinks(dir)
+	if pe != nil {
+		return connect.NewError(connect.CodeInternal, errors.New("write file failed"))
+	}
+	realRoot, rerr := filepath.EvalSymlinks(absRoot)
+	if rerr != nil {
+		return connect.NewError(connect.CodeInternal, errors.New("write file failed"))
+	}
+	if _, werr := contextfiles.ResolveWithin(realRoot, realParent); werr != nil {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("path is outside the project directory"))
+	}
+	if protectedpath.WithinAny(realParent, protectedpath.StateRoots("")) != "" {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("path is inside protected plane state"))
+	}
+	return nil
 }
 
 // hasGitComponent reports whether target sits under a `.git` directory inside root. Checked
