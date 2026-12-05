@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/beardedparrott/orchicon/internal/mcpclient"
+	"github.com/beardedparrott/orchicon/internal/orchicon"
 	"github.com/beardedparrott/orchicon/internal/tenant"
 )
 
@@ -51,6 +52,136 @@ func (c *askMCPFakeClient) Execute(_ context.Context, name, argsJSON string) (st
 }
 
 func (c *askMCPFakeClient) Close() error { c.closed = true; return nil }
+
+// askMCPRichFakeClient adds the OPTIONAL rich surface (ExecuteRich) to askMCPFakeClient. It is a
+// separate type on purpose: the rich path is opt-in per client, so a test must be able to exercise
+// BOTH a client that can draw and one that cannot.
+type askMCPRichFakeClient struct {
+	*askMCPFakeClient
+	res mcpclient.RichResult
+}
+
+func (c *askMCPRichFakeClient) ExecuteRich(ctx context.Context, name, argsJSON string) (mcpclient.RichResult, error) {
+	// Record the call the same way the real manager does, so a test can assert routing.
+	c.askMCPFakeClient.calls = append(c.askMCPFakeClient.calls, name+"|"+argsJSON)
+	return c.res, nil
+}
+
+// richFakePNG is the fake image the rich-path tests carry. Nothing decodes it.
+var richFakePNG = []byte("\x89PNG\r\n\x1a\nfake-png-bytes")
+
+// TestNativeAskRichMCPToolKeepsImages is the AC4 leg: a conversation MCP tool that returns an image
+// must deliver it as an attachment, not as base64 inside the result text.
+func TestNativeAskRichMCPToolKeepsImages(t *testing.T) {
+	rich := &askMCPRichFakeClient{
+		askMCPFakeClient: &askMCPFakeClient{
+			defs:    []mcpclient.ToolDef{{Name: mcpclient.ToolName("aseprite", "draw")}},
+			execOut: "drew it",
+		},
+		res: mcpclient.RichResult{
+			Text: "drew it [image: sprite.png (image/png, 18 bytes)]",
+			Media: []mcpclient.Media{
+				{Name: "sprite.png", MimeType: "image/png", Data: richFakePNG},
+			},
+		},
+	}
+	restore := stubAskMCPConnect(func(context.Context, []mcpclient.ServerSpec) (askMCPClient, error) {
+		return rich, nil
+	})
+	defer restore()
+
+	svc := &Service{toolRegistry: NewToolRegistry(nil, nil, nil)}
+	svc.SetScopeResolver(&askMCPFakeResolver{res: opaqueMCPResolution()})
+	p := svc.NativeAskTools()
+
+	ctx := mcpCtx(modeIteration, "c1", "p1")
+
+	// The rich interface must be satisfied, or runAskTool would never take this path.
+	if _, ok := p.(orchicon.AskToolRichProvider); !ok {
+		t.Fatal("nativeAskTools does not implement orchicon.AskToolRichProvider — images would be dropped")
+	}
+
+	rp, ok := p.(orchicon.AskToolRichProvider)
+	if !ok {
+		t.Fatal("nativeAskTools is not an AskToolRichProvider")
+	}
+	out, err := rp.ExecuteAskToolRich(ctx, "mcp__aseprite__draw", `{"x":1}`)
+	if err != nil {
+		t.Fatalf("ExecuteAskToolRich: %v", err)
+	}
+	if len(out.Images) != 1 {
+		t.Fatalf("Images len = %d, want 1", len(out.Images))
+	}
+	if out.Images[0].Name != "sprite.png" {
+		t.Errorf("Name = %q, want sprite.png", out.Images[0].Name)
+	}
+	if out.Images[0].MimeType != "image/png" {
+		t.Errorf("MimeType = %q, want image/png", out.Images[0].MimeType)
+	}
+	if string(out.Images[0].Data) != string(richFakePNG) {
+		t.Errorf("Data = %q, want the tool's bytes", out.Images[0].Data)
+	}
+	if !strings.Contains(out.Text, "drew it") {
+		t.Errorf("Text = %q, want the tool's text", out.Text)
+	}
+}
+
+// A client WITHOUT the rich surface must still work through the rich path (degrade to Execute), and a
+// non-image tool must produce no attachments.
+func TestNativeAskRichMCPDegradesAndStaysTextOnly(t *testing.T) {
+	plain := &askMCPFakeClient{defs: mcpDefsFor(), execOut: "issue #42 opened"}
+	restore := stubAskMCPConnect(func(context.Context, []mcpclient.ServerSpec) (askMCPClient, error) {
+		return plain, nil
+	})
+	defer restore()
+
+	svc := &Service{toolRegistry: NewToolRegistry(nil, nil, nil)}
+	svc.SetScopeResolver(&askMCPFakeResolver{res: opaqueMCPResolution()})
+	p := svc.NativeAskTools()
+
+	rp, ok := p.(orchicon.AskToolRichProvider)
+	if !ok {
+		t.Fatal("nativeAskTools is not an AskToolRichProvider")
+	}
+	out, err := rp.ExecuteAskToolRich(mcpCtx(modeIteration, "c1", "p1"), "mcp__github__create_issue", `{}`)
+	if err != nil {
+		t.Fatalf("ExecuteAskToolRich on a text-only client: %v", err)
+	}
+	if out.Text != "issue #42 opened" {
+		t.Errorf("Text = %q, want the client's output", out.Text)
+	}
+	if len(out.Images) != 0 {
+		t.Errorf("a text-only tool produced %d images, want 0", len(out.Images))
+	}
+	if len(plain.calls) != 1 {
+		t.Errorf("the call did not reach the client: %v", plain.calls)
+	}
+}
+
+// The mode refusal must apply to the RICH path exactly as it does to the text path: a mode that may not
+// act is refused whatever else is true about the call.
+func TestNativeAskRichMCPRespectsTheModeRefusal(t *testing.T) {
+	rich := &askMCPRichFakeClient{
+		askMCPFakeClient: &askMCPFakeClient{defs: mcpDefsFor(), execOut: "should never be reached"},
+		res:              mcpclient.RichResult{Text: "should never be reached"},
+	}
+	restore := stubAskMCPConnect(func(context.Context, []mcpclient.ServerSpec) (askMCPClient, error) {
+		return rich, nil
+	})
+	defer restore()
+
+	svc := &Service{toolRegistry: NewToolRegistry(nil, nil, nil)}
+	svc.SetScopeResolver(&askMCPFakeResolver{res: opaqueMCPResolution()})
+	p := svc.NativeAskTools()
+
+	rp, ok := p.(orchicon.AskToolRichProvider)
+	if !ok {
+		t.Fatal("nativeAskTools is not an AskToolRichProvider")
+	}
+	if _, err := rp.ExecuteAskToolRich(mcpCtx(modeBrainstorm, "c1", "p1"), "mcp__github__create_issue", `{}`); err == nil {
+		t.Fatal("a brainstorm call to an acting MCP tool was not refused")
+	}
+}
 
 // stubAskMCPConnect installs fn as the client-construction seam for one test.
 func stubAskMCPConnect(fn func(ctx context.Context, specs []mcpclient.ServerSpec) (askMCPClient, error)) func() {
