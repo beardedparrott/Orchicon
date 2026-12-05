@@ -24,6 +24,28 @@ package orchicon
 //
 // It is checked after every tool round, so the steady state is "the last N calls, plus whatever model
 // text and tool calls have not resolved yet". No pressure gate, no bands, no minimum reclaim.
+//
+// OPTIONAL BATCHING (trigger_tokens, clear_at_least_tokens). The per-round rule above is the default and is
+// unchanged. It has one cost the rule's author could not see from a token count: on a provider with an
+// automatic prefix cache (DeepSeek, OpenAI-style, a local engine such as gufo) rewriting an OLD message
+// invalidates every cached token AFTER it, so a sliding window that stubs one more result each round
+// re-sends the whole window uncached each round. Measured on a local run with keep=50: reuse 97% -> 20% and
+// first-token latency 2 s -> 45 s the round the window filled. The remedy is the one Anthropic documents for
+// its own tool-result clearing: clear RARELY and in one batch, so the rewritten prefix is cached again and
+// reused until the next batch.
+//
+//   - trigger_tokens: an ABSOLUTE token count (not a fraction of the window, so it answers objection 1 above).
+//     Nothing is cleared while the prompt is smaller. The prompt size is measured the way compaction
+//     measures it, input + cache-read tokens of the last request. 0 = no trigger (every round).
+//   - clear_at_least_tokens: skip a clear that would free fewer tokens than this, because breaking the cache
+//     for a small saving costs more than it returns. 0 = no floor.
+//   - exclude_tools: tools whose results are never stubbed. Absent = the memory tools (their results are the
+//     agent's recalled knowledge, not scratch output). [] = exclude nothing.
+//
+// After a batch, the next one waits for the prompt to regrow by max(clear_at_least, trigger/4) over its
+// estimated post-clear size. Without that, a keep window that is itself larger than the trigger would put the
+// policy back to clearing every round. The trigger is therefore where clearing STARTS, not a hard ceiling:
+// stubs accumulate, so the prompt can sit up to that margin above it. Compaction remains the backstop.
 
 import (
 	"context"
@@ -38,19 +60,49 @@ import (
 type contextEditPolicy struct {
 	// KeepToolCalls is how many of the most recent tool results are never touched. 0 disables.
 	KeepToolCalls int
+	// TriggerTokens defers clearing until the prompt reaches this many tokens (0 = clear every round).
+	TriggerTokens int64
+	// ClearAtLeastTokens skips a clear that would free fewer approximate tokens than this (0 = no floor).
+	ClearAtLeastTokens int64
+	// ExcludeTools are tool names whose results are never stubbed.
+	ExcludeTools []string
+}
+
+// approxBytesPerToken converts reclaimed BYTES into an approximate token count for the two gates. It is
+// deliberately coarse: it only decides whether a clear is worth breaking the cache, never what is cleared.
+const approxBytesPerToken = 4
+
+// defaultContextEditExcludeTools are never stubbed unless exclude_tools says otherwise: their results are
+// what the agent RECALLED from durable memory, not scratch output it has already moved on from.
+var defaultContextEditExcludeTools = []string{"memory_search", "memory_read", "memory_list"}
+
+func (p contextEditPolicy) excludeSet() map[string]bool {
+	if len(p.ExcludeTools) == 0 {
+		return nil
+	}
+	m := make(map[string]bool, len(p.ExcludeTools))
+	for _, n := range p.ExcludeTools {
+		m[strings.TrimSpace(n)] = true
+	}
+	return m
 }
 
 // DefaultContextEditPolicy is the built-in policy. 20 is chosen to comfortably cover "the last several
 // rounds of work" — a typical round is 1-4 tool calls — so the agent keeps everything it is actively
 // reasoning about and loses only what it has already moved on from.
 func DefaultContextEditPolicy() contextEditPolicy {
-	return contextEditPolicy{KeepToolCalls: 20}
+	return contextEditPolicy{KeepToolCalls: 20, ExcludeTools: append([]string(nil), defaultContextEditExcludeTools...)}
 }
 
 // contextEditState latches what clearing has done for this session (telemetry + transcript).
 type contextEditState struct {
 	cleared        int
 	reclaimedBytes int
+	// occupancy is the prompt size of the LAST request in tokens (input + cache-read), recorded by the loop
+	// where usage arrives. 0 = not reported yet.
+	occupancy int64
+	// rearmAt is the prompt size the next batch waits for after a batch (see the header). 0 = unarmed.
+	rearmAt int64
 }
 
 // contextEditPolicyFromSettings parses the `context_editing` block out of the merged budget JSON, beside
@@ -72,13 +124,25 @@ func contextEditPolicyFromSettings(budgetJSON []byte) contextEditPolicy {
 		return pol
 	}
 	var ce struct {
-		KeepToolCalls *int `json:"keep_tool_calls"`
+		KeepToolCalls      *int      `json:"keep_tool_calls"`
+		TriggerTokens      *int64    `json:"trigger_tokens"`
+		ClearAtLeastTokens *int64    `json:"clear_at_least_tokens"`
+		ExcludeTools       *[]string `json:"exclude_tools"`
 	}
 	if err := json.Unmarshal(ceRaw, &ce); err != nil {
 		return pol
 	}
 	if ce.KeepToolCalls != nil && *ce.KeepToolCalls > 0 {
 		pol.KeepToolCalls = *ce.KeepToolCalls
+	}
+	if ce.TriggerTokens != nil && *ce.TriggerTokens > 0 {
+		pol.TriggerTokens = *ce.TriggerTokens
+	}
+	if ce.ClearAtLeastTokens != nil && *ce.ClearAtLeastTokens > 0 {
+		pol.ClearAtLeastTokens = *ce.ClearAtLeastTokens
+	}
+	if ce.ExcludeTools != nil { // present (even []) overrides the default; absent keeps it
+		pol.ExcludeTools = append([]string(nil), (*ce.ExcludeTools)...)
 	}
 	return pol
 }
@@ -87,7 +151,10 @@ func contextEditPolicyFromSettings(budgetJSON []byte) contextEditPolicy {
 // the two cannot drift.
 const ContextEditingSettingsDoc = "`context_editing` (nested in the merged budget JSON, beside " +
 	"`context_compaction`): keep_tool_calls (default unset = off). Only the most recent N tool results stay " +
-	"verbatim; older ones are replaced with a stub naming the tool and its arguments."
+	"verbatim; older ones are replaced with a stub naming the tool and its arguments. Optional batching: " +
+	"trigger_tokens (clear only once the prompt reaches this many tokens, then in one batch), " +
+	"clear_at_least_tokens (skip a clear that frees less than this), exclude_tools (never stub these tools; " +
+	"default the memory tools, [] = none). Batching keeps provider prefix caches warm between clears."
 
 // clearedStubPrefix marks a result this file already cleared, so a later pass never double-clears and a
 // test can assert the state exactly.
@@ -153,6 +220,13 @@ func truncateArg(s string) string {
 // The TOOL IDENTITY is read from the matching assistant tool_use in the same history (by call id), because
 // a tool result carries only the id and its output — the name and arguments live on the request.
 func keepRecentToolResults(history []Message, keep int) (cleared int, reclaimedBytes int) {
+	return clearToolResults(history, keep, nil, true)
+}
+
+// clearToolResults is keepRecentToolResults with a tool exclusion list and a dry-run switch. The keep window
+// counts EVERY tool result (excluded ones included); excluded tools are simply skipped when stubbing. With
+// apply=false nothing is modified and the return values say what an apply would have done.
+func clearToolResults(history []Message, keep int, exclude map[string]bool, apply bool) (cleared int, reclaimedBytes int) {
 	if keep <= 0 {
 		return 0, 0
 	}
@@ -196,32 +270,102 @@ func keepRecentToolResults(history []Message, keep int) (cleared int, reclaimedB
 			continue
 		}
 		m := meta[tr.ToolCallID]
+		if exclude[m.name] {
+			continue // never stubbed: recalled knowledge, not scratch output
+		}
 		reclaimedBytes += len(tr.Content)
+		cleared++
+		if !apply {
+			continue
+		}
 		tr.Content = toolResultStub(m.name, m.args)
 		history[r.msg].Content[r.content].ToolResult = tr
-		cleared++
 	}
 	return cleared, reclaimedBytes
 }
 
-// clearConsumedToolResults keeps the last N tool results and stubs the rest. Called after each tool round,
-// so the window holds a bounded number of payloads rather than growing with the session.
-func (s *Session) clearConsumedToolResults(ctx context.Context) {
-	keep := s.cep.KeepToolCalls
-	if keep <= 0 {
-		return
+// overlayTenantContextEditing layers the tenant's typed manifest values over a policy parsed from the budget
+// document. A nil/zero value leaves the document's value alone; the reconciler passes nil for all of them
+// when the worker defines its own context_editing block, so a worker-level value is never overwritten here.
+// exclude is a JSON array of tool names: nil = unset, `[]` = exclude nothing.
+func overlayTenantContextEditing(pol contextEditPolicy, keep *int32, trigger, clearAtLeast *int64, exclude []byte) contextEditPolicy {
+	if keep != nil && *keep > 0 {
+		pol.KeepToolCalls = int(*keep)
 	}
-	cleared, reclaimed := keepRecentToolResults(s.history, keep)
+	if trigger != nil && *trigger > 0 {
+		pol.TriggerTokens = *trigger
+	}
+	if clearAtLeast != nil && *clearAtLeast > 0 {
+		pol.ClearAtLeastTokens = *clearAtLeast
+	}
+	if exclude != nil {
+		var names []string
+		if err := json.Unmarshal(exclude, &names); err == nil {
+			pol.ExcludeTools = names // [] => exclude nothing
+		}
+	}
+	return pol
+}
+
+// applyContextEditing is the whole per-round decision, pure so a test can drive it without a Session: it
+// decides whether this round may rewrite old results and, if so, does it. reason names why nothing happened.
+func applyContextEditing(history []Message, pol contextEditPolicy, st *contextEditState) (cleared, reclaimedBytes int, reason string) {
+	if pol.KeepToolCalls <= 0 {
+		return 0, 0, "disabled"
+	}
+	if pol.TriggerTokens > 0 {
+		switch {
+		case st.occupancy <= 0:
+			return 0, 0, "occupancy_unknown"
+		case st.occupancy < pol.TriggerTokens:
+			return 0, 0, "below_trigger"
+		case st.rearmAt > 0 && st.occupancy < st.rearmAt:
+			return 0, 0, "rearming"
+		}
+	}
+	exclude := pol.excludeSet()
+	if pol.ClearAtLeastTokens > 0 {
+		_, would := clearToolResults(history, pol.KeepToolCalls, exclude, false)
+		if int64(would)/approxBytesPerToken < pol.ClearAtLeastTokens {
+			return 0, 0, "below_clear_at_least"
+		}
+	}
+	cleared, reclaimedBytes = clearToolResults(history, pol.KeepToolCalls, exclude, true)
+	if cleared == 0 {
+		return 0, 0, "nothing_to_clear"
+	}
+	st.cleared += cleared
+	st.reclaimedBytes += reclaimedBytes
+	if pol.TriggerTokens > 0 {
+		// Wait for the prompt to regrow before the next batch, or a keep window larger than the trigger would
+		// clear every round again.
+		regrow := pol.TriggerTokens / 4
+		if pol.ClearAtLeastTokens > regrow {
+			regrow = pol.ClearAtLeastTokens
+		}
+		after := st.occupancy - int64(reclaimedBytes)/approxBytesPerToken
+		if after < 0 {
+			after = 0
+		}
+		st.rearmAt = after + regrow
+	}
+	return cleared, reclaimedBytes, ""
+}
+
+// clearConsumedToolResults applies the policy after each tool round. With no trigger configured this is the
+// original rule: keep the last N tool results and stub the rest.
+func (s *Session) clearConsumedToolResults(ctx context.Context) {
+	cleared, reclaimed, _ := applyContextEditing(s.history, s.cep, &s.ces)
 	if cleared == 0 {
 		return
 	}
-	s.ces.cleared += cleared
-	s.ces.reclaimedBytes += reclaimed
 	s.log.Info("context editing: stubbed old tool results",
 		"execution", s.id, "cleared", cleared, "reclaimed_bytes", reclaimed,
-		"keep", keep, "total_cleared", s.ces.cleared)
+		"keep", s.cep.KeepToolCalls, "trigger_tokens", s.cep.TriggerTokens,
+		"occupancy", s.ces.occupancy, "total_cleared", s.ces.cleared)
 	// Durable record, so a reader (and the recovery seed) can tell deliberate stubbing from lost data.
 	_ = s.transcript.Append(TransContextEdit, map[string]any{
-		"cleared": cleared, "reclaimed_bytes": reclaimed, "keep": keep,
+		"cleared": cleared, "reclaimed_bytes": reclaimed, "keep": s.cep.KeepToolCalls,
+		"trigger_tokens": s.cep.TriggerTokens, "occupancy": s.ces.occupancy,
 	})
 }

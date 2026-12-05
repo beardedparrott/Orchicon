@@ -16,6 +16,8 @@ func TestUpdateSettingsToolRejectsNegativeStallValues(t *testing.T) {
 		{"negative no progress", `{"stall_no_progress_window_seconds":-5}`},
 		{"negative repetition count", `{"stall_repetition_count":-1}`},
 		{"negative context editing", `{"context_editing_keep_tool_calls":-2}`},
+		{"negative context editing trigger", `{"context_editing_trigger_tokens":-1}`},
+		{"negative context editing floor", `{"context_editing_clear_at_least_tokens":-10}`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -51,5 +53,14 @@ func TestUpdateSettingsToolSchemaDocumentsTrueStallSemantics(t *testing.T) {
 	}
 	if _, ok := found.Properties["context_editing_keep_tool_calls"]; !ok {
 		t.Error("update_settings schema missing context_editing_keep_tool_calls property")
+	}
+	for _, prop := range []string{
+		"context_editing_trigger_tokens",
+		"context_editing_clear_at_least_tokens",
+		"context_editing_exclude_tools",
+	} {
+		if _, ok := found.Properties[prop]; !ok {
+			t.Errorf("update_settings schema missing %s property", prop)
+		}
 	}
 }
