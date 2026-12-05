@@ -1,4 +1,4 @@
-h1:IBelP+42s0cFsuT38x8f2NJQ2Qy8bxPxXF/4J4Au60g=
+h1:BQgXUocF0DY/l5GFsqgxAcMXACiK5L/DpnjAagJ+WoU=
 20260712192105_initial_schema.sql h1:Nmt8ON+bI6fpWFAB1ofgseoxZ2Yr19rlBSuSpWYESJU=
 20260712192105_initial_schema_down.sql h1:RDSZVdJtR8DJx9HvT6WrBdEOEoJpM/46JutUdlPs5wU=
 20260712223028_add_outbox.sql h1:+idZYfVIjOHjGIluT5JM5M0dMF6L1+VmeHeGy66DLEI=
@@ -209,3 +209,5 @@ h1:IBelP+42s0cFsuT38x8f2NJQ2Qy8bxPxXF/4J4Au60g=
 20261202000000_work_item_disabled_mcp_servers_down.sql h1:I1A14Hc4YPVK8kn1Lthkil2MpkFqNY9zUhy5+4auHBo=
 20261203000000_ask_stall_windows.sql h1:gJxFCf/yHTvReTFI1VR840sUi5StAtTXVWQqGE1/cgg=
 20261203000000_ask_stall_windows_down.sql h1:wocR5QmS3wwtQ9Wv42cu14wSBh44BNrsnvWDCSmDoCs=
+20261205000000_conversation_disabled_mcp_servers.sql h1:+fn+VT7Jh4CjwVkJCkXpiDRpn4lOmmsx7FsEt8iRCT8=
+20261205000000_conversation_disabled_mcp_servers_down.sql h1:ljFQ0DFWaqRTBJYgqyQrLek10s+3qhLzDQwsHry2uXA=
