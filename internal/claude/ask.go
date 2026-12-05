@@ -1072,6 +1072,10 @@ func (s *askSession) handleLine(ctx context.Context, line []byte) {
 				ArgsJSON:   jsonString(call.input),
 				Output:     tr.Content,
 				IsError:    tr.IsError,
+				// Images the tool produced (a screenshot, a rendered chart) ride the event OUTSIDE Output:
+				// the transcript's Output field is text, and the bytes belong in Media so a client can
+				// persist and display them.
+				Media: tr.Images,
 			})
 		}
 
