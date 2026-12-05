@@ -48,8 +48,11 @@ export function buildNoteText(input: NoteInput): string | null {
     content.length > 0 &&
     content.length <= NOTE_CONTENT_LIMIT &&
     // A binary body (an `.aseprite`, a decoded `.gif`) must not go into a chat
-    // message: it would arrive as mojibake and cost tokens.
-    !/\u0000/.test(content);
+    // message: it would arrive as mojibake and cost tokens. A NUL byte in the
+    // body is the tell. This is a string test rather than a regex literal on
+    // purpose: the `no-control-regex` lint rule rejects a control character
+    // inside a regex, and `includes` is behaviour-identical here.
+    !content.includes("\u0000");
 
   if (!embeddable) return `${header}${text}`.trim() || null;
 
