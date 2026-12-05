@@ -1,12 +1,36 @@
 import { Children, cloneElement, isValidElement, memo, useMemo } from "react";
-import type { ImgHTMLAttributes, ReactElement, ReactNode } from "react";
+import type {
+  AnchorHTMLAttributes,
+  ButtonHTMLAttributes,
+  ImgHTMLAttributes,
+  MouseEvent as ReactMouseEvent,
+  ReactElement,
+  ReactNode,
+} from "react";
 import ReactMarkdown from "react-markdown";
 import remarkEmoji from "remark-emoji";
 import remarkGfm from "remark-gfm";
 import type { Components } from "react-markdown";
 
 import { SearchHighlight } from "@/components/chat/SearchHighlight";
-import { MediaImage, isSafeMediaSrc, mediaUrlTransform, type DesignerMedia } from "@/components/chat/media";
+import {
+  makeMediaUrlTransform,
+  MediaImage,
+  isSafeMediaSrc,
+  mediaUrlTransform,
+  type DesignerMedia,
+} from "@/components/chat/media";
+import {
+  useMarkdownProject,
+  type MarkdownProjectValue,
+} from "@/components/markdownProjectContext";
+import {
+  isInlineImagePath,
+  isSpaRoute,
+  linkTarget,
+  projectPathFromMediaUrl,
+  resolveProjectLink,
+} from "@/lib/projectLinks";
 import { remarkHardBreaks } from "@/lib/remarkHardBreaks";
 import { cn } from "@/lib/utils";
 
@@ -45,8 +69,34 @@ function markChildren(children: ReactNode, query: string): ReactNode {
  */
 export interface MarkdownImageProps extends ImgHTMLAttributes<HTMLImageElement> {
   /** Fired when the operator asks to edit the image. Undefined leaves the lightbox's default
-   *  OPEN_IN_DESIGNER_EVENT behaviour in place (see chat/media.tsx); Task 2.2 wires a listener. */
+   *  OPEN_IN_DESIGNER_EVENT behaviour in place, which `useDesignerAutoOpen` listens for. */
   onOpenInDesigner?: (m: DesignerMedia) => void;
+  /**
+   * The bound project, when this document came from a page that has one. It lets a src the model
+   * WROTE (`monster.jpg`, `file:///proj/art/hero.png`) resolve to the project's media route instead
+   * of being refused, and it makes "Open in Designer" open the PROJECT file — so the Designer's Save
+   * writes back to the real path instead of creating a new one.
+   */
+  project?: MarkdownProjectValue | null;
+}
+
+/**
+ * projectPathForSrc — the project-relative path an <img src> refers to, or null.
+ *
+ * By the time this renderer runs, urlTransform has ALREADY rewritten a resolvable project src into
+ * `/api/v1/projects/{id}/media?path=…`, so the common case is reading the path back out of our own
+ * URL. The second branch is for a src that arrived unresolved (no project id, but a project dir):
+ * it resolves to a path that simply cannot be drawn, and the caller renders the refusal.
+ */
+function projectPathForSrc(
+  src: string | undefined,
+  project: MarkdownProjectValue | null | undefined,
+): string | null {
+  if (!src) return null;
+  const fromMediaUrl = projectPathFromMediaUrl(src);
+  if (fromMediaUrl) return fromMediaUrl;
+  const link = project ? resolveProjectLink(src, project.projectDir) : null;
+  return link && isInlineImagePath(link.path) ? link.path : null;
 }
 
 /**
@@ -62,7 +112,11 @@ export interface MarkdownImageProps extends ImgHTMLAttributes<HTMLImageElement> 
  * model that has been told to inline screenshots will produce `![x](javascript:…)`, `![x](foo.png)`
  * or a `data:text/html` URI. The renderer's job is to draw nothing rather than to fetch something.
  */
-export function MarkdownImage({ src, alt, onOpenInDesigner, ...rest }: MarkdownImageProps) {
+export function MarkdownImage({ src, alt, onOpenInDesigner, project, ...rest }: MarkdownImageProps) {
+  // A src that urlTransform already rewrote into the project media route is safe to draw; what the
+  // project adds is the ACTION. Opening the PROJECT path (not a blob URL) is what makes the
+  // Designer's Save write back to the real file instead of inventing a new one.
+  const projectPath = projectPathForSrc(src, project);
   if (!isSafeMediaSrc(src)) {
     return (
       <span className="text-xs text-muted-foreground" data-testid="markdown-img-refused">
@@ -70,14 +124,141 @@ export function MarkdownImage({ src, alt, onOpenInDesigner, ...rest }: MarkdownI
       </span>
     );
   }
+  const openProjectFile = projectPath
+    ? () => {
+        // The lightbox hands us a DesignerMedia; the project wants a PATH.
+        project!.onOpenInDesigner(projectPath);
+      }
+    : undefined;
   return (
     <MediaImage
       src={src}
       alt={alt ?? ""}
       name={rest.title ?? alt}
-      onOpenInDesigner={onOpenInDesigner}
+      onOpenInDesigner={onOpenInDesigner ?? openProjectFile}
       className="my-1"
     />
+  );
+}
+
+const LINK_CLASS = "text-primary underline underline-offset-2 hover:text-primary/80";
+
+/**
+ * MarkdownLinkProps is the `a` renderer's prop shape, plus the bound project.
+ */
+export interface MarkdownLinkProps extends AnchorHTMLAttributes<HTMLAnchorElement> {
+  project?: MarkdownProjectValue | null;
+}
+
+/**
+ * MarkdownLink is COMPONENTS.a on a page with a project bound.
+ *
+ * THE RULE IT ENFORCES: a link to a file in the operator's project is an ACTION, not a URL. A
+ * `file://…` href handed to a browser is either blocked outright or leaks the operator's directory
+ * layout into a tab that cannot open it, and a relative href resolves against the SPA's route —
+ * `[see src/main.ts](src/main.ts)` in a chat becomes a navigation to `/ask-orchicon/src/main.ts`,
+ * which is a 404 that looks like a bug in the transcript. So a resolvable project link renders as a
+ * BUTTON that opens the file in the right pane, and nothing here ever emits `href="file://…"`.
+ *
+ * WHAT STAYS A REAL ANCHOR: an https/mailto URL (a genuine off-site link, opened in a new tab with
+ * the usual rel), an in-app SPA route (`/work-items/123`, which the router owns), and a bare
+ * `#fragment`.
+ *
+ * WHAT BECOMES PLAIN TEXT: a `file://` URL that names a file OUTSIDE projectDir, or anything
+ * unresolvable. Drawing it as a link would promise an action the client cannot perform, so it renders
+ * as inert text carrying the same label.
+ */
+export function MarkdownLink({ href, children, className, project, onClick, ...rest }: MarkdownLinkProps) {
+  const raw = typeof href === "string" ? href.trim() : "";
+  const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(raw);
+  const isFile = /^file:/i.test(raw);
+
+  // No project bound: fall back to the ordinary anchor, but never let a `file://` href through.
+  if (!project) {
+    if (raw === "" || isFile) {
+      return (
+        <span
+          className={cn("text-muted-foreground", className)}
+          data-testid="markdown-file-link-unavailable"
+          title={raw || undefined}
+        >
+          {children}
+        </span>
+      );
+    }
+    return (
+      <a
+        className={cn(LINK_CLASS, className)}
+        href={href}
+        target={hasScheme ? "_blank" : undefined}
+        rel="noopener noreferrer"
+        {...rest}
+      >
+        {children}
+      </a>
+    );
+  }
+
+  // An off-site URL, a SPA route or a bare fragment is not a file — the router or the browser owns
+  // it. The SPA route has to be tested HERE, before resolveProjectLink: an absolute path outside
+  // projectDir is refused by that resolver (correctly, it is containment), and without this check
+  // `/work-items/123` would come back null and render as inert text instead of a route.
+  const rootDir = project.projectDir.replace(/\/+$/, "");
+  const underProjectDir = rootDir !== "" && raw.startsWith(`${rootDir}/`);
+  if ((hasScheme && !isFile) || raw.startsWith("#") || (isSpaRoute(raw) && !underProjectDir)) {
+    return (
+      <a
+        className={cn(LINK_CLASS, className)}
+        href={href}
+        // Only an off-site SCHEME opens a new tab. A route in this app keeps the operator here,
+        // and a fragment is in-page — both would lose SPA state for nothing.
+        target={hasScheme ? "_blank" : undefined}
+        rel="noopener noreferrer"
+        {...rest}
+      >
+        {children}
+      </a>
+    );
+  }
+
+  const link = resolveProjectLink(raw, project.projectDir);
+  if (!link) {
+    return (
+      <span
+        className={cn("text-muted-foreground", className)}
+        data-testid="markdown-file-link-unavailable"
+        title={raw || undefined}
+      >
+        {children}
+      </span>
+    );
+  }
+
+  const target = linkTarget(link.path);
+  const where = target === "designer" ? "Designer" : "File View";
+  const rangeLabel = link.range ? ` lines ${link.range.start}-${link.range.end}` : "";
+  return (
+    <button
+      // react-markdown hands this renderer ANCHOR props, and an anchor's handlers/`type` do not
+      // line up with a button's (HTMLAnchorElement lacks `disabled`, `form`, …; its `type` is a free
+      // string). The cast is deliberately wide and `type`/`onClick` are re-set afterwards, which is
+      // the whole reason the spread comes first: a BUTTON with no type submits inside a form, and an
+      // anchor-supplied onClick must still run before the in-app action.
+      {...(rest as unknown as ButtonHTMLAttributes<HTMLButtonElement>)}
+      className={cn(LINK_CLASS, "cursor-pointer bg-transparent p-0 text-left", className)}
+      data-testid="markdown-file-link"
+      data-path={link.path}
+      data-target={target}
+      title={`Open ${link.path}${rangeLabel} in ${where}`}
+      type="button"
+      onClick={(e) => {
+        onClick?.(e as unknown as ReactMouseEvent<HTMLAnchorElement>);
+        if (target === "designer") project.onOpenInDesigner(link.path);
+        else project.onOpenFile(link.path, link.range);
+      }}
+    >
+      {children}
+    </button>
   );
 }
 
@@ -89,13 +270,18 @@ export function MarkdownImage({ src, alt, onOpenInDesigner, ...rest }: MarkdownI
  * common case (no search, no Designer callback) hands react-markdown a STABLE reference and a memo
  * that re-renders for a highlight change still cannot rebuild the tree.
  */
-function componentsFor(query: string, onOpenInDesigner?: MarkdownImageProps["onOpenInDesigner"]): Components {
+function componentsFor(
+  query: string,
+  onOpenInDesigner?: MarkdownImageProps["onOpenInDesigner"],
+  project?: MarkdownProjectValue | null,
+): Components {
   const q = query.trim();
-  if (q === "" && !onOpenInDesigner) return COMPONENTS;
+  if (q === "" && !onOpenInDesigner && !project) return COMPONENTS;
   const mark = (children: ReactNode) => markChildren(children, q);
   return {
     ...COMPONENTS,
-    img: (props) => <MarkdownImage {...props} onOpenInDesigner={onOpenInDesigner} />,
+    img: (props) => <MarkdownImage {...props} onOpenInDesigner={onOpenInDesigner} project={project} />,
+    a: (props) => <MarkdownLink {...props} project={project} />,
     // Every element that can HOLD prose. Inline spans (strong/em/a/code) are handled by the recursion
     // above, so only the containers need an entry.
     h1: ({ className, children, ...props }) => (
@@ -188,14 +374,36 @@ const COMPONENTS: Components = {
   td: ({ className, ...props }) => (
     <td className={cn("border-b px-2 py-1", className)} {...props} />
   ),
-  a: ({ className, ...props }) => (
-    <a
-      className={cn("text-primary underline underline-offset-2 hover:text-primary/80", className)}
-      target="_blank"
-      rel="noopener noreferrer"
-      {...props}
-    />
-  ),
+  // THE a RENDERER, for pages with no project bound. It keeps the shared link styling but decides the
+  // target from the href: a `file://` URL or an empty one (which is what defaultUrlTransform leaves
+  // behind for a relative or file: href) is NOT a navigable link — an <a href=""> navigates to the
+  // current route, which reads as "the link did nothing useful" — so it renders as inert text.
+  a: ({ href, children, className, ...props }) => {
+    const raw = typeof href === "string" ? href.trim() : "";
+    if (raw === "" || /^file:/i.test(raw)) {
+      return (
+        <span
+          className={cn("text-muted-foreground", className)}
+          data-testid="markdown-file-link-unavailable"
+          title={raw || undefined}
+        >
+          {children}
+        </span>
+      );
+    }
+    const inApp = isSpaRoute(raw);
+    return (
+      <a
+        className={cn(LINK_CLASS, className)}
+        href={href}
+        target={inApp ? undefined : "_blank"}
+        rel="noopener noreferrer"
+        {...props}
+      >
+        {children}
+      </a>
+    );
+  },
   hr: ({ className, ...props }) => (
     <hr className={cn("my-3 border-muted-foreground/20", className)} {...props} />
   ),
@@ -221,6 +429,8 @@ export const Markdown = memo(function Markdown({
   preserveBreaks = false,
   highlight = "",
   onOpenInDesigner,
+  projectId,
+  projectDir,
 }: {
   children?: string | null;
   className?: string;
@@ -248,8 +458,34 @@ export const Markdown = memo(function Markdown({
    * listening yet (chat/media.tsx). A page that wants a different seam passes its own.
    */
   onOpenInDesigner?: MarkdownImageProps["onOpenInDesigner"];
+  /**
+   * projectId / projectDir OVERRIDE the values from MarkdownProjectContext, for a page that needs a
+   * project different from the one it wrapped itself in. Both are optional: with neither a context nor
+   * props, this component behaves exactly as it always has.
+   */
+  projectId?: string;
+  projectDir?: string;
 }) {
-  const components = useMemo(() => componentsFor(highlight, onOpenInDesigner), [highlight, onOpenInDesigner]);
+  const contextProject = useMarkdownProject();
+  // Props win over context field by field, so a caller can override the id while keeping the
+  // context's callbacks (and vice versa). Null when there is nothing to override with.
+  const project = useMemo<MarkdownProjectValue | null>(() => {
+    const id = projectId ?? contextProject?.projectId ?? "";
+    const dir = projectDir ?? contextProject?.projectDir ?? "";
+    if (!contextProject && id === "") return null;
+    if (!id) return null;
+    const base = contextProject ?? { projectId: id, projectDir: dir, onOpenFile: () => {}, onOpenInDesigner: () => {} };
+    return { ...base, projectId: id, projectDir: dir };
+  }, [projectId, projectDir, contextProject]);
+
+  const components = useMemo(
+    () => componentsFor(highlight, onOpenInDesigner, project),
+    [highlight, onOpenInDesigner, project],
+  );
+  const urlTransform = useMemo(
+    () => (project ? makeMediaUrlTransform(project) : mediaUrlTransform),
+    [project],
+  );
   if (!children) return null;
   const remarkPlugins = preserveBreaks
     ? REMARK_PLUGINS_PRESERVE_BREAKS
@@ -261,7 +497,7 @@ export const Markdown = memo(function Markdown({
       <ReactMarkdown
         components={components}
         remarkPlugins={remarkPlugins}
-        urlTransform={mediaUrlTransform}
+        urlTransform={urlTransform}
       >
         {children}
       </ReactMarkdown>
