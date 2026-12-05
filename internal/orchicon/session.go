@@ -310,10 +310,9 @@ func NewSession(cfg SessionConfig) (*Session, error) {
 		// reconciler leaves the manifest value nil when the worker defines its own context_editing block
 		// (scheduler.resolveContextEditingKeep), so a worker-level value, including 0 = off, is not
 		// overwritten here.
-		s.cep = contextEditPolicyFromSettings(cfg.Manifest.Budgets)
-		if m := cfg.Manifest.ContextEditingKeepToolCalls; m != nil && *m > 0 {
-			s.cep.KeepToolCalls = int(*m)
-		}
+		s.cep = overlayTenantContextEditing(contextEditPolicyFromSettings(cfg.Manifest.Budgets),
+			cfg.Manifest.ContextEditingKeepToolCalls, cfg.Manifest.ContextEditingTriggerTokens,
+			cfg.Manifest.ContextEditingClearAtLeastTokens, cfg.Manifest.ContextEditingExcludeTools)
 		if m := cfg.Manifest.MaxToolOutputBytes; m != nil && *m > 0 {
 			s.maxToolOutputVal = int(*m)
 		}

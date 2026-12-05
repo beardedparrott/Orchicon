@@ -284,6 +284,29 @@ func clearToolResults(history []Message, keep int, exclude map[string]bool, appl
 	return cleared, reclaimedBytes
 }
 
+// overlayTenantContextEditing layers the tenant's typed manifest values over a policy parsed from the budget
+// document. A nil/zero value leaves the document's value alone; the reconciler passes nil for all of them
+// when the worker defines its own context_editing block, so a worker-level value is never overwritten here.
+// exclude is a JSON array of tool names: nil = unset, `[]` = exclude nothing.
+func overlayTenantContextEditing(pol contextEditPolicy, keep *int32, trigger, clearAtLeast *int64, exclude []byte) contextEditPolicy {
+	if keep != nil && *keep > 0 {
+		pol.KeepToolCalls = int(*keep)
+	}
+	if trigger != nil && *trigger > 0 {
+		pol.TriggerTokens = *trigger
+	}
+	if clearAtLeast != nil && *clearAtLeast > 0 {
+		pol.ClearAtLeastTokens = *clearAtLeast
+	}
+	if exclude != nil {
+		var names []string
+		if err := json.Unmarshal(exclude, &names); err == nil {
+			pol.ExcludeTools = names // [] => exclude nothing
+		}
+	}
+	return pol
+}
+
 // applyContextEditing is the whole per-round decision, pure so a test can drive it without a Session: it
 // decides whether this round may rewrite old results and, if so, does it. reason names why nothing happened.
 func applyContextEditing(history []Message, pol contextEditPolicy, st *contextEditState) (cleared, reclaimedBytes int, reason string) {

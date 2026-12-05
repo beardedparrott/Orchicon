@@ -992,6 +992,9 @@ func (r *TaskReconciler) startExecution(ctx context.Context, exec db.ExecutionRo
 	// rehydrate it on read, so a saved value was invisible on the next GetSettings.
 	maxToolOutput := tenantSettingsRow.MaxToolOutputBytes
 	keepToolCalls := resolveContextEditingKeep(tenantSettingsRow.ContextEditingKeepToolCalls, version.BudgetOverrides)
+	ceTrigger, ceClearAtLeast, ceExclude := resolveContextEditingBatching(
+		tenantSettingsRow.ContextEditingTriggerTokens, tenantSettingsRow.ContextEditingClearAtLeastTokens,
+		tenantSettingsRow.ContextEditingExcludeTools, version.BudgetOverrides)
 
 	manifest := ExecutionManifest{
 		DisabledMCPServers:           task.DisabledMCPServerList(),
@@ -1027,6 +1030,10 @@ func (r *TaskReconciler) startExecution(ctx context.Context, exec db.ExecutionRo
 		StallToolHangSeconds:         stallToolHang,
 		MaxToolOutputBytes:           maxToolOutput,
 		ContextEditingKeepToolCalls:  keepToolCalls,
+
+		ContextEditingTriggerTokens:      ceTrigger,
+		ContextEditingClearAtLeastTokens: ceClearAtLeast,
+		ContextEditingExcludeTools:       ceExclude,
 	}
 	if r.dispatcher == nil {
 		err := fmt.Errorf("no adapter dispatcher configured — the server must register at least one adapter bridge")
@@ -2454,6 +2461,15 @@ func resolveContextEditingKeep(tenantColumn *int32, workerOverride []byte) *int3
 		return nil
 	}
 	return tenantColumn
+}
+
+// resolveContextEditingBatching is resolveContextEditingKeep for the batching knobs: the tenant columns
+// travel in the manifest unless the worker defines its own context_editing block, which replaces the tenant's.
+func resolveContextEditingBatching(trigger, clearAtLeast *int64, exclude []byte, workerOverride []byte) (*int64, *int64, []byte) {
+	if workerDefinesContextEditing(workerOverride) {
+		return nil, nil, nil
+	}
+	return trigger, clearAtLeast, exclude
 }
 
 // workerDefinesContextEditing reports whether a worker's budget_overrides carries a context_editing block.

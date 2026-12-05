@@ -237,3 +237,45 @@ func TestWorkerOverrideDocumentsDriveThePolicy(t *testing.T) {
 		t.Errorf("at the trigger the stale batch (40-20) clears at once, got %d", cleared)
 	}
 }
+
+func TestOverlayTenantContextEditing(t *testing.T) {
+	i32 := func(v int32) *int32 { return &v }
+	i64 := func(v int64) *int64 { return &v }
+	doc := contextEditPolicyFromSettings([]byte(`{"context_editing":{"keep_tool_calls":10,"trigger_tokens":50000}}`))
+
+	// Tenant typed values override the document's, field by field.
+	got := overlayTenantContextEditing(doc, i32(50), i64(120000), i64(8000), []byte(`["memory_search","read_file"]`))
+	if got.KeepToolCalls != 50 || got.TriggerTokens != 120000 || got.ClearAtLeastTokens != 8000 {
+		t.Errorf("tenant values must overlay the document: %+v", got)
+	}
+	if len(got.ExcludeTools) != 2 || got.ExcludeTools[1] != "read_file" {
+		t.Errorf("exclude_tools not overlaid: %v", got.ExcludeTools)
+	}
+
+	// Nothing from the tenant (what the reconciler passes when the worker defines its own block): the
+	// document stands, including its default exclude list.
+	kept := overlayTenantContextEditing(doc, nil, nil, nil, nil)
+	if kept.KeepToolCalls != 10 || kept.TriggerTokens != 50000 {
+		t.Errorf("nil tenant values must leave the document alone: %+v", kept)
+	}
+	if len(kept.ExcludeTools) != len(defaultContextEditExcludeTools) {
+		t.Errorf("unset exclude_tools must keep the default memory tools: %v", kept.ExcludeTools)
+	}
+
+	// Zero does not override (0 = unset for the numeric knobs).
+	zero := overlayTenantContextEditing(doc, i32(0), i64(0), i64(0), nil)
+	if zero.KeepToolCalls != 10 || zero.TriggerTokens != 50000 {
+		t.Errorf("zero tenant values must not override: %+v", zero)
+	}
+
+	// An explicit empty array means exclude nothing, which is different from unset.
+	none := overlayTenantContextEditing(doc, nil, nil, nil, []byte(`[]`))
+	if len(none.ExcludeTools) != 0 {
+		t.Errorf("exclude_tools [] must exclude nothing, got %v", none.ExcludeTools)
+	}
+	// Garbage in the column must not clobber a good policy.
+	bad := overlayTenantContextEditing(doc, nil, nil, nil, []byte(`not json`))
+	if len(bad.ExcludeTools) != len(defaultContextEditExcludeTools) {
+		t.Errorf("an unparseable exclude_tools must be ignored, got %v", bad.ExcludeTools)
+	}
+}

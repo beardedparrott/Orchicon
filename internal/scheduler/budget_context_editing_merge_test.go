@@ -66,3 +66,23 @@ func TestWorkerContextEditingBeatsTheTenantColumn(t *testing.T) {
 		t.Errorf("no tenant column and no worker block must stay unset, got %v", *got)
 	}
 }
+
+func TestResolveContextEditingBatching(t *testing.T) {
+	trig, floor := int64(120000), int64(8000)
+	excl := []byte(`["memory_search"]`)
+
+	// No worker block: the tenant columns travel.
+	for _, worker := range []string{``, `{}`, `{"tool_call_count":50}`, `not json`} {
+		gt, gf, ge := resolveContextEditingBatching(&trig, &floor, excl, []byte(worker))
+		if gt == nil || *gt != trig || gf == nil || *gf != floor || string(ge) != string(excl) {
+			t.Errorf("worker %q: tenant values must pass through, got %v %v %q", worker, gt, gf, ge)
+		}
+	}
+	// A worker that defines its own block replaces the tenant's entirely: nothing from the tenant travels.
+	for _, worker := range []string{`{"context_editing":{"keep_tool_calls":0}}`, `{"context_editing":{"keep_tool_calls":20,"trigger_tokens":1}}`} {
+		gt, gf, ge := resolveContextEditingBatching(&trig, &floor, excl, []byte(worker))
+		if gt != nil || gf != nil || ge != nil {
+			t.Errorf("worker %q defines the block, so no tenant value may travel, got %v %v %q", worker, gt, gf, ge)
+		}
+	}
+}

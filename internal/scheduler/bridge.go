@@ -77,6 +77,13 @@ type ExecutionManifest struct {
 	// stubbed. nil/0 = disabled. Resolved from the tenant COLUMN, so the operator's Settings value and the
 	// adapters cannot disagree.
 	ContextEditingKeepToolCalls *int32
+	// The context-editing batching knobs, resolved from the tenant COLUMNS like keep_tool_calls (and left nil
+	// when the worker defines its own context_editing block, which replaces the tenant's entirely).
+	// TriggerTokens / ClearAtLeastTokens nil or 0 = unset. ExcludeTools is a JSON array of tool names:
+	// nil = unset (the memory tools), [] = exclude nothing.
+	ContextEditingTriggerTokens      *int64
+	ContextEditingClearAtLeastTokens *int64
+	ContextEditingExcludeTools       []byte
 
 	// SequenceContinue (opt-in, DEFAULT OFF) marks this execution as part of a sequence chain.
 	SequenceContinue      bool
