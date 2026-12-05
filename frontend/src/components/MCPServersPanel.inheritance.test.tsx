@@ -23,8 +23,16 @@ describe("MCPServersPanel inheritance (child 7, AC 6)", () => {
   });
 
   it("shows it only when inheritedFrom is set, and never at the project root", () => {
-    expect(src).toContain("inheritedFrom && scope.kind !== \"project\"");
-    expect(src).toMatch(/\{inheritedFrom && scope\.kind !== "project" && \(/);
+    // TWO blocks now, not one condition: at a CONVERSATION scope the inherited rows carry the per-conversation
+    // on/off switches (ConversationMCPToggles), while at a worker version there is no conversation to write a
+    // denylist to, so the read-only rendering stays. The invariant this test protects is unchanged: neither
+    // block may render at the project root.
+    expect(src).toContain("inheritedFrom && scope.kind === \"conversation\"");
+    expect(src).toContain("inheritedFrom && scope.kind === \"workerVersion\"");
+    expect(src).toMatch(/\{inheritedFrom && scope\.kind === "conversation" && \(\s*<ConversationMCPToggles/);
+    expect(src).toMatch(/\{inheritedFrom && scope\.kind === "workerVersion" && \(\s*<InheritedServers/);
+    // Neither block is a bare `inheritedFrom &&` — that would render at the project root.
+    expect(src).not.toMatch(/inheritedFrom && scope\.kind !== "project"/);
   });
 
   it("the owner filter IS the inheritance query — no client-side union", () => {
