@@ -1119,6 +1119,9 @@ func (s *Service) startConversationTurnOpts(ctx context.Context, tenantID, convI
 		// Partial-reply mirror: the collector's onPartial callbacks feed a throttled flusher that upserts
 		// the running turn's collected text/reasoning AND live tool ledger under the ACKED assistant.
 		turnLedger := newToolLedger()
+		// turnMedia lives next to the ledger for the same reason: both are the turn's side-channel records,
+		// both are written by the drain loop, and both are snapshotted onto the assistant row.
+		turnMedia := newTurnMedia()
 		partialMu := &sync.Mutex{}
 		partialDirty := false
 		var partialText string
@@ -1137,7 +1140,7 @@ func (s *Service) startConversationTurnOpts(ctx context.Context, tenantID, convI
 				}
 				partialMu.Unlock()
 				if dirty {
-					s.upsertPartialMessage(partialCtx, tenantID, convID, assistantID, modelRef, text, rsn, turnLedger)
+					s.upsertPartialMessage(partialCtx, tenantID, convID, assistantID, modelRef, text, rsn, turnLedger, turnMedia)
 					continue
 				}
 				select {
@@ -1178,8 +1181,9 @@ func (s *Service) startConversationTurnOpts(ctx context.Context, tenantID, convI
 					NudgeMax:             settings.StallNudgeMax,
 					NudgeReplyWindowSecs: settings.StallNudgeReplyWindowSeconds,
 				},
-				onPartial:              onPartial,
-				ledger:                 turnLedger,
+				onPartial: onPartial,
+				ledger:    turnLedger,
+				media:     turnMedia,
 			})
 			// Drain the partial mirror before finalizing: stop the flusher, wait for any in-flight write, then
 			// write whatever is still dirty so the finalize below is the LAST write to the row.
@@ -1190,7 +1194,7 @@ func (s *Service) startConversationTurnOpts(ctx context.Context, tenantID, convI
 			pText, pReasoning := partialText, append([]string(nil), partialReasoning...)
 			partialMu.Unlock()
 			if dirty {
-				s.upsertPartialMessage(detached, tenantID, convID, assistantID, modelRef, pText, pReasoning, turnLedger)
+				s.upsertPartialMessage(detached, tenantID, convID, assistantID, modelRef, pText, pReasoning, turnLedger, turnMedia)
 			}
 			// The terminal ledger snapshot travels with the finalize: the collector owns the pointer, so read
 			// the final state from it (every finalize path below persists text + reasoning + tools atomically.
@@ -1200,16 +1204,16 @@ func (s *Service) startConversationTurnOpts(ctx context.Context, tenantID, convI
 				switch {
 				case errors.Is(terr, errTurnSuperseded):
 					if content := strings.TrimSpace(reply); content != "" {
-						s.persistConversationReply(detached, tenantID, convID, assistantID, modelRef, content, sid, "", false, reasoning, finalLedger)
+						s.persistConversationReply(detached, tenantID, convID, assistantID, modelRef, content, sid, "", false, reasoning, finalLedger, turnMedia)
 					} else if finalLedger.hasCalls() {
 						// The turn was interrupted between a tool call and its result: nothing arrived as text, but the
 						// partial mirror already wrote the row.
-						s.persistConversationReply(detached, tenantID, convID, assistantID, modelRef, "", sid, "", false, reasoning, finalLedger)
+						s.persistConversationReply(detached, tenantID, convID, assistantID, modelRef, "", sid, "", false, reasoning, finalLedger, turnMedia)
 					}
 				case errors.Is(terr, errUserStop):
 					// KEEP THE PARTIAL TEXT. stopped=true marks this as a deliberate stop rather than a
 					// failure, so the transcript keeps the text instead of being replaced by an error shell.
-					s.persistConversationReply(detached, tenantID, convID, assistantID, modelRef, strings.TrimSpace(reply), sid, "Turn stopped by the user.", true, reasoning, finalLedger)
+					s.persistConversationReply(detached, tenantID, convID, assistantID, modelRef, strings.TrimSpace(reply), sid, "Turn stopped by the user.", true, reasoning, finalLedger, turnMedia)
 				default:
 					errText := terr.Error()
 					// Surface the failure verbatim on the stream (the TUI dock notice) as well as in the persisted
@@ -1223,10 +1227,10 @@ func (s *Service) startConversationTurnOpts(ctx context.Context, tenantID, convI
 						s.persistConversationSessionID(detached, tenantID, convID, "")
 					}
 					// KEEP WHAT THE TURN PRODUCED.
-					s.persistConversationReply(detached, tenantID, convID, assistantID, modelRef, strings.TrimSpace(reply), sid, errText, false, reasoning, finalLedger)
+					s.persistConversationReply(detached, tenantID, convID, assistantID, modelRef, strings.TrimSpace(reply), sid, errText, false, reasoning, finalLedger, turnMedia)
 				}
 			} else {
-				s.persistConversationReply(detached, tenantID, convID, assistantID, modelRef, strings.TrimSpace(reply), sid, "", false, reasoning, finalLedger)
+				s.persistConversationReply(detached, tenantID, convID, assistantID, modelRef, strings.TrimSpace(reply), sid, "", false, reasoning, finalLedger, turnMedia)
 			}
 			// AN INJECTED MESSAGE THIS ADAPTER COULD NOT QUEUE IS ANSWERED HERE.
 			if terr == nil {
@@ -1240,7 +1244,7 @@ func (s *Service) startConversationTurnOpts(ctx context.Context, tenantID, convI
 		releaseTurn()
 		s.hubs.remove(convID)
 		s.persistConversationReply(detached, tenantID, convID, assistantID, modelRef, "", conv.SessionID,
-			"Ask Orchicon is temporarily unavailable — the opencode serve is starting. Please try again in a moment.", false, []string{}, nil)
+			"Ask Orchicon is temporarily unavailable — the opencode serve is starting. Please try again in a moment.", false, []string{}, nil, nil)
 		close(streamEventCh)
 	}
 
@@ -1555,6 +1559,9 @@ type turnCollectOpts struct {
 	// ledger is the turn's live tool ledger: tool starts/resolutions recorded by the drain loop as they
 	// happen.
 	ledger *toolLedger
+	// media is the turn's image accumulator: the drain loop stores a tool's images to the blob store as
+	// they arrive, and the persisted assistant row carries the resulting attachment REFERENCES (D11/D12).
+	media *turnMedia
 	// consent is the per-turn consent handle (the decision path + the pending-ask registry + the client
 	// wake-up channel), shared across the turn's re-attach attempts.
 	consent *consentTurn
@@ -2200,6 +2207,10 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 					continue
 				}
 				c.ledger.recordToolResolution(evt.ToolName, evt.ArgsJSON, evt.Output, evt.IsError)
+				// STORE THE TURN'S IMAGES NOW (D11): the partial mirror snapshots them, so a client that lost
+				// the live stream still gets the attachment reference, and the terminal write carries the same
+				// list. WithoutCancel: the turn may be settling while this lands.
+				s.storeTurnMedia(context.WithoutCancel(ctx), c.tenantID, c.convID, c.assistantMsgID, c.media, evt.Media)
 				endedOnTool, lastTool = true, evt.ToolName
 				// This event is the ONLY resolution signal the native adapter sends — there is no
 				// LegacyEventFromBus "tool_use" part on this transport.
@@ -2214,6 +2225,11 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 				}
 				monitor.observe(evt.Type, evt.Part)
 				progress()
+				// A completed file part is the opencode surface for a produced artifact; its images are
+				// stored here for the same reason as a tool_result's.
+				if len(evt.Media) > 0 {
+					s.storeTurnMedia(context.WithoutCancel(ctx), c.tenantID, c.convID, c.assistantMsgID, c.media, evt.Media)
+				}
 				// Diff pipeline (AC 1): completed mutating tool_use parts on an Ask turn ledger file edits from
 				// real file-state snapshots — owner_kind ask_conversation, same ground truth executions record.
 				if evt.Type == "tool_use" {
@@ -2368,7 +2384,7 @@ func toTurnInt64(v any) int64 {
 
 // persistConversationReply persists the collected assistant message for a turn under the acked
 // message id and bumps the conversation timestamp.
-func (s *Service) persistConversationReply(ctx context.Context, tenantID, convID, assistantMsgID, modelRef, content, sid, errText string, stopped bool, reasoning []string, ledger *toolLedger) {
+func (s *Service) persistConversationReply(ctx context.Context, tenantID, convID, assistantMsgID, modelRef, content, sid, errText string, stopped bool, reasoning []string, ledger *toolLedger, media *turnMedia) {
 	if s.pool == nil {
 		return
 	}
@@ -2415,7 +2431,7 @@ func (s *Service) persistConversationReply(ctx context.Context, tenantID, convID
 		Content:        content,
 		ToolCalls:      ledgerCalls,
 		ToolResults:    ledgerResults,
-		Attachments:    []byte("[]"),
+		Attachments:    media.snapshotJSON(),
 		Metadata:       metaJSON,
 		Reasoning:      reasoning,
 	}
@@ -2434,7 +2450,7 @@ func (s *Service) persistConversationReply(ctx context.Context, tenantID, convID
 
 // upsertPartialMessage writes the running turn's partial reply under the acked assistant message id
 // (best-effort, its own tiny tenant tx so the collector's hot loop never blocks on the DB).
-func (s *Service) upsertPartialMessage(ctx context.Context, tenantID, convID, assistantMsgID, modelRef, content string, reasoning []string, ledger *toolLedger) {
+func (s *Service) upsertPartialMessage(ctx context.Context, tenantID, convID, assistantMsgID, modelRef, content string, reasoning []string, ledger *toolLedger, media *turnMedia) {
 	if s.pool == nil {
 		return
 	}
@@ -2454,7 +2470,7 @@ func (s *Service) upsertPartialMessage(ctx context.Context, tenantID, convID, as
 		Content:        content,
 		ToolCalls:      ledgerCalls,
 		ToolResults:    ledgerResults,
-		Attachments:    []byte("[]"),
+		Attachments:    media.snapshotJSON(),
 		Metadata:       metaJSON,
 		Reasoning:      reasoning,
 	}); err != nil {

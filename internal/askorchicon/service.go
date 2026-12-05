@@ -1227,9 +1227,14 @@ func messageRowToProto(r db.MessageRow) *apiv1.ChatMessage {
 		Reasoning:      r.Reasoning,
 		ToolCalls:      toolCallsFromJSON(r.ToolCalls),
 		ToolResults:    toolResultsFromJSON(r.ToolResults),
-		Metadata:       meta,
-		CreatedAt:      timestamppb.New(r.CreatedAt),
-		Injected:       injected,
+		// Attachments are the images a turn produced, stored as blob refs by turn_media.go. Surfacing them
+		// here is part of the SERVER-SIDE contract: the proto field already existed and was always empty,
+		// which is why no client could show a produced picture. RENDERING them (web/TUI/desktop inline,
+		// Designer auto-open) is Feature 2 — the field, not the pixels, is what this change owns.
+		Attachments: attachmentsFromJSON(r.Attachments),
+		Metadata:    meta,
+		CreatedAt:   timestamppb.New(r.CreatedAt),
+		Injected:    injected,
 	}
 }
 
