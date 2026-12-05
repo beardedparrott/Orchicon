@@ -44,7 +44,8 @@ func blobTestServer(t *testing.T) (*http.ServeMux, blobstore.Store) {
 		t.Fatalf("NewLocalStore: %v", err)
 	}
 	mux := http.NewServeMux()
-	mux.Handle("GET /api/v1/blobs/{ref...}", newBlobHandler(store, slog.New(slog.DiscardHandler)))
+	// Method-less mount, mirroring production (the handler refuses non-GET with 405 itself).
+	mux.Handle("/api/v1/blobs/{ref...}", newBlobHandler(store, slog.New(slog.DiscardHandler)))
 	return mux, store
 }
 

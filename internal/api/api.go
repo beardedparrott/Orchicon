@@ -154,8 +154,12 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 	// checks project:read, the blob handler authorizes on the tenant prefix of the ref.
 	// TUI-EXCLUDED BY DESIGN: neither endpoint is wired into the TUI; a terminal cannot render or
 	// edit sprites/SVG/HTML, which is what these two exist for.
-	mux.Handle("GET /api/v1/projects/{id}/media", projSvc.MediaHandler())
-	mux.Handle("GET /api/v1/blobs/{ref...}", newBlobHandler(deps.BlobStore, deps.Log))
+	// Mounted WITHOUT a method qualifier: both handlers refuse non-GET with 405 themselves, and the
+	// desktop shell's route guard (TestProxyCoversEveryPlaneRoute) matches mount patterns against
+	// PATH prefixes — a "GET /api/v1/..." pattern could never match a real request path, so a
+	// method-qualified mount here would be a route the shell can never proxy.
+	mux.Handle("/api/v1/projects/{id}/media", projSvc.MediaHandler())
+	mux.Handle("/api/v1/blobs/{ref...}", newBlobHandler(deps.BlobStore, deps.Log))
 
 	// CategoryService (first-class categories).
 	catSvc := category.New(deps.Pool, deps.Log)
