@@ -235,6 +235,9 @@ func settingsRowToProto(r *db.TenantSettingsRow) *apiv1.TenantSettings {
 		StallAskToolWedgeSeconds:         r.StallAskToolWedgeSeconds,
 		MaxToolOutputBytes:               r.MaxToolOutputBytes,
 		ContextEditingKeepToolCalls:      r.ContextEditingKeepToolCalls,
+		ContextEditingTriggerTokens:      r.ContextEditingTriggerTokens,
+		ContextEditingClearAtLeastTokens: r.ContextEditingClearAtLeastTokens,
+		ContextEditingExcludeTools:       excludeToolsToProto(r.ContextEditingExcludeTools),
 		DefaultBudgetOverrides:           string(r.BudgetJSON()),
 		ExecutionReapGraceSeconds:        r.ExecutionReapGraceSeconds,
 		ExecutionReapConsecutiveFailures: r.ExecutionReapConsecutiveFailures,
@@ -320,6 +323,15 @@ func mergeStallSettingsFromCurrent(inRow *db.TenantSettingsRow, want *apiv1.Tena
 		if !clear["context_editing_keep_tool_calls"] {
 			inRow.ContextEditingKeepToolCalls = cur.ContextEditingKeepToolCalls
 		}
+		if !clear["context_editing_trigger_tokens"] {
+			inRow.ContextEditingTriggerTokens = cur.ContextEditingTriggerTokens
+		}
+		if !clear["context_editing_clear_at_least_tokens"] {
+			inRow.ContextEditingClearAtLeastTokens = cur.ContextEditingClearAtLeastTokens
+		}
+		if !clear["context_editing_exclude_tools"] {
+			inRow.ContextEditingExcludeTools = cur.ContextEditingExcludeTools
+		}
 		if !clear["execution_retention_keep"] {
 			inRow.ExecutionRetentionKeep = cur.ExecutionRetentionKeep
 		}
@@ -363,6 +375,15 @@ func mergeStallSettingsFromCurrent(inRow *db.TenantSettingsRow, want *apiv1.Tena
 	}
 	if want.ContextEditingKeepToolCalls == nil && !clear["context_editing_keep_tool_calls"] {
 		inRow.ContextEditingKeepToolCalls = cur.ContextEditingKeepToolCalls
+	}
+	if want.ContextEditingTriggerTokens == nil && !clear["context_editing_trigger_tokens"] {
+		inRow.ContextEditingTriggerTokens = cur.ContextEditingTriggerTokens
+	}
+	if want.ContextEditingClearAtLeastTokens == nil && !clear["context_editing_clear_at_least_tokens"] {
+		inRow.ContextEditingClearAtLeastTokens = cur.ContextEditingClearAtLeastTokens
+	}
+	if want.ContextEditingExcludeTools == nil && !clear["context_editing_exclude_tools"] {
+		inRow.ContextEditingExcludeTools = cur.ContextEditingExcludeTools
 	}
 	if want.ExecutionRetentionKeep == nil && !clear["execution_retention_keep"] {
 		inRow.ExecutionRetentionKeep = cur.ExecutionRetentionKeep
@@ -420,6 +441,9 @@ func settingsProtoToRow(s *apiv1.TenantSettings) db.TenantSettingsRow {
 		StallAskToolWedgeSeconds:         s.StallAskToolWedgeSeconds,
 		MaxToolOutputBytes:               s.MaxToolOutputBytes,
 		ContextEditingKeepToolCalls:      s.ContextEditingKeepToolCalls,
+		ContextEditingTriggerTokens:      s.ContextEditingTriggerTokens,
+		ContextEditingClearAtLeastTokens: s.ContextEditingClearAtLeastTokens,
+		ContextEditingExcludeTools:       excludeToolsFromProto(s.ContextEditingExcludeTools),
 		DefaultBudgetOverrides:           []byte(budget),
 		ExecutionReapGraceSeconds:        s.ExecutionReapGraceSeconds,
 		ExecutionReapConsecutiveFailures: s.ExecutionReapConsecutiveFailures,
@@ -558,6 +582,8 @@ func validateStallSettings(ts *apiv1.TenantSettings) error {
 		{"stall_ask_no_tool_window_seconds", ts.StallAskNoToolWindowSeconds},
 		{"stall_ask_tool_wedge_seconds", ts.StallAskToolWedgeSeconds},
 		{"max_tool_output_bytes", ts.MaxToolOutputBytes},
+		{"context_editing_trigger_tokens", ts.ContextEditingTriggerTokens},
+		{"context_editing_clear_at_least_tokens", ts.ContextEditingClearAtLeastTokens},
 	}
 	for _, f := range seconds {
 		if f.v != nil && *f.v < 0 {
@@ -615,4 +641,34 @@ func validateSessionTTLs(accessTTL, refreshTTL int64) error {
 		return fmt.Errorf("session: refresh token TTL must exceed access token TTL")
 	}
 	return nil
+}
+
+// excludeToolsToProto turns the stored jsonb array into the API message. nil (NULL = unset) stays nil, so
+// "unset" and "an empty list" remain distinguishable on the wire.
+func excludeToolsToProto(raw []byte) *apiv1.ToolNameList {
+	if raw == nil {
+		return nil
+	}
+	var names []string
+	if err := json.Unmarshal(raw, &names); err != nil {
+		return nil
+	}
+	return &apiv1.ToolNameList{Names: names}
+}
+
+// excludeToolsFromProto is the inverse. nil (unset) -> nil (NULL); an empty list -> "[]", never NULL,
+// because "exclude nothing" and "use the default memory tools" behave differently.
+func excludeToolsFromProto(l *apiv1.ToolNameList) []byte {
+	if l == nil {
+		return nil
+	}
+	names := l.GetNames()
+	if len(names) == 0 {
+		return []byte("[]")
+	}
+	b, err := json.Marshal(names)
+	if err != nil {
+		return nil
+	}
+	return b
 }

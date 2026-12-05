@@ -131,6 +131,36 @@ export class TenantSettings extends Message<TenantSettings> {
   contextEditingKeepToolCalls?: number;
 
   /**
+   * --- Context editing, batched ---
+   * Clearing one more old result every tool round rewrites an OLD message each round, which invalidates a
+   * provider's prefix cache from that message on (a local engine or an automatic-cache API then re-reads
+   * the whole window uncached each round). Batching clears rarely and in one go instead.
+   *
+   * Clear only once the prompt reaches this many tokens (absolute, input + cache-read), then clear the whole
+   * stale batch at once. Blank/0 = clear every tool round (the original behaviour).
+   *
+   * @generated from field: optional int64 context_editing_trigger_tokens = 47;
+   */
+  contextEditingTriggerTokens?: bigint;
+
+  /**
+   * Skip a clear that would free fewer approximate tokens than this, because breaking the cache for a small
+   * saving costs more than it returns. Blank/0 = no floor.
+   *
+   * @generated from field: optional int64 context_editing_clear_at_least_tokens = 48;
+   */
+  contextEditingClearAtLeastTokens?: bigint;
+
+  /**
+   * Tools whose results are never cleared. UNSET = the memory tools (memory_search, memory_read,
+   * memory_list); present with no names = clear every tool's results. A message, not `repeated`, because
+   * proto3 cannot tell an unset list from an empty one and the two behave differently.
+   *
+   * @generated from field: optional orchicon.api.v1.ToolNameList context_editing_exclude_tools = 49;
+   */
+  contextEditingExcludeTools?: ToolNameList;
+
+  /**
    * The per-tool-result cap in BYTES: how much of one tool's output stays in model context. The single
    * largest lever on per-turn cost, since every byte kept is re-sent on every later turn. Oversized output
    * is truncated head+tail and the full payload offloaded to .orchicon/outputs/<execution>/.
@@ -413,6 +443,9 @@ export class TenantSettings extends Message<TenantSettings> {
     { no: 33, name: "stall_nudge_cooldown_seconds", kind: "scalar", T: 3 /* ScalarType.INT64 */, opt: true },
     { no: 34, name: "stall_tool_hang_seconds", kind: "scalar", T: 3 /* ScalarType.INT64 */, opt: true },
     { no: 44, name: "context_editing_keep_tool_calls", kind: "scalar", T: 5 /* ScalarType.INT32 */, opt: true },
+    { no: 47, name: "context_editing_trigger_tokens", kind: "scalar", T: 3 /* ScalarType.INT64 */, opt: true },
+    { no: 48, name: "context_editing_clear_at_least_tokens", kind: "scalar", T: 3 /* ScalarType.INT64 */, opt: true },
+    { no: 49, name: "context_editing_exclude_tools", kind: "message", T: ToolNameList, opt: true },
     { no: 43, name: "max_tool_output_bytes", kind: "scalar", T: 3 /* ScalarType.INT64 */, opt: true },
     { no: 15, name: "execution_reap_grace_seconds", kind: "scalar", T: 3 /* ScalarType.INT64 */ },
     { no: 16, name: "execution_reap_consecutive_failures", kind: "scalar", T: 5 /* ScalarType.INT32 */ },
@@ -456,6 +489,46 @@ export class TenantSettings extends Message<TenantSettings> {
 
   static equals(a: TenantSettings | PlainMessage<TenantSettings> | undefined, b: TenantSettings | PlainMessage<TenantSettings> | undefined): boolean {
     return proto3.util.equals(TenantSettings, a, b);
+  }
+}
+
+/**
+ * ToolNameList wraps a list of tool names so "unset" and "empty" can be told apart (message fields have
+ * presence; a bare repeated field does not).
+ *
+ * @generated from message orchicon.api.v1.ToolNameList
+ */
+export class ToolNameList extends Message<ToolNameList> {
+  /**
+   * @generated from field: repeated string names = 1;
+   */
+  names: string[] = [];
+
+  constructor(data?: PartialMessage<ToolNameList>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.ToolNameList";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "names", kind: "scalar", T: 9 /* ScalarType.STRING */, repeated: true },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): ToolNameList {
+    return new ToolNameList().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): ToolNameList {
+    return new ToolNameList().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): ToolNameList {
+    return new ToolNameList().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: ToolNameList | PlainMessage<ToolNameList> | undefined, b: ToolNameList | PlainMessage<ToolNameList> | undefined): boolean {
+    return proto3.util.equals(ToolNameList, a, b);
   }
 }
 
