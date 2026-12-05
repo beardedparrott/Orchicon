@@ -1,4 +1,13 @@
 export { CopyButton } from "./CopyButton";
+export {
+  AttachmentList,
+  MediaImage,
+  MediaLightbox,
+  OPEN_IN_DESIGNER_EVENT,
+  openInDesigner,
+  type DesignerMedia,
+  type ToolMedia,
+} from "./media";
 export { UserBubble } from "./UserBubble";
 export { AssistantBubble } from "./AssistantBubble";
 export { ToolCard } from "./ToolCard";

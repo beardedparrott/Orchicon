@@ -3844,6 +3844,7 @@ const MessageBubble = memo(function MessageBubble({
                 label="Orchicon"
                 highlight={highlight}
                 at={atOverride}
+                attachments={message.attachments}
               />
             </div>
           ) : null}
@@ -3916,11 +3917,17 @@ const MessageBubble = memo(function MessageBubble({
         // this call never passed it, so the model's replies were the only blocks in the transcript with no
         // time on them. `createdAt` is the SERVER's instant for the row, so a reloaded transcript and a live
         // one agree; a row with none omits it rather than claiming epoch 0.
+        //
+        // THE ROW'S ATTACHMENTS come with the reply they belong to. Today `attachments` is always
+        // empty — Feature 1 (the media endpoints that fill `ChatMessage.attachments`) is not on this
+        // branch — so passing it is inert rather than broken, and the tiles appear the moment the
+        // server populates the field.
         <AssistantBubble
           text={message.content}
           label="Orchicon"
           highlight={highlight}
           at={atOverride}
+          attachments={message.attachments}
         />
       )}
       {/* A STOPPED TURN SAYS SO, beside the reply it kept. The text above is the turn's real output up

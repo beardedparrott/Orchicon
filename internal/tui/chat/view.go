@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
+	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
 	"github.com/beardedparrott/orchicon/internal/adapter"
 	"github.com/beardedparrott/orchicon/internal/toolclass"
 	"github.com/beardedparrott/orchicon/internal/tui/md"
@@ -194,7 +195,7 @@ func renderItem(it ChatItem, maxWidth int, fold bool, copyGlyph string, searchQ 
 			// THE GLYPH IS BOLD, the same weight change the code block's affordance got.
 			label = label + " \x1b[1m" + copyGlyph + "\x1b[22m"
 		}
-		body, cs := renderChatMessageSpansOpts(userTextWithMarkers(it), theme.BubbleUser, maxWidth, true, label, copyGlyph, true, searchQ)
+		body, cs := renderChatMessageSpansOpts(textWithMarkers(it), theme.BubbleUser, maxWidth, true, label, copyGlyph, true, searchQ)
 		b.WriteString(body)
 		code = cs
 	case KindText:
@@ -202,7 +203,10 @@ func renderItem(it ChatItem, maxWidth int, fold bool, copyGlyph string, searchQ 
 		// draws a label at the band's left edge and nothing when the label is empty. The label is the stamp
 		// alone (no "Orchicon", which the band's colour already says), so the row reads
 		// " 15:04:05 EDT  the reply…" and the message keeps its full width.
-		body, cs := renderChatMessageSpansOpts(it.Text, theme.BubbleModel, maxWidth, false, blockStamp(it.At), copyGlyph, false, searchQ)
+		// THE ASSISTANT'S BAND CARRIES ITS MARKERS TOO. Every role's durable row can carry
+		// attachments, and drawing them only on the operator's band makes a turn's screenshot exist in
+		// the browser and not in the terminal — the split this package's Three-Client Rule closes.
+		body, cs := renderChatMessageSpansOpts(textWithMarkers(it), theme.BubbleModel, maxWidth, false, blockStamp(it.At), copyGlyph, false, searchQ)
 		b.WriteString(body)
 		code = cs
 	case KindReasoning:
@@ -281,21 +285,101 @@ func blockStamp(at int64) string {
 // only the text and leaving the margin unstyled is what made an earlier
 // attempt read as "just different colored text" rather than a block.
 //
-// userTextWithMarkers appends the attachment markers to the operator's own text for DISPLAY.
+// textWithMarkers appends the attachment markers to a message's text for DISPLAY.
 //
-// The operator said an attachment "shows up as [image] in the chat prompt", so the marker rides with the
+// THE OPERATOR SAID an attachment "shows up as [image] in the chat prompt", so the marker rides with the
 // message it belongs to and the operator can see, on scrolling back, that a turn carried a screenshot. It is
 // applied at RENDER time rather than stored into Text, so the durable copy of the message — which is what the
 // server keeps and what the optimistic-echo dedupe matches on — stays exactly the text that was sent.
-func userTextWithMarkers(it ChatItem) string {
+//
+// IT IS NOT USER-ONLY ANY MORE. The durable rows every role can carry attachments, and a marker drawn only
+// on the operator's band makes a turn's screenshot visible in the browser and invisible in the terminal.
+//
+// THE SEPARATOR IS "\n" WHEN A MEDIA MARKER IS PRESENT and " " for the legacy composer-echo tags, which is
+// not cosmetics: "[media: cat.png (image/png, 12.3 KB) — view in Web/Desktop GUI]" is a sentence with four
+// commas in it, and several of those sharing one wrapped line is unreadable, while "[image] [file: x]" reads
+// fine as a list of tags.
+func textWithMarkers(it ChatItem) string {
 	if len(it.Attachments) == 0 {
 		return it.Text
 	}
-	markers := strings.Join(it.Attachments, " ")
+	sep := " "
+	for _, m := range it.Attachments {
+		if strings.HasPrefix(m, mediaMarkerPrefix) {
+			sep = "\n"
+			break
+		}
+	}
+	markers := strings.Join(it.Attachments, sep)
 	if strings.TrimSpace(it.Text) == "" {
 		return markers
 	}
 	return it.Text + "\n" + markers
+}
+
+// mediaMarkerPrefix is what identifies a marker as a media fallback line rather than a legacy echo tag.
+const mediaMarkerPrefix = "[media: "
+
+// mediaMarkerSuffix is the instruction the fallback line ends with, and IT IS NOT OPTIONAL: a terminal that
+// cannot draw the media still has to tell the operator the media EXISTS and where it can be seen.
+const mediaMarkerSuffix = " — view in Web/Desktop GUI"
+
+// mediaSize renders a byte count for a media marker: whole bytes under 1 KB, one decimal above.
+//
+// IT DELIBERATELY DIFFERS FROM internal/tui/files' humanSize, which says "KiB"/"MiB" — a file manager's
+// vocabulary for a file's true length. An attachment's size is the number the SERVER recorded, and it is
+// the same number the browser will show beside the tile; quoting it in two different units across the two
+// clients is how an operator ends up thinking they are looking at two different files.
+func mediaSize(n int64) string {
+	switch {
+	case n <= 0:
+		// "?" is honest where "0 B" would be a claim: proto3 cannot tell "no size recorded" from "an
+		// empty file", and an empty attachment is not a thing that exists.
+		return "?"
+	case n < 1000:
+		return fmt.Sprintf("%d B", n)
+	case n < 1_000_000:
+		return fmt.Sprintf("%.1f KB", float64(n)/1000)
+	default:
+		return fmt.Sprintf("%.1f MB", float64(n)/1_000_000)
+	}
+}
+
+// MediaMarker renders ONE attachment as the terminal's fallback line:
+//
+//	[media: cat.png (image/png, 12.3 KB) — view in Web/Desktop GUI]
+//
+// THE FORMAT IS A CONTRACT, not a formatting choice. The browser draws a tile carrying the name and the
+// MIME, so a terminal printing the same three facts in the same order shows the operator the same
+// information about the same file. A name or MIME the server left empty is filled with a word rather than
+// printed as nothing, because "[media:  (, ?)]" reads as a bug rather than as an unlabelled file.
+func MediaMarker(name, mime string, size int64) string {
+	if strings.TrimSpace(name) == "" {
+		name = "attachment"
+	}
+	if strings.TrimSpace(mime) == "" {
+		mime = "unknown"
+	}
+	return mediaMarkerPrefix + name + " (" + mime + ", " + mediaSize(size) + ")" + mediaMarkerSuffix + "]"
+}
+
+// mediaMarkers turns a durable message's attachments into one fallback line each, in wire order.
+//
+// EVERY TYPE GETS A LINE, not only images. The terminal cannot draw a PNG, but it CAN say that an audio
+// note or a PDF was attached — and an operator who scrolls past a silent row has no way to know the file
+// was there at all.
+func mediaMarkers(atts []*apiv1.Attachment) []string {
+	if len(atts) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(atts))
+	for _, a := range atts {
+		if a == nil {
+			continue
+		}
+		out = append(out, MediaMarker(a.GetName(), a.GetMimeType(), a.GetSize()))
+	}
+	return out
 }
 
 func renderChatMessage(text string, style lipgloss.Style, maxWidth int, right bool, label string) string {
