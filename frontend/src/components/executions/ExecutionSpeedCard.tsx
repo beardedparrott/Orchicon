@@ -17,6 +17,7 @@
 
 import { useSpeedSummary } from "@/api/aigateway";
 import { SpeedGroupBy } from "@/api/gen/orchicon/api/v1/ai_gateway_service_pb";
+import type { SpeedSummary } from "@/api/gen/orchicon/api/v1/ai_gateway_service_pb";
 import { SPEED_LOADING } from "@/lib/speed-format";
 import { SpeedFigure } from "@/components/speed/SpeedFigure";
 
@@ -91,6 +92,8 @@ export function ExecutionSpeedCard({
  * server ordered by recency of use, which is the execution's own adapter × model in every case the
  * server can attribute it. A read that returns nothing renders unset — never a fabricated 0.
  */
-function pickWorkerModel(groups?: Array<{ samples?: number }>): unknown {
+function pickWorkerModel(
+  groups?: SpeedSummary[] | undefined,
+): SpeedSummary | undefined {
   return groups && groups.length > 0 ? groups[0] : undefined;
 }

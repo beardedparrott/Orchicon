@@ -19,6 +19,7 @@ import { OpsDeckPage } from "./OpsDeckPage";
 import { OPS_PULSE_FLUSH_MS } from "@/api/executions";
 import type { StreamOpsPulseResponse } from "@/api/gen/orchicon/api/v1/execution_pb";
 import { OpsPulse } from "@/api/gen/orchicon/api/v1/execution_pb";
+import { SpeedSummary } from "@/api/gen/orchicon/api/v1/ai_gateway_service_pb";
 
 /**
  * controllablePulseStream is a `streamOpsPulse` implementation the test drives.
@@ -291,15 +292,18 @@ describe("the Ops Deck's live pulse feed", () => {
   it("refreshes a lane's speed figure on the snapshot refetch a terminal pulse causes", async () => {
     // The figure refreshes with the SNAPSHOT (5 s cadence), which is the cadence the TUI asserts too:
     // the first paint has no usage rows, and the snapshot that follows the execution's completion does.
+    const measuredSpeed = new SpeedSummary({
+      adapterKind: "opencode",
+      samples: 6,
+      durationSamples: 6,
+      decodeSamples: 6,
+      avgDurationMs: 6100,
+      avgDecodeTps: 42,
+    });
     const measured = laneFixture({
       runId: "run-3",
-      speed: { samples: 6, durationSamples: 6, decodeSamples: 6, avgDurationMs: 6100, avgDecodeTps: 42 },
-      active: [
-        activeExecution({
-          executionId: "exec-3",
-          speed: { samples: 6, durationSamples: 6, decodeSamples: 6, avgDurationMs: 6100, avgDecodeTps: 42 },
-        }),
-      ],
+      speed: measuredSpeed,
+      active: [activeExecution({ executionId: "exec-3", speed: measuredSpeed })],
     });
 
     // First paint: no speed anywhere.

@@ -67,8 +67,8 @@ function mount(el: React.ReactElement) {
 
 describe("ExecutionSpeedCard (AC1)", () => {
   it("reads BOTH scopes through the shared helper and shows both figures", () => {
-    state.own = { data: { groups: [full] } };
-    state.worker = { data: { groups: [full] } };
+    state.own = { data: { groups: [full] }, isPending: false };
+    state.worker = { data: { groups: [full] }, isPending: false };
     const { card, own, worker } = mount(<ExecutionSpeedCard executionId="exec-9" workerId="worker-9" />);
 
     // ONE helper, TWO scopes — the criterion's "never a second implementation" is about this pair.
@@ -86,7 +86,7 @@ describe("ExecutionSpeedCard (AC1)", () => {
 
   it("shows the em dash, never `0 tok/s`, when nothing was measured", () => {
     // Groups come back with zero counts (the server returns the row; the timings are NULL).
-    state.own = { data: { groups: [] } };
+    state.own = { data: { groups: [] }, isPending: false };
     const { card } = mount(<ExecutionSpeedCard executionId="exec-9" workerId="worker-9" />);
     expect(card?.textContent).toContain(SPEED_UNSET);
     expect(card?.textContent).not.toContain("0 tok/s");
@@ -94,7 +94,7 @@ describe("ExecutionSpeedCard (AC1)", () => {
   });
 
   it("shows the completion time only for an adapter that cannot measure a rate", () => {
-    state.own = { data: { groups: [partial] } };
+    state.own = { data: { groups: [partial] }, isPending: false };
     const { own } = mount(<ExecutionSpeedCard executionId="exec-9" />);
     expect(own?.textContent).toContain("avg 9.2s");
     expect(own?.textContent).not.toContain("tok/s");
@@ -109,7 +109,7 @@ describe("ExecutionSpeedCard (AC1)", () => {
   });
 
   it("omits the worker row entirely when the execution has no worker id", () => {
-    state.own = { data: { groups: [full] } };
+    state.own = { data: { groups: [full] }, isPending: false };
     const { worker } = mount(<ExecutionSpeedCard executionId="exec-9" />);
     expect(worker).toBeNull();
     // ...and does NOT spend a read on a scope that cannot resolve: the worker read is disabled.
@@ -117,7 +117,7 @@ describe("ExecutionSpeedCard (AC1)", () => {
   });
 
   it("flags a thin sample count as indicative", () => {
-    state.own = { data: { groups: [{ ...full, samples: 2 } as SpeedSummary] } };
+    state.own = { data: { groups: [{ ...full, samples: 2 } as SpeedSummary] }, isPending: false };
     const { own } = mount(<ExecutionSpeedCard executionId="exec-9" />);
     const segs = own?.querySelectorAll("span[title*='indicative']") ?? [];
     expect(segs.length).toBeGreaterThan(0);
