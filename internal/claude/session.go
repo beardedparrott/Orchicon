@@ -138,6 +138,10 @@ func (s *session) run(ctx context.Context) error {
 	defer s.stderrRing.stop()
 
 	s.cbs.OnStarted(ctx, s.execID)
+	// SPEED: the request start is the instant the prompt is handed to the child's stdin. Stamp it BEFORE
+	// the write, so setup and prefill are inside the measurement rather than excluded by starting the
+	// clock at the first delta.
+	s.mapper.noteBegin(time.Now())
 	if err := p.WriteTurn(s.initialTurnPayload()); err != nil {
 		s.finish(ctx, false, fmt.Sprintf("claude initial turn write failed: %v", err), err)
 		return err
@@ -292,6 +296,8 @@ func (s *session) SendTurn(ctx context.Context, message string) error {
 	if p == nil {
 		return fmt.Errorf("claude execution %s has no live subprocess", s.execID)
 	}
+	// SPEED: a mid-run turn is a new model request; stamp its start the same way the initial one is.
+	s.mapper.noteBegin(time.Now())
 	if err := p.WriteTurn(userTurnPayload(message)); err != nil {
 		s.mu.Lock()
 		s.queued--

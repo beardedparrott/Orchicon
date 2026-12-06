@@ -100,8 +100,8 @@ func TestAskLive_BrainstormStreamsReasoning(t *testing.T) {
 	// under plan mode; if a future agy stops doing so this probe should say so loudly rather than fail on a
 	// client-side rule the adapter cannot control. The usage row is the fallback that must ALWAYS hold.
 	if n == 0 {
-		t.Fatalf("agy emitted no agent_thought_chunk in Brainstorm/plan mode: reasoning text is unreachable "+
-			"on this agy build, and a client showing an empty fold is showing the truth (§12.7). Re-measure "+
+		t.Fatalf("agy emitted no agent_thought_chunk in Brainstorm/plan mode: reasoning text is unreachable " +
+			"on this agy build, and a client showing an empty fold is showing the truth (§12.7). Re-measure " +
 			"and update docs/adapters/antigravity-acp.md §12.7 before this claim is repeated.")
 	}
 	t.Logf("BRAINSTORM STREAMS REASONING: %d reasoning event(s), %d bytes of thought text", n, total)

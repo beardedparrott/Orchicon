@@ -17,6 +17,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/askmode"
 	"github.com/beardedparrott/orchicon/internal/db"
 	"github.com/beardedparrott/orchicon/internal/scheduler"
+	"github.com/beardedparrott/orchicon/internal/speed"
 )
 
 // TestBillingRegimeFor pins the ONE rule both mappers share: the subscription methods are
@@ -63,7 +64,7 @@ func TestAskTurnRecordsBillingRegime(t *testing.T) {
 		// the assertion is on the regime marker, not the attribution.
 		m.recordUsage(context.Background(), &askSession{}, &acp.PromptResult{
 			Usage: acp.Usage{InputTokens: 100, OutputTokens: 50},
-		}, 0, 0)
+		}, 0, 0, speed.Marks{})
 		if len(got) != 1 {
 			t.Fatalf("method %q: recorded %d usage rows, want 1", tc.method, len(got))
 		}

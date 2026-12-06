@@ -172,7 +172,6 @@ func decodeOutcome(t *testing.T, doc c2sDoc) permissionOutcome {
 	return o
 }
 
-
 // promptIn starts a Prompt on its own goroutine so a test can drive the wire while it runs.
 type promptOutcome struct {
 	res *PromptResult

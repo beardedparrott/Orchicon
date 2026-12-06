@@ -23,6 +23,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/antigravity/acp"
 	"github.com/beardedparrott/orchicon/internal/db"
 	"github.com/beardedparrott/orchicon/internal/scheduler"
+	"github.com/beardedparrott/orchicon/internal/speed"
 )
 
 // TestBridge_TextStreamsToOnText: `agent_message_chunk` → OnText, and the accumulated text is the OnResult
@@ -437,7 +438,7 @@ func TestBridge_UsageIsIdempotentPerTurn(t *testing.T) {
 	})
 	res := &acp.PromptResult{StopReason: acp.StopReasonEndTurn, Usage: defaultTurnUsage()}
 	m.RecordTurn(context.Background(), res)
-	m.recordUsage(context.Background(), res) // the duplicate delivery of the SAME turn
+	m.recordUsage(context.Background(), res, speed.Marks{}) // the duplicate delivery of the SAME turn
 	if got := len(h.usageRecords()); got != 1 {
 		t.Fatalf("usage records = %d, want 1 — a duplicated delivery of one turn must be dropped, not "+
 			"double-charged. Records: %+v", got, h.usageRecords())

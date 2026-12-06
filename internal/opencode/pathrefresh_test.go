@@ -558,7 +558,6 @@ func TestAShimPointingAtAScriptYieldsNothing(t *testing.T) {
 	}
 }
 
-
 // TestTheScopedPackageFallbackCoversANoShimInstall pins the SECOND published name.
 //
 // The shim parse is the general rule, but it needs a shim to read. When there is none — deleted by
