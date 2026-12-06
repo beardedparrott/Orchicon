@@ -14,6 +14,7 @@ import type { UsageRecord } from "@/api/gen/orchicon/api/v1/ai_gateway_pb";
 import type { CostSummary } from "@/api/gen/orchicon/api/v1/ai_gateway_pb";
 import type { UsageRollup } from "@/api/gen/orchicon/api/v1/ai_gateway_pb";
 import type { WorkflowCostAggregate } from "@/api/gen/orchicon/api/v1/ai_gateway_service_pb";
+import { Timestamp } from "@bufbuild/protobuf";
 
 export const usageKeys = {
   all: ["usage"] as const,
@@ -34,8 +35,8 @@ export const usageKeys = {
     taskId?: string;
     modelRef?: string;
     groupBy?: number;
-    start?: string;
-    end?: string;
+    start?: Date;
+    end?: Date;
   }) =>
     [
       "usage",
@@ -46,8 +47,8 @@ export const usageKeys = {
       opts?.taskId ?? "",
       opts?.modelRef ?? "",
       opts?.groupBy ?? 0,
-      opts?.start ?? "",
-      opts?.end ?? "",
+      opts?.start?.getTime() ?? 0,
+      opts?.end?.getTime() ?? 0,
     ] as const,
 };
 
@@ -157,8 +158,10 @@ export function useSpeedSummary(
     taskId?: string;
     modelRef?: string;
     groupBy?: number;
-    start?: string;
-    end?: string;
+    /** Window bounds as `Date`s; the hook converts them to the proto `Timestamp` (the house pattern is
+     *  src/api/telemetry.ts's windowTs), because a bare ISO string is not a Timestamp on the wire. */
+    start?: Date;
+    end?: Date;
   },
   enabled = true,
 ) {
@@ -172,8 +175,8 @@ export function useSpeedSummary(
         taskId: opts?.taskId ?? "",
         modelRef: opts?.modelRef ?? "",
         groupBy: opts?.groupBy ?? 0,
-        start: opts?.start,
-        end: opts?.end,
+        start: opts?.start ? Timestamp.fromDate(opts.start) : undefined,
+        end: opts?.end ? Timestamp.fromDate(opts.end) : undefined,
       }),
     enabled,
   });

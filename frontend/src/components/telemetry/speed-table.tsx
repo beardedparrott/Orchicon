@@ -137,8 +137,8 @@ export function SpeedPanel({ filters }: { filters: TelemetryFilters }) {
   const { data, isLoading, error, refetch } = useSpeedSummary({
     projectId: filters.projectId,
     groupBy: SpeedGroupBy.WORKER_ADAPTER_MODEL,
-    start: filters.start?.toISOString(),
-    end: filters.end?.toISOString(),
+    start: filters.start,
+    end: filters.end,
   });
 
   const rows = useMemo(() => speedRows(data?.groups), [data]);
