@@ -61,6 +61,8 @@ type Session struct {
 	history []Message
 	// output accumulates the session's assistant text (OnResult parity).
 	output *strings.Builder
+	// now is the clock's notion of "now"; a test seam, nil means time.Now.
+	now func() time.Time
 	// pendingObserver holds a transcript observer set before the transcript exists
 	// (SetTranscriptObserver pre-Run); OpenTranscript applies it.
 	pendingObserver func(seq int64, typ string, data []byte)

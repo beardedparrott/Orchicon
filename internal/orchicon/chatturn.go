@@ -1078,18 +1078,18 @@ func (b *NativeBridge) drainOneRound(ctx context.Context, bus *chatBus, stream T
 		case TextDelta:
 			reply.WriteString(e.Text)
 			bus.emit(scheduler.SessionEvent{Kind: "delta", Type: "text", Text: e.Text})
-			clk.Token(time.Now()) // generated output: the first one is time-to-first-token
+			clk.Token(b.clockNow()) // generated output: the first one is time-to-first-token
 		case ReasoningDelta:
 			reasoning.WriteString(e.Text)
 			roundReasoning.WriteString(e.Text)
 			bus.emit(scheduler.SessionEvent{Kind: "delta", Type: "reasoning", Text: e.Text, IsReasoning: true})
 			// Reasoning is generated output too, so a model that thinks before speaking is not reported as
 			// having taken its whole prefill to say the first visible word.
-			clk.Token(time.Now())
+			clk.Token(b.clockNow())
 		case ToolCall:
 			bus.emit(scheduler.SessionEvent{Kind: "tool_part", Type: "tool", Text: e.Name})
 			calls = append(calls, e)
-			clk.Token(time.Now()) // a tool call issued is generated output
+			clk.Token(b.clockNow()) // a tool call issued is generated output
 		case StreamError:
 			bus.emit(scheduler.SessionEvent{Kind: "error", Type: "error", Text: e.Err.Error()})
 			return false, nil, Usage{}, false
@@ -1097,7 +1097,7 @@ func (b *NativeBridge) drainOneRound(ctx context.Context, bus *chatBus, stream T
 			// The round's REAL provider usage rides the Finish event — and the round's timing rides with it,
 			// stamped at the instant the stream ended. A round that streamed nothing keeps a zero FirstToken,
 			// which the mapper stores as NULL rather than a fabricated zero.
-			e.Usage.Timing = clk.Done(time.Now())
+			e.Usage.Timing = clk.Done(b.clockNow())
 			return true, calls, e.Usage, false
 		}
 	}

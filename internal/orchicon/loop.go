@@ -772,6 +772,14 @@ func (s *Session) runLengthContinuation(ctx context.Context, callbacks scheduler
 //
 // `clk` receives the instants observed while draining — the request start is already stamped by the
 // caller — so the returned Usage carries how FAST the turn was as well as what it cost.
+// clockNow reads the session's notion of "now", honouring the test seam.
+func (s *Session) clockNow() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
 func (s *Session) drain(ctx context.Context, callbacks scheduler.ExecutionCallbacks, stream TurnStream, clk *speed.Clock) (string, string, StopReason, []ToolCall, Usage, error) {
 	var text strings.Builder
 	var reasoning strings.Builder
@@ -793,7 +801,7 @@ func (s *Session) drain(ctx context.Context, callbacks scheduler.ExecutionCallba
 			text.WriteString(e.Text)
 			s.output.WriteString(e.Text)
 			s.pm.observeText()
-			clk.Token(time.Now()) // generated output: the first one is time-to-first-token
+			clk.Token(s.clockNow()) // generated output: the first one is time-to-first-token
 			// Only REAL content is reply evidence: an empty-text delta (providers emit these as keep-alives /
 			// turn boundaries) proves nothing.
 			if e.Text != "" {
@@ -809,7 +817,7 @@ func (s *Session) drain(ctx context.Context, callbacks scheduler.ExecutionCallba
 			s.nudgeObserved()
 			// Reasoning is generated output too: a model that thinks before it speaks still produced its first
 			// token here, and measuring TTFT from the first VISIBLE text would overstate prefill.
-			clk.Token(time.Now())
+			clk.Token(s.clockNow())
 			payload := map[string]any{"kind": "reasoning", "text": e.Text}
 			callbacks.OnText(ctx, s.id, mustJSON(payload))
 			_ = s.transcript.Append(TransReasoning, map[string]any{"text": e.Text})
@@ -818,7 +826,7 @@ func (s *Session) drain(ctx context.Context, callbacks scheduler.ExecutionCallba
 		case ToolCallDelta:
 			if tc, ok := inflight[e.Index]; ok {
 				tc.ArgsJSON += e.ArgsJSONDelta
-				clk.Token(time.Now()) // streamed tool-call arguments are generated output
+				clk.Token(s.clockNow()) // streamed tool-call arguments are generated output
 			}
 		case ToolCallEnd:
 			// Complete: promoted to the turn's pending set and counted toward the tool_call_count budget
@@ -841,7 +849,7 @@ func (s *Session) drain(ctx context.Context, callbacks scheduler.ExecutionCallba
 	}
 	// The stream ended: stamp the completion instant. When nothing was ever streamed FirstToken stays
 	// zero, so the clock records a completion time and NULL speed columns instead of a fabricated zero.
-	usage.Timing = clk.Done(time.Now())
+	usage.Timing = clk.Done(s.clockNow())
 	return text.String(), reasoning.String(), finish, calls, usage, nil
 }
 

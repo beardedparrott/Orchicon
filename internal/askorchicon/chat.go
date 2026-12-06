@@ -1830,7 +1830,7 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 	}
 	// The request clock starts HERE, at the instant the prompt is handed to the session — not at the
 	// instant the first delta arrives, which would drop queueing and prefill out of the measurement.
-	clk.Begin(time.Now())
+	clk.Begin(s.clockNow())
 	dispatchSend()
 	// handshakeAttempts counts ACCEPT attempts. The first is dispatched above; a timeout re-dispatches
 	// up to the budget, and only then does the operator see the message.
@@ -2148,7 +2148,7 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 				progress()
 				// A generated text delta: the first one fixes time-to-first-token, the rest extend the
 				// decode window.
-				clk.Token(time.Now())
+				clk.Token(s.clockNow())
 				// Suspect-kind gate: while the folded-think segmenter has a think run open, even a native
 				// `reasoning` delta is suspect (the serve streams text AND reasoning through the same field:"text".
 				if evt.IsReasoning && !segThink.inThink() {
@@ -2204,7 +2204,7 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 				// A tool call ISSUED is output the model generated (its arguments are output tokens), so it
 				// counts as a token for timing — but the EXECUTION that follows is not decode time, and the
 				// tool_result arm closes the span so a long-running command is not billed to the model.
-				clk.Token(time.Now())
+				clk.Token(s.clockNow())
 				endedOnTool, lastTool = true, evt.Text
 				// Live tool ledger: the call is recorded the moment it is issued (not at completion) and mirrored
 				// immediately, so a session killed while the tool runs still shows the call.
@@ -2317,15 +2317,15 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 					// here: the previous step's timings belong to the previous row, and this step's start is
 					// now rather than the moment the turn's first prompt was sent.
 					clk.Reset()
-					clk.Begin(time.Now())
+					clk.Begin(s.clockNow())
 				case "step_finish":
 					// Step completion carries token usage + cost (docs/04 §6.1), plus the speed observed for
 					// the step that just finished. The clock is cut over so the NEXT step's row is measured on
 					// its own spans rather than inheriting this one's start.
-					marks := clk.Done(time.Now())
+					marks := clk.Done(s.clockNow())
 					s.recordTurnUsage(ctx, c, evt.Part, marks)
 					clk.Reset()
-					clk.Begin(time.Now())
+					clk.Begin(s.clockNow())
 				case "tool_use":
 					// Live tool ledger: a completed tool call resolves the in-flight entry (arguments backfilled,
 					// result appended) and mirrors immediately — a killed session leaves the tool activity visible.
@@ -2342,6 +2342,14 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 
 // recordTurnUsage captures a live usage sample from an Ask step_finish event (docs/04 §6.1: the
 // opencode tokens/cost shape) through the canonical aigateway dual-write worker executions use.
+// clockNow reads the service's notion of "now", honouring the test seam.
+func (s *Service) clockNow() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
 func (s *Service) recordTurnUsage(ctx context.Context, c turnCollectOpts, part map[string]any, timing speed.Marks) {
 	if s.usageRecorder == nil {
 		return

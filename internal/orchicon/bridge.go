@@ -35,6 +35,8 @@ type NativeBridge struct {
 
 	// usage records per-execution usage at terminal (step_finish parity).
 	usageRecorder scheduler.UsageRecorderFunc
+	// now is the bridge's notion of "now"; a test seam, nil means time.Now.
+	now func() time.Time
 	// cacheSink drains the session's terminal prefix-cache rollup for OTel
 	// metrics (D3 Nil → no cache metric is emitted.
 	cacheSink func(ctx context.Context, exec db.ExecutionRow, stats CacheStats)
@@ -563,6 +565,14 @@ func (b *NativeBridge) IsExecutionActive(execID string) bool {
 // SetUsageRecorder implements scheduler.ConfigurableBridge.
 func (b *NativeBridge) SetUsageRecorder(fn scheduler.UsageRecorderFunc) {
 	b.usageRecorder = fn
+}
+
+// clockNow reads the bridge's notion of "now", honouring the test seam.
+func (b *NativeBridge) clockNow() time.Time {
+	if b.now != nil {
+		return b.now()
+	}
+	return time.Now()
 }
 
 // SetFileEditHook wires the diff-pipeline ledger hook for every session this bridge builds (one
