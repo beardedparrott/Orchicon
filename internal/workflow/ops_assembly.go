@@ -441,6 +441,9 @@ func opsBuildLane(run db.WorkflowRunRow, st *opsState, now time.Time, perRequest
 			active.CostUsd = tot.CostUSD
 			active.TotalTokens = tot.Tokens
 		}
+		// THIS execution only — the same rows, folded over the same helper, as the lane's whole-run
+		// figure. Nil (unset) until the execution has a usage row, i.e. until it has produced tokens.
+		active.Speed = speedpb.Fold(opsSamples(st.speedRows[exec.ID], perRequest))
 		lane.Active = append(lane.Active, active)
 	}
 

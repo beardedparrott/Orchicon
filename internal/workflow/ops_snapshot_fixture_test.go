@@ -12,6 +12,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/db"
 	"github.com/beardedparrott/orchicon/internal/domain"
 	"github.com/beardedparrott/orchicon/internal/migrate"
+	"github.com/beardedparrott/orchicon/internal/speed"
 )
 
 // opsTestPool opens the throwaway database the DB-backed tests run against. It SKIPS when
@@ -344,6 +345,13 @@ func seedOpsFixture(t *testing.T, pool *db.Pool) *opsFixture {
 		StartedAt: timePtr(now.Add(-1 * time.Minute)),
 	})
 
+	// Lane A's running execution has measured usage rows; lane B (approval) has NONE, which is what
+	// makes the unset-vs-zero half of AC3 assertable from one fixture: a lane whose rows are absent
+	// must serialise speed UNSET rather than 0 tok/s.
+	for _, row := range opsSpeedRows {
+		opsSeedUsage(t, pool, row)
+	}
+
 	return f
 }
 
@@ -394,5 +402,67 @@ func opsSeedExecution(t *testing.T, pool *db.Pool, e db.ExecutionRow) {
 
 func strptr(s string) *string        { return &s }
 func timePtr(t time.Time) *time.Time { return &t }
+
+// opsI64 is the int64 twin of strptr, for the SPEED columns — whose nil-ness is the whole point of
+// the figure: nil means "not measured", 0 would claim "instant".
+func opsI64(v int64) *int64 { return &v }
+
+// opsSpeedRows are the two timing rows seeded on lane A's running execution, and the exact inputs
+// TestOpsSnapshotSpeed reduces through the shared helper to get the figure it expects. They live here
+// (not inside the test) so the seeded row and the expected value cannot drift apart.
+//
+// The numbers are deliberately round: row 1 decodes 800 tokens over 1.6s = 500 tok/s, row 2 decodes
+// 1200 over 3.0s = 400 tok/s, so the fold is 450. Prefill (non-cached prompt over TTFT) is 1200/0.4 =
+// 3000 and (3000+500)/1.0 = 3500, so 3250 — and row 2's 800 cache-READ tokens must not enter its
+// numerator, which is why the prefill figure is not 3800.
+var opsSpeedRows = []db.UsageRecordRow{
+	{
+		TenantID: "tnt_opsdeck_a", ProjectID: "prj_opsdeck_a", ExecutionID: "exec_ops_running",
+		WorkerID: "wkr_ops", AdapterKind: "opencode", Provider: "anthropic", Model: "claude-x",
+		PromptTokens: 1200, CompletionTokens: 800, CacheWriteTokens: 0, CacheReadTokens: 0,
+		DurationMs: opsI64(2000), TTFTMs: opsI64(400), DecodeMs: opsI64(1600),
+	},
+	{
+		TenantID: "tnt_opsdeck_a", ProjectID: "prj_opsdeck_a", ExecutionID: "exec_ops_running",
+		WorkerID: "wkr_ops", AdapterKind: "opencode", Provider: "anthropic", Model: "claude-x",
+		PromptTokens: 3000, CompletionTokens: 1200, CacheWriteTokens: 500, CacheReadTokens: 800,
+		DurationMs: opsI64(4000), TTFTMs: opsI64(1000), DecodeMs: opsI64(3000),
+	},
+}
+
+// opsSeedUsage inserts one usage_records row in the caller's tenant. usage_records is RLS-protected,
+// so like every other write in this file it goes through a tenant transaction.
+func opsSeedUsage(t *testing.T, pool *db.Pool, row db.UsageRecordRow) {
+	t.Helper()
+	ctx := context.Background()
+	ttx, err := pool.BeginTenantTx(ctx, row.TenantID)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	if _, err := db.CreateUsageRecord(ctx, ttx.Tx, row); err != nil {
+		t.Fatalf("create usage record: %v", err)
+	}
+	if err := ttx.Commit(ctx); err != nil {
+		t.Fatalf("commit usage record: %v", err)
+	}
+}
+
+// opsSpeedSamples maps the seeded rows onto aggregate inputs the way the read side does, with the
+// per-request answer a resolver would give for their adapter kind. TestOpsSnapshotSpeed reduces these
+// through the shared helper instead of quoting a literal, so an expected figure can never be typed in
+// ahead of the implementation and then defended.
+func opsSpeedSamples(perRequest bool) []speed.Sample {
+	out := make([]speed.Sample, 0, len(opsSpeedRows))
+	for _, r := range opsSpeedRows {
+		out = append(out, db.SpeedSampleRow{
+			ExecutionID: r.ExecutionID, WorkerID: r.WorkerID, AdapterKind: r.AdapterKind,
+			Provider: r.Provider, Model: r.Model,
+			PromptTokens: r.PromptTokens, CacheReadTokens: r.CacheReadTokens,
+			CacheWriteTokens: r.CacheWriteTokens, CompletionTokens: r.CompletionTokens,
+			DurationMs: r.DurationMs, TTFTMs: r.TTFTMs, DecodeMs: r.DecodeMs,
+		}.Sample(perRequest))
+	}
+	return out
+}
 
 var _ = apiv1.GetOpsSnapshotRequest{}
