@@ -251,8 +251,9 @@ func TestClockSingleSpan(t *testing.T) {
 	assertTime(t, "Start", m.Start, at(0))
 	assertTime(t, "FirstToken", m.FirstToken, at(400*time.Millisecond))
 	assertTime(t, "LastToken", m.LastToken, at(1200*time.Millisecond))
-	if m.Streaming != 0 {
-		t.Errorf("Streaming = %v, want 0 for a single-span row", m.Streaming)
+	// With no gap the summed spans ARE last−first, so Measure's fallback and this agree.
+	if m.Streaming != 800*time.Millisecond {
+		t.Errorf("Streaming = %v, want 800ms for a single-span row", m.Streaming)
 	}
 	got := Measure(m)
 	assertIntPtr(t, "TTFTMs", got.TTFTMs, 400)

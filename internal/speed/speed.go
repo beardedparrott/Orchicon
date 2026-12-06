@@ -63,7 +63,6 @@ type Clock struct {
 	spanFirst time.Time
 	spanLast  time.Time
 	spans     time.Duration
-	gaps      int
 }
 
 // Begin marks the request start. It is a no-op when a start is already recorded, so a second Begin
@@ -98,7 +97,6 @@ func (c *Clock) Token(t time.Time) {
 func (c *Clock) Gap() {
 	if !c.spanFirst.IsZero() && c.spanLast.After(c.spanFirst) {
 		c.spans += c.spanLast.Sub(c.spanFirst)
-		c.gaps++
 	}
 	c.spanFirst, c.spanLast = time.Time{}, time.Time{}
 }
@@ -112,9 +110,10 @@ func (c *Clock) Done(t time.Time) Marks {
 		m.LastToken = t
 	}
 	c.Gap()
-	// Streaming is only meaningful once a span has been CLOSED BY A GAP: with no gap there is exactly
-	// one span, and Measure already derives it from LastToken − FirstToken.
-	if c.gaps > 0 && c.spans > 0 {
+	// Streaming is the summed streaming spans. For a row with no gap it is exactly
+	// LastToken − FirstToken, so Measure's fallback and this value agree; for a row split by tool
+	// calls it is the honest decode window.
+	if c.spans > 0 {
 		m.Streaming = c.spans
 	}
 	return m
