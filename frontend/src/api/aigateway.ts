@@ -24,6 +24,31 @@ export const usageKeys = {
     ["usage", "records", projectId, executionId, taskId] as const,
   cost: (rollup?: UsageRollup, projectId?: string, taskId?: string) =>
     ["usage", "cost", rollup, projectId, taskId] as const,
+  // speed: the averaged speed figures over a window. Every scope field is in the key, because two
+  // queries that differ ONLY in scope (a conversation's speed vs a whole project's) are different
+  // answers and must not share a cache entry.
+  speed: (opts?: {
+    projectId?: string;
+    sessionId?: string;
+    executionId?: string;
+    taskId?: string;
+    modelRef?: string;
+    groupBy?: number;
+    start?: string;
+    end?: string;
+  }) =>
+    [
+      "usage",
+      "speed",
+      opts?.projectId ?? "",
+      opts?.sessionId ?? "",
+      opts?.executionId ?? "",
+      opts?.taskId ?? "",
+      opts?.modelRef ?? "",
+      opts?.groupBy ?? 0,
+      opts?.start ?? "",
+      opts?.end ?? "",
+    ] as const,
 };
 
 export function useListOpenCodeModels(adapter?: string, provider?: string, enabled = true) {
@@ -111,6 +136,45 @@ export function useGetUsage(opts?: {
         fetchAll: opts?.fetchAll ?? false,
       });
     },
+    enabled,
+  });
+}
+
+/**
+ * useSpeedSummary reads the averaged speed figures (completion time, decode and prefill tok/s) over a
+ * window, grouped by the caller's dimension. Each figure arrives with its OWN sample count, and unset
+ * means "not measured" — the formatter (lib/speed-format.ts) is the only thing allowed to decide how
+ * that looks, so this hook never substitutes a 0.
+ *
+ * Scope is one of sessionId / executionId / taskId / projectId, exactly as GetUsage scopes; an empty
+ * scope plus no window lets the server default to its recent window.
+ */
+export function useSpeedSummary(
+  opts?: {
+    projectId?: string;
+    sessionId?: string;
+    executionId?: string;
+    taskId?: string;
+    modelRef?: string;
+    groupBy?: number;
+    start?: string;
+    end?: string;
+  },
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: usageKeys.speed(opts),
+    queryFn: async () =>
+      await aiGatewayClient.getSpeedSummary({
+        projectId: opts?.projectId ?? "",
+        sessionId: opts?.sessionId ?? "",
+        executionId: opts?.executionId ?? "",
+        taskId: opts?.taskId ?? "",
+        modelRef: opts?.modelRef ?? "",
+        groupBy: opts?.groupBy ?? 0,
+        start: opts?.start,
+        end: opts?.end,
+      }),
     enabled,
   });
 }
