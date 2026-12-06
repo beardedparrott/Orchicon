@@ -208,3 +208,109 @@ func TestAggregateDurationOnlyGroupHasNilRates(t *testing.T) {
 		t.Errorf("rates must be unset, got %v/%v", g.AvgDecodeTPS, g.AvgPrefillTPS)
 	}
 }
+
+// TestAggregateGroupAllFoldsEverythingIs the "this execution" / "whole run" shape: three rows across
+// two models and two workers land in ONE summary, and the figures are the mean over all measured rows.
+func TestAggregateGroupAllFoldsEverything(t *testing.T) {
+	samples := []Sample{
+		{
+			Key: Key{WorkerID: "w1", WorkerName: "Alice", AdapterKind: "opencode", Provider: "anthropic", Model: "m1"},
+			Input: Input{
+				Durations:        Durations{DurationMs: i64(2000), TTFTMs: i64(500), DecodeMs: i64(1500)},
+				CompletionTokens: 1500, PromptTokens: 500, PerRequest: true,
+			},
+		},
+		{ // same adapter, DIFFERENT model: still one GroupAll summary
+			Key: Key{WorkerID: "w1", WorkerName: "Alice", AdapterKind: "opencode", Provider: "anthropic", Model: "m2"},
+			Input: Input{
+				Durations:        Durations{DurationMs: i64(4000), TTFTMs: i64(1500), DecodeMs: i64(2500)},
+				CompletionTokens: 2500, PromptTokens: 1500, PerRequest: true,
+			},
+		},
+		{ // a row with nothing measured: same group, counts nothing
+			Key:   Key{WorkerID: "w2", WorkerName: "Bob", AdapterKind: "opencode", Provider: "anthropic", Model: "m2"},
+			Input: Input{CompletionTokens: 10},
+		},
+	}
+	got := Aggregate(samples, GroupAll)
+	if len(got) != 1 {
+		t.Fatalf("got %d groups, want exactly 1 (GroupAll folds everything): %+v", len(got), got)
+	}
+	g := got[0]
+	if g.Samples != 2 || g.DurationSamples != 2 {
+		t.Errorf("counts = %d/%d, want 2/2", g.Samples, g.DurationSamples)
+	}
+	// The two models agree on adapter+provider but not on model, so Model must be cleared and the
+	// two workers disagree, so the worker fields must be cleared (D4).
+	if g.AdapterKind != "opencode" {
+		t.Errorf("AdapterKind = %q, want the uniform \"opencode\"", g.AdapterKind)
+	}
+	if g.Provider != "anthropic" {
+		t.Errorf("Provider = %q, want the uniform \"anthropic\"", g.Provider)
+	}
+	if g.Model != "" {
+		t.Errorf("Model = %q, want \"\" (two models disagree)", g.Model)
+	}
+	if g.WorkerID != "" || g.WorkerName != "" {
+		t.Errorf("worker = %q/%q, want cleared (two workers disagree)", g.WorkerID, g.WorkerName)
+	}
+}
+
+// TestAggregateGroupAllEchoesUniformKey is the other half: when every row agrees, the key SURVIVES,
+// which is what lets the execution page learn the execution's adapter/provider/model from the very
+// response that produced its headline figure (the UsageRecord proto has no adapter_kind field).
+func TestAggregateGroupAllEchoesUniformKey(t *testing.T) {
+	samples := []Sample{
+		{
+			Key: Key{WorkerID: "w1", WorkerName: "Alice", AdapterKind: "claude", Provider: "anthropic", Model: "opus"},
+			Input: Input{
+				Durations:        Durations{DurationMs: i64(1000), TTFTMs: i64(200), DecodeMs: i64(800)},
+				CompletionTokens: 800, PromptTokens: 100, PerRequest: false,
+			},
+		},
+		{
+			Key: Key{WorkerID: "w1", WorkerName: "Alice", AdapterKind: "claude", Provider: "anthropic", Model: "opus"},
+			Input: Input{
+				Durations:        Durations{DurationMs: i64(3000), TTFTMs: i64(600), DecodeMs: i64(2400)},
+				CompletionTokens: 2400, PromptTokens: 300, PerRequest: false,
+			},
+		},
+	}
+	got := Aggregate(samples, GroupAll)
+	if len(got) != 1 {
+		t.Fatalf("got %d groups, want 1", len(got))
+	}
+	g := got[0]
+	if g.AdapterKind != "claude" || g.Provider != "anthropic" || g.Model != "opus" {
+		t.Errorf("uniform key not echoed: %+v", g.Key)
+	}
+	if g.WorkerID != "w1" || g.WorkerName != "Alice" {
+		t.Errorf("uniform worker not echoed: %+v", g.Key)
+	}
+	// claude declares PerRequest=false, so the prefill figure is withheld even though TTFT was measured.
+	if g.AvgPrefillTPS != nil {
+		t.Errorf("AvgPrefillTPS = %v, want nil (claude is not per-request)", *g.AvgPrefillTPS)
+	}
+	if g.AvgDecodeTPS == nil || !near(*g.AvgDecodeTPS, 1000) {
+		t.Errorf("AvgDecodeTPS = %v, want 1000", g.AvgDecodeTPS)
+	}
+}
+
+// TestAggregateGroupAllAllNullRows is the "never 0" guarantee on the fold: a scope with no measured
+// row still yields ONE summary with every average nil, so a client renders the em dash.
+func TestAggregateGroupAllAllNullRows(t *testing.T) {
+	got := Aggregate([]Sample{{
+		Key:   Key{AdapterKind: "opencode", Provider: "anthropic", Model: "m1"},
+		Input: Input{CompletionTokens: 42},
+	}}, GroupAll)
+	if len(got) != 1 {
+		t.Fatalf("got %d groups, want 1 (the group exists, its rows just are not measured)", len(got))
+	}
+	g := got[0]
+	if g.Samples != 0 || g.DurationSamples != 0 || g.DecodeSamples != 0 || g.PrefillSamples != 0 {
+		t.Errorf("counts = %d/%d/%d/%d, want all 0", g.Samples, g.DurationSamples, g.DecodeSamples, g.PrefillSamples)
+	}
+	if g.AvgDurationMs != nil || g.AvgDecodeTPS != nil || g.AvgPrefillTPS != nil {
+		t.Errorf("averages must be nil (unset), never 0: %v %v %v", g.AvgDurationMs, g.AvgDecodeTPS, g.AvgPrefillTPS)
+	}
+}

@@ -31,6 +31,13 @@ const (
 	// for: the speed of THIS model on THIS adapter, since the same model runs at a different speed on
 	// a different adapter.
 	GroupAdapterModel
+	// GroupAll folds EVERY sample in scope into one Summary: the "this execution" and "whole run"
+	// figures the Ops Deck lane shows, and the execution page's headline. It is the same call in all
+	// three places, so the number cannot differ between surfaces. The Key fields are echoed only when
+	// every sample in the group agrees on them (see foldUniform), which lets one response name the
+	// execution's adapter/provider/model without inventing a query for it — and leaves them empty
+	// rather than naming one arbitrary member when the group is genuinely mixed.
+	GroupAll
 )
 
 // Key identifies a group. Only the fields the chosen GroupBy covers are populated in a Summary.
@@ -85,6 +92,8 @@ type Summary struct {
 func Aggregate(samples []Sample, by GroupBy) []Summary {
 	type acc struct {
 		key             Key
+		uniform         Key // GroupAll only: the fields every sample in the group agreed on
+		haveUniform     bool
 		samples         int
 		durationSamples int
 		durationSum     float64
@@ -103,6 +112,13 @@ func Aggregate(samples []Sample, by GroupBy) []Summary {
 			a = &acc{key: k}
 			byKey[k] = a
 			order = append(order, k)
+		}
+		if by == GroupAll {
+			if !a.haveUniform {
+				a.uniform, a.haveUniform = s.Key, true
+			} else {
+				a.uniform = foldUniform(a.uniform, s.Key)
+			}
 		}
 
 		r := Compute(s.Input)
@@ -128,7 +144,11 @@ func Aggregate(samples []Sample, by GroupBy) []Summary {
 	out := make([]Summary, 0, len(order))
 	for _, k := range order {
 		a := byKey[k]
-		s := Summary{Key: a.key, Samples: a.samples,
+		outKey := a.key
+		if by == GroupAll {
+			outKey = a.uniform // echoed only where every sample agreed (D4)
+		}
+		s := Summary{Key: outKey, Samples: a.samples,
 			DurationSamples: a.durationSamples, DecodeSamples: a.decodeSamples, PrefillSamples: a.prefillSamples}
 		if a.durationSamples > 0 {
 			v := a.durationSum / float64(a.durationSamples)
@@ -168,6 +188,11 @@ func Aggregate(samples []Sample, by GroupBy) []Summary {
 // WorkerName is never a grouping key (it is a label carried along with WorkerID).
 func keyFor(k Key, by GroupBy) Key {
 	switch by {
+	case GroupAll:
+		// One group, no breakdown: every sample lands on the zero Key. The scope the fold covers is
+		// recovered from the uniform fields instead (foldUniform), which is what a mixed group needs —
+		// a group key here would silently pick the first sample's identity.
+		return Key{}
 	case GroupWorker:
 		return Key{WorkerID: k.WorkerID, WorkerName: k.WorkerName}
 	case GroupModel:
@@ -182,4 +207,29 @@ func keyFor(k Key, by GroupBy) Key {
 			AdapterKind: k.AdapterKind, Provider: k.Provider, Model: k.Model,
 		}
 	}
+}
+
+// foldUniform intersects an accumulated Key with the next sample's, clearing every field the two
+// disagree on (D4). It is what lets GroupAll name the scope it folded — "opencode/anthropic/claude-x"
+// for a single-model execution — without a second query: when every row agrees, the field survives;
+// when any two differ, the field is empty and the renderer says "mixed" instead of picking one at
+// random. WorkerName is a label, not an identity, so it follows WorkerID rather than clearing on its
+// own (a display-name change must not erase the model the execution page just matched on).
+func foldUniform(acc, next Key) Key {
+	out := acc
+	if acc.WorkerID != next.WorkerID {
+		out.WorkerID = ""
+		out.WorkerName = ""
+	}
+	if acc.AdapterKind != next.AdapterKind {
+		out.AdapterKind = ""
+	}
+	if acc.Provider != next.Provider {
+		out.Provider = ""
+		out.Model = "" // a provider we cannot name cannot name its model either
+	}
+	if acc.Model != next.Model {
+		out.Model = ""
+	}
+	return out
 }
