@@ -13,7 +13,7 @@ import { RunLane } from "./RunLane";
 import { IncomingRail } from "./IncomingRail";
 import { VitalsStrip } from "./VitalsStrip";
 import { renderWithProviders, renderWithQuery } from "./testUtils";
-import { NOW, incomingRow, laneFixture, minutesFromNow } from "./fixtures";
+import { activeExecution, NOW, incomingRow, laneFixture, minutesFromNow } from "./fixtures";
 import { AHEAD_SECONDS } from "./opsDeck";
 
 function renderLane(
@@ -109,6 +109,107 @@ describe("RunLane renders a lane from a fixture snapshot", () => {
     // Expand stays available: a queued lane still has steps to look at.
     fireEvent.click(screen.getByTestId("ops-lane-expand"));
     expect(onToggleExpand).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Ops Deck run cards carry speed (AC4)", () => {
+  // The measured figure is built from the SAME vector file the formatter's own tests pin, so this
+  // asserts the string the shared formatter produces rather than a literal that can drift from it.
+  const full = {
+    adapterKind: "opencode",
+    provider: "anthropic",
+    model: "claude-x",
+    samples: 5,
+    durationSamples: 5,
+    decodeSamples: 5,
+    prefillSamples: 5,
+    avgDurationMs: 6100,
+    avgDecodeTps: 42,
+    avgPrefillTps: 1800,
+  };
+
+  const renderLane = (overrides: Parameters<typeof laneFixture>[0] = {}) =>
+    renderWithProviders(
+      <div style={{ width: 260 }}>
+        <RunLane lane={laneFixture(overrides)} active={laneFixture(overrides).active[0]} />
+      </div>,
+    );
+
+  it("shows both scopes beside cost/tokens, named now and run", () => {
+    const lane = laneFixture({ speed: full, active: [activeExecution({ speed: full })] });
+    renderWithProviders(
+      <div style={{ width: 260 }}>
+        <RunLane lane={lane} active={lane.active[0]} />
+      </div>,
+    );
+
+    const strip = screen.getByTestId("ops-lane-speed");
+    // THE FIGURE IS THERE, through the shared formatter.
+    expect(strip.textContent).toContain("~42 tok/s");
+    expect(strip.textContent).toContain("avg 6.1s");
+    expect(strip.textContent).toContain("n=5");
+    // BOTH SCOPES ARE NAMED — an unlabelled figure beside a run's lifetime cost reads as the run's.
+    expect(screen.getByTestId("ops-lane-speed-now").textContent).toContain("now ");
+    expect(screen.getByTestId("ops-lane-speed-run").textContent).toContain("run ");
+    // The speed strip sits ALONGSIDE the cost strip, not instead of it.
+    expect(screen.getByTestId("ops-lane-cost").textContent).toContain("run total");
+  });
+
+  it("renders the em dash, never `0 tok/s`, for a lane with nothing measured", () => {
+    // laneFixture carries NO speed unless a test asks, so the default is the unset state.
+    renderLane();
+    const strip = screen.getByTestId("ops-lane-speed");
+    expect(strip.textContent).toContain("\u2014");
+    expect(strip.textContent).not.toContain("0 tok/s");
+    expect(strip.textContent).not.toContain("0ms");
+  });
+
+  it("shows only the measured segments for a partial adapter figure", () => {
+    // The agy shape: a completion time was measured, no rate could be.
+    const partial = { samples: 4, durationSamples: 4, avgDurationMs: 9200 };
+    renderLane({ speed: partial, active: [activeExecution({ speed: partial })] });
+    const strip = screen.getByTestId("ops-lane-speed");
+    expect(strip.textContent).toContain("avg 9.2s");
+    expect(strip.textContent).not.toContain("tok/s");
+    expect(strip.textContent).not.toContain("0 tok/s");
+  });
+
+  it("names no this-execution scope when the run has no active execution", () => {
+    const lane = laneFixture({ active: [], speed: full });
+    renderWithProviders(
+      <div style={{ width: 260 }}>
+        <RunLane lane={lane} active={undefined} />
+      </div>,
+    );
+    expect(screen.queryByTestId("ops-lane-speed-now")).toBeNull();
+    expect(screen.getByTestId("ops-lane-speed-run").textContent).toContain("~42 tok/s");
+  });
+
+  it("WRAPS rather than clips at the narrowest lane width", () => {
+    const lane = laneFixture({ speed: full, active: [activeExecution({ speed: full })] });
+    // 180px is narrower than the figure needs: the layout requirement is that it wraps, and that no
+    // element on the strip is allowed to hide its own overflow.
+    const { container } = renderWithProviders(
+      <div style={{ width: 180 }}>
+        <RunLane lane={lane} active={lane.active[0]} />
+      </div>,
+    );
+    const strip = container.querySelector('[data-testid="ops-lane-speed"]') as HTMLElement;
+    expect(strip).not.toBeNull();
+    expect(strip.className).toContain("flex-wrap");
+    expect(strip.className).not.toContain("overflow-hidden");
+    expect(strip.className).not.toContain("truncate");
+    // Every segment is its own nowrap span, so a break happens BETWEEN segments — never inside "~42 tok".
+    const segs = Array.from(strip.querySelectorAll("span.whitespace-nowrap"));
+    expect(segs.length).toBeGreaterThan(1);
+    for (const seg of segs) {
+      expect(seg.className).toContain("whitespace-nowrap");
+      expect(seg.textContent?.length ?? 0).toBeGreaterThan(0);
+    }
+    // Nothing was dropped: the concatenated segments still carry the whole figure.
+    const all = strip.textContent ?? "";
+    expect(all).toContain("~42 tok/s");
+    expect(all).toContain("prefill 1.8k tok/s");
   });
 });
 

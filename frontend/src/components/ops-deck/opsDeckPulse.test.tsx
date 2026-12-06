@@ -248,6 +248,93 @@ describe("the Ops Deck's live pulse feed", () => {
     );
   });
 
+  it("shows an em dash for a lane with no tokens yet, and a pulse does not invent a figure", async () => {
+    // AC6, GUI half. `fivelanes()` builds lanes with no usage rows, which is the state a freshly
+    // started worker is in. The figure must be an em dash — never `0 tok/s`, which would read as
+    // "infinitely slow" — and a PULSE must not change it: a pulse carries activity text, not tokens,
+    // so turning it into a speed change would need a usage read per pulse.
+    renderPage();
+    await screen.findAllByTestId("ops-lane");
+
+    const lane = screen.getAllByTestId("ops-lane")[1];
+    const strip = within(lane).getByTestId("ops-lane-speed");
+    expect(strip.textContent).toContain("\u2014");
+    expect(strip.textContent).not.toContain("0 tok/s");
+    expect(strip.textContent).not.toContain("0ms");
+    const before = strip.textContent;
+
+    await waitFor(() => expect(pulse.fn).toHaveBeenCalledTimes(1));
+    act(() => {
+      pulse.push([
+        new OpsPulse({
+          executionId: "exec-2",
+          workflowRunId: "run-2",
+          status: "running",
+          activity: "still writing the lane rows",
+        }),
+      ]);
+    });
+
+    // The activity tail DID change (the pulse was honoured)...
+    await waitFor(() =>
+      expect(within(screen.getAllByTestId("ops-lane")[1]).getByTestId("ops-doing-now").textContent).toContain(
+        "still writing the lane rows",
+      ),
+    );
+    // ...and the speed figure did not, and no refetch was spent to change it.
+    const after = within(screen.getAllByTestId("ops-lane")[1]).getByTestId("ops-lane-speed").textContent;
+    expect(after).toBe(before);
+    expect(after).toContain("\u2014");
+    expect(mockedWorkflow.getOpsSnapshot.mock.calls.length).toBe(1);
+  });
+
+  it("refreshes a lane's speed figure on the snapshot refetch a terminal pulse causes", async () => {
+    // The figure refreshes with the SNAPSHOT (5 s cadence), which is the cadence the TUI asserts too:
+    // the first paint has no usage rows, and the snapshot that follows the execution's completion does.
+    const measured = laneFixture({
+      runId: "run-3",
+      speed: { samples: 6, durationSamples: 6, decodeSamples: 6, avgDurationMs: 6100, avgDecodeTps: 42 },
+      active: [
+        activeExecution({
+          executionId: "exec-3",
+          speed: { samples: 6, durationSamples: 6, decodeSamples: 6, avgDurationMs: 6100, avgDecodeTps: 42 },
+        }),
+      ],
+    });
+
+    // First paint: no speed anywhere.
+    mockedWorkflow.getOpsSnapshot.mockResolvedValue({
+      snapshot: snapshotFixture({
+        lanes: [
+          laneFixture({ runId: "run-3", active: [activeExecution({ executionId: "exec-3" })] }),
+          ...fivelanes().slice(1),
+        ],
+        vitals: vitalsFixture({ liveRuns: 5 }),
+      }),
+    } as never);
+    renderPage();
+    await screen.findAllByTestId("ops-lane");
+    const lane3 = () => screen.getAllByTestId("ops-lane")[0];
+    expect(within(lane3()).getByTestId("ops-lane-speed-run").textContent).toContain("\u2014");
+
+    // The execution finishes → one refetch, now carrying measured usage.
+    mockedWorkflow.getOpsSnapshot.mockResolvedValue({
+      snapshot: snapshotFixture({ lanes: [measured, ...fivelanes().slice(1)], vitals: vitalsFixture({ liveRuns: 5 }) }),
+    } as never);
+    act(() => {
+      pulse.push([
+        new OpsPulse({ executionId: "exec-3", workflowRunId: "run-3", status: "succeeded", terminal: true }),
+      ]);
+    });
+
+    await waitFor(() =>
+      expect(within(lane3()).getByTestId("ops-lane-speed-run").textContent).toContain("~42 tok/s"),
+      { timeout: OPS_PULSE_FLUSH_MS * 8 },
+    );
+    expect(within(lane3()).getByTestId("ops-lane-speed-now").textContent).toContain("~42 tok/s");
+    expect(within(lane3()).getByTestId("ops-lane-speed-run").textContent).not.toContain("0 tok/s");
+  });
+
   it("a lane whose execution has no pulse falls back to the snapshot's lastActivity", async () => {
     // The fallback is not incidental: on first paint, or after the 5 s snapshot
     // arrives with no live traffic at all, the doing-now line still has to say
