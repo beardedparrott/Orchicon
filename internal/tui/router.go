@@ -870,19 +870,19 @@ func (m *App) dispatchMouse(mo tea.MouseMsg) (*App, tea.Cmd) {
 		m.diffResizing = true
 		m.diffResizeMoved = false      // a press is not yet a drag — see the release below
 		m.diffResizePrev = m.diffPaneW // the override to restore if it never becomes one
-		m.setDiffPaneW(mo.X + 1)       // seed the override from the column the operator grabbed
-		return m, nil                  // never forwarded to the pane: no tab switch, no file select, no ✕
+		m.setDiffPaneW(m.clampDiffPaneWidth(mo.X + 1))
+		return m, nil // never forwarded to the pane: no tab switch, no file select, no ✕
 	}
 	if m.diffResizing {
 		switch mo.Action {
 		case tea.MouseActionMotion:
 			// The button may arrive as MouseButtonNone (the shape clipState already tolerates, clipboard.go) —
 			// the HELD flag lives on the App, not in the button, so the drag holds.
-			cells := mo.X + 1
+			cells := m.clampDiffPaneWidth(mo.X + 1)
 			if cells != m.diffPaneW {
 				m.diffResizeMoved = true
+				m.setDiffPaneW(cells)
 			}
-			m.setDiffPaneW(cells)
 			return m, nil
 		case tea.MouseActionRelease:
 			m.diffResizing = false

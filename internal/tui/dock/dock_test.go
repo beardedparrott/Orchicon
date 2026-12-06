@@ -490,6 +490,9 @@ func TestComposerHintNamesTheDiffChord(t *testing.T) {
 	if !strings.Contains(m.Hint(), "ctrl+d") {
 		t.Fatalf("the affordance row does not name ctrl+d, so the diff pane is undiscoverable: %q", m.Hint())
 	}
+	if !strings.Contains(m.Hint(), "shift+f") {
+		t.Fatalf("the affordance row does not name shift+f, so the file manager is undiscoverable: %q", m.Hint())
+	}
 	for _, w := range []int{80, 120, 190} {
 		m := New()
 		m.Width = w

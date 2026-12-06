@@ -335,11 +335,7 @@ func (m *Model) onMouse(mo tea.MouseMsg) tea.Cmd {
 // headerClick handles the rail's header row: the ✕ (the row's last cell) closes, and in file mode the
 // leading "‹ tree" crumb goes back to the tree.
 func (m *Model) headerClick(localX int) {
-	if localX >= m.Width-1 {
-		if m.mode == ModeFile {
-			m.backToTree()
-			return
-		}
+	if localX >= m.Width-2 {
 		m.RequestClose()
 		return
 	}

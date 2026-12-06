@@ -672,7 +672,11 @@ func (m *Model) hintLines() []string {
 	}
 	if len(lines) > maxHintRows {
 		lines = lines[:maxHintRows]
-		lines[maxHintRows-1] = strings.TrimRight(lines[maxHintRows-1], " ") + " …"
+		last := strings.TrimRight(lines[maxHintRows-1], " ")
+		if inner := m.boxInner(); inner > 2 && ansi.StringWidth(last)+2 > inner {
+			last = ansi.Truncate(last, inner-2, "")
+		}
+		lines[maxHintRows-1] = last + " …"
 	}
 	return lines
 }
@@ -1103,7 +1107,15 @@ func (m *Model) Hint() string {
 	if s := strings.TrimSpace(m.abortRunHint); s != "" {
 		parts = append(parts, s)
 	}
-	parts = append(parts, "ctrl+d diff")
+	w := m.Width
+	if w <= 0 {
+		w = 80
+	}
+	if w < 92 {
+		parts = append(parts, "ctrl+d/shift+f")
+	} else {
+		parts = append(parts, "ctrl+d diff", "shift+f files")
+	}
 	if s := strings.TrimSpace(m.Context); s != "" {
 		parts = append(parts, s)
 	}

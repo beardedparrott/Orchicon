@@ -471,32 +471,34 @@ func TestFileRailKeyboardResizeSteps(t *testing.T) {
 	}
 }
 
-// ctrl+left / ctrl+right / ctrl+down STAY BACKWARD COMPATIBLE: with only the FILE rail open they still
-// drive the screen split (and never the file rail), which is the split_chord_test.go contract.
+// ctrl+left / ctrl+right / ctrl+down resize the focused rail: with the FILE rail focused they resize
+// the file rail; when focus leaves the file rail and the DIFF rail is open they resize the diff rail.
 func TestFileRailLeavesCtrlArrowsToTheSplitAndDiffRail(t *testing.T) {
 	m, _ := newFileRailApp(t, 160, 40)
 	m.filePaneW = 0
 	m.refreshLayout()
 	fileBefore := m.filePaneWidth()
 
+	// Focused file rail: ctrl+right widens it.
 	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlRight})
 	m = nm.(*App)
-	if got := m.filePaneWidth(); got != fileBefore {
-		t.Errorf("ctrl+right moved the FILE rail (%d -> %d); it belongs to the screen split", fileBefore, got)
+	if got := m.filePaneWidth(); got != fileBefore+fileResizeStep {
+		t.Errorf("ctrl+right with fileFocus=true gave %d, want %d", got, fileBefore+fileResizeStep)
 	}
 
-	// With the DIFF rail open it drives that rail, and still not the file rail.
+	// Unfocused file rail with DIFF rail open: ctrl+right resizes the diff rail, not the file rail's override.
+	m.fileFocus = false
 	m.diffOpen = true
 	m.refreshLayout()
 	diffBefore := m.diffPaneWidth()
-	fileBefore = m.filePaneWidth()
+	fileOverrideBefore := m.filePaneW
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlRight})
 	m = nm.(*App)
 	if got := m.diffPaneWidth(); got == diffBefore {
 		t.Error("ctrl+right did not resize the diff rail while it is open")
 	}
-	if got := m.filePaneWidth(); got != fileBefore {
-		t.Errorf("ctrl+right also moved the file rail (%d -> %d)", fileBefore, got)
+	if m.filePaneW != fileOverrideBefore {
+		t.Errorf("ctrl+right changed the unfocused file rail override (%d -> %d)", fileOverrideBefore, m.filePaneW)
 	}
 }
 

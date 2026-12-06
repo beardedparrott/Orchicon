@@ -339,11 +339,27 @@ func TestPTYFileRailRealMouseAndKeys(t *testing.T) {
 			}
 			dumpFrame(t, fmt.Sprintf("filerail-%dx%d-go", cols, rows), scr)
 
-			// `f` again closes the rail (content focus is still active; `f` is not claimed by the rail).
-			_, _ = s.tty.WriteString("f")
-			time.Sleep(1100 * time.Millisecond)
-			if txt := screenText(replay(t, s, cols, rows)); strings.Contains(txt, "Files · raildemo") {
-				t.Fatalf("`f` from content focus did not close the open rail\n%s", txt)
+			// ctrl+right widens the focused file rail, ctrl+left narrows it back.
+			leftBefore, _ := railColumnSpan(scr, bodyTop, bodyBottom)
+			_, _ = s.tty.WriteString("\x1b[1;5C") // ctrl+right
+			time.Sleep(300 * time.Millisecond)
+			scr = replay(t, s, cols, rows)
+			leftAfter, _ := railColumnSpan(scr, bodyTop, bodyBottom)
+			if leftAfter >= leftBefore {
+				t.Fatalf("ctrl+right did not widen the file rail: left %d -> %d\n%s", leftBefore, leftAfter, screenText(scr))
+			}
+			_, _ = s.tty.WriteString("\x1b[1;5D") // ctrl+left
+			time.Sleep(300 * time.Millisecond)
+
+			// Clicking the ✕ on the file rail header (in ModeFile!) closes the rail.
+			scr = replay(t, s, cols, rows)
+			_, rightNow := railColumnSpan(scr, bodyTop, bodyBottom)
+			closeX := rightNow // 1-based SGR column of the rightmost cell (rightNow-1 0-based + 1)
+			s.sendMouse(0, closeX, bodyTop+1, false)
+			s.sendMouse(0, closeX, bodyTop+1, true)
+			time.Sleep(900 * time.Millisecond)
+			if txt := screenText(replay(t, s, cols, rows)); strings.Contains(txt, "‹ tree") || strings.Contains(txt, "Files · raildemo") {
+				t.Fatalf("clicking ✕ on the file rail header did not close the rail\n%s", txt)
 			}
 		})
 	}
