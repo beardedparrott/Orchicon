@@ -36,10 +36,10 @@ func speedTestAdapter(t *testing.T, recs *[]scheduler.UsageRecord) *Adapter {
 func TestOpencodeWorkerStepCarriesTiming(t *testing.T) {
 	base := time.Date(2026, 7, 13, 14, 0, 0, 0, time.UTC)
 	instants := []time.Time{
-		base,                                // step_start
-		base.Add(300 * time.Millisecond),    // first token
-		base.Add(900 * time.Millisecond),    // second token
-		base.Add(2 * time.Second),           // step_finish
+		base,                             // step_start
+		base.Add(300 * time.Millisecond), // first token
+		base.Add(900 * time.Millisecond), // second token
+		base.Add(2 * time.Second),        // step_finish
 	}
 	i := 0
 	stats := &execStreamState{clockNowFunc: func() time.Time {

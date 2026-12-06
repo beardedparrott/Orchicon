@@ -181,6 +181,7 @@ func (b *Bridge) ContinueSession(ctx context.Context, opts scheduler.ContinueSes
 func (b *Bridge) followUpManifest(opts scheduler.ContinueSessionOpts) scheduler.ExecutionManifest {
 	return scheduler.ExecutionManifest{
 		DisabledMCPServers:    opts.DisabledMCPServers,
+		Secrets:               opts.Secrets,
 		ExecutionID:           opts.ExecutionID,
 		Goal:                  opts.Message,
 		SystemPrompt:          opts.SystemPrompt,

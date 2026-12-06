@@ -164,6 +164,15 @@ type chatStallMonitor struct {
 	// openToolTime is when the current (unresolved) tool call was issued, and openToolName its name.
 	openToolTime time.Time
 	openToolName string
+	// openToolID is the transport-level id of the open tool call (tool_use part / tool_part event),
+	// used to pair a resolving tool_result event with the call that opened it.
+	openToolID string
+
+	// childTimesOwnTools turns the tool-wedge recycle OFF for the turn (scheduler.ChildTimesOwnTools):
+	// the adapter's CHILD process executes the model's tools under its own timeouts (claude CLI), so a
+	// silent open tool is a tool at work, not a transport that never answered. The no-progress window
+	// still bounds it.
+	childTimesOwnTools bool
 
 	// tool-call signature history for repetition detection.
 	// signature (tool+args) → timestamps within the window.
@@ -237,10 +246,49 @@ func (m *chatStallMonitor) closeTool() {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.openToolTime = time.Time{}
-	m.openToolName = ""
+	m.closeToolLocked()
 	// AND IT IS PROGRESS, so the no-progress clock restarts HERE too — which is what makes suspending
 	// that signal during a locally-bounded call safe (see stallReason).
+	m.lastActivity = m.now()
+}
+
+// closeToolLocked clears the open-tool state; the caller must hold m.mu.
+func (m *chatStallMonitor) closeToolLocked() {
+	m.openToolTime = time.Time{}
+	m.openToolName = ""
+	m.openToolID = ""
+}
+
+// setChildTimesOwnTools disables the tool-wedge recycle for the turn: the adapter's child process
+// times its own tools (claude CLI), so the wedge signal would only recycle legitimately working
+// long-running calls.
+func (m *chatStallMonitor) setChildTimesOwnTools(v bool) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.childTimesOwnTools = v
+}
+
+// resolveToolResult resolves the open tool call from a `tool_result` event, pairing on the call id
+// when BOTH sides carry one.
+//
+// THE PAIRING GUARDS ONE DIRECTION ONLY, on purpose. A result whose id names a DIFFERENT call leaves
+// the open call open — closing it would strand the call that is actually still running with no clock
+// at all. But an UNPAIRED result (no id on either side, or a start the transport never announced with
+// an id — opencode's tool_part carries none) still resolves the slot, because a resolved call left
+// looking open is what trips the no-progress window and aborts a healthy turn.
+func (m *chatStallMonitor) resolveToolResult(id string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if id != "" && m.openToolID != "" && m.openToolID != id {
+		return
+	}
+	m.closeToolLocked()
 	m.lastActivity = m.now()
 }
 
@@ -269,14 +317,12 @@ func (m *chatStallMonitor) observe(etype string, part map[string]any) {
 		m.probePending = false
 		// A completed text/reasoning/step boundary closes any open tool: the
 		// model moved past it, so it is not wedged.
-		m.openToolTime = time.Time{}
-		m.openToolName = ""
+		m.closeToolLocked()
 	case "tool_use":
 		m.lastActivity = now
 		m.probePending = false
 		// A completed tool_use resolves the open tool.
-		m.openToolTime = time.Time{}
-		m.openToolName = ""
+		m.closeToolLocked()
 		// Signature = tool name + args.
 		tool, _ := part["tool"].(string)
 		var args any
@@ -308,8 +354,10 @@ func (m *chatStallMonitor) observe(etype string, part map[string]any) {
 	}
 }
 
-// observeToolStart marks a tool call as ISSUED (active on the serve bus but not yet resolved).
-func (m *chatStallMonitor) observeToolStart(name string) {
+// observeToolStart marks a tool call as ISSUED (active on the serve bus but not yet resolved). The id
+// pairs the call with the tool_result that resolves it (see closeToolID); an empty id keeps the call
+// open until some resolution arrives.
+func (m *chatStallMonitor) observeToolStart(name, id string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := m.now()
@@ -321,11 +369,13 @@ func (m *chatStallMonitor) observeToolStart(name string) {
 	if m.openToolTime.IsZero() {
 		m.openToolTime = now
 		m.openToolName = name
+		m.openToolID = id
 	} else if m.openToolName != name && !m.openToolTime.IsZero() {
 		// A DIFFERENT tool starting closes the previous open tool (the model
 		// moved on) — but only when the previous one was open.
 		m.openToolTime = now
 		m.openToolName = name
+		m.openToolID = id
 	}
 }
 
@@ -334,7 +384,10 @@ func (m *chatStallMonitor) observeToolStart(name string) {
 func (m *chatStallMonitor) toolWedge() (string, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.fired || m.openToolTime.IsZero() || m.toolWedgeDisabled || m.toolWedgeWindow <= 0 {
+	if m.fired || m.openToolTime.IsZero() || m.toolWedgeDisabled || m.toolWedgeWindow <= 0 ||
+		m.childTimesOwnTools {
+		// childTimesOwnTools: the adapter's child process runs and times the tools itself, so an open
+		// tool with no result is NOT a wedge — only the no-progress window bounds it.
 		return "", false
 	}
 	if m.awaitingConsent {

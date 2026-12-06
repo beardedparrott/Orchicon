@@ -188,6 +188,13 @@ func scanEntry(scan func(dest ...any) error, e *Entry, extra ...any) error {
 }
 
 // Search ranks entries by bm25 against a plain-text query.
+//
+// THE WHOLE QUERY IS NOT ONE PHRASE. Matching `q` as a single literal phrase (`"budget ladder"`) means a
+// model that asks for "ladder budget" — the same two words, the order a model happens to think them in —
+// gets NOTHING, which reads as "there is no memory" while `memory_list` is full of the very entry. So:
+// the exact phrase is tried first and its hits keep the top of the ranking, then, for multi-word queries
+// only, a second query matches each word on its own (implicit AND, any order, any of title/body/tags) and
+// the hits it adds follow the phrase hits, de-duplicated and capped at `limit`.
 func (s *Store) Search(ctx context.Context, tenantID, projectDir, q string, limit int) ([]Entry, error) {
 	q = strings.TrimSpace(q)
 	if q == "" {
@@ -199,13 +206,44 @@ func (s *Store) Search(ctx context.Context, tenantID, projectDir, q string, limi
 	if limit > 50 {
 		limit = 50
 	}
+	out, err := s.searchMatch(ctx, tenantID, projectDir, quotePhrase(q), limit)
+	if err != nil {
+		return nil, err
+	}
+	toks := strings.Fields(q)
+	if len(toks) < 2 || len(out) >= limit {
+		return out, nil
+	}
+	more, err := s.searchMatch(ctx, tenantID, projectDir, quoteTokens(toks), limit)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[int64]bool, len(out))
+	for _, e := range out {
+		seen[e.ID] = true
+	}
+	for _, e := range more {
+		if len(out) >= limit {
+			break
+		}
+		if !seen[e.ID] {
+			out = append(out, e)
+			seen[e.ID] = true
+		}
+	}
+	return out, nil
+}
+
+// searchMatch runs one FTS5 MATCH against the entry table and scans the ranked rows. `match` is an
+// already-built MATCH expression (see quotePhrase / quoteTokens) — callers own the escaping.
+func (s *Store) searchMatch(ctx context.Context, tenantID, projectDir, match string, limit int) ([]Entry, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT `+entryCols+`,
 		        snippet(memory_entries, 1, '<mark>', '</mark>', '...', 24) AS snippet
 		 FROM memory_entries
 		 WHERE memory_entries MATCH ? AND tenant_id = ? AND project_dir = ?
 		 ORDER BY bm25(memory_entries) LIMIT ?`,
-		quotePhrase(q), tenantID, projectDir, limit)
+		match, tenantID, projectDir, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -303,4 +341,16 @@ func (s *Store) Delete(ctx context.Context, tenantID, projectDir string, id int6
 // string is escaped by doubling any embedded double quotes, then surrounded by double quotes.
 func quotePhrase(q string) string {
 	return `"` + strings.ReplaceAll(q, `"`, `""`) + `"`
+}
+
+// quoteTokens builds an FTS5 implicit-AND of literal per-token phrases: `"tok1" "tok2"`. Each token goes
+// through quotePhrase, so FTS5 operators (OR, NOT, NEAR, the * prefix, ^, :, parentheses, quotes) stay
+// literal instead of turning a plain-text query into a syntax error. A token that tokenizes to nothing
+// (punctuation only) is an empty phrase, which FTS5 ignores without error.
+func quoteTokens(toks []string) string {
+	parts := make([]string, len(toks))
+	for i, t := range toks {
+		parts[i] = quotePhrase(t)
+	}
+	return strings.Join(parts, " ")
 }

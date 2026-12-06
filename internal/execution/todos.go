@@ -2,11 +2,46 @@ package execution
 
 import (
 	"encoding/json"
+	"time"
 
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
 	"github.com/beardedparrott/orchicon/internal/db"
 	"github.com/beardedparrott/orchicon/internal/worktree"
 )
+
+// snapshotGrace tolerates a final todowrite landing just after ended_at was stamped (the file is
+// written by the adapter; ended_at is stamped by the plane, a hair later).
+const snapshotGrace = 30 * time.Second
+
+// snapshotBelongsTo reports whether a run-state todo snapshot last modified at `mod` was written
+// during the lifetime of the execution [started, ended]. The snapshot file is keyed by RUN, so
+// without this check a resumed run (or the next step of a healthy run) shows its predecessor's
+// crossed-off list from frame 1 — the bug this scoping fixes.
+//
+// A nil `started` means the execution never started, so the snapshot cannot be its own. The
+// StartedAt bound has no tolerance on purpose: a negative one would re-admit the prior step's final
+// write when steps chain quickly. The EndedAt bound tolerates `snapshotGrace`.
+func snapshotBelongsTo(mod time.Time, started, ended *time.Time) bool {
+	if started == nil || mod.IsZero() || mod.Before(*started) {
+		return false
+	}
+	if ended != nil && mod.After(ended.Add(snapshotGrace)) {
+		return false
+	}
+	return true
+}
+
+// selectExecutionTodos picks the todo list to show for ONE execution: the run-state snapshot only if
+// THIS execution wrote it (see snapshotBelongsTo), else the execution's own transcript tool_use
+// parts, else nothing — a new execution starts with an empty list until its own model calls
+// `todowrite`.
+func selectExecutionTodos(snap []worktree.TodoItem, snapMod time.Time, snapOK bool,
+	started, ended *time.Time, parts []db.SessionPart) []*apiv1.TodoItem {
+	if snapOK && snapshotBelongsTo(snapMod, started, ended) {
+		return todosFromSnapshot(snap)
+	}
+	return latestTodos(parts)
+}
 
 // latestTodos returns the worker's most recent todo list for an execution by walking its
 // session-transcript tool_use parts from the highest sequence downward and returning the FIRST.

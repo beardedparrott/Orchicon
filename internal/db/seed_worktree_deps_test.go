@@ -16,8 +16,8 @@ func TestCannedWorkersCarryWorktreeDependencySymlinkGuidance(t *testing.T) {
 	if !strings.Contains(gitHygieneBlock, "install locally inside your worktree rather than mutating `<project_dir>`") {
 		t.Fatalf("gitHygieneBlock missing mutation guard for dependency changes")
 	}
-	if seedSafetyMarker != "orchicon.safety=v29" {
-		t.Fatalf("seedSafetyMarker = %q, want orchicon.safety=v29", seedSafetyMarker)
+	if seedSafetyMarker != "orchicon.safety=v30" {
+		t.Fatalf("seedSafetyMarker = %q, want orchicon.safety=v30", seedSafetyMarker)
 	}
 	// Verify every code-working canned worker that carries gitHygieneBlock gets the guidance.
 	checked := 0

@@ -37,6 +37,16 @@ type ExecutionManifest struct {
 	// DisabledMCPServers is the work item's MCP denylist (work_items.disabled_mcp_servers): servers whose
 	// id or name is listed are dropped from the execution's resolved MCP set.
 	DisabledMCPServers []string
+	// Secrets is the DECRYPTED value of every tenant secret the operator attached to the work item
+	// (work_items.secret_ids), keyed by secret NAME (which is already a valid env var name). It is how a
+	// LOCAL-mode (in-process) worker receives the credentials a runtime-mode worker gets through its
+	// container env — every adapter that spawns or hosts the worker's shell must apply it, and none may
+	// log or serialise it.
+	//
+	// THE json:"-" TAG IS LOAD-BEARING: the manifest is marshalled into logs, transcripts and resume
+	// seeds in places, and plaintext credentials must never ride along. A manifest copied by value shares
+	// the map, so adapters treat it as read-only.
+	Secrets map[string]string `json:"-"`
 	// ProjectDir is the project root: the container bind-mount source and
 	// the daemon-level guard/serve boundary. Always the true project dir.
 	ProjectDir string
@@ -78,6 +88,13 @@ type ExecutionManifest struct {
 	// stubbed. nil/0 = disabled. Resolved from the tenant COLUMN, so the operator's Settings value and the
 	// adapters cannot disagree.
 	ContextEditingKeepToolCalls *int32
+	// The context-editing batching knobs, resolved from the tenant COLUMNS like keep_tool_calls (and left nil
+	// when the worker defines its own context_editing block, which replaces the tenant's entirely).
+	// TriggerTokens / ClearAtLeastTokens nil or 0 = unset. ExcludeTools is a JSON array of tool names:
+	// nil = unset (the memory tools), [] = exclude nothing.
+	ContextEditingTriggerTokens      *int64
+	ContextEditingClearAtLeastTokens *int64
+	ContextEditingExcludeTools       []byte
 
 	// SequenceContinue (opt-in, DEFAULT OFF) marks this execution as part of a sequence chain.
 	SequenceContinue      bool
@@ -197,6 +214,14 @@ type SessionQueuesPrompts interface {
 	QueuesPrompts() bool
 }
 
+// SessionQueuesTurns is the OPTIONAL refinement of SessionQueuesPrompts for an adapter whose queued
+// prompt runs as its OWN turn after the current one ends (claude CLI: queue drained at `result`), so
+// every accepted injection is answered by exactly one further idle. Opencode/native steer the prompt
+// into the running turn and emit one idle in total, so they do not implement this.
+type SessionQueuesTurns interface {
+	QueuedPromptsRunAsTurns() bool
+}
+
 // SessionOwner is the OPTIONAL capability for an adapter that can identify whether a session id
 // belongs to it.
 type SessionOwnerKind interface {
@@ -211,6 +236,14 @@ type InProcessToolRunner interface {
 	// ToolsRunInProcess reports whether every tool call this transport emits is executed by the
 	// transport itself.
 	ToolsRunInProcess() bool
+}
+
+// ChildTimesOwnTools is the OPTIONAL capability for an adapter whose CHILD process executes the
+// model's tools under its own timeouts (claude CLI). Silence while such a tool is open is a tool at
+// work, not a transport that never answered, so the Ask tool-wedge recycle does not apply; the
+// no-progress window still bounds it.
+type ChildTimesOwnTools interface {
+	ToolsTimedByChild() bool
 }
 
 // NativeSessionIDPrefix is the tag the native (orchicon) bridge prepends to its synthetic session
@@ -332,6 +365,13 @@ type SessionEvent struct {
 	ArgsJSON   string
 	Output     string
 	IsError    bool
+	// Media carries image output produced by the tool or turn (an MCP ImageContent, an Anthropic image
+	// block, an OpenCode `data:` file part, an ACP image content block). ToolCallID associates it with
+	// the tool result it came from when there is one; an opencode `part`/`file` event carries it without
+	// one. Output stays TEXT (with a `[image: name]` placeholder where an item was extracted) — bytes
+	// ride here, never inside Output, because events are passed in-process and a 10 MiB PNG in a
+	// string field is both a copy and an unbounded context cost.
+	Media []ChatAttachment
 	// --- Typed consent fields (Kind "permission") ---
 	Tool      string
 	Command   string
@@ -405,6 +445,10 @@ type ContinueSessionOpts struct {
 	ContextWindow      int64
 	// DisabledMCPServers is the work item's MCP denylist, carried into the follow-up session.
 	DisabledMCPServers []string
+	// Secrets is the decrypted value of every secret attached to the work item, for a LOCAL-mode follow-up
+	// (see ExecutionManifest.Secrets): a worker continued after it finished must still hold the credentials
+	// it was started with. json:"-" for the same reason — never serialised or logged.
+	Secrets map[string]string `json:"-"`
 }
 
 // UsageRecord is the usage sample a bridge emits on step_finish (docs/04 §6.1 step_finish carries

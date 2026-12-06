@@ -47,6 +47,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/runtimeimage"
 	"github.com/beardedparrott/orchicon/internal/scheduler"
 	"github.com/beardedparrott/orchicon/internal/secretcrypto"
+	"github.com/beardedparrott/orchicon/internal/secrets"
 	"github.com/beardedparrott/orchicon/internal/telemetry"
 	"github.com/beardedparrott/orchicon/internal/tenant"
 	"github.com/beardedparrott/orchicon/internal/version"
@@ -342,6 +343,10 @@ func New(cfg config.Config, log *slog.Logger, logWriter *logging.RotatingWriter)
 	dispatcher.Register("opencode", adapterBridge)
 
 	taskRec := scheduler.NewTaskReconciler(pool, log, dispatcher)
+	// The secrets an operator attaches to a work item reach a LOCAL-mode worker through the manifest.
+	// Always wired: with no KEK, DecryptForInjection errors and the dispatch of an item that attaches a
+	// secret fails LOUD, while an item that attaches none is untouched.
+	taskRec.SetSecretResolver(secrets.New(pool, secretsKEK))
 	// Diff pipeline (AC 4): at every terminal transition the file-edit
 	// ledger reconciles against the run worktree's git state (best-effort).
 	taskRec.SetFileEditReconciler(newFileEditReconciler(pool, log))

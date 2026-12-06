@@ -83,6 +83,21 @@ type TenantSettings struct {
 	// ABSOLUTE tokens re-sent per turn.
 	// New tenants default to 20; set 0 or clear (NULL) to disable.
 	ContextEditingKeepToolCalls *int32 `protobuf:"varint,44,opt,name=context_editing_keep_tool_calls,json=contextEditingKeepToolCalls,proto3,oneof" json:"context_editing_keep_tool_calls,omitempty"`
+	// --- Context editing, batched ---
+	// Clearing one more old result every tool round rewrites an OLD message each round, which invalidates a
+	// provider's prefix cache from that message on (a local engine or an automatic-cache API then re-reads
+	// the whole window uncached each round). Batching clears rarely and in one go instead.
+	//
+	// Clear only once the prompt reaches this many tokens (absolute, input + cache-read), then clear the whole
+	// stale batch at once. Blank/0 = clear every tool round (the original behaviour).
+	ContextEditingTriggerTokens *int64 `protobuf:"varint,47,opt,name=context_editing_trigger_tokens,json=contextEditingTriggerTokens,proto3,oneof" json:"context_editing_trigger_tokens,omitempty"`
+	// Skip a clear that would free fewer approximate tokens than this, because breaking the cache for a small
+	// saving costs more than it returns. Blank/0 = no floor.
+	ContextEditingClearAtLeastTokens *int64 `protobuf:"varint,48,opt,name=context_editing_clear_at_least_tokens,json=contextEditingClearAtLeastTokens,proto3,oneof" json:"context_editing_clear_at_least_tokens,omitempty"`
+	// Tools whose results are never cleared. UNSET = the memory tools (memory_search, memory_read,
+	// memory_list); present with no names = clear every tool's results. A message, not `repeated`, because
+	// proto3 cannot tell an unset list from an empty one and the two behave differently.
+	ContextEditingExcludeTools *ToolNameList `protobuf:"bytes,49,opt,name=context_editing_exclude_tools,json=contextEditingExcludeTools,proto3,oneof" json:"context_editing_exclude_tools,omitempty"`
 	// The per-tool-result cap in BYTES: how much of one tool's output stays in model context. The single
 	// largest lever on per-turn cost, since every byte kept is re-sent on every later turn. Oversized output
 	// is truncated head+tail and the full payload offloaded to .orchicon/outputs/<execution>/.
@@ -333,6 +348,27 @@ func (x *TenantSettings) GetContextEditingKeepToolCalls() int32 {
 	return 0
 }
 
+func (x *TenantSettings) GetContextEditingTriggerTokens() int64 {
+	if x != nil && x.ContextEditingTriggerTokens != nil {
+		return *x.ContextEditingTriggerTokens
+	}
+	return 0
+}
+
+func (x *TenantSettings) GetContextEditingClearAtLeastTokens() int64 {
+	if x != nil && x.ContextEditingClearAtLeastTokens != nil {
+		return *x.ContextEditingClearAtLeastTokens
+	}
+	return 0
+}
+
+func (x *TenantSettings) GetContextEditingExcludeTools() *ToolNameList {
+	if x != nil {
+		return x.ContextEditingExcludeTools
+	}
+	return nil
+}
+
 func (x *TenantSettings) GetMaxToolOutputBytes() int64 {
 	if x != nil && x.MaxToolOutputBytes != nil {
 		return *x.MaxToolOutputBytes
@@ -522,11 +558,57 @@ func (x *TenantSettings) GetUpdatedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+// ToolNameList wraps a list of tool names so "unset" and "empty" can be told apart (message fields have
+// presence; a bare repeated field does not).
+type ToolNameList struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Names         []string               `protobuf:"bytes,1,rep,name=names,proto3" json:"names,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ToolNameList) Reset() {
+	*x = ToolNameList{}
+	mi := &file_orchicon_api_v1_settings_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ToolNameList) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ToolNameList) ProtoMessage() {}
+
+func (x *ToolNameList) ProtoReflect() protoreflect.Message {
+	mi := &file_orchicon_api_v1_settings_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ToolNameList.ProtoReflect.Descriptor instead.
+func (*ToolNameList) Descriptor() ([]byte, []int) {
+	return file_orchicon_api_v1_settings_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *ToolNameList) GetNames() []string {
+	if x != nil {
+		return x.Names
+	}
+	return nil
+}
+
 var File_orchicon_api_v1_settings_proto protoreflect.FileDescriptor
 
 const file_orchicon_api_v1_settings_proto_rawDesc = "" +
 	"\n" +
-	"\x1eorchicon/api/v1/settings.proto\x12\x0forchicon.api.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa8\x16\n" +
+	"\x1eorchicon/api/v1/settings.proto\x12\x0forchicon.api.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x9e\x19\n" +
 	"\x0eTenantSettings\x120\n" +
 	"\x14default_worker_model\x18\x01 \x01(\tR\x12defaultWorkerModel\x12;\n" +
 	"\x1adefault_ask_orchicon_model\x18\x02 \x01(\tR\x17defaultAskOrchiconModel\x12K\n" +
@@ -540,9 +622,12 @@ const file_orchicon_api_v1_settings_proto_rawDesc = "" +
 	" stall_nudge_reply_window_seconds\x18  \x01(\x03H\x06R\x1cstallNudgeReplyWindowSeconds\x88\x01\x01\x12D\n" +
 	"\x1cstall_nudge_cooldown_seconds\x18! \x01(\x03H\aR\x19stallNudgeCooldownSeconds\x88\x01\x01\x12:\n" +
 	"\x17stall_tool_hang_seconds\x18\" \x01(\x03H\bR\x14stallToolHangSeconds\x88\x01\x01\x12I\n" +
-	"\x1fcontext_editing_keep_tool_calls\x18, \x01(\x05H\tR\x1bcontextEditingKeepToolCalls\x88\x01\x01\x126\n" +
-	"\x15max_tool_output_bytes\x18+ \x01(\x03H\n" +
-	"R\x12maxToolOutputBytes\x88\x01\x01\x12?\n" +
+	"\x1fcontext_editing_keep_tool_calls\x18, \x01(\x05H\tR\x1bcontextEditingKeepToolCalls\x88\x01\x01\x12H\n" +
+	"\x1econtext_editing_trigger_tokens\x18/ \x01(\x03H\n" +
+	"R\x1bcontextEditingTriggerTokens\x88\x01\x01\x12T\n" +
+	"%context_editing_clear_at_least_tokens\x180 \x01(\x03H\vR contextEditingClearAtLeastTokens\x88\x01\x01\x12e\n" +
+	"\x1dcontext_editing_exclude_tools\x181 \x01(\v2\x1d.orchicon.api.v1.ToolNameListH\fR\x1acontextEditingExcludeTools\x88\x01\x01\x126\n" +
+	"\x15max_tool_output_bytes\x18+ \x01(\x03H\rR\x12maxToolOutputBytes\x88\x01\x01\x12?\n" +
 	"\x1cexecution_reap_grace_seconds\x18\x0f \x01(\x03R\x19executionReapGraceSeconds\x12M\n" +
 	"#execution_reap_consecutive_failures\x18\x10 \x01(\x05R executionReapConsecutiveFailures\x128\n" +
 	"\x18default_budget_overrides\x18\x13 \x01(\tR\x16defaultBudgetOverrides\x12'\n" +
@@ -554,19 +639,19 @@ const file_orchicon_api_v1_settings_proto_rawDesc = "" +
 	"\x17log_roll_interval_hours\x18\x19 \x01(\x03R\x14logRollIntervalHours\x12,\n" +
 	"\x12log_retention_days\x18\x1a \x01(\x05R\x10logRetentionDays\x12\"\n" +
 	"\rlog_max_files\x18\x1b \x01(\x05R\vlogMaxFiles\x123\n" +
-	"\x13max_concurrent_runs\x18\x1c \x01(\x05H\vR\x11maxConcurrentRuns\x88\x01\x01\x12F\n" +
+	"\x13max_concurrent_runs\x18\x1c \x01(\x05H\x0eR\x11maxConcurrentRuns\x88\x01\x01\x12F\n" +
 	" session_access_token_ttl_seconds\x18\x1d \x01(\x03R\x1csessionAccessTokenTtlSeconds\x12H\n" +
 	"!session_refresh_token_ttl_seconds\x18\x1e \x01(\x03R\x1dsessionRefreshTokenTtlSeconds\x12>\n" +
 	"\x1bexecution_retention_enabled\x18# \x01(\bR\x19executionRetentionEnabled\x12=\n" +
-	"\x18execution_retention_keep\x18$ \x01(\x03H\fR\x16executionRetentionKeep\x88\x01\x01\x12<\n" +
+	"\x18execution_retention_keep\x18$ \x01(\x03H\x0fR\x16executionRetentionKeep\x88\x01\x01\x12<\n" +
 	"\x1aexecution_retention_vacuum\x18% \x01(\bR\x18executionRetentionVacuum\x12M\n" +
 	"#execution_retention_timeout_seconds\x18& \x01(\x05R executionRetentionTimeoutSeconds\x122\n" +
 	"\x15outbox_retention_days\x18' \x01(\x05R\x13outboxRetentionDays\x126\n" +
 	"\x17antigravity_auth_method\x18( \x01(\tR\x15antigravityAuthMethod\x12>\n" +
 	"\x1bantigravity_share_telemetry\x18) \x01(\bR\x19antigravityShareTelemetry\x124\n" +
 	"\x16antigravity_tos_notice\x18* \x01(\tR\x14antigravityTosNotice\x12J\n" +
-	" stall_ask_no_tool_window_seconds\x18- \x01(\x03H\rR\x1bstallAskNoToolWindowSeconds\x88\x01\x01\x12C\n" +
-	"\x1cstall_ask_tool_wedge_seconds\x18. \x01(\x03H\x0eR\x18stallAskToolWedgeSeconds\x88\x01\x01\x129\n" +
+	" stall_ask_no_tool_window_seconds\x18- \x01(\x03H\x10R\x1bstallAskNoToolWindowSeconds\x88\x01\x01\x12C\n" +
+	"\x1cstall_ask_tool_wedge_seconds\x18. \x01(\x03H\x11R\x18stallAskToolWedgeSeconds\x88\x01\x01\x129\n" +
 	"\n" +
 	"created_at\x18d \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
@@ -580,12 +665,17 @@ const file_orchicon_api_v1_settings_proto_rawDesc = "" +
 	"!_stall_nudge_reply_window_secondsB\x1f\n" +
 	"\x1d_stall_nudge_cooldown_secondsB\x1a\n" +
 	"\x18_stall_tool_hang_secondsB\"\n" +
-	" _context_editing_keep_tool_callsB\x18\n" +
+	" _context_editing_keep_tool_callsB!\n" +
+	"\x1f_context_editing_trigger_tokensB(\n" +
+	"&_context_editing_clear_at_least_tokensB \n" +
+	"\x1e_context_editing_exclude_toolsB\x18\n" +
 	"\x16_max_tool_output_bytesB\x16\n" +
 	"\x14_max_concurrent_runsB\x1b\n" +
 	"\x19_execution_retention_keepB#\n" +
 	"!_stall_ask_no_tool_window_secondsB\x1f\n" +
-	"\x1d_stall_ask_tool_wedge_secondsB\xc7\x01\n" +
+	"\x1d_stall_ask_tool_wedge_seconds\"$\n" +
+	"\fToolNameList\x12\x14\n" +
+	"\x05names\x18\x01 \x03(\tR\x05namesB\xc7\x01\n" +
 	"\x13com.orchicon.api.v1B\rSettingsProtoP\x01ZCgithub.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1;apiv1\xa2\x02\x03OAX\xaa\x02\x0fOrchicon.Api.V1\xca\x02\x0fOrchicon\\Api\\V1\xe2\x02\x1bOrchicon\\Api\\V1\\GPBMetadata\xea\x02\x11Orchicon::Api::V1b\x06proto3"
 
 var (
@@ -600,19 +690,21 @@ func file_orchicon_api_v1_settings_proto_rawDescGZIP() []byte {
 	return file_orchicon_api_v1_settings_proto_rawDescData
 }
 
-var file_orchicon_api_v1_settings_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
+var file_orchicon_api_v1_settings_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_orchicon_api_v1_settings_proto_goTypes = []any{
 	(*TenantSettings)(nil),        // 0: orchicon.api.v1.TenantSettings
-	(*timestamppb.Timestamp)(nil), // 1: google.protobuf.Timestamp
+	(*ToolNameList)(nil),          // 1: orchicon.api.v1.ToolNameList
+	(*timestamppb.Timestamp)(nil), // 2: google.protobuf.Timestamp
 }
 var file_orchicon_api_v1_settings_proto_depIdxs = []int32{
-	1, // 0: orchicon.api.v1.TenantSettings.created_at:type_name -> google.protobuf.Timestamp
-	1, // 1: orchicon.api.v1.TenantSettings.updated_at:type_name -> google.protobuf.Timestamp
-	2, // [2:2] is the sub-list for method output_type
-	2, // [2:2] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	1, // 0: orchicon.api.v1.TenantSettings.context_editing_exclude_tools:type_name -> orchicon.api.v1.ToolNameList
+	2, // 1: orchicon.api.v1.TenantSettings.created_at:type_name -> google.protobuf.Timestamp
+	2, // 2: orchicon.api.v1.TenantSettings.updated_at:type_name -> google.protobuf.Timestamp
+	3, // [3:3] is the sub-list for method output_type
+	3, // [3:3] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_orchicon_api_v1_settings_proto_init() }
@@ -627,7 +719,7 @@ func file_orchicon_api_v1_settings_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_orchicon_api_v1_settings_proto_rawDesc), len(file_orchicon_api_v1_settings_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   1,
+			NumMessages:   2,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

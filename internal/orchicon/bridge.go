@@ -226,6 +226,12 @@ func (b *NativeBridge) buildSession(ctx context.Context, exec db.ExecutionRow, m
 	// persistent permission policy (Settings → Permissions, ORCHICON_PERMISSION_POLICY) before any
 	// host tool runs.
 	host.SetPathPolicy(permpolicy.NewStore(permpolicy.DefaultPath()).HostSuiteGuard())
+	// The secrets the operator attached to the work item reach this worker's bash (local mode; a
+	// runtime-mode run gets them through its container env, so manifest.Secrets is empty there).
+	if skipped := host.SetSecretEnv(manifest.Secrets); len(skipped) > 0 {
+		b.log.Warn("orchicon: attached secrets refused — their names would override the worker's critical environment",
+			"execution", exec.ID, "names", strings.Join(skipped, ","))
+	}
 	var cleanups []func()
 	// THE EXECUTION'S SANDBOX SCRATCH ENDS WITH THE EXECUTION. Its bash had XDG_DATA_HOME redirected into a
 	// private directory under /tmp/orchicon/sessions, and anything a worker built there (a podman image store
@@ -443,6 +449,7 @@ func (b *NativeBridge) ContinueSession(ctx context.Context, opts scheduler.Conti
 	}
 	manifest := scheduler.ExecutionManifest{
 		DisabledMCPServers: opts.DisabledMCPServers,
+		Secrets:            opts.Secrets,
 		ExecutionID:        opts.ExecutionID,
 		TaskID:             opts.TaskID,
 		ProjectID:          opts.ProjectID,

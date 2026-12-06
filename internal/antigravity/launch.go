@@ -28,6 +28,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/guard"
 	"github.com/beardedparrott/orchicon/internal/runtime"
 	"github.com/beardedparrott/orchicon/internal/scheduler"
+	"github.com/beardedparrott/orchicon/internal/secretenv"
 )
 
 // antigravityBypassFlags are the agy launch spellings that would discard the permission path.
@@ -197,6 +198,14 @@ func (b *Bridge) askFactory() acp.ProcFactory {
 // container's own boundary is the run's.
 func (b *Bridge) childEnv(manifest scheduler.ExecutionManifest) ([]string, func()) {
 	env := os.Environ()
+	// The secrets the operator attached to the work item (local mode; empty for a runtime-mode run, whose
+	// container env already carries them). Refused names are logged by NAME only.
+	var skipped []string
+	env, skipped = secretenv.Merge(env, manifest.Secrets)
+	if len(skipped) > 0 {
+		b.log.Warn("antigravity: attached secrets refused — their names would override the child's critical environment",
+			"execution", manifest.ExecutionID, "names", strings.Join(skipped, ","))
+	}
 	cleanup := func() {}
 	if b.isContainer(manifest) {
 		return env, cleanup

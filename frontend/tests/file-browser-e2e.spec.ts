@@ -12,14 +12,15 @@
  *
  * Selectors are the real DOM contract, verified against source (not assumed):
  *   data-testid="ask-chat-column"        routes/ask-orchicon.tsx:2595
- *   data-testid="ask-file-rail-trigger"  routes/ask-orchicon.tsx:2724
- *   data-testid="ask-diff-sidebar-trigger" routes/ask-orchicon.tsx:2698
+ *   data-testid="ask-workbench-trigger"  routes/ask-orchicon.tsx:2817 — the ONE unified toggle
+ *   data-testid="workbench-tab-files"    components/workbench/WorkbenchRail.tsx:146
+ *   data-testid="workbench-rail"         components/workbench/WorkbenchRail.tsx:261
  *   data-page-panes="3"                  components/files/FileRail.tsx (page layout)
  *   data-kind / data-depth               components/files/FileTree.tsx:85-86
  *   data-state                           components/files/FileContent.tsx (text|binary|truncated|…)
  *   data-rail-tab                        components/files/FileRail.tsx:266
  *   data-md-render="preview"             components/files/FileContent.tsx:147
- *   role="separator" + aria-label="Resize file rail"  lib/diff/useRailResize.ts:364-368
+ *   role="separator" + aria-label="Resize workbench rail"  components/workbench/WorkbenchRail.tsx:129
  */
 import { test, expect, type Locator, type Page } from "@playwright/test";
 
@@ -81,10 +82,21 @@ async function gotoAsk(page: Page) {
   await expect(page.getByTestId("ask-chat-column")).toBeVisible({ timeout: 20_000 });
 }
 
-/** Open the file rail from the toolbar button. */
-async function openFileRail(page: Page) {
-  await page.getByTestId("ask-file-rail-trigger").click();
-  await expect(page.getByRole("separator", { name: "Resize file rail" })).toBeVisible();
+/**
+ * Open the unified WorkbenchRail and land it on the FILES tab.
+ *
+ * The rail reopens on whatever tab was last active, so the Files tab is clicked
+ * explicitly: everything the callers assert next is the tree's file rows, which only
+ * exist on that tab.
+ *
+ * WHY NOT TWO RAILS ANY MORE: Files | Diffs | Designer are TABS of one rail now, each
+ * with its own toggle and close button. A spec that opened "the file rail" and "the
+ * diff rail" as separate panels describes a UI that no longer exists.
+ */
+async function openWorkbenchFiles(page: Page) {
+  await page.getByTestId("ask-workbench-trigger").click();
+  await page.getByTestId("workbench-tab-files").click();
+  await expect(page.getByTestId("workbench-rail")).toBeVisible();
 }
 
 /** Expand a tree directory by its visible label. */
@@ -141,7 +153,7 @@ test.describe("AC1 — Ask page file rail, real backend", () => {
     await gotoAsk(page);
 
     // --- open via the toolbar BUTTON ---
-    await openFileRail(page);
+    await openWorkbenchFiles(page);
     await expect(page.locator('button[data-kind="file"]').first()).toBeVisible({ timeout: 15_000 });
 
     // --- the .go file: syntax highlighted (highlight.js emits token classes) ---
@@ -186,7 +198,7 @@ test.describe("AC1 — Ask page file rail, real backend", () => {
     await page.screenshot({ path: `${SHOTS}/ac1-ask-md-source.png` });
 
     // --- resize the rail by dragging its separator ---
-    const handle = page.getByRole("separator", { name: "Resize file rail" });
+    const handle = page.getByRole("separator", { name: "Resize workbench rail" });
     const before = Number(await handle.getAttribute("aria-valuenow"));
     const box = (await handle.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -198,13 +210,14 @@ test.describe("AC1 — Ask page file rail, real backend", () => {
     await page.screenshot({ path: `${SHOTS}/ac1-ask-rail-resized.png` });
 
     // --- close it ---
-    await page.getByTestId("ask-file-rail-trigger").click();
-    await expect(page.getByRole("separator", { name: "Resize file rail" })).toHaveCount(0);
+    await page.getByTestId("ask-workbench-trigger").click();
+    await expect(page.getByTestId("workbench-rail")).toHaveCount(0);
 
     // --- open via the KEYBOARD CHORD (Mod+Shift+E), from a non-editable focus target ---
+    // ONE chord now drives the whole rail; it is no longer scoped to the file tree.
     await page.locator("body").click({ position: { x: 5, y: 5 } });
     await page.keyboard.press("Control+Shift+KeyE");
-    await expect(page.getByRole("separator", { name: "Resize file rail" })).toBeVisible();
+    await expect(page.getByTestId("workbench-rail")).toBeVisible();
     await page.screenshot({ path: `${SHOTS}/ac1-ask-opened-by-chord.png` });
   });
 });
@@ -212,15 +225,15 @@ test.describe("AC1 — Ask page file rail, real backend", () => {
 // ---------------------------------------------------------------------------
 // AC3 — the TWO-RAIL proof: live pixel measurement of the chat column.
 // ---------------------------------------------------------------------------
-test.describe("AC3 — two rails open, chat column >= MIN_CHAT_WIDTH", () => {
-  test("both rails open simultaneously keep the chat column >= 360px", async ({ page }) => {
+test.describe("AC3 — unified rail open, chat column >= MIN_CHAT_WIDTH", () => {
+  test("the rail keeps the chat column >= 360px across tabs and after an over-drag", async ({
+    page,
+  }) => {
     observeRPCs(page);
     await signIn(page);
     await gotoAsk(page);
 
-    // Left Diff rail first, then the right File rail.
-    await page.getByTestId("ask-diff-sidebar-trigger").click();
-    await openFileRail(page);
+    await openWorkbenchFiles(page);
     await page.locator('button[data-kind="file"]').first().waitFor({ timeout: 15_000 });
 
     // THE MEASUREMENT. MIN_CHAT_WIDTH is 360 (frontend/src/lib/diff/railResize.ts:48).
@@ -229,37 +242,41 @@ test.describe("AC3 — two rails open, chat column >= MIN_CHAT_WIDTH", () => {
     // Printed so the artifact carries the number, not just a pass/fail.
     console.log(`AC3 measured chat column width = ${measured}px (MIN_CHAT_WIDTH=360px)`);
     expect(measured).toBeGreaterThanOrEqual(360);
-    await page.screenshot({ path: `${SHOTS}/ac3-two-rail-chat-width.png` });
+    await page.screenshot({ path: `${SHOTS}/ac3-rail-chat-width.png` });
 
-    // Neither rail may be dragged past the combined clamp: yank both separators hard toward
-    // the centre and re-measure. The chat column must STILL be >= 360px.
-    const fileHandle = page.getByRole("separator", { name: "Resize file rail" });
-    let box = (await fileHandle.boundingBox())!;
+    // THE CLAIM THIS REPLACES. This used to open TWO rails at once and prove the chat
+    // column survived both. Files | Diffs | Designer are TABS of one rail now, and only
+    // the ACTIVE pane is mounted — so the interesting question became "can switching tabs
+    // add a second rail's worth of width?" It must not, on any tab, in either direction.
+    for (const tab of ["diffs", "files", "designer", "files"]) {
+      await page.getByTestId(`workbench-tab-${tab}`).click();
+      const width = await settledWidth(chat);
+      console.log(`AC3 chat column with the ${tab} tab = ${width}px`);
+      expect(
+        width,
+        `the ${tab} tab must not add a second rail's width`,
+      ).toBeGreaterThanOrEqual(360);
+    }
+
+    // The rail may not be dragged past the clamp: yank its separator hard toward the centre
+    // and re-measure. The chat column must STILL be >= 360px.
+    const handle = page.getByRole("separator", { name: "Resize workbench rail" });
+    const box = (await handle.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
     await page.mouse.move(50, box.y + box.height / 2, { steps: 10 }); // drag far past the clamp
     await page.mouse.up();
-    const afterFileDrag = await settledWidth(chat);
-    console.log(`AC3 after over-dragging the file rail: chat = ${afterFileDrag}px`);
-    expect(afterFileDrag).toBeGreaterThanOrEqual(360);
+    const afterDrag = await settledWidth(chat);
+    console.log(`AC3 after over-dragging the rail: chat = ${afterDrag}px`);
+    expect(afterDrag).toBeGreaterThanOrEqual(360);
+    await page.screenshot({ path: `${SHOTS}/ac3-after-clamp.png` });
 
-    const diffHandle = page.getByRole("separator", { name: "Resize diff rail" });
-    box = (await diffHandle.boundingBox())!;
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(1200, box.y + box.height / 2, { steps: 10 }); // drag the other way
-    await page.mouse.up();
-    const afterDiffDrag = await settledWidth(chat);
-    console.log(`AC3 after over-dragging the diff rail: chat = ${afterDiffDrag}px`);
-    expect(afterDiffDrag).toBeGreaterThanOrEqual(360);
-    await page.screenshot({ path: `${SHOTS}/ac3-two-rail-after-clamp.png` });
-
-    // And the composer still works with both rails open.
+    // And the composer still works with the rail open.
     const composer = page.locator("textarea").first();
     await composer.click();
-    await composer.fill("two-rail probe");
-    await expect(composer).toHaveValue("two-rail probe");
-    await page.screenshot({ path: `${SHOTS}/ac3-two-rail-composer.png` });
+    await composer.fill("rail probe");
+    await expect(composer).toHaveValue("rail probe");
+    await page.screenshot({ path: `${SHOTS}/ac3-composer.png` });
   });
 });
 
@@ -331,7 +348,7 @@ test.describe("AC6 — containment refusal in the GUI", () => {
     observeRPCs(page);
     await signIn(page);
     await gotoAsk(page);
-    await openFileRail(page);
+    await openWorkbenchFiles(page);
     await page.locator('button[data-kind="file"]').first().waitFor({ timeout: 15_000 });
 
     // The fixture's outside sentinel. The refusal must never surface these bytes.
@@ -402,7 +419,7 @@ test.describe("AC7 — degraded states in the real GUI", () => {
     observeRPCs(page);
     await signIn(page);
     await gotoAsk(page);
-    await openFileRail(page);
+    await openWorkbenchFiles(page);
     await page.locator('button[data-kind="file"]').first().waitFor({ timeout: 15_000 });
 
     // (1) EMPTY DIRECTORY — the tree shows the empty folder, not a blank rail.
@@ -430,8 +447,9 @@ test.describe("AC7 — degraded states in the real GUI", () => {
       route.abort("failed"),
     );
     // Re-open the rail so its tree query refires under the failing route.
-    await page.getByTestId("ask-file-rail-trigger").click();
-    await page.getByTestId("ask-file-rail-trigger").click();
+    await page.getByTestId("ask-workbench-trigger").click();
+    await page.getByTestId("ask-workbench-trigger").click();
+    await page.getByTestId("workbench-tab-files").click();
     const alert = page.locator('[data-state="error"][role="alert"]');
     await expect(alert).toBeVisible({ timeout: 20_000 });
     await page.screenshot({ path: `${SHOTS}/ac7-rpc-error.png` });

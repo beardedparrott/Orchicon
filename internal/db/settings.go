@@ -28,7 +28,13 @@ type TenantSettingsRow struct {
 	MaxToolOutputBytes *int64
 	// ContextEditingKeepToolCalls is how many of the newest tool results stay verbatim before older
 	// ones are stubbed; nil = unset (disabled).
-	ContextEditingKeepToolCalls      *int32
+	ContextEditingKeepToolCalls *int32
+	// Context-editing batching (typed columns, like keep_tool_calls, so a saved value reads back):
+	// trigger_tokens / clear_at_least_tokens nil = unset; exclude_tools is a jsonb array of tool names,
+	// nil = unset (the memory tools), [] = exclude nothing.
+	ContextEditingTriggerTokens      *int64
+	ContextEditingClearAtLeastTokens *int64
+	ContextEditingExcludeTools       []byte
 	DefaultBudgetOverrides           []byte       // jsonb: default budget JSON transport (see BudgetLadder for the typed source of truth); a worker's budget_overrides overrides these
 	Budget                           BudgetLadder // typed budget ladder + gates (authoritative; the jsonb BudgetLadder... is the wire transport)
 	ExecutionReapGraceSeconds        int64        // liveness reaper: min age before an execution is reaping-eligible
@@ -105,6 +111,7 @@ func GetTenantSettings(ctx context.Context, tx pgx.Tx, tenantID string) (TenantS
 		outbox_retention_days,
 		antigravity_auth_method, antigravity_share_telemetry,
 		stall_ask_no_tool_window_seconds, stall_ask_tool_wedge_seconds,
+		context_editing_trigger_tokens, context_editing_clear_at_least_tokens, context_editing_exclude_tools,
 		created_at, updated_at
 		FROM tenant_settings WHERE tenant_id = $1`
 	row, err := tx.Query(ctx, q, tenantID)
@@ -149,6 +156,7 @@ func GetTenantSettings(ctx context.Context, tx pgx.Tx, tenantID string) (TenantS
 		outbox_retention_days,
 		antigravity_auth_method, antigravity_share_telemetry,
 		stall_ask_no_tool_window_seconds, stall_ask_tool_wedge_seconds,
+		context_editing_trigger_tokens, context_editing_clear_at_least_tokens, context_editing_exclude_tools,
 		created_at, updated_at`
 	ins, err := tx.Query(ctx, insertQ, tenantID)
 	if err != nil {
@@ -229,8 +237,9 @@ func UpdateTenantSettings(ctx context.Context, tx pgx.Tx, tenantID string, in Te
 		-- them by two, which surfaced as a type error on execution_retention_timeout_seconds.
 		max_tool_output_bytes, context_editing_keep_tool_calls,
 		stall_ask_no_tool_window_seconds, stall_ask_tool_wedge_seconds,
+		context_editing_trigger_tokens, context_editing_clear_at_least_tokens, context_editing_exclude_tools,
 		updated_at
-	) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65, $66, $67, $68, $69, COALESCE(NULLIF($70, ''), 'oauth-personal'), $71, $72, $73, $74::bigint, $75::bigint, now())
+	) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65, $66, $67, $68, $69, COALESCE(NULLIF($70, ''), 'oauth-personal'), $71, $72, $73, $74::bigint, $75::bigint, $76::bigint, $77::bigint, $78::jsonb, now())
 	ON CONFLICT (tenant_id) DO UPDATE SET
 		default_worker_model = CASE WHEN $2 <> '' THEN $2 ELSE tenant_settings.default_worker_model END,
 		default_ask_orchicon_model = CASE WHEN $3 <> '' THEN $3 ELSE tenant_settings.default_ask_orchicon_model END,
@@ -308,6 +317,9 @@ func UpdateTenantSettings(ctx context.Context, tx pgx.Tx, tenantID string, in Te
 		antigravity_share_telemetry = $71,
 		stall_ask_no_tool_window_seconds = $74::bigint,
 		stall_ask_tool_wedge_seconds = $75::bigint,
+		context_editing_trigger_tokens = $76::bigint,
+		context_editing_clear_at_least_tokens = $77::bigint,
+		context_editing_exclude_tools = $78::jsonb,
 		updated_at = now()
 	RETURNING tenant_id, default_worker_model, default_ask_orchicon_model,
 		stall_no_progress_window_seconds, stall_no_file_diff_window_seconds,
@@ -340,6 +352,7 @@ func UpdateTenantSettings(ctx context.Context, tx pgx.Tx, tenantID string, in Te
 		outbox_retention_days,
 		antigravity_auth_method, antigravity_share_telemetry,
 		stall_ask_no_tool_window_seconds, stall_ask_tool_wedge_seconds,
+		context_editing_trigger_tokens, context_editing_clear_at_least_tokens, context_editing_exclude_tools,
 		created_at, updated_at`
 	row, err := tx.Query(ctx, q,
 		tenantID, in.DefaultWorkerModel, in.DefaultAskOrchiconModel,
@@ -374,6 +387,7 @@ func UpdateTenantSettings(ctx context.Context, tx pgx.Tx, tenantID string, in Te
 		in.AntigravityAuthMethod, in.AntigravityShareTelemetry,
 		in.MaxToolOutputBytes, in.ContextEditingKeepToolCalls,
 		in.StallAskNoToolWindowSeconds, in.StallAskToolWedgeSeconds,
+		in.ContextEditingTriggerTokens, in.ContextEditingClearAtLeastTokens, in.ContextEditingExcludeTools,
 	)
 	if err != nil {
 		return TenantSettingsRow{}, fmt.Errorf("db: update tenant settings: %w", err)
@@ -428,6 +442,7 @@ func scanTenantSettings(row pgx.Rows) (TenantSettingsRow, error) {
 		&r.OutboxRetentionDays,
 		&r.AntigravityAuthMethod, &r.AntigravityShareTelemetry,
 		&r.StallAskNoToolWindowSeconds, &r.StallAskToolWedgeSeconds,
+		&r.ContextEditingTriggerTokens, &r.ContextEditingClearAtLeastTokens, &r.ContextEditingExcludeTools,
 		&r.CreatedAt, &r.UpdatedAt,
 	); err != nil {
 		return TenantSettingsRow{}, fmt.Errorf("db: scan tenant settings: %w", err)
@@ -487,5 +502,9 @@ func (r TenantSettingsRow) AuditFields() map[string]any {
 		"antigravity_share_telemetry":      r.AntigravityShareTelemetry,
 		"stall_ask_no_tool_window_seconds": r.StallAskNoToolWindowSeconds,
 		"stall_ask_tool_wedge_seconds":     r.StallAskToolWedgeSeconds,
+
+		"context_editing_trigger_tokens":        r.ContextEditingTriggerTokens,
+		"context_editing_clear_at_least_tokens": r.ContextEditingClearAtLeastTokens,
+		"context_editing_exclude_tools":         string(r.ContextEditingExcludeTools),
 	}
 }

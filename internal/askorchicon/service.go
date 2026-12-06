@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -298,24 +299,14 @@ var toolValidateModelRef = func(ref string) error {
 // registerSessionTools adds tools that depend on service-injected
 // dependencies (beyond pool/log).
 func (s *Service) registerSessionTools() {
-	s.toolRegistry.Add(ToolDefinition{
-		Name:        "list_adapter_kinds",
-		Description: "List the adapter kinds currently registered with the dispatcher (e.g. \"opencode\"). New adapters appear automatically once registered. The model_ref grammar is adapter/provider/model; this tool tells you which adapter kinds exist to put in segment 1.",
-		Mutating:    false,
-		Fn: func(_ context.Context, _ *db.Pool, _ json.RawMessage) (json.RawMessage, error) {
-			kinds := []string{adapter.DefaultAdapterKind}
-			if s.adapterKinds != nil {
-				if k := s.adapterKinds(); len(k) > 0 {
-					kinds = k
-				}
-			}
-			b, err := json.Marshal(map[string]any{"adapter_kinds": kinds})
-			if err != nil {
-				return nil, err
-			}
-			return b, nil
-		},
-	})
+	// A CLOSURE, not `s.adapterKinds` passed by value: SetAdapterKinds runs AFTER NewService (which calls
+	// this), so a by-value capture would freeze a nil func and the tool would always report the default.
+	s.toolRegistry.Add(listAdapterKindsTool(func() []string {
+		if s.adapterKinds == nil {
+			return nil
+		}
+		return s.adapterKinds()
+	}))
 	s.toolRegistry.Add(ToolDefinition{
 		Name:        "send_execution_message",
 		Description: "Send a mid-run message to a live worker execution's opencode session (e.g. a nudge or a clarifying question). This does NOT create a new execution or work item — the worker answers within its current session and the reply streams back to the execution. Fails when the execution is not running on the session transport.",
@@ -345,6 +336,57 @@ func (s *Service) registerSessionTools() {
 			return json.RawMessage(`{"sent":true}`), nil
 		},
 	})
+}
+
+// listAdapterKindsTool builds the ONE definition of list_adapter_kinds, shared by the in-process Ask
+// service and the `orchicon mcp` sidecar so the two cannot drift. `kinds` is called per invocation and
+// may return nil/empty, in which case the built-in default is reported.
+func listAdapterKindsTool(kinds func() []string) ToolDefinition {
+	return ToolDefinition{
+		Name:        "list_adapter_kinds",
+		Description: "List the adapter kinds currently registered with the dispatcher (e.g. \"opencode\"). New adapters appear automatically once registered. The model_ref grammar is adapter/provider/model; this tool tells you which adapter kinds exist to put in segment 1.",
+		Mutating:    false,
+		Fn: func(_ context.Context, _ *db.Pool, _ json.RawMessage) (json.RawMessage, error) {
+			list := []string{adapter.DefaultAdapterKind}
+			if kinds != nil {
+				if k := kinds(); len(k) > 0 {
+					list = k
+				}
+			}
+			b, err := json.Marshal(map[string]any{"adapter_kinds": list})
+			if err != nil {
+				return nil, err
+			}
+			return b, nil
+		},
+	}
+}
+
+// RegisterSidecarTools adds the service-scoped Ask tools that can be honoured OUTSIDE the plane process
+// — the `orchicon mcp` sidecar, which builds a bare ToolRegistry and never a Service, so anything
+// registered only by (*Service).registerSessionTools is invisible to it.
+//
+// send_execution_message is DELIBERATELY NOT added. Its only implementation routes through the plane
+// process's in-memory live-session router (Service.sendMessage, installed by SetSendExecutionMessage);
+// a separate `orchicon mcp` process has no such router, so the tool could only ever answer "session
+// transport not available". Advertising a knob nothing honours is worse than not shipping it.
+func RegisterSidecarTools(r *ToolRegistry) {
+	if r == nil {
+		return
+	}
+	r.Add(listAdapterKindsTool(builtinAdapterKindsSorted))
+}
+
+// builtinAdapterKindsSorted is the sidecar's adapter-kind source: it has no Dispatcher, so it reports
+// the built-in catalog's kinds, sorted for a stable tools payload.
+func builtinAdapterKindsSorted() []string {
+	m := adapter.BuiltinAdapterKinds()
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // --- Conversations ---
@@ -987,7 +1029,11 @@ func (s *Service) conversationRowToProto(r db.ConversationRow, messageCount int,
 		ProjectId: r.ProjectID,
 		// SkillFiles is the SELECTABLE skill path array (real on-disk paths),
 		// DISTINCT from AgentConfig.skills (tenant-wide free-text prompt prose).
-		SkillFiles:                skillFilesFromJSON(r.SkillFiles),
+		SkillFiles: skillFilesFromJSON(r.SkillFiles),
+		// DisabledMcpServers is the PER-CONVERSATION MCP denylist (ids the operator switched off for this
+		// conversation only). Read straight off the row accessor: the project's own `enabled` flag is never
+		// involved, so a client can tell "off for this chat" from "off for the project".
+		DisabledMcpServers:        r.DisabledMCPServerList(),
 		MessageCount:              int32(messageCount),
 		LastMessagePreview:        lastPreview,
 		TurnInFlight:              st.inFlight,
@@ -1106,6 +1152,98 @@ func (s *Service) SetConversationSkillFiles(ctx context.Context, req *connect.Re
 	return connect.NewResponse(&apiv1.SetConversationSkillFilesResponse{
 		Conversation: s.conversationRowToProto(row, count, preview, s.turnStatus(row.ID, stallWindow)),
 	}), nil
+}
+
+// SetConversationDisabledMCPServers replaces a conversation's per-conversation MCP denylist (an empty list
+// clears it). This is the RPC behind the Scope popover's on/off toggle.
+//
+// It writes ONLY the conversation's own denylist: the server row's `enabled` flag is a project-level decision
+// and is never touched, so every other conversation in the project still resolves the server. The
+// conversation's MCP set is re-resolved on every turn, so a toggle reaches a conversation that is already
+// running on its NEXT turn — no restart, no push.
+//
+// Every id must be an MCP server VISIBLE TO THE CONVERSATION (its project's rows plus its own), read in the
+// same transaction as the write: an id outside that set is rejected rather than stored, so the denylist can
+// never name a server the conversation could not reach anyway.
+func (s *Service) SetConversationDisabledMCPServers(ctx context.Context, req *connect.Request[apiv1.SetConversationDisabledMCPServersRequest]) (*connect.Response[apiv1.SetConversationDisabledMCPServersResponse], error) {
+	tenantID, err := requireTenant(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if req.Msg.Id == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id must not be empty"))
+	}
+	ids := trimDedupeStrings(req.Msg.ServerIds)
+	ttx, err := s.pool.BeginTenantTx(ctx, tenantID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	defer ttx.Rollback(ctx)
+	// Read the conversation first so the visibility check runs against the project it is ACTUALLY in, in the
+	// same transaction as the write — the conversation's project cannot move between the check and the save.
+	current, err := db.GetConversation(ctx, ttx.Tx, tenantID, req.Msg.Id)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("conversation not found"))
+		}
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if len(ids) > 0 {
+		visible, err := db.ListMCPServersByOwner(ctx, ttx.Tx, tenantID, current.ProjectID, current.ID)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInternal, err)
+		}
+		known := make(map[string]bool, len(visible))
+		for _, v := range visible {
+			known[v.ID] = true
+		}
+		for _, id := range ids {
+			if !known[id] {
+				return nil, connect.NewError(connect.CodeInvalidArgument,
+					fmt.Errorf("unknown MCP server %q for this conversation", id))
+			}
+		}
+	}
+	idsJSON, err := json.Marshal(ids)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	row, err := db.SetConversationDisabledMCPServers(ctx, ttx.Tx, tenantID, req.Msg.Id, idsJSON)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("conversation not found"))
+		}
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if err := recordAudit(ctx, ttx.Tx, tenantID, "conversation.mcp_servers_disabled_changed", "conversation", row.ID,
+		nil, audit.Snapshot(map[string]any{"disabled_mcp_servers": ids})); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("audit conversation.mcp_servers_disabled_changed: %w", err))
+	}
+	if err := ttx.Commit(ctx); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	count, _ := db.CountConversationMessages(ctx, ttx.Tx, tenantID, row.ID)
+	preview, _ := db.LastMessagePreview(ctx, ttx.Tx, tenantID, row.ID)
+	stallWindow := s.chatStallWindow(ctx, ttx.Tx, tenantID)
+	return connect.NewResponse(&apiv1.SetConversationDisabledMCPServersResponse{
+		Conversation: s.conversationRowToProto(row, count, preview, s.turnStatus(row.ID, stallWindow)),
+	}), nil
+}
+
+// trimDedupeStrings trims each entry, drops empties and duplicates, preserving order. The denylist is
+// compared by id, so an entry arriving twice — or as " id " from a hand-built request — is one entry.
+func trimDedupeStrings(in []string) []string {
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		s = strings.TrimSpace(s)
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	return out
 }
 
 // skillFilesFromJSON best-effort decodes a conversation's skill_files JSONB column into the proto's repeated
@@ -1229,9 +1367,14 @@ func messageRowToProto(r db.MessageRow) *apiv1.ChatMessage {
 		Reasoning:      r.Reasoning,
 		ToolCalls:      toolCallsFromJSON(r.ToolCalls),
 		ToolResults:    toolResultsFromJSON(r.ToolResults),
-		Metadata:       meta,
-		CreatedAt:      timestamppb.New(r.CreatedAt),
-		Injected:       injected,
+		// Attachments are the images a turn produced, stored as blob refs by turn_media.go. Surfacing them
+		// here is part of the SERVER-SIDE contract: the proto field already existed and was always empty,
+		// which is why no client could show a produced picture. RENDERING them (web/TUI/desktop inline,
+		// Designer auto-open) is Feature 2 — the field, not the pixels, is what this change owns.
+		Attachments: attachmentsFromJSON(r.Attachments),
+		Metadata:    meta,
+		CreatedAt:   timestamppb.New(r.CreatedAt),
+		Injected:    injected,
 	}
 }
 

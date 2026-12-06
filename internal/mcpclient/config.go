@@ -105,8 +105,10 @@ type ScopeRef struct {
 	// OwnPermissions, when non-empty, is the CALLER-HELD own-set for this scope: the executing worker
 	// version's permissions jsonb (worker_versions.permissions →.
 	OwnPermissions []byte
-	// DisabledMCPServers is the work item's denylist (ids or names, case-insensitive). Honoured by the
-	// ScopeWorker resolution (and, via the run's bound item, ScopeRun); ignored by conversation/project scopes.
+	// DisabledMCPServers is the caller's denylist (ids or names, case-insensitive). Honoured by the
+	// ScopeWorker resolution (and, via the run's bound item, ScopeRun), and UNIONED with the conversation's
+	// own persisted denylist by ScopeConversation — which is how the Scope UI's per-conversation toggle
+	// reaches the resolver without the caller knowing anything about it. Ignored by the project scope.
 	DisabledMCPServers []string
 }
 

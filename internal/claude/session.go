@@ -19,6 +19,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/permpolicy"
 	"github.com/beardedparrott/orchicon/internal/runtime"
 	"github.com/beardedparrott/orchicon/internal/scheduler"
+	"github.com/beardedparrott/orchicon/internal/secretenv"
 )
 
 // timeAfterProcClose bounds how long Close waits after SIGTERM before it
@@ -483,6 +484,14 @@ func (s *session) childEnv() ([]string, func()) {
 	// The hook binary follows the TRANSPORT, not this process: inside the run's container only the
 	// daemon's bind mount exists.
 	env = setEnvVar(env, HookBinEnv, s.hookBinary())
+	// The secrets the operator attached to the work item (local mode; empty for a runtime-mode run, whose
+	// container env already carries them). Refused names are logged by NAME only.
+	var skipped []string
+	env, skipped = secretenv.Merge(env, s.manifest.Secrets)
+	if len(skipped) > 0 {
+		slog.Default().Warn("claude: attached secrets refused — their names would override the child's critical environment",
+			"execution", s.execID, "names", strings.Join(skipped, ","))
+	}
 	cleanup := func() {}
 	if s.inContainer() {
 		return env, cleanup

@@ -456,7 +456,8 @@ type UpdateSettingsRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Settings *TenantSettings        `protobuf:"bytes,1,opt,name=settings,proto3" json:"settings,omitempty"`
 	// Optional list of nullable field names (snake_case, e.g. "stall_tool_hang_seconds",
-	// "max_tool_output_bytes", "context_editing_keep_tool_calls", "execution_retention_keep")
+	// "max_tool_output_bytes", "context_editing_keep_tool_calls", "context_editing_trigger_tokens",
+	// "context_editing_clear_at_least_tokens", "context_editing_exclude_tools", "execution_retention_keep")
 	// that a full-form save explicitly cleared to blank (NULL = built-in default).
 	// Omitting a nullable field from both `settings` and `clear_fields` leaves the stored
 	// value untouched so partial saves (e.g. the Backups or Session tabs) never wipe fields

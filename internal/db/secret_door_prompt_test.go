@@ -51,12 +51,38 @@ func TestSecretDoorNamesTheDoNotImproviseRule(t *testing.T) {
 // TestEveryWorkerCarriesTheSecretDoor: the rule reaches workers ONLY through the stable prompt
 // prefix (safetyBlock), never through a per-worker AGENTS.md duplicate.
 func TestEveryWorkerCarriesTheSecretDoor(t *testing.T) {
-	if !strings.Contains(safetyBlock, "CREDENTIALS: FETCH THEM WITH") {
+	if !strings.Contains(safetyBlock, "CREDENTIALS: USE THE SECRETS ATTACHED") {
 		t.Fatal("the secret door is not in safetyBlock, so no adapter's system prompt carries it")
 	}
 	for _, w := range CannedWorkers() {
 		if strings.Contains(seedAgentsMD(w), safetyBlock) {
 			t.Errorf("%s duplicates the whole safety block into its AGENTS.md", w.Name)
+		}
+	}
+}
+
+// TestSafetyBlockSaysAttachedSecretsArriveInTheEnvironment — the rule must state the TRUTH about how an
+// attached secret reaches a worker. It used to tell every worker "do NOT expect it in your environment",
+// which was false for a container run and, once local-mode injection landed, false everywhere: a worker
+// that believes it goes hunting for a credential that is sitting in its environment.
+func TestSafetyBlockSaysAttachedSecretsArriveInTheEnvironment(t *testing.T) {
+	for _, want := range []string{
+		"ENVIRONMENT first",
+		"environment variable named after the secret",
+		"never dump the environment",
+		"secret.injected",
+	} {
+		if !strings.Contains(safetyBlock, want) {
+			t.Errorf("safetyBlock does not say %q", want)
+		}
+	}
+	for _, stale := range []string{
+		"Do NOT expect it in your environment",
+		"has no container to inject env into",
+		"deliberately does not put secret values",
+	} {
+		if strings.Contains(safetyBlock, stale) {
+			t.Errorf("safetyBlock still carries the stale claim %q", stale)
 		}
 	}
 }

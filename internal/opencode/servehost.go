@@ -20,6 +20,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/mcpclient"
 	"github.com/beardedparrott/orchicon/internal/procwin"
 	"github.com/beardedparrott/orchicon/internal/runtime"
+	"github.com/beardedparrott/orchicon/internal/secretenv"
 )
 
 // HostServe is the DEMAND-KEYED opencode serve for the in-process (local) execution population:
@@ -54,6 +55,12 @@ type HostServe struct {
 
 	// mcpSet is the RESOLVED MCP set this serve is built for, when it comes from a HostServePool entry.
 	mcpSet mcpclient.Resolution
+
+	// secretEnv is the tenant secrets the operator attached to the work items this serve hosts, applied to
+	// the serve PROCESS env at spawn (opencode's bash tool inherits it). A serve's env is fixed when it
+	// starts, so the pool hands a serve out only to executions whose secret set is IDENTICAL (the set's
+	// digest is part of its key — see HostServePool.ServeForSecrets). Nil for the default and Ask serves.
+	secretEnv map[string]string
 }
 
 // NewHostServe constructs the host-serve manager.
@@ -77,6 +84,14 @@ func (h *HostServe) SetMCPSet(set mcpclient.Resolution) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.mcpSet = set
+}
+
+// SetSecrets binds the attached secrets this serve's process env carries (used by HostServePool). It must
+// be called BEFORE the serve starts: the env is fixed at spawn.
+func (h *HostServe) SetSecrets(secrets map[string]string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.secretEnv = secrets
 }
 
 // Enabled reports whether the host serve is configured for this plane.
@@ -559,6 +574,18 @@ func (h *HostServe) startOnce(ctx context.Context) error {
 			"from it — the serve will authenticate with whatever its own fresh data dir contains, or with "+
 			"nothing at all. A path bug in the resolver looks exactly like this.",
 			"store", h.authSource())
+	}
+	// The secrets the operator attached to the work items this serve hosts. Applied last among the
+	// credentials so a deliberately attached secret wins over an inherited variable of the same name;
+	// refused names (PATH, HOME, GIT_*, ORCHICON_* …) are logged by NAME only, never their values.
+	h.mu.Lock()
+	attached := h.secretEnv
+	h.mu.Unlock()
+	if len(attached) > 0 {
+		var skipped []string
+		env, skipped = secretenv.Merge(env, attached)
+		h.log.Info("host opencode serve: attached secrets delivered by environment",
+			"secrets", len(attached)-len(skipped), "refused", strings.Join(skipped, ","))
 	}
 	env = g.Apply(env)
 	env = setEnvKV(env, "XDG_DATA_HOME", h.dataDir)

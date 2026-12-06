@@ -231,6 +231,22 @@ export class Conversation extends Message<Conversation> {
    */
   skillFiles: string[] = [];
 
+  /**
+   * disabled_mcp_servers are MCP server ids the operator switched OFF for THIS conversation only. The
+   * resolver drops them from the conversation scope (project ∪ conversation) and reports them in
+   * Resolution.Excluded; the project's own enabled flag is untouched, so other conversations in the same
+   * project still resolve the server.
+   *
+   * DISTINCT FROM the server's own `enabled` column (a project-level decision, made by whoever owns the
+   * row) and from a work item's denylist (a per-run one): this is the per-conversation overlay the Scope
+   * control edits. Persisted on ask_orchicon_conversations.disabled_mcp_servers so a toggle survives a
+   * reload and a plane restart, and applied on every turn's re-resolution — so flipping a toggle reaches a
+   * conversation that is already running, on its next turn, without a restart.
+   *
+   * @generated from field: repeated string disabled_mcp_servers = 18;
+   */
+  disabledMcpServers: string[] = [];
+
   constructor(data?: PartialMessage<Conversation>) {
     super();
     proto3.util.initPartial(data, this);
@@ -256,6 +272,7 @@ export class Conversation extends Message<Conversation> {
     { no: 15, name: "project_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
     { no: 16, name: "fullsend", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
     { no: 17, name: "skill_files", kind: "scalar", T: 9 /* ScalarType.STRING */, repeated: true },
+    { no: 18, name: "disabled_mcp_servers", kind: "scalar", T: 9 /* ScalarType.STRING */, repeated: true },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): Conversation {
