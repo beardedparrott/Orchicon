@@ -23,7 +23,11 @@
 import { useMemo, useState } from "react";
 
 import { useMCPServerList } from "@/api/mcpServers";
-import { useGetConversation, useSetConversationDisabledMCPServers } from "@/api/askOrchicon";
+import {
+  useGetConversation,
+  useSetConversationDisabledMCPServers,
+  useSetConversationEnabledMCPServers,
+} from "@/api/askOrchicon";
 import { MCPServerTransport, type MCPServer } from "@/api/gen/orchicon/api/v1/mcp_server_pb";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -61,8 +65,10 @@ export function ConversationMCPToggles({
   );
   const { data: conv, isLoading: convLoading } = useGetConversation(conversationId);
   const setDisabled = useSetConversationDisabledMCPServers(conversationId);
+  const setEnabled = useSetConversationEnabledMCPServers(conversationId);
 
   const disabled = useMemo(() => conv?.disabledMcpServers ?? [], [conv]);
+  const enabled = useMemo(() => conv?.enabledMcpServers ?? [], [conv]);
 
   // The operator's intent for the write in flight, keyed by server id. It exists because a switch that waits
   // for the round-trip to land before moving reads as laggy in exactly the interaction where the operator is
@@ -73,17 +79,22 @@ export function ConversationMCPToggles({
   const [pending, setPending] = useState<Record<string, boolean>>({});
 
   const toggle = (s: MCPServer) => {
-    const on = disabled.includes(s.id); // currently off for this conversation
-    setPending((prev) => ({ ...prev, [s.id]: on }));
-    setDisabled.mutate(nextDenylist(disabled, s.id, on), {
-      // An explicit no-op keeps the override alive until the mutation state changes; the effect above is
-      // what releases it, so both paths land on the server's value.
-      onSettled: () => setPending((prev) => {
+    const clearPending = () =>
+      setPending((prev) => {
         const rest = { ...prev };
         delete rest[s.id];
         return rest;
-      }),
-    });
+      });
+    if (s.enabled) {
+      const on = disabled.includes(s.id); // currently off for this conversation
+      setPending((prev) => ({ ...prev, [s.id]: on }));
+      setDisabled.mutate(nextDenylist(disabled, s.id, on), { onSettled: clearPending });
+      return;
+    }
+    const on = !enabled.includes(s.id); // project-disabled: flip per-conversation allowlist
+    setPending((prev) => ({ ...prev, [s.id]: on }));
+    const nextEnabled = on ? [...enabled.filter((x) => x !== s.id), s.id] : enabled.filter((x) => x !== s.id);
+    setEnabled.mutate(nextEnabled, { onSettled: clearPending });
   };
 
   if (projectId === "") {
@@ -138,10 +149,9 @@ export function ConversationMCPToggles({
         )}
         {rows.map((s) => {
           const off = disabled.includes(s.id);
-          const wanted = pending[s.id] ?? !off;
-          // A server the PROJECT switched off is not reachable from here at all, so its switch is inert and
-          // says why — the conversation cannot turn on what the project turned off.
-          const locked = !s.enabled;
+          const onForConv = enabled.includes(s.id);
+          const wanted = pending[s.id] ?? (s.enabled ? !off : onForConv);
+          const savePending = setDisabled.isPending || setEnabled.isPending;
           return (
             <div
               key={s.id}
@@ -157,8 +167,12 @@ export function ConversationMCPToggles({
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-                  <span className={s.enabled ? "text-emerald-500" : "text-amber-500"}>
-                    {s.enabled ? "enabled on the project" : "disabled on the project"}
+                  <span className={s.enabled || wanted ? "text-emerald-500" : "text-amber-500"}>
+                    {s.enabled
+                      ? "enabled on the project"
+                      : wanted
+                        ? "disabled on the project (enabled for this conversation)"
+                        : "disabled on the project"}
                   </span>
                   {s.transport === MCPServerTransport.MCP_SERVER_TRANSPORT_STDIO && s.command && (
                     <span className="truncate font-mono">
@@ -175,8 +189,8 @@ export function ConversationMCPToggles({
                 role="switch"
                 aria-checked={wanted}
                 aria-label={`${s.name}: ${wanted ? "on" : "off"} for this conversation`}
-                aria-disabled={locked || setDisabled.isPending}
-                disabled={locked || setDisabled.isPending}
+                aria-disabled={savePending}
+                disabled={savePending}
                 data-testid="conversation-mcp-toggle"
                 onClick={() => toggle(s)}
                 className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 ${
@@ -196,9 +210,9 @@ export function ConversationMCPToggles({
             </div>
           );
         })}
-        {setDisabled.isError && (
+        {(setDisabled.isError || setEnabled.isError) && (
           <p role="alert" className="text-xs text-destructive">
-            {`Could not save: ${String(setDisabled.error)}`}
+            {`Could not save: ${String(setDisabled.error ?? setEnabled.error)}`}
           </p>
         )}
       </CardContent>

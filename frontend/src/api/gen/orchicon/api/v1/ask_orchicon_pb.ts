@@ -247,6 +247,14 @@ export class Conversation extends Message<Conversation> {
    */
   disabledMcpServers: string[] = [];
 
+  /**
+   * enabled_mcp_servers are project-disabled MCP server ids the operator switched ON for THIS conversation
+   * only. The resolver promotes them to enabled in the conversation scope without mutating mcp_servers.enabled.
+   *
+   * @generated from field: repeated string enabled_mcp_servers = 19;
+   */
+  enabledMcpServers: string[] = [];
+
   constructor(data?: PartialMessage<Conversation>) {
     super();
     proto3.util.initPartial(data, this);
@@ -273,6 +281,7 @@ export class Conversation extends Message<Conversation> {
     { no: 16, name: "fullsend", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
     { no: 17, name: "skill_files", kind: "scalar", T: 9 /* ScalarType.STRING */, repeated: true },
     { no: 18, name: "disabled_mcp_servers", kind: "scalar", T: 9 /* ScalarType.STRING */, repeated: true },
+    { no: 19, name: "enabled_mcp_servers", kind: "scalar", T: 9 /* ScalarType.STRING */, repeated: true },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): Conversation {

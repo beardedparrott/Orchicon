@@ -274,3 +274,38 @@ func TestResolveConversationWithoutDenylistIsUnchanged(t *testing.T) {
 		t.Fatalf("the project scope resolves %v; want both servers", got)
 	}
 }
+
+func TestResolveConversationAllowlistEnablesProjectDisabledServer(t *testing.T) {
+	f := newDenyFixture(t)
+	ctx := context.Background()
+	tx, err := f.pool.BeginTenantTx(ctx, f.tenant)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer tx.Rollback(ctx)
+	row := f.a
+	row.Enabled = false
+	if _, err := db.UpsertMCPServer(ctx, tx.Tx, row); err != nil {
+		t.Fatalf("disable server a: %v", err)
+	}
+	payload, _ := json.Marshal([]string{f.a.ID})
+	if _, err := db.SetConversationEnabledMCPServers(ctx, tx.Tx, f.tenant, f.c1.ID, payload); err != nil {
+		t.Fatalf("SetConversationEnabledMCPServers: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	// c1 enables server a for itself without touching the project row or c2.
+	r1 := f.resolve(t, f.c1.ID)
+	if !resolvedHas(r1, f.a.ID) {
+		t.Fatalf("c1 did not resolve project-disabled server in enabled_mcp_servers: %v", resolvedIDs(r1))
+	}
+	r2 := f.resolve(t, f.c2.ID)
+	if resolvedHas(r2, f.a.ID) {
+		t.Fatalf("c2 resolved project-disabled server without allowlist: %v", resolvedIDs(r2))
+	}
+	if f.serverRow(t, f.a.ID).Enabled {
+		t.Fatal("project server row was mutated to enabled=true")
+	}
+}

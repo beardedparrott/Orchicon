@@ -16,7 +16,7 @@
 // classified — error FIRST, then loading, then empty — so a failed listing never
 // masquerades as an empty directory.
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ChevronRight, File as FileIcon, Folder, FolderOpen } from "lucide-react";
 
 import { useListProjectDir } from "@/api/projectFiles";
@@ -241,6 +241,31 @@ function DirNode({
   );
 }
 
+function readExpandedPaths(projectId: string): ReadonlySet<string> {
+  if (!projectId) return new Set();
+  try {
+    const raw = globalThis.localStorage?.getItem(`fileTree:expanded:${projectId}`);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((x): x is string => typeof x === "string"));
+  } catch {
+    return new Set();
+  }
+}
+
+function writeExpandedPaths(projectId: string, paths: ReadonlySet<string>): void {
+  if (!projectId) return;
+  try {
+    globalThis.localStorage?.setItem(
+      `fileTree:expanded:${projectId}`,
+      JSON.stringify(Array.from(paths)),
+    );
+  } catch {
+    /* quota or disabled storage */
+  }
+}
+
 export function FileTree({
   projectId,
   selectedPath,
@@ -248,13 +273,20 @@ export function FileTree({
   className,
   listDir = useListProjectDir,
 }: FileTreeProps) {
-  // Expansion is view state: it belongs to the mounted tree, not the host.
-  const [expandedPaths, setExpandedPaths] = useState<ReadonlySet<string>>(() => new Set());
+  // Expansion is persisted per project so reopening File View or switching projects remembers the last spot.
+  const [expandedPaths, setExpandedPaths] = useState<ReadonlySet<string>>(() =>
+    readExpandedPaths(projectId),
+  );
+  useEffect(() => {
+    setExpandedPaths(readExpandedPaths(projectId));
+  }, [projectId]);
+
   const toggle = (path: string) =>
     setExpandedPaths((prev) => {
       const next = new Set(prev);
       if (next.has(path)) next.delete(path);
       else next.add(path);
+      writeExpandedPaths(projectId, next);
       return next;
     });
 

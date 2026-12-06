@@ -254,6 +254,43 @@ describe("PaneSeparator — pointer drag", () => {
     expect(props.onResize).not.toHaveBeenCalled();
   });
 
+  it("does not compound deltas across consecutive pointermove frames when startWidth updates", () => {
+    const onResize = vi.fn();
+    const { rerender } = render(
+      <PaneSeparator
+        label="Resize File View"
+        value={320}
+        min={240}
+        max={900}
+        startWidth={320}
+        sign={1}
+        cssOrder={1}
+        onResize={onResize}
+      />,
+    );
+    const el = screen.getByRole("separator", { name: "Resize File View" });
+    pointer(el, "pointerdown", 500);
+    pointer(el, "pointermove", 520);
+    expect(onResize).toHaveBeenLastCalledWith(340);
+
+    // Simulate parent updating startWidth after the first move.
+    rerender(
+      <PaneSeparator
+        label="Resize File View"
+        value={340}
+        min={240}
+        max={900}
+        startWidth={340}
+        sign={1}
+        cssOrder={1}
+        onResize={onResize}
+      />,
+    );
+    pointer(el, "pointermove", 530);
+    // Must be 320 + (530 - 500) = 350, NOT 340 + 30 = 370.
+    expect(onResize).toHaveBeenLastCalledWith(350);
+  });
+
   it("stops dragging on pointerup and releases the capture", () => {
     const { props, el } = renderSeparator();
     pointer(el, "pointerdown", 500);

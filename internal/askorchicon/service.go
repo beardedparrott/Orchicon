@@ -1034,6 +1034,7 @@ func (s *Service) conversationRowToProto(r db.ConversationRow, messageCount int,
 		// conversation only). Read straight off the row accessor: the project's own `enabled` flag is never
 		// involved, so a client can tell "off for this chat" from "off for the project".
 		DisabledMcpServers:        r.DisabledMCPServerList(),
+		EnabledMcpServers:         r.EnabledMCPServerList(),
 		MessageCount:              int32(messageCount),
 		LastMessagePreview:        lastPreview,
 		TurnInFlight:              st.inFlight,
@@ -1166,14 +1167,43 @@ func (s *Service) SetConversationSkillFiles(ctx context.Context, req *connect.Re
 // same transaction as the write: an id outside that set is rejected rather than stored, so the denylist can
 // never name a server the conversation could not reach anyway.
 func (s *Service) SetConversationDisabledMCPServers(ctx context.Context, req *connect.Request[apiv1.SetConversationDisabledMCPServersRequest]) (*connect.Response[apiv1.SetConversationDisabledMCPServersResponse], error) {
+	conv, err := s.setConversationMCPServerList(ctx, req.Msg.Id, req.Msg.ServerIds, "conversation.mcp_servers_disabled_changed", "disabled_mcp_servers", db.SetConversationDisabledMCPServers)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&apiv1.SetConversationDisabledMCPServersResponse{
+		Conversation: conv,
+	}), nil
+}
+
+// SetConversationEnabledMCPServers replaces a conversation's per-conversation MCP allowlist (ids of
+// project-disabled servers switched ON for this conversation only).
+func (s *Service) SetConversationEnabledMCPServers(ctx context.Context, req *connect.Request[apiv1.SetConversationEnabledMCPServersRequest]) (*connect.Response[apiv1.SetConversationEnabledMCPServersResponse], error) {
+	conv, err := s.setConversationMCPServerList(ctx, req.Msg.Id, req.Msg.ServerIds, "conversation.mcp_servers_enabled_changed", "enabled_mcp_servers", db.SetConversationEnabledMCPServers)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&apiv1.SetConversationEnabledMCPServersResponse{
+		Conversation: conv,
+	}), nil
+}
+
+func (s *Service) setConversationMCPServerList(
+	ctx context.Context,
+	convID string,
+	serverIDs []string,
+	auditAction string,
+	auditKey string,
+	save func(context.Context, pgx.Tx, string, string, []byte) (db.ConversationRow, error),
+) (*apiv1.Conversation, error) {
 	tenantID, err := requireTenant(ctx)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	if req.Msg.Id == "" {
+	if convID == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id must not be empty"))
 	}
-	ids := trimDedupeStrings(req.Msg.ServerIds)
+	ids := trimDedupeStrings(serverIDs)
 	ttx, err := s.pool.BeginTenantTx(ctx, tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -1181,7 +1211,7 @@ func (s *Service) SetConversationDisabledMCPServers(ctx context.Context, req *co
 	defer ttx.Rollback(ctx)
 	// Read the conversation first so the visibility check runs against the project it is ACTUALLY in, in the
 	// same transaction as the write — the conversation's project cannot move between the check and the save.
-	current, err := db.GetConversation(ctx, ttx.Tx, tenantID, req.Msg.Id)
+	current, err := db.GetConversation(ctx, ttx.Tx, tenantID, convID)
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
 			return nil, connect.NewError(connect.CodeNotFound, errors.New("conversation not found"))
@@ -1208,16 +1238,16 @@ func (s *Service) SetConversationDisabledMCPServers(ctx context.Context, req *co
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	row, err := db.SetConversationDisabledMCPServers(ctx, ttx.Tx, tenantID, req.Msg.Id, idsJSON)
+	row, err := save(ctx, ttx.Tx, tenantID, convID, idsJSON)
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
 			return nil, connect.NewError(connect.CodeNotFound, errors.New("conversation not found"))
 		}
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	if err := recordAudit(ctx, ttx.Tx, tenantID, "conversation.mcp_servers_disabled_changed", "conversation", row.ID,
-		nil, audit.Snapshot(map[string]any{"disabled_mcp_servers": ids})); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("audit conversation.mcp_servers_disabled_changed: %w", err))
+	if err := recordAudit(ctx, ttx.Tx, tenantID, auditAction, "conversation", row.ID,
+		nil, audit.Snapshot(map[string]any{auditKey: ids})); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("audit %s: %w", auditAction, err))
 	}
 	if err := ttx.Commit(ctx); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -1225,9 +1255,7 @@ func (s *Service) SetConversationDisabledMCPServers(ctx context.Context, req *co
 	count, _ := db.CountConversationMessages(ctx, ttx.Tx, tenantID, row.ID)
 	preview, _ := db.LastMessagePreview(ctx, ttx.Tx, tenantID, row.ID)
 	stallWindow := s.chatStallWindow(ctx, ttx.Tx, tenantID)
-	return connect.NewResponse(&apiv1.SetConversationDisabledMCPServersResponse{
-		Conversation: s.conversationRowToProto(row, count, preview, s.turnStatus(row.ID, stallWindow)),
-	}), nil
+	return s.conversationRowToProto(row, count, preview, s.turnStatus(row.ID, stallWindow)), nil
 }
 
 // trimDedupeStrings trims each entry, drops empties and duplicates, preserving order. The denylist is

@@ -54,7 +54,7 @@ import {
 import { frameAtTime, nextFrame } from "@/lib/designer/playback";
 import { hexToRgba, rgbaToHex, type RGBA } from "@/lib/designer/sprite";
 
-export type PixelTool = "pencil" | "eraser" | "fill" | "eyedropper";
+export type PixelTool = "select" | "pencil" | "eraser" | "fill" | "eyedropper";
 
 /** Zoom is an integer multiple of one sprite pixel: 1x..32x. */
 export const MIN_ZOOM = 1;
@@ -187,13 +187,47 @@ export function PixelEditor({ doc, onDocChange, onExportRequest, className }: Pi
     [activeLayer?.id, activeFrame?.id, color, onDocChange],
   );
 
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const panRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [selection, setSelection] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const selectAnchorRef = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      if (e.deltaY === 0) return;
+      setZoom((z) => clampPixelZoom(z + (e.deltaY < 0 ? 1 : -1)));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+
   const onPointerDown = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
+      if (e.button === 1) {
+        e.preventDefault();
+        canvas.setPointerCapture(e.pointerId);
+        panRef.current = {
+          x: e.clientX,
+          y: e.clientY,
+          panX: pan.x,
+          panY: pan.y,
+        };
+        return;
+      }
       const cell = cellFromEvent(e, canvas);
       if (!cell) return;
       canvas.setPointerCapture(e.pointerId);
+      if (tool === "select") {
+        selectAnchorRef.current = cell;
+        setSelection({ x: cell.x, y: cell.y, w: 1, h: 1 });
+        return;
+      }
       lastCellRef.current = cell;
 
       if (tool === "eyedropper") {
@@ -217,9 +251,30 @@ export function PixelEditor({ doc, onDocChange, onExportRequest, className }: Pi
 
   const onPointerMove = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
-      if (tool === "eyedropper" || tool === "fill") return;
+      if (panRef.current) {
+        const p = panRef.current;
+        setPan({
+          x: p.panX + (e.clientX - p.x),
+          y: p.panY + (e.clientY - p.y),
+        });
+        return;
+      }
       const canvas = canvasRef.current;
-      if (!canvas || !lastCellRef.current) return;
+      if (!canvas) return;
+      if (tool === "select") {
+        const anchor = selectAnchorRef.current;
+        if (!anchor) return;
+        const cell = cellFromEvent(e, canvas);
+        if (!cell) return;
+        const minX = Math.min(anchor.x, cell.x);
+        const minY = Math.min(anchor.y, cell.y);
+        const maxX = Math.max(anchor.x, cell.x);
+        const maxY = Math.max(anchor.y, cell.y);
+        setSelection({ x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 });
+        return;
+      }
+      if (tool === "eyedropper" || tool === "fill") return;
+      if (!lastCellRef.current) return;
       const cell = cellFromEvent(e, canvas);
       if (!cell) return;
       const from = lastCellRef.current;
@@ -233,6 +288,14 @@ export function PixelEditor({ doc, onDocChange, onExportRequest, className }: Pi
   const onPointerUp = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
       canvasRef.current?.releasePointerCapture(e.pointerId);
+      if (panRef.current) {
+        panRef.current = null;
+        return;
+      }
+      if (selectAnchorRef.current) {
+        selectAnchorRef.current = null;
+        return;
+      }
       const last = lastCellRef.current;
       lastCellRef.current = null;
       if (!last) return;
@@ -266,6 +329,9 @@ export function PixelEditor({ doc, onDocChange, onExportRequest, className }: Pi
         return;
       }
       switch (e.key.toLowerCase()) {
+        case "v":
+          setTool("select");
+          break;
         case "b":
           setTool("pencil");
           break;
@@ -288,13 +354,34 @@ export function PixelEditor({ doc, onDocChange, onExportRequest, className }: Pi
           e.preventDefault();
           setPlaying((p) => !p);
           break;
+        case "escape":
+          setSelection(null);
+          break;
+        case "delete":
+        case "backspace": {
+          if (!selection) break;
+          const layerId = activeLayer?.id;
+          const frameId = activeFrame?.id;
+          if (!layerId || !frameId) break;
+          e.preventDefault();
+          let next = workingRef.current;
+          for (let sy = selection.y; sy < selection.y + selection.h; sy += 1) {
+            for (let sx = selection.x; sx < selection.x + selection.w; sx += 1) {
+              next = setPixel(next, layerId, frameId, sx, sy, [0, 0, 0, 0]);
+            }
+          }
+          if (next !== workingRef.current) {
+            commit(next);
+          }
+          break;
+        }
         default:
           break;
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [present.frames.length, onDocChange]);
+  }, [present.frames.length, onDocChange, selection, activeLayer?.id, activeFrame?.id, commit]);
 
   // ---- playback ---------------------------------------------------------
 
@@ -382,7 +469,21 @@ export function PixelEditor({ doc, onDocChange, onExportRequest, className }: Pi
       }
       ctx.stroke();
     }
-  }, [ghost, showGrid, zoom, present.width, present.height]);
+
+    if (selection) {
+      ctx.save();
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(
+        selection.x * zoom + 0.5,
+        selection.y * zoom + 0.5,
+        selection.w * zoom - 1,
+        selection.h * zoom - 1,
+      );
+      ctx.restore();
+    }
+  }, [ghost, showGrid, zoom, present.width, present.height, selection]);
 
   // ---- frame/layer ops --------------------------------------------------
 
@@ -402,6 +503,7 @@ export function PixelEditor({ doc, onDocChange, onExportRequest, className }: Pi
       {/* toolbar */}
       <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border/60 px-2 py-1">
         {([
+          ["select", "Select", "V"],
           ["pencil", "Pencil", "B"],
           ["eraser", "Eraser", "E"],
           ["fill", "Fill bucket", "G"],
@@ -588,8 +690,21 @@ export function PixelEditor({ doc, onDocChange, onExportRequest, className }: Pi
       <div className="flex min-h-0 flex-1">
         {/* canvas */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <div className="designer-checkerboard flex min-h-0 flex-1 items-center justify-center overflow-auto p-2">
-            <div className="relative" style={{ width: present.width * zoom, height: present.height * zoom }}>
+          <div
+            ref={scrollRef}
+            onMouseDown={(e) => {
+              if (e.button === 1) e.preventDefault();
+            }}
+            className="designer-checkerboard flex min-h-0 flex-1 items-center justify-center overflow-hidden p-2"
+          >
+            <div
+              className="relative"
+              style={{
+                width: present.width * zoom,
+                height: present.height * zoom,
+                transform: `translate(${pan.x}px, ${pan.y}px)`,
+              }}
+            >
               <canvas
                 ref={overlayRef}
                 aria-hidden="true"
@@ -607,7 +722,7 @@ export function PixelEditor({ doc, onDocChange, onExportRequest, className }: Pi
                   width: present.width * zoom,
                   height: present.height * zoom,
                 }}
-                className="relative touch-none"
+                className="relative cursor-crosshair touch-none"
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}

@@ -74,6 +74,9 @@ const (
 	// AskOrchiconServiceSetConversationDisabledMCPServersProcedure is the fully-qualified name of the
 	// AskOrchiconService's SetConversationDisabledMCPServers RPC.
 	AskOrchiconServiceSetConversationDisabledMCPServersProcedure = "/orchicon.api.v1.AskOrchiconService/SetConversationDisabledMCPServers"
+	// AskOrchiconServiceSetConversationEnabledMCPServersProcedure is the fully-qualified name of the
+	// AskOrchiconService's SetConversationEnabledMCPServers RPC.
+	AskOrchiconServiceSetConversationEnabledMCPServersProcedure = "/orchicon.api.v1.AskOrchiconService/SetConversationEnabledMCPServers"
 	// AskOrchiconServiceListMessagesProcedure is the fully-qualified name of the AskOrchiconService's
 	// ListMessages RPC.
 	AskOrchiconServiceListMessagesProcedure = "/orchicon.api.v1.AskOrchiconService/ListMessages"
@@ -198,6 +201,9 @@ type AskOrchiconServiceClient interface {
 	// It takes effect on the NEXT turn of a conversation that is already running: the conversation's MCP set
 	// is re-resolved per turn, so no restart and no push are needed.
 	SetConversationDisabledMCPServers(context.Context, *connect.Request[v1.SetConversationDisabledMCPServersRequest]) (*connect.Response[v1.SetConversationDisabledMCPServersResponse], error)
+	// SetConversationEnabledMCPServers REPLACES the conversation's per-conversation MCP allowlist (ids of
+	// project-disabled servers enabled for THIS conversation only).
+	SetConversationEnabledMCPServers(context.Context, *connect.Request[v1.SetConversationEnabledMCPServersRequest]) (*connect.Response[v1.SetConversationEnabledMCPServersResponse], error)
 	// ListMessages returns messages for a conversation, ordered by
 	// created_at ascending (oldest first).
 	ListMessages(context.Context, *connect.Request[v1.ListMessagesRequest]) (*connect.Response[v1.ListMessagesResponse], error)
@@ -407,6 +413,12 @@ func NewAskOrchiconServiceClient(httpClient connect.HTTPClient, baseURL string, 
 			connect.WithSchema(askOrchiconServiceMethods.ByName("SetConversationDisabledMCPServers")),
 			connect.WithClientOptions(opts...),
 		),
+		setConversationEnabledMCPServers: connect.NewClient[v1.SetConversationEnabledMCPServersRequest, v1.SetConversationEnabledMCPServersResponse](
+			httpClient,
+			baseURL+AskOrchiconServiceSetConversationEnabledMCPServersProcedure,
+			connect.WithSchema(askOrchiconServiceMethods.ByName("SetConversationEnabledMCPServers")),
+			connect.WithClientOptions(opts...),
+		),
 		listMessages: connect.NewClient[v1.ListMessagesRequest, v1.ListMessagesResponse](
 			httpClient,
 			baseURL+AskOrchiconServiceListMessagesProcedure,
@@ -513,6 +525,7 @@ type askOrchiconServiceClient struct {
 	setConversationProject            *connect.Client[v1.SetConversationProjectRequest, v1.SetConversationProjectResponse]
 	setConversationSkillFiles         *connect.Client[v1.SetConversationSkillFilesRequest, v1.SetConversationSkillFilesResponse]
 	setConversationDisabledMCPServers *connect.Client[v1.SetConversationDisabledMCPServersRequest, v1.SetConversationDisabledMCPServersResponse]
+	setConversationEnabledMCPServers  *connect.Client[v1.SetConversationEnabledMCPServersRequest, v1.SetConversationEnabledMCPServersResponse]
 	listMessages                      *connect.Client[v1.ListMessagesRequest, v1.ListMessagesResponse]
 	deleteConversationMessage         *connect.Client[v1.DeleteConversationMessageRequest, v1.DeleteConversationMessageResponse]
 	chatStream                        *connect.Client[v1.ChatStreamRequest, v1.ChatStreamResponse]
@@ -584,6 +597,12 @@ func (c *askOrchiconServiceClient) SetConversationSkillFiles(ctx context.Context
 // orchicon.api.v1.AskOrchiconService.SetConversationDisabledMCPServers.
 func (c *askOrchiconServiceClient) SetConversationDisabledMCPServers(ctx context.Context, req *connect.Request[v1.SetConversationDisabledMCPServersRequest]) (*connect.Response[v1.SetConversationDisabledMCPServersResponse], error) {
 	return c.setConversationDisabledMCPServers.CallUnary(ctx, req)
+}
+
+// SetConversationEnabledMCPServers calls
+// orchicon.api.v1.AskOrchiconService.SetConversationEnabledMCPServers.
+func (c *askOrchiconServiceClient) SetConversationEnabledMCPServers(ctx context.Context, req *connect.Request[v1.SetConversationEnabledMCPServersRequest]) (*connect.Response[v1.SetConversationEnabledMCPServersResponse], error) {
+	return c.setConversationEnabledMCPServers.CallUnary(ctx, req)
 }
 
 // ListMessages calls orchicon.api.v1.AskOrchiconService.ListMessages.
@@ -738,6 +757,9 @@ type AskOrchiconServiceHandler interface {
 	// It takes effect on the NEXT turn of a conversation that is already running: the conversation's MCP set
 	// is re-resolved per turn, so no restart and no push are needed.
 	SetConversationDisabledMCPServers(context.Context, *connect.Request[v1.SetConversationDisabledMCPServersRequest]) (*connect.Response[v1.SetConversationDisabledMCPServersResponse], error)
+	// SetConversationEnabledMCPServers REPLACES the conversation's per-conversation MCP allowlist (ids of
+	// project-disabled servers enabled for THIS conversation only).
+	SetConversationEnabledMCPServers(context.Context, *connect.Request[v1.SetConversationEnabledMCPServersRequest]) (*connect.Response[v1.SetConversationEnabledMCPServersResponse], error)
 	// ListMessages returns messages for a conversation, ordered by
 	// created_at ascending (oldest first).
 	ListMessages(context.Context, *connect.Request[v1.ListMessagesRequest]) (*connect.Response[v1.ListMessagesResponse], error)
@@ -943,6 +965,12 @@ func NewAskOrchiconServiceHandler(svc AskOrchiconServiceHandler, opts ...connect
 		connect.WithSchema(askOrchiconServiceMethods.ByName("SetConversationDisabledMCPServers")),
 		connect.WithHandlerOptions(opts...),
 	)
+	askOrchiconServiceSetConversationEnabledMCPServersHandler := connect.NewUnaryHandler(
+		AskOrchiconServiceSetConversationEnabledMCPServersProcedure,
+		svc.SetConversationEnabledMCPServers,
+		connect.WithSchema(askOrchiconServiceMethods.ByName("SetConversationEnabledMCPServers")),
+		connect.WithHandlerOptions(opts...),
+	)
 	askOrchiconServiceListMessagesHandler := connect.NewUnaryHandler(
 		AskOrchiconServiceListMessagesProcedure,
 		svc.ListMessages,
@@ -1057,6 +1085,8 @@ func NewAskOrchiconServiceHandler(svc AskOrchiconServiceHandler, opts ...connect
 			askOrchiconServiceSetConversationSkillFilesHandler.ServeHTTP(w, r)
 		case AskOrchiconServiceSetConversationDisabledMCPServersProcedure:
 			askOrchiconServiceSetConversationDisabledMCPServersHandler.ServeHTTP(w, r)
+		case AskOrchiconServiceSetConversationEnabledMCPServersProcedure:
+			askOrchiconServiceSetConversationEnabledMCPServersHandler.ServeHTTP(w, r)
 		case AskOrchiconServiceListMessagesProcedure:
 			askOrchiconServiceListMessagesHandler.ServeHTTP(w, r)
 		case AskOrchiconServiceDeleteConversationMessageProcedure:
@@ -1138,6 +1168,10 @@ func (UnimplementedAskOrchiconServiceHandler) SetConversationSkillFiles(context.
 
 func (UnimplementedAskOrchiconServiceHandler) SetConversationDisabledMCPServers(context.Context, *connect.Request[v1.SetConversationDisabledMCPServersRequest]) (*connect.Response[v1.SetConversationDisabledMCPServersResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.AskOrchiconService.SetConversationDisabledMCPServers is not implemented"))
+}
+
+func (UnimplementedAskOrchiconServiceHandler) SetConversationEnabledMCPServers(context.Context, *connect.Request[v1.SetConversationEnabledMCPServersRequest]) (*connect.Response[v1.SetConversationEnabledMCPServersResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.AskOrchiconService.SetConversationEnabledMCPServers is not implemented"))
 }
 
 func (UnimplementedAskOrchiconServiceHandler) ListMessages(context.Context, *connect.Request[v1.ListMessagesRequest]) (*connect.Response[v1.ListMessagesResponse], error) {

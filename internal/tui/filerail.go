@@ -179,7 +179,7 @@ func (m *App) fileRailWidthStep(delta int) bool {
 	}
 	// A step always produces a NON-ZERO override, so the first chord press pins the current width and
 	// then moves it — the same contract the diff rail's step has.
-	m.setFilePaneW(m.filePaneWidth() + delta*fileResizeStep)
+	m.setFilePaneW(m.clampFilePaneWidth(m.filePaneWidth() + delta*fileResizeStep))
 	m.persistFileRailWidth()
 	return true
 }
@@ -351,7 +351,7 @@ func (m *App) fileRailMouse(mo tea.MouseMsg) (bool, tea.Cmd) {
 		m.fileResizing = true
 		m.fileResizeMoved = false                  // a press is not yet a drag — see the release below
 		m.fileResizePrev = m.filePaneW             // the override to restore if it never becomes one
-		m.setFilePaneW(m.fileResizeWidthFor(mo.X)) // seed the override from the column the operator grabbed
+		m.setFilePaneW(m.clampFilePaneWidth(m.fileResizeWidthFor(mo.X))) // seed the override from the column the operator grabbed
 		return true, nil
 	}
 	if m.fileResizing {
@@ -359,7 +359,7 @@ func (m *App) fileRailMouse(mo tea.MouseMsg) (bool, tea.Cmd) {
 		case tea.MouseActionMotion:
 			// The button may arrive as MouseButtonNone on a cell-motion event — the HELD flag lives on the
 			// App, not in the button, so the drag holds.
-			if cells := m.fileResizeWidthFor(mo.X); cells != m.filePaneW {
+			if cells := m.clampFilePaneWidth(m.fileResizeWidthFor(mo.X)); cells != m.filePaneW {
 				m.fileResizeMoved = true
 				m.setFilePaneW(cells)
 			}

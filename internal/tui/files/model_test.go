@@ -506,3 +506,29 @@ func TestViewIsExactlyWidthByHeight(t *testing.T) {
 		}
 	}
 }
+
+func TestHeaderCloseButtonClosesInTreeAndFileMode(t *testing.T) {
+	stub := sampleStub()
+	m := newRail(t, stub, 48, 20)
+	openRail(t, m, stub)
+
+	// Click ✕ in ModeTree at Width-1 and Width-2.
+	m.Update(tea.MouseMsg{X: m.Width - 1, Y: PaneTopRow, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	if !m.TakeCloseRequest() {
+		t.Fatal("clicking ✕ at Width-1 in ModeTree did not request close")
+	}
+	m.Update(tea.MouseMsg{X: m.Width - 2, Y: PaneTopRow, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	if !m.TakeCloseRequest() {
+		t.Fatal("clicking ✕ at Width-2 in ModeTree did not request close")
+	}
+
+	// Open a file (ModeFile) and click ✕ — it must close rather than only backing to tree.
+	drive(t, m, m.OpenFile("main.go"))
+	if m.Mode() != ModeFile {
+		t.Fatalf("mode = %v, want ModeFile", m.Mode())
+	}
+	m.Update(tea.MouseMsg{X: m.Width - 1, Y: PaneTopRow, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	if !m.TakeCloseRequest() {
+		t.Fatal("clicking ✕ in ModeFile did not request close")
+	}
+}

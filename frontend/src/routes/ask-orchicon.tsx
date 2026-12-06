@@ -547,6 +547,13 @@ function AskOrchiconPage() {
 
   const [fileTab, setFileTab] = usePersistentState<FileRailTab>("ask-orchicon:fileTab", "tree");
   const [filePath, setFilePath] = usePersistentState("ask-orchicon:fileSelectedPath", "");
+  const [fileProjectId, setFileProjectId] = usePersistentState("ask-orchicon:fileProjectId", "");
+  const [activityBarCollapsed, setActivityBarCollapsed] = usePersistentState(
+    "ask-orchicon:activityBarCollapsed",
+    false,
+  );
+  const [draggingPaneId, setDraggingPaneId] = useState<PaneId | null>(null);
+  const [dragOverPaneId, setDragOverPaneId] = useState<PaneId | null>(null);
 
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const mobileTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -1741,6 +1748,7 @@ function AskOrchiconPage() {
   // while the user is browsing a different conversation. Returns `true`
   // when the stream observed TurnStarted (server acked/persisted the
   // user message); `false` on any pre-ack failure.
+  const activeDesignerPathRef = useRef("");
   const runStream = useCallback(
     async (
       convId: string,
@@ -1756,6 +1764,7 @@ function AskOrchiconPage() {
       streamAbortRef.current[convId] = ac;
       streamAckedRef.current[convId] = false;
 
+      const activeDesignerPath = activeDesignerPathRef.current;
       const stream =
         mode === "interject"
           ? askOrchiconClient.interjectConversationTurn(
@@ -1763,6 +1772,7 @@ function AskOrchiconPage() {
                 conversationId: convId,
                 message: text,
                 attachments: attachments ?? [],
+                activeDesignerPath,
               },
               { signal: ac.signal },
             )
@@ -1771,6 +1781,7 @@ function AskOrchiconPage() {
                 conversationId: convId,
                 message: text,
                 attachments: attachments ?? [],
+                activeDesignerPath,
               },
               { signal: ac.signal },
             );
@@ -2349,8 +2360,21 @@ function AskOrchiconPage() {
   const [manualAsset, setManualAsset] = useState<DesignerAsset | null>(null);
   // The asset the auto-open rule has already been applied for (see the effect below).
   const [autoOpenClaim, setAutoOpenClaim] = useState<string | null>(null);
-  const autoOpen = useDesignerAutoOpen(messages, turnInFlight, effectiveProjectId);
+  const effectiveProjectDir =
+    projects?.find((p) => p.id === effectiveProjectId)?.projectDir ?? "";
+  const autoOpen = useDesignerAutoOpen(
+    messages,
+    turnInFlight,
+    effectiveProjectId,
+    effectiveProjectDir,
+  );
   const designerAsset = manualAsset ?? autoOpen.asset;
+  activeDesignerPathRef.current =
+    workspace.open.designer && designerAsset
+      ? designerAsset.source === "project"
+        ? designerAsset.path
+        : designerAsset.name
+      : "";
 
   // AC4: a turn that produced a Designer asset opens the rail ON THE DESIGNER TAB.
   //
@@ -2398,9 +2422,10 @@ function AskOrchiconPage() {
    * (`autoOpenDesigner`) rather than here, so it is unit-tested rather than inferred.
    */
   const openInDesignerAt = useCallback(
-    (path: string) => {
-      if (!effectiveProjectId) return;
-      setManualAsset({ source: "project", projectId: effectiveProjectId, path });
+    (path: string, projectOverride?: string) => {
+      const pid = projectOverride || effectiveProjectId;
+      if (!pid) return;
+      setManualAsset({ source: "project", projectId: pid, path });
       // showPaneAction, not a bare `open`: below 768px the row draws one pane, so the Designer has
       // to become the ACTIVE pane for this click to be visible at all.
       workspaceDispatch(showPaneAction("designer", narrow));
@@ -2730,6 +2755,15 @@ function AskOrchiconPage() {
   // operator's widths. See effectiveWidths.
   const rowWidths = useMemo(() => effectiveWidths(workspace, rowWidth), [workspace, rowWidth]);
 
+  const resolvedFileProjectId = fileProjectId || effectiveProjectId;
+  const fileProjectOptions = useMemo(
+    () =>
+      (projects ?? [])
+        .filter((p) => String(p.status) !== "PROJECT_STATUS_ARCHIVED")
+        .map((p) => ({ id: p.id, title: p.name })),
+    [projects],
+  );
+
   /** chromeOf — the WorkspacePane props for a pane that IS on screen. */
   const chromeOf = (id: PaneId) => {
     const i = Math.max(0, visible.indexOf(id));
@@ -2746,7 +2780,19 @@ function AskOrchiconPage() {
       canMoveRight: i >= 0 && i < visible.length - 1,
       onMove: (dir: -1 | 1) => workspaceDispatch({ type: "move", id, dir }),
       onClose: () => workspaceDispatch({ type: "close", id }),
-      onDropPane: (dragged: PaneId) => workspaceDispatch({ type: "reorder", id: dragged, toIndex: i }),
+      onDropPane: (dragged: PaneId) => {
+        setDraggingPaneId(null);
+        setDragOverPaneId(null);
+        workspaceDispatch({ type: "reorder", id: dragged, toIndex: i });
+      },
+      isDragging: draggingPaneId === id,
+      isDragOver: dragOverPaneId === id,
+      onDragStartPane: (dragged: PaneId) => setDraggingPaneId(dragged),
+      onDragEndPane: () => {
+        setDraggingPaneId(null);
+        setDragOverPaneId(null);
+      },
+      onDragOverPane: (over: PaneId) => setDragOverPaneId(over),
       draggable: !narrow,
     };
   };
@@ -2851,14 +2897,20 @@ function AskOrchiconPage() {
         narrow={narrow}
         onToggle={(id) => workspaceDispatch({ type: "toggle", id })}
         onSelect={(id) => workspaceDispatch({ type: "setActive", id })}
+        collapsed={activityBarCollapsed}
+        onCollapsedChange={setActivityBarCollapsed}
       />
 
+      {/* THE WORKSPACE COLUMN: the pane row on top, and the decoupled chat composer pinned at the
+          bottom whenever a conversation is active so the operator can always send messages even
+          with the Chat transcript pane closed (e.g. full-screen Designer). */}
+      <div className="flex flex-1 min-w-0 min-h-0 flex-col">
       {/* THE PANE ROW. Panes are placed with CSS `order` and a FIXED DOM order, so reordering never
           remounts one — which would reload the Designer's iframe and drop the file tree. */}
       <div
         ref={workspaceRowRef}
         data-testid="workspace-row"
-        className="relative flex flex-1 min-h-0 min-w-0 items-stretch gap-0 overflow-hidden"
+        className="relative flex flex-1 min-h-0 min-w-0 items-stretch gap-1.5 p-1.5 overflow-hidden"
       >
         {visible.length === 0 && (
           /* THE EMPTY STATE: every pane closed. It has to say so AND offer a way back, because a
@@ -2891,7 +2943,7 @@ function AskOrchiconPage() {
         {renderPane(
           "files",
           <FileRail
-            projectId={effectiveProjectId}
+            projectId={resolvedFileProjectId}
             open
             onClose={() => workspaceDispatch({ type: "close", id: "files" })}
             tab={fileTab}
@@ -2900,14 +2952,19 @@ function AskOrchiconPage() {
             onSelectPath={setFilePath}
             layout="embedded"
             side={narrow ? "left" : "left"}
-            onOpenInDesigner={openInDesignerAt}
+            projects={fileProjectOptions}
+            onProjectChange={(pid) => {
+              setFileProjectId(pid);
+              setFilePath("");
+            }}
+            onOpenInDesigner={(p) => openInDesignerAt(p, resolvedFileProjectId)}
           />,
         )}
 
         {/* Main chat area — the fill pane when it is open, so it is the column that widens. */}
         {renderPane(
           "chat",
-          <div className="flex flex-1 flex-col min-h-0 min-w-0" data-testid="ask-chat-column">
+          <div className="flex h-full flex-1 flex-col min-h-0 min-w-0" data-testid="ask-chat-column">
         {!activeConvId ? (
           /* --- Greeting state: centered + header on mobile --- */
           <div className="flex flex-1 flex-col min-h-0">
@@ -3432,31 +3489,6 @@ function AskOrchiconPage() {
                 <div className="h-4" />
               </div>
             </ChatScrollContainer>
-
-            {/* Input — fixed at bottom */}
-            <div className="shrink-0 border-t pb-2">
-              <ChatInputField
-                onSend={handleSendMessage}
-                onStop={handleStopStreaming}
-                isStreaming={isStreaming}
-                pendingReplyId={activeConvId ? streams[activeConvId]?.pendingReplyId ?? null : null}
-                textareaRef={composerInputRef}
-                placeholder="Ask Orchicon Anything..."
-                mode={localMode}
-                onModeChange={handleModeChange}
-                projectOptions={composerProjectOptions}
-                projectId={effectiveProjectId}
-                onProjectChange={handleComposerProjectChange}
-                fullsend={activeConversationFullsend(activeConvId, conversations, activeConv)}
-                onFullsendChange={handleFullsendChange}
-                convId={activeConvId}
-                modelRef={askModel}
-                onModelChange={handleAskModelChange}
-                restoreDraft={restoreDraft}
-                onCompact={handleCompactConversation}
-                compacting={compactConv.isPending}
-              />
-            </div>
           </div>
         )}
           </div>,
@@ -3779,6 +3811,34 @@ function AskOrchiconPage() {
             embedded
           />,
         )}
+      </div>
+
+      {/* Persistent decoupled chat composer — stays at the bottom even when the Chat transcript pane is closed */}
+      {activeConvId && (
+        <div className="shrink-0 border-t bg-background/80 backdrop-blur-sm pb-2">
+          <ChatInputField
+            onSend={handleSendMessage}
+            onStop={handleStopStreaming}
+            isStreaming={isStreaming}
+            pendingReplyId={streams[activeConvId]?.pendingReplyId ?? null}
+            textareaRef={composerInputRef}
+            placeholder="Ask Orchicon Anything..."
+            mode={localMode}
+            onModeChange={handleModeChange}
+            projectOptions={composerProjectOptions}
+            projectId={effectiveProjectId}
+            onProjectChange={handleComposerProjectChange}
+            fullsend={activeConversationFullsend(activeConvId, conversations, activeConv)}
+            onFullsendChange={handleFullsendChange}
+            convId={activeConvId}
+            modelRef={askModel}
+            onModelChange={handleAskModelChange}
+            restoreDraft={restoreDraft}
+            onCompact={handleCompactConversation}
+            compacting={compactConv.isPending}
+          />
+        </div>
+      )}
       </div>
 
       {/* Mobile conversation sheet — route-scoped, lg:hidden per ADR-M10-01 */}

@@ -35,6 +35,10 @@ type ConversationRow struct {
 	// other conversations in the project still see it. Same shape and meaning as
 	// WorkItemRow.DisabledMCPServers.
 	DisabledMCPServers []byte
+	// EnabledMCPServers is the jsonb array of project-disabled MCP server ids the operator switched
+	// ON for THIS conversation only. mcpsettings.Resolver.resolveConversation promotes them to enabled
+	// in the conversation scope without mutating mcp_servers.enabled.
+	EnabledMCPServers []byte
 	// Fullsend reports whether the operator waived the permission prompt for this conversation.
 	Fullsend  bool
 	CreatedAt time.Time
@@ -81,7 +85,7 @@ type AgentConfigRow struct {
 // conversationCols is the column list every conversation query returns, in scanConversation's
 // order.
 var conversationCols = []string{
-	"id", "tenant_id", "title", "model_ref", "session_id", "mode", "project_id", "skill_files", "disabled_mcp_servers", "fullsend", "created_at", "updated_at",
+	"id", "tenant_id", "title", "model_ref", "session_id", "mode", "project_id", "skill_files", "disabled_mcp_servers", "enabled_mcp_servers", "fullsend", "created_at", "updated_at",
 }
 
 // conversationSelect renders conversationCols for a query, optionally qualified (the LIST query aliases the
@@ -109,7 +113,7 @@ func CreateConversation(ctx context.Context, tx pgx.Tx, c ConversationRow) (Conv
 	row := c
 	err := tx.QueryRow(ctx, q, c.ID, c.TenantID, c.Title, c.ModelRef, c.Mode, c.ProjectID, c.SkillFiles).Scan(
 		&row.ID, &row.TenantID, &row.Title, &row.ModelRef, &row.SessionID, &row.Mode, &row.ProjectID, &row.SkillFiles,
-		&row.DisabledMCPServers, &row.Fullsend, &row.CreatedAt, &row.UpdatedAt,
+		&row.DisabledMCPServers, &row.EnabledMCPServers, &row.Fullsend, &row.CreatedAt, &row.UpdatedAt,
 	)
 	if err != nil {
 		return ConversationRow{}, fmt.Errorf("db: create conversation: %w", err)
@@ -272,11 +276,37 @@ func SetConversationDisabledMCPServers(ctx context.Context, tx pgx.Tx, tenantID,
 
 // DisabledMCPServerList decodes DisabledMCPServers; nil on error or an empty list.
 func (c ConversationRow) DisabledMCPServerList() []string {
-	if len(c.DisabledMCPServers) == 0 {
+	return decodeJSONStringSlice(c.DisabledMCPServers)
+}
+
+// SetConversationEnabledMCPServers replaces the conversation's per-conversation MCP allowlist
+// (project-disabled servers switched ON for this conversation only).
+func SetConversationEnabledMCPServers(ctx context.Context, tx pgx.Tx, tenantID, id string, ids []byte) (ConversationRow, error) {
+	q := `UPDATE ask_orchicon_conversations SET enabled_mcp_servers = COALESCE($3, '[]'::jsonb), updated_at = now()
+		WHERE tenant_id = $1 AND id = $2
+		RETURNING ` + conversationSelect("")
+	row, err := tx.Query(ctx, q, tenantID, id, ids)
+	if err != nil {
+		return ConversationRow{}, fmt.Errorf("db: set conversation enabled mcp servers: %w", err)
+	}
+	defer row.Close()
+	if row.Next() {
+		return scanConversation(row)
+	}
+	return ConversationRow{}, ErrNotFound
+}
+
+// EnabledMCPServerList decodes EnabledMCPServers; nil on error or an empty list.
+func (c ConversationRow) EnabledMCPServerList() []string {
+	return decodeJSONStringSlice(c.EnabledMCPServers)
+}
+
+func decodeJSONStringSlice(raw []byte) []string {
+	if len(raw) == 0 {
 		return nil
 	}
 	var out []string
-	if err := json.Unmarshal(c.DisabledMCPServers, &out); err != nil || len(out) == 0 {
+	if err := json.Unmarshal(raw, &out); err != nil || len(out) == 0 {
 		return nil
 	}
 	return out
@@ -606,7 +636,7 @@ func UpsertAgentConfig(ctx context.Context, tx pgx.Tx, tenantID string, c AgentC
 func scanConversation(row pgx.Rows) (ConversationRow, error) {
 	var r ConversationRow
 	if err := row.Scan(&r.ID, &r.TenantID, &r.Title, &r.ModelRef, &r.SessionID, &r.Mode, &r.ProjectID, &r.SkillFiles,
-		&r.DisabledMCPServers, &r.Fullsend, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		&r.DisabledMCPServers, &r.EnabledMCPServers, &r.Fullsend, &r.CreatedAt, &r.UpdatedAt); err != nil {
 		return ConversationRow{}, fmt.Errorf("db: scan conversation: %w", err)
 	}
 	return r, nil
@@ -617,7 +647,7 @@ func scanConversation(row pgx.Rows) (ConversationRow, error) {
 func scanConversationWithCount(row pgx.Rows) (ConversationRow, error) {
 	var r ConversationRow
 	if err := row.Scan(&r.ID, &r.TenantID, &r.Title, &r.ModelRef, &r.SessionID, &r.Mode, &r.ProjectID, &r.SkillFiles,
-		&r.DisabledMCPServers, &r.Fullsend, &r.CreatedAt, &r.UpdatedAt, &r.MessageCount); err != nil {
+		&r.DisabledMCPServers, &r.EnabledMCPServers, &r.Fullsend, &r.CreatedAt, &r.UpdatedAt, &r.MessageCount); err != nil {
 		return ConversationRow{}, fmt.Errorf("db: scan conversation with count: %w", err)
 	}
 	return r, nil

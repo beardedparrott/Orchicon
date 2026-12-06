@@ -130,8 +130,10 @@ export async function loadDoc(input: LoadDocInput): Promise<SpriteDoc> {
 function looksLikeAsepriteBytes(bytes: Uint8Array): boolean {
   if (bytes.length < 128) return false;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  // Same little-endian magic as the parser (see aseprite.ts's MAGIC note).
-  return view.getUint16(0, true) === 0xa5e0 && view.getUint16(2, true) === 0;
+  return (
+    view.getUint16(4, true) === 0xa5e0 ||
+    (view.getUint16(0, true) === 0xa5e0 && view.getUint16(2, true) === 0)
+  );
 }
 
 /**

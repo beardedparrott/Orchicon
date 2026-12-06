@@ -508,3 +508,84 @@ describe("sheetToDoc", () => {
     expect(doc.layers[0]!.name).toBe("hero");
   });
 });
+
+describe("parseAseprite — real Aseprite 1.3 spec layout (magic 0xA5E0 at offset 4)", () => {
+  function u16(n: number): number[] {
+    return [n & 0xff, (n >> 8) & 0xff];
+  }
+  function u32le(n: number): number[] {
+    return [n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff, (n >> 24) & 0xff];
+  }
+  function realChunk(type: number, payload: number[]): number[] {
+    return [...u32le(6 + payload.length), ...u16(type), ...payload];
+  }
+
+  it("parses a real 1.3 header, 0xF1FA frame, 0x2004 layer, and zlib 0x2005 cel", async () => {
+    const layerName = Array.from(new TextEncoder().encode("sprite"));
+    const layerPayload = [
+      ...u16(1), // flags: visible
+      ...u16(0), // type: image
+      ...u16(0), // child level
+      ...u16(0), ...u16(0), // default w/h
+      ...u16(0), // blend mode
+      255, // opacity
+      0, 0, 0, // reserved
+      ...u16(layerName.length),
+      ...layerName,
+    ];
+    const pixels = new Uint8Array([10, 20, 30, 255, 40, 50, 60, 255]); // 2x1 RGBA
+    const compressed = await compressForTest(pixels);
+    const celPayload = [
+      ...u16(0), // layerIndex
+      ...u16(0), // x
+      ...u16(0), // y
+      255, // opacity
+      ...u16(2), // type: compressed image
+      ...u16(0), // z-index
+      0, 0, 0, 0, 0, // reserved
+      ...u16(2), // width
+      ...u16(1), // height
+      ...Array.from(compressed),
+    ];
+
+    const chunks = [
+      ...realChunk(0x2004, layerPayload),
+      ...realChunk(0x2005, celPayload),
+    ];
+    const frameHeader = [
+      ...u32le(16 + chunks.length),
+      ...u16(0xf1fa),
+      ...u16(2), // old chunks count
+      ...u16(150), // duration ms
+      0, 0, // reserved
+      ...u32le(2), // new chunks count
+    ];
+    const fileSize = 128 + frameHeader.length + chunks.length;
+    const hdr = new Array<number>(128).fill(0);
+    const set16 = (off: number, v: number) => {
+      hdr[off] = v & 0xff;
+      hdr[off + 1] = (v >> 8) & 0xff;
+    };
+    const set32 = (off: number, v: number) => {
+      hdr[off] = v & 0xff;
+      hdr[off + 1] = (v >> 8) & 0xff;
+      hdr[off + 2] = (v >> 16) & 0xff;
+      hdr[off + 3] = (v >> 24) & 0xff;
+    };
+    set32(0, fileSize);
+    set16(4, 0xa5e0);
+    set16(6, 1); // frames
+    set16(8, 2); // width
+    set16(10, 1); // height
+    set16(12, 32); // depth
+
+    const parsed = await parseAseprite(new Uint8Array([...hdr, ...frameHeader, ...chunks]));
+    const doc = toSpriteDoc(parsed);
+    expect(doc.width).toBe(2);
+    expect(doc.height).toBe(1);
+    expect(doc.layers[0]?.name).toBe("sprite");
+    expect(doc.frames[0]?.durationMs).toBe(150);
+    const cel = doc.cels[`${doc.layers[0]!.id}::${doc.frames[0]!.id}`];
+    expect(Array.from(cel ?? [])).toEqual([10, 20, 30, 255, 40, 50, 60, 255]);
+  });
+});

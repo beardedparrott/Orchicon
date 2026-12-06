@@ -38,6 +38,13 @@ export interface WorkspacePaneProps {
   onClose: () => void;
   /** Another pane was dropped on this one's header. */
   onDropPane: (draggedId: PaneId) => void;
+  /** True while THIS pane is being dragged. */
+  isDragging?: boolean;
+  /** True while another pane is hovering over THIS pane as a drop target. */
+  isDragOver?: boolean;
+  onDragStartPane?: (id: PaneId) => void;
+  onDragEndPane?: () => void;
+  onDragOverPane?: (id: PaneId) => void;
   /** False on a narrow screen, where drag-to-reorder and the move buttons are both hidden. */
   draggable: boolean;
   children: ReactNode;
@@ -54,6 +61,11 @@ export function WorkspacePane({
   onMove,
   onClose,
   onDropPane,
+  isDragging = false,
+  isDragOver = false,
+  onDragStartPane,
+  onDragEndPane,
+  onDragOverPane,
   draggable,
   children,
 }: WorkspacePaneProps) {
@@ -69,11 +81,20 @@ export function WorkspacePane({
         minWidth,
         flex: width === undefined ? "1 1 0" : "0 0 auto",
       }}
-      className="flex h-full min-h-0 flex-col overflow-hidden border-r border-border/60 last:border-r-0"
+      className={[
+        "flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-border/60 bg-card/30 shadow-sm transition-all duration-150",
+        isDragging ? "scale-[0.985] opacity-60 shadow-2xl ring-2 ring-primary/50" : "",
+        isDragOver && !isDragging ? "ring-2 ring-sky-400/80 bg-sky-500/5" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
       onDragOver={(e) => {
         // Only a pane drag is a drop here — an image dragged out of the file tree must not
         // reorder anything, and calling preventDefault for it would advertise a drop we ignore.
-        if (draggable && e.dataTransfer.types.includes(PANE_DRAG_MIME)) e.preventDefault();
+        if (draggable && e.dataTransfer.types.includes(PANE_DRAG_MIME)) {
+          e.preventDefault();
+          onDragOverPane?.(id);
+        }
       }}
       onDrop={(e) => {
         const dragged = e.dataTransfer.getData(PANE_DRAG_MIME);
@@ -82,7 +103,22 @@ export function WorkspacePane({
         onDropPane(dragged as PaneId);
       }}
     >
-      <header className="flex shrink-0 items-center gap-1 border-b border-border/60 bg-muted/40 px-2 py-1">
+      <header
+        draggable={draggable}
+        onDragStart={(e: DragEvent<HTMLElement>) => {
+          if (!draggable) return;
+          e.dataTransfer.setData(PANE_DRAG_MIME, id);
+          e.dataTransfer.effectAllowed = "move";
+          onDragStartPane?.(id);
+        }}
+        onDragEnd={() => onDragEndPane?.()}
+        className={[
+          "flex shrink-0 items-center gap-1 border-b border-border/60 bg-muted/40 px-2.5 py-1.5",
+          draggable ? "cursor-grab active:cursor-grabbing" : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+      >
         {draggable && (
           <button
             type="button"
@@ -92,15 +128,18 @@ export function WorkspacePane({
             data-testid={`pane-drag-${id}`}
             draggable
             onDragStart={(e: DragEvent<HTMLButtonElement>) => {
+              e.stopPropagation();
               e.dataTransfer.setData(PANE_DRAG_MIME, id);
               e.dataTransfer.effectAllowed = "move";
+              onDragStartPane?.(id);
             }}
+            onDragEnd={() => onDragEndPane?.()}
             className="cursor-grab text-muted-foreground hover:text-foreground active:cursor-grabbing"
           >
             <GripVertical className="size-3.5" aria-hidden />
           </button>
         )}
-        <h2 className="truncate text-xs font-medium" title={title}>
+        <h2 className="truncate text-xs font-medium select-none" title={title}>
           {title}
         </h2>
         {draggable && (
@@ -139,7 +178,7 @@ export function WorkspacePane({
           <X className="size-3.5" aria-hidden />
         </button>
       </header>
-      <div className="min-h-0 flex-1 overflow-hidden">{children}</div>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{children}</div>
     </section>
   );
 }
@@ -172,21 +211,20 @@ export function PaneSeparator({
   startWidth,
   sign,
 }: PaneSeparatorProps) {
-  const dragRef = useRef<{ x: number } | null>(null);
+  const dragRef = useRef<{ x: number; width: number } | null>(null);
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     // Pointer capture is what keeps the drag alive when the pointer crosses ANOTHER pane — without
     // it the move events stop arriving and the separator "sticks".
     e.currentTarget.setPointerCapture(e.pointerId);
-    dragRef.current = { x: e.clientX };
+    // Capture startWidth at pointer-down so pointerMove never compounds deltas against an updated prop.
+    dragRef.current = { x: e.clientX, width: startWidth };
   };
 
   const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const start = dragRef.current;
     if (!start) return;
-    // Absolute from the START width, not accumulated: accumulating rounding errors over a long drag
-    // is how a pane ends up 3px off where the operator let go.
-    onResize(startWidth + sign * (e.clientX - start.x));
+    onResize(start.width + sign * (e.clientX - start.x));
   };
 
   const endDrag = (e: ReactPointerEvent<HTMLDivElement>) => {

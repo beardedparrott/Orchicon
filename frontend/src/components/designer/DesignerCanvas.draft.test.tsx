@@ -196,6 +196,26 @@ describe("DesignerCanvas — an edit auto-saves to a draft, never to the file", 
     expect(screen.queryByTestId("designer-draft-badge")).toBeNull();
   });
 
+  it("flushes the previous file under its own key when switching asset props in place", async () => {
+    const view = renderCanvas(svgAsset("art/a.svg"));
+    await waitFor(() => expect(screen.queryByTestId("designer-canvas")).not.toBeNull());
+    editSvg(EDITED_SVG);
+
+    // Switch asset prop without unmounting: the incoming asset must not inherit an empty draft.
+    view.rerender(<DesignerCanvas asset={svgAsset("art/b.svg")} projectId="p1" />);
+    await waitFor(() =>
+      expect(screen.getByTestId("designer-asset-path").textContent).toBe("art/b.svg"),
+    );
+
+    expect(JSON.parse(localStorage.getItem(draftKey("p1", "art/a.svg")) ?? "null")).toMatchObject({
+      kind: "text",
+      text: EDITED_SVG,
+    });
+    expect(localStorage.getItem(draftKey("p1", "art/b.svg"))).toBeNull();
+    expect(screen.queryByTestId("designer-draft-badge")).toBeNull();
+    expect((screen.getByTestId("designer-svg-source") as HTMLTextAreaElement).value).toBe(DISK_SVG);
+  });
+
   it("writes a draft on pagehide, so closing the tab keeps the edit", async () => {
     renderCanvas(svgAsset());
     await waitFor(() => expect(screen.queryByTestId("designer-canvas")).not.toBeNull());
