@@ -53,6 +53,14 @@ service AIGatewayService {
   // GetWorkflowCosts returns cost broken down by workflow run, with
   // per-step detail inside each workflow (Cost Explorer "By Workflow").
   rpc GetWorkflowCosts(GetWorkflowCostsRequest) returns (GetWorkflowCostsResponse);
+
+  // GetSpeedSummary averages the stored speed columns
+  // (usage_records.duration_ms/ttft_ms/decode_ms, rates via
+  // internal/speed.Compute) per group, with a sample count per figure.
+  // Unset means "not measured", never 0. The model_ref filter is split
+  // server-side exactly as the usage recorder splits it, so a client
+  // cannot disagree with the row it is summarising.
+  rpc GetSpeedSummary(GetSpeedSummaryRequest) returns (GetSpeedSummaryResponse);
 }
 
 message ListAdapterKindsRequest {
@@ -223,4 +231,62 @@ message WorkflowWorkerCost {
   int64 cache_read_tokens = 8;
   int64 cache_write_tokens = 9;
   int64 reasoning_tokens = 10;
+}
+
+// SpeedGroupBy is the dimension a GetSpeedSummary response groups by.
+// UNSPECIFIED behaves as WORKER_ADAPTER_MODEL (the Telemetry table's shape),
+// so an older client still gets a usable table.
+enum SpeedGroupBy {
+  SPEED_GROUP_BY_UNSPECIFIED = 0;
+  SPEED_GROUP_BY_WORKER_ADAPTER_MODEL = 1;
+  SPEED_GROUP_BY_WORKER = 2;
+  SPEED_GROUP_BY_MODEL = 3;       // provider + model, across workers and adapters
+  SPEED_GROUP_BY_ADAPTER = 4;     // adapter kind only
+  SPEED_GROUP_BY_ADAPTER_MODEL = 5; // the Ask composer: this model on this adapter
+}
+
+message GetSpeedSummaryRequest {
+  string tenant_id = 1;     // injected from request context; a client value is ignored
+  string project_id = 2;    // optional scope
+  string session_id = 3;    // Ask conversation id (the composer's scope)
+  string execution_id = 4;  // one worker execution
+  string task_id = 5;       // one work item
+  // model_ref is the full model reference as the client picked it
+  // ("adapter/provider/model"). The server splits it with the same
+  // adapter.AdapterKind / adapter.SplitForServe the usage recorder used,
+  // so GUI and TUI cannot disagree about which rows match. Empty = any.
+  string model_ref = 6;
+  SpeedGroupBy group_by = 7;
+  // Window. When both are unset AND session/execution/task are all empty,
+  // the server defaults to the last 7 days; otherwise unbounded.
+  google.protobuf.Timestamp start = 8;
+  google.protobuf.Timestamp end = 9;
+}
+
+message SpeedSummary {
+  string worker_id = 1;
+  string worker_name = 2;
+  string adapter_kind = 3;
+  string provider = 4;
+  string model = 5;
+  // Samples counts the rows that had ANY timing column measured; the three
+  // per-figure counts say how many rows stand behind each average.
+  int32 samples = 6;
+  int32 duration_samples = 7;
+  int32 decode_samples = 8;
+  int32 prefill_samples = 9;
+  // Every average is optional: unset means "no measured row", NEVER 0.
+  optional double avg_duration_ms = 10;
+  optional double avg_decode_tps = 11;
+  optional double avg_prefill_tps = 12;
+}
+
+message GetSpeedSummaryResponse {
+  repeated SpeedSummary groups = 1;
+  // The window actually applied; zero when the query was unbounded.
+  google.protobuf.Timestamp window_start = 2;
+  google.protobuf.Timestamp window_end = 3;
+  // truncated is true when the newest-5000-rows cap was hit, so the
+  // averages describe the newest 5000 turns rather than every turn.
+  bool truncated = 4;
 }

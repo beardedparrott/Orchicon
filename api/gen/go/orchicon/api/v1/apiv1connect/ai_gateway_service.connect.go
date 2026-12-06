@@ -66,6 +66,9 @@ const (
 	// AIGatewayServiceGetWorkflowCostsProcedure is the fully-qualified name of the AIGatewayService's
 	// GetWorkflowCosts RPC.
 	AIGatewayServiceGetWorkflowCostsProcedure = "/orchicon.api.v1.AIGatewayService/GetWorkflowCosts"
+	// AIGatewayServiceGetSpeedSummaryProcedure is the fully-qualified name of the AIGatewayService's
+	// GetSpeedSummary RPC.
+	AIGatewayServiceGetSpeedSummaryProcedure = "/orchicon.api.v1.AIGatewayService/GetSpeedSummary"
 )
 
 // AIGatewayServiceClient is a client for the orchicon.api.v1.AIGatewayService service.
@@ -102,6 +105,13 @@ type AIGatewayServiceClient interface {
 	// GetWorkflowCosts returns cost broken down by workflow run, with
 	// per-step detail inside each workflow (Cost Explorer "By Workflow").
 	GetWorkflowCosts(context.Context, *connect.Request[v1.GetWorkflowCostsRequest]) (*connect.Response[v1.GetWorkflowCostsResponse], error)
+	// GetSpeedSummary averages the stored speed columns
+	// (usage_records.duration_ms/ttft_ms/decode_ms, rates via
+	// internal/speed.Compute) per group, with a sample count per figure.
+	// Unset means "not measured", never 0. The model_ref filter is split
+	// server-side exactly as the usage recorder splits it, so a client
+	// cannot disagree with the row it is summarising.
+	GetSpeedSummary(context.Context, *connect.Request[v1.GetSpeedSummaryRequest]) (*connect.Response[v1.GetSpeedSummaryResponse], error)
 }
 
 // NewAIGatewayServiceClient constructs a client for the orchicon.api.v1.AIGatewayService service.
@@ -163,6 +173,12 @@ func NewAIGatewayServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(aIGatewayServiceMethods.ByName("GetWorkflowCosts")),
 			connect.WithClientOptions(opts...),
 		),
+		getSpeedSummary: connect.NewClient[v1.GetSpeedSummaryRequest, v1.GetSpeedSummaryResponse](
+			httpClient,
+			baseURL+AIGatewayServiceGetSpeedSummaryProcedure,
+			connect.WithSchema(aIGatewayServiceMethods.ByName("GetSpeedSummary")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -176,6 +192,7 @@ type aIGatewayServiceClient struct {
 	getCost            *connect.Client[v1.GetCostRequest, v1.GetCostResponse]
 	streamUsageEvents  *connect.Client[v1.StreamUsageEventsRequest, v1.StreamUsageEventsResponse]
 	getWorkflowCosts   *connect.Client[v1.GetWorkflowCostsRequest, v1.GetWorkflowCostsResponse]
+	getSpeedSummary    *connect.Client[v1.GetSpeedSummaryRequest, v1.GetSpeedSummaryResponse]
 }
 
 // ListAdapterKinds calls orchicon.api.v1.AIGatewayService.ListAdapterKinds.
@@ -218,6 +235,11 @@ func (c *aIGatewayServiceClient) GetWorkflowCosts(ctx context.Context, req *conn
 	return c.getWorkflowCosts.CallUnary(ctx, req)
 }
 
+// GetSpeedSummary calls orchicon.api.v1.AIGatewayService.GetSpeedSummary.
+func (c *aIGatewayServiceClient) GetSpeedSummary(ctx context.Context, req *connect.Request[v1.GetSpeedSummaryRequest]) (*connect.Response[v1.GetSpeedSummaryResponse], error) {
+	return c.getSpeedSummary.CallUnary(ctx, req)
+}
+
 // AIGatewayServiceHandler is an implementation of the orchicon.api.v1.AIGatewayService service.
 type AIGatewayServiceHandler interface {
 	// ListAdapterKinds returns the adapter kinds currently registered with
@@ -252,6 +274,13 @@ type AIGatewayServiceHandler interface {
 	// GetWorkflowCosts returns cost broken down by workflow run, with
 	// per-step detail inside each workflow (Cost Explorer "By Workflow").
 	GetWorkflowCosts(context.Context, *connect.Request[v1.GetWorkflowCostsRequest]) (*connect.Response[v1.GetWorkflowCostsResponse], error)
+	// GetSpeedSummary averages the stored speed columns
+	// (usage_records.duration_ms/ttft_ms/decode_ms, rates via
+	// internal/speed.Compute) per group, with a sample count per figure.
+	// Unset means "not measured", never 0. The model_ref filter is split
+	// server-side exactly as the usage recorder splits it, so a client
+	// cannot disagree with the row it is summarising.
+	GetSpeedSummary(context.Context, *connect.Request[v1.GetSpeedSummaryRequest]) (*connect.Response[v1.GetSpeedSummaryResponse], error)
 }
 
 // NewAIGatewayServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -309,6 +338,12 @@ func NewAIGatewayServiceHandler(svc AIGatewayServiceHandler, opts ...connect.Han
 		connect.WithSchema(aIGatewayServiceMethods.ByName("GetWorkflowCosts")),
 		connect.WithHandlerOptions(opts...),
 	)
+	aIGatewayServiceGetSpeedSummaryHandler := connect.NewUnaryHandler(
+		AIGatewayServiceGetSpeedSummaryProcedure,
+		svc.GetSpeedSummary,
+		connect.WithSchema(aIGatewayServiceMethods.ByName("GetSpeedSummary")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/orchicon.api.v1.AIGatewayService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case AIGatewayServiceListAdapterKindsProcedure:
@@ -327,6 +362,8 @@ func NewAIGatewayServiceHandler(svc AIGatewayServiceHandler, opts ...connect.Han
 			aIGatewayServiceStreamUsageEventsHandler.ServeHTTP(w, r)
 		case AIGatewayServiceGetWorkflowCostsProcedure:
 			aIGatewayServiceGetWorkflowCostsHandler.ServeHTTP(w, r)
+		case AIGatewayServiceGetSpeedSummaryProcedure:
+			aIGatewayServiceGetSpeedSummaryHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -366,4 +403,8 @@ func (UnimplementedAIGatewayServiceHandler) StreamUsageEvents(context.Context, *
 
 func (UnimplementedAIGatewayServiceHandler) GetWorkflowCosts(context.Context, *connect.Request[v1.GetWorkflowCostsRequest]) (*connect.Response[v1.GetWorkflowCostsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.AIGatewayService.GetWorkflowCosts is not implemented"))
+}
+
+func (UnimplementedAIGatewayServiceHandler) GetSpeedSummary(context.Context, *connect.Request[v1.GetSpeedSummaryRequest]) (*connect.Response[v1.GetSpeedSummaryResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.AIGatewayService.GetSpeedSummary is not implemented"))
 }

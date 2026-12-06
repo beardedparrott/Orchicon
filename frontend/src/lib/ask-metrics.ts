@@ -13,6 +13,8 @@ import { useEffect, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { fetchAllUsageRecords, useListAdapterKinds, useListOpenCodeModels } from "@/api/aigateway";
+import { aiGatewayClient } from "@/api/clients";
+import { SpeedGroupBy } from "@/api/gen/orchicon/api/v1/ai_gateway_service_pb";
 import { useProviderModels } from "@/api/providers";
 import { formatAskMetricsLine, formatAskMetricsStats, summarizeAskMetrics } from "@/lib/ask-metrics-format";
 import { parseModelRef } from "@/lib/model-ref";
@@ -42,6 +44,8 @@ export * from "@/lib/ask-metrics-format";
 
 export const askMetricsKeys = {
   session: (convId: string) => ["ask-metrics", "session", convId] as const,
+  speed: (convId: string, modelRef: string) =>
+    ["ask-metrics", "speed", convId, modelRef] as const,
 };
 
 /** useAskSessionMetrics reads one conversation's usage records (newest first). */
@@ -147,4 +151,52 @@ export function useAskMetricsLive(
     prevConv.current = convId;
   }, [convId, refetch]);
   return { metrics, line, stats };
+}
+
+/**
+ * useAskSpeedLive is the speed half of the composer strip: the recent average speed of the
+ * conversation's model ON ITS ADAPTER.
+ *
+ * Scoped by session (the conversation) + model_ref, grouped by adapter × model — the same scope the
+ * token/cost strip reads and the same grouping the TUI asks for, so both clients show the same
+ * numbers (AC8). The model ref is passed through verbatim: the SERVER splits it exactly as the usage
+ * recorder did when it wrote the rows, which is the only way the two can be guaranteed to agree.
+ *
+ * staleTime is 0 and the completion/switch refetch effects mirror useAskMetricsLive: a speed figure
+ * that lags the conversation is worse than one that refetches.
+ */
+export function useAskSpeedLive(
+  convId: string | null | undefined,
+  modelRef: string,
+  isStreaming: boolean,
+) {
+  const id = convId ?? "";
+  const q = useQuery({
+    queryKey: askMetricsKeys.speed(id, modelRef),
+    queryFn: async () =>
+      await aiGatewayClient.getSpeedSummary({
+        sessionId: id,
+        modelRef,
+        groupBy: SpeedGroupBy.ADAPTER_MODEL,
+      }),
+    enabled: id !== "",
+    staleTime: 0,
+  });
+  const refetch = q.refetch;
+  const isLoading = q.isLoading;
+  const isError = q.isError;
+  // The composer wants ONE group (this conversation's model on its adapter); the server returns
+  // every group it found, sorted most-samples-first, and a modelRef filter leaves one.
+  const summary = q.data?.groups?.[0];
+  const wasStreaming = useRef(isStreaming);
+  useEffect(() => {
+    if (wasStreaming.current && !isStreaming) void refetch();
+    wasStreaming.current = isStreaming;
+  }, [isStreaming, refetch]);
+  const prevConv = useRef(convId);
+  useEffect(() => {
+    if (prevConv.current !== convId) void refetch();
+    prevConv.current = convId;
+  }, [convId, refetch]);
+  return { summary, isLoading, isError, refetch };
 }

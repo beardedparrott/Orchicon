@@ -42,7 +42,8 @@ import { LiveDuration } from "@/components/ui/live-duration";
 import { ModeIcon } from "@/components/ui/ModeIcon";
 import { ModeToggle } from "@/components/ui/mode-toggle";
 import { FullsendToggle } from "@/components/ui/fullsend-toggle";
-import { useAskMetricsLive } from "@/lib/ask-metrics";
+import { useAskMetricsLive, useAskSpeedLive } from "@/lib/ask-metrics";
+import { AskSpeedStats } from "@/components/AskSpeedStats";
 import { cn } from "@/lib/utils";
 import { ProjectScopeSelect } from "@/components/conversations/ProjectScopeSelect";
 import {
@@ -4377,6 +4378,11 @@ function ChatInputField({
   // lands — and when the conversation changes.
   const { line: metricsLine, stats: statsLine } = useAskMetricsLive(convId, modelRef, isStreaming);
 
+  // The speed figures for THIS conversation's model on ITS adapter. Same scope (session) and same
+  // refresh trigger (turn completion, conversation switch) as the strip above, so the two rows can
+  // never disagree about which conversation they are describing.
+  const speed = useAskSpeedLive(convId, modelRef, isStreaming);
+
   // On a reply failure the parent signals the text to put back in the box.
   // No sessionStorage draft persistence — the box is cleared on send and the
   // text is only restored when a send actually fails, so it never lingers
@@ -4971,9 +4977,29 @@ function ChatInputField({
             <Mic aria-hidden="true" className="h-4 w-4" />
           </button>
         </div>
+        {/* RECENT SPEED (child 2 of speed telemetry) — and its PLACEMENT is the fix, not the styling.
+            The figures sit ABOVE the toolbar, inside this box, which deliberately has no overflow
+            clip (see the note above): the row wraps to a second line as the viewport narrows and the
+            box grows downward, so Send and the mode dropdown keep their row at every width. Putting
+            them IN the toolbar would make them compete with the controls for one line, and the only
+            ways to win that competition are the two the composer used to rely on — truncate (hides
+            the sample count, which is the segment that says whether the figure means anything) or
+            `hidden sm:inline` (hides the whole figure). A hidden figure is a missing figure.
+            Gated on convId because there is no conversation on the hero: no session, no recorded
+            turns, so nothing to average — and a `speed —` there would be a claim about a
+            conversation that does not exist. */}
+        {convId && (
+          <AskSpeedStats
+            summary={speed.summary}
+            loading={speed.isLoading}
+            error={speed.isError}
+          />
+        )}
         {/* Bottom toolbar — send/stop on left, mode dropdown on the right */}
         <div className="flex items-center justify-between gap-2 border-t border-border/40 px-3 py-2.5">
-          <div className="flex items-center gap-1.5">
+          {/* shrink-0 on the actions: Send is the one control that must never be squeezed onto a
+              second row when the row beside it wraps. */}
+          <div className="flex shrink-0 items-center gap-1.5">
             {isStreaming ? (
               <>
                 <Button

@@ -15,6 +15,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/db"
 	"github.com/beardedparrott/orchicon/internal/tui/modelpick"
 	"github.com/beardedparrott/orchicon/internal/tui/screens/kit2"
+	"github.com/beardedparrott/orchicon/internal/tui/screens/overview"
 )
 
 // sessionMetrics is the OPEN conversation's usage roll-up — the numbers the
@@ -34,6 +35,17 @@ type sessionMetrics struct {
 	// costUSD of 0 cannot tell "the plan paid" from "metered and free".
 	recordCount      int
 	planQuotaRecords int
+
+	// speed is the open conversation's recent speed, for the figures ABOVE the stat strip.
+	// SpeedSegs is already formatted by the SHARED formatter
+	// (internal/tui/screens/overview/speed_format.go — the same one the GUI's
+	// frontend/src/lib/speed-format.ts is checked against), so the two clients cannot print different
+	// strings for the same session. SpeedThin says the average rests on fewer than
+	// overview.LowSampleThreshold measured turns.
+	speed       *apiv1.SpeedSummary
+	speedSegs   []string
+	speedThin   bool
+	speedLoaded bool
 }
 
 // metricsMsg carries a finished metrics read.
@@ -253,6 +265,11 @@ func (m *App) refreshMetrics() tea.Cmd {
 		m.syncComposerStats()
 		return nil
 	}
+	// The figures belong to a conversation: opening a new one clears the previous conversation's
+	// numbers rather than leaving them on screen until the read lands.
+	m.metrics.speedSegs = nil
+	m.metrics.speedLoaded = false
+	m.syncComposerStats()
 	cl := m.clients
 	model := m.currentAskModel()
 	cachedWindow := int64(0)
@@ -284,8 +301,47 @@ func (m *App) refreshMetrics() tea.Cmd {
 				out.ctxWindow = w
 			}
 		}
+		if cl != nil && cl.AIGateway != nil {
+			// Same scope as the read above (the conversation) and the same model ref, grouped by
+			// adapter × model: "this conversation's model ON ITS ADAPTER". The server splits the ref
+			// exactly as the usage recorder wrote it, so the rows matched are the rows described.
+			var groups []*apiv1.SpeedSummary
+			if sp, err := cl.AIGateway.GetSpeedSummary(ctx, connect.NewRequest(&apiv1.GetSpeedSummaryRequest{
+				SessionId: convID,
+				ModelRef:  model,
+				GroupBy:   apiv1.SpeedGroupBy_SPEED_GROUP_BY_ADAPTER_MODEL,
+			})); err == nil {
+				groups = sp.Msg.GetGroups()
+			}
+			// A failed read or an empty group list both land in the UNSET row, never in silence: the
+			// composer answers "nothing measured here" with `speed —`, which is the em dash the GUI's
+			// AskSpeedStats prints for the same summary. It never fails the whole metrics read either —
+			// tokens and cost are still worth showing.
+			segs, thin := speedFromGroups(groups)
+			out.speedSegs = segs
+			out.speedThin = thin
+			out.speedLoaded = true
+		}
 		return metricsMsg{convID: convID, m: out}
 	}
+}
+
+// speedFromGroups picks the open conversation's speed group and renders it through the SHARED
+// formatter (internal/tui/screens/overview/speed_format.go — the same code the GUI's
+// frontend/src/lib/speed-format.ts is checked against, so the two clients cannot print different
+// strings for the same session).
+//
+// NO GROUPS IS NOT NO ROW. An empty list — nothing measured for this model on this adapter, or a read
+// that failed — passes nil to the formatter, whose nil case IS the unset row: `speed —`. Leaving the
+// segments empty instead would drop the row entirely, and a composer that says nothing about speed is
+// indistinguishable from a composer whose speed figures were never implemented. Silence and
+// "nothing measured" are different claims; only the em dash states the second one.
+func speedFromGroups(groups []*apiv1.SpeedSummary) (segs []string, thin bool) {
+	var g *apiv1.SpeedSummary
+	if len(groups) > 0 {
+		g = groups[0]
+	}
+	return overview.FormatSpeedSegments(g), overview.IsThinSpeed(g)
 }
 
 // foldUsageRecords rolls a conversation's usage records (NEWEST FIRST) into the strip's numbers.
@@ -347,6 +403,10 @@ func (m *App) syncComposerStats() {
 	// ref pushed the right-aligned numbers past the pane edge and clipped the cost.
 	m.dock.Model = m.metricsModel()
 	m.dock.Stats = m.metricsStats()
+	// The speed figures sit ABOVE the stat strip as their own wrapped rows (the dock counts them in
+	// Lines() and in maxInputRows, so nothing is pushed off-screen at narrow widths).
+	m.dock.Speed = m.metrics.speedSegs
+	m.dock.SpeedThin = m.metrics.speedThin
 	m.dock.Mode = m.currentModeLabel()
 	// The FULLSEND badge, pushed from the SAME list the mode pill reads (the comment above applies to
 	// it too: any site that reloads the conversation list must re-push the strip.
