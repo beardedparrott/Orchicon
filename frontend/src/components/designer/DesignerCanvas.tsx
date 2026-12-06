@@ -618,7 +618,7 @@ export function DesignerCanvas({
       )}
 
       {/* surface */}
-      <div className="min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 flex-col">
         {kind === "html" && <HtmlDesigner source={currentText} onChange={handleText} />}
         {kind === "svg" && <SvgDesigner source={currentText} onChange={handleText} />}
         {kind === "pixel" && docError && (

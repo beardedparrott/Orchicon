@@ -158,7 +158,7 @@ export function HtmlDesigner({ source, onChange, onPreviewSource, className }: H
                 srcDoc={debounced}
                 style={{
                   width: target,
-                  height: "100%",
+                  height: scale < 1 ? `${100 / scale}%` : "100%",
                   border: 0,
                   transform: scale < 1 ? `scale(${scale})` : undefined,
                   transformOrigin: "top left",

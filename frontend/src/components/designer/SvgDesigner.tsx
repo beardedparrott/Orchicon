@@ -34,7 +34,11 @@ export function clampZoom(z: number): number {
  * Unicode, which btoa rejects outright.
  */
 export function svgDataUrl(source: string): string {
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(source)}`;
+  const normalized =
+    /<svg\b(?![^>]*\bxmlns=)/i.test(source)
+      ? source.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"')
+      : source;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(normalized)}`;
 }
 
 /**
@@ -197,7 +201,7 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
                 alt="SVG preview"
                 data-testid="designer-svg-preview"
                 src={url}
-                className="max-h-full max-w-full select-none"
+                className="h-full w-full select-none object-contain"
                 draggable={false}
               />
             </div>
