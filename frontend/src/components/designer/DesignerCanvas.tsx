@@ -135,17 +135,6 @@ export function DesignerCanvas({
   const isText = kind === "svg" || kind === "html";
   const currentText = textDraft ?? (isText ? state.text : "");
 
-  // The working copy, refreshed on every render so a timer or an unmount cleanup can flush it.
-  // Assigned during render (not in an effect) because the effects that read it run after this one.
-  latestRef.current = {
-    key,
-    projectId,
-    path: asset?.source === "project" ? asset.path : "",
-    kind,
-    text: currentText,
-    doc,
-  };
-
   /**
    * flushDraft — write the current working copy to the draft store, if it is dirty.
    *
@@ -245,6 +234,20 @@ export function DesignerCanvas({
         setDoc(null);
       });
   }, [asset, key, kind, state.bytes, projectId, flushDraft, reloadNonce]);
+
+  // Refresh the working-copy snapshot AFTER the seed effect above so switching assets
+  // flushes the PREVIOUS asset's edits under its own path before `latestRef` points at
+  // the incoming asset (whose text is still empty while loading).
+  useEffect(() => {
+    latestRef.current = {
+      key,
+      projectId,
+      path: asset?.source === "project" ? asset.path : "",
+      kind,
+      text: currentText,
+      doc,
+    };
+  });
 
   const handleText = useCallback(
     (next: string) => {
