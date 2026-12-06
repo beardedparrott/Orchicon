@@ -285,9 +285,21 @@ func TestPTYComposerSpeedUnsetRendersEmDash(t *testing.T) {
 	waitForFrame(t, s, cols, rows, 25*time.Second, "opencode/anthropic")
 	time.Sleep(1200 * time.Millisecond)
 
+	// The EXPECTED string is the shared formatter's own unset output, not a literal — the same
+	// reasoning as the measured test: if the formatter's em-dash string ever changes, this gate moves
+	// with it instead of silently asserting a stale character.
+	wantUnset := strings.TrimSpace(overview.FormatSpeed(nil))
+
 	text := screenText(replay(t, s, cols, rows))
 	if strings.Contains(text, "0 tok/s") {
 		t.Errorf("a conversation with no measured turns rendered `0 tok/s`:\n%s", text)
+	}
+	// THE POSITIVE ASSERTION (the one the review asked for): the unset state is not silence. The
+	// composer must PAINT the em dash — `speed —` — so the operator can tell "nothing measured for
+	// this model" apart from "the speed figures were never wired up". Absence of `0 tok/s` alone would
+	// also pass on a composer that simply shows nothing.
+	if !strings.Contains(text, wantUnset) {
+		t.Errorf("a conversation with no measured turns did NOT render the unset row %q:\n%s", wantUnset, text)
 	}
 	// The composer itself must still be there: the unset state is not a blank pane.
 	if !strings.Contains(text, "❯") {
