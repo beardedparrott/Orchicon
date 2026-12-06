@@ -460,19 +460,34 @@ func attentionRow(a *apiv1.OpsAttention, w int) string {
 // "now"/"run" labels already name the scope, and reusing the separator means a wrapped figure breaks
 // exactly where the GUI's flex row would break.
 func laneSpeedLines(l *apiv1.OpsLane, cw int) []string {
-	segs := make([]string, 0, 2)
+	var items []string
+	// addScope appends one scope's SEGMENTS, not its joined string. This granularity IS the fix for
+	// the mid-word split the real-terminal gate caught: WrapSegments treats every item as
+	// indivisible, so a scope-level item ("now ~42 tok/s · avg 6.1s · prefill 1.8k tok/s · n=5") is
+	// hard-wrapped rune by rune and breaks "prefill" into "pre"/"ll". Handing it the segments lets a
+	// wrap move a WHOLE segment to the next line, which is what "wrap, never clip" is supposed to mean.
+	addScope := func(label string, s *apiv1.SpeedSummary) {
+		segs := FormatSpeedSegments(s)
+		if len(segs) == 0 {
+			return
+		}
+		// The scope name rides the scope's FIRST segment, so the label can never end a line alone and
+		// a wrap cannot separate "now" from its figure.
+		items = append(items, label+" "+segs[0])
+		items = append(items, segs[1:]...)
+	}
 	// THIS execution, and only when there IS one: a run with no active worker has no "now" figure to
 	// show, and an empty scope would read as a broken label.
 	if act := l.GetActive(); len(act) > 0 {
-		segs = append(segs, "now "+FormatSpeed(act[0].GetSpeed()))
+		addScope("now", act[0].GetSpeed())
 	}
 	// WHOLE run. An absent lane Speed formats as "speed —" (never "0 tok/s"), which is the correct
 	// answer for a run that has not produced a usage row yet.
-	segs = append(segs, "run "+FormatSpeed(l.GetSpeed()))
-	if len(segs) == 0 {
+	addScope("run", l.GetSpeed())
+	if len(items) == 0 {
 		return nil
 	}
-	return WrapSegments("  ⏱ ", segs, cw)
+	return WrapSegments("  ⏱ ", items, cw)
 }
 
 // laneSpeedCells is the explicit three-cell breakdown for one summary: decode · prefill · avg
