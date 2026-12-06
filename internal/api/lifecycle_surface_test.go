@@ -17,7 +17,7 @@ import (
 // sprites/SVGs/HTML back to project_dir — added on purpose by the blob/media run) +
 // AskOrchiconService.SetConversationDisabledMCPServers (the per-conversation MCP toggle behind the
 // Scope popover — an RPC the operator drives from the UI, not a plane lifecycle control).
-const generatedProcedures = 249
+const generatedProcedures = 250
 
 // lifecycleName matches a procedure or RPC that would put plane lifecycle control on the API.
 var lifecycleName = regexp.MustCompile(`(?i)(start|stop|restart|shutdown|lifecycle|status).*(plane|instance)|(plane|instance).*(start|stop|restart|shutdown|lifecycle)`)
