@@ -292,6 +292,10 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 	// store; the feed is injected here (the workflow service is built earlier) rather than widening
 	// the workflow package's dependency graph.
 	workflowSvc.SetPendingApprovals(execSvc.PendingApprovalRequests)
+	// Ops lane speed needs the per-adapter "may prefill be computed from this row?" answer, and the
+	// resolver lives in internal/adapter — which imports internal/workflow, so it is injected here
+	// rather than imported there. Same reason the approvals feed above is injected.
+	workflowSvc.SetSpeedPerRequest(adapter.PerRequestTiming)
 
 	mux.Handle(apiv1connect.NewExecutionServiceHandler(execSvc, interceptorOpt))
 	// FileEditService (docs/07 §3.8 diff pipeline): the standalone fetch +

@@ -53,10 +53,11 @@ func (s *Service) GetOpsSnapshot(ctx context.Context, req *connect.Request[apiv1
 	}
 
 	snap, err := assembleOpsSnapshot(ctx, ttx.Tx, tenantID, opsInput{
-		projectID: req.Msg.GetProjectId(),
-		lookahead: clampLookahead(req.Msg.GetLookaheadSeconds()),
-		now:       time.Now().UTC(),
-		approvals: approvals,
+		projectID:  req.Msg.GetProjectId(),
+		lookahead:  clampLookahead(req.Msg.GetLookaheadSeconds()),
+		now:        time.Now().UTC(),
+		approvals:  approvals,
+		perRequest: s.speedPerRequest,
 	})
 	if err != nil {
 		return nil, mapDBError(err)

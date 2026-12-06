@@ -10,6 +10,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/adapter"
 	"github.com/beardedparrott/orchicon/internal/db"
 	"github.com/beardedparrott/orchicon/internal/speed"
+	"github.com/beardedparrott/orchicon/internal/speed/speedpb"
 )
 
 // speed_summary.go — GetSpeedSummary: the aggregation half of speed telemetry (child 2).
@@ -40,8 +41,12 @@ func (s *Service) GetSpeedSummary(ctx context.Context, req *connect.Request[apiv
 		SessionID:   req.Msg.SessionId,
 		ExecutionID: req.Msg.ExecutionId,
 		TaskID:      req.Msg.TaskId,
-		StartTime:   tsToTime(req.Msg.Start),
-		EndTime:     tsToTime(req.Msg.End),
+		// One worker's rows: the execution page's "this worker/model average" beside this execution's
+		// own figure. Deliberately NOT part of the `scoped` check below — a worker average is still
+		// "recent speed", so it keeps the 7-day default window rather than reading a whole table.
+		WorkerID:  req.Msg.WorkerId,
+		StartTime: tsToTime(req.Msg.Start),
+		EndTime:   tsToTime(req.Msg.End),
 	}
 
 	// The model ref is split SERVER-SIDE with the same two helpers the usage recorder used when it
@@ -77,35 +82,16 @@ func (s *Service) GetSpeedSummary(ctx context.Context, req *connect.Request[apiv
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
+	// THE row→input mapping, and the SAME function the Ops snapshot uses (db.SpeedSampleRow.Sample),
+	// which is why this RPC and a lane cannot read the same rows into different figures. The
+	// per-request answer comes from the one resolver the write side used, so an undeclared kind
+	// withholds the prefill figure instead of inventing it.
 	samples := make([]speed.Sample, 0, len(rows))
 	for _, r := range rows {
-		// An undeclared kind resolves to false: the prefill figure is withheld rather than invented.
-		support, known := adapter.TimingSupportFor(r.AdapterKind)
-		samples = append(samples, speed.Sample{
-			Key: speed.Key{
-				WorkerID: r.WorkerID, WorkerName: r.WorkerName,
-				AdapterKind: r.AdapterKind, Provider: r.Provider, Model: r.Model,
-			},
-			Input: speed.Input{
-				Durations: speed.Durations{
-					DurationMs: r.DurationMs,
-					TTFTMs:     r.TTFTMs,
-					DecodeMs:   r.DecodeMs,
-				},
-				CompletionTokens: r.CompletionTokens,
-				PromptTokens:     r.PromptTokens,
-				CacheReadTokens:  r.CacheReadTokens,
-				CacheWriteTokens: r.CacheWriteTokens,
-				// The rate the STORED columns were computed under. usage_records has no per-row
-				// "was this measured per-request" column, so the read side resolves it the same way the
-				// write side did: from the adapter kind the row was attributed to. An unknown kind
-				// resolves to false, which withholds the prefill figure instead of inventing it.
-				PerRequest: support.PerRequest && known,
-			},
-		})
+		samples = append(samples, r.Sample(adapter.PerRequestTiming(r.AdapterKind)))
 	}
 
-	by := speedGroupByFromProto(req.Msg.GroupBy)
+	by := speedpb.GroupByFromProto(req.Msg.GroupBy)
 	summaries := speed.Aggregate(samples, by)
 
 	out := &apiv1.GetSpeedSummaryResponse{
@@ -115,43 +101,7 @@ func (s *Service) GetSpeedSummary(ctx context.Context, req *connect.Request[apiv
 		Truncated:   truncated,
 	}
 	for i := range summaries {
-		out.Groups = append(out.Groups, speedSummaryToProto(&summaries[i]))
+		out.Groups = append(out.Groups, speedpb.ToProto(&summaries[i]))
 	}
 	return connect.NewResponse(out), nil
-}
-
-// speedSummaryToProto maps one aggregated group onto the wire. The three averages are copied only when
-// set, so a group with no measured row serialises with those fields absent.
-func speedSummaryToProto(s *speed.Summary) *apiv1.SpeedSummary {
-	return &apiv1.SpeedSummary{
-		WorkerId:        s.WorkerID,
-		WorkerName:      s.WorkerName,
-		AdapterKind:     s.AdapterKind,
-		Provider:        s.Provider,
-		Model:           s.Model,
-		Samples:         int32(s.Samples),
-		DurationSamples: int32(s.DurationSamples),
-		DecodeSamples:   int32(s.DecodeSamples),
-		PrefillSamples:  int32(s.PrefillSamples),
-		AvgDurationMs:   s.AvgDurationMs,
-		AvgDecodeTps:    s.AvgDecodeTPS,
-		AvgPrefillTps:   s.AvgPrefillTPS,
-	}
-}
-
-// speedGroupByFromProto maps the wire enum onto the aggregate's dimension. UNSPECIFIED behaves as the
-// worker×adapter×model table, which is what an older client expects from an unspecified grouping.
-func speedGroupByFromProto(g apiv1.SpeedGroupBy) speed.GroupBy {
-	switch g {
-	case apiv1.SpeedGroupBy_SPEED_GROUP_BY_WORKER:
-		return speed.GroupWorker
-	case apiv1.SpeedGroupBy_SPEED_GROUP_BY_MODEL:
-		return speed.GroupModel
-	case apiv1.SpeedGroupBy_SPEED_GROUP_BY_ADAPTER:
-		return speed.GroupAdapter
-	case apiv1.SpeedGroupBy_SPEED_GROUP_BY_ADAPTER_MODEL:
-		return speed.GroupAdapterModel
-	default:
-		return speed.GroupWorkerAdapterModel
-	}
 }

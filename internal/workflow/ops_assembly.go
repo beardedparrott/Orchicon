@@ -12,6 +12,8 @@ import (
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
 	"github.com/beardedparrott/orchicon/internal/db"
 	"github.com/beardedparrott/orchicon/internal/domain"
+	"github.com/beardedparrott/orchicon/internal/speed"
+	"github.com/beardedparrott/orchicon/internal/speed/speedpb"
 )
 
 // Ops Deck row caps. Beyond these the snapshot truncates and says so rather than growing without
@@ -36,25 +38,32 @@ type opsInput struct {
 	lookahead int64
 	now       time.Time
 	approvals []*apiv1.ApprovalRequest
+	// perRequest resolves a usage row's adapter kind to "may its prefill rate be computed this way"
+	// (adapter.PerRequestTiming, injected by api.go). nil answers false for every row, withholding
+	// the prefill figure — the same safe answer an undeclared adapter kind gets.
+	perRequest func(kind string) bool
 }
 
 // opsState carries everything the batch reads produced, so assembly below is pure.
 type opsState struct {
-	runs        []db.WorkflowRunRow
-	stepRuns    []db.WorkflowStepRunRow
-	execs       map[string]db.ExecutionRow
-	headers     map[string]db.WorkflowVersionHeader
-	crumbs      map[string]db.WorkItemCrumbRow
-	projects    map[string]db.ProjectLite
-	usage       map[string]db.ExecutionUsageTotals
-	texts       map[string][]db.SessionPart
-	activeCount map[string]int
-	stuck       map[string][]db.ExecutionRow
-	limits      map[string]int
+	runs     []db.WorkflowRunRow
+	stepRuns []db.WorkflowStepRunRow
+	execs    map[string]db.ExecutionRow
+	headers  map[string]db.WorkflowVersionHeader
+	crumbs   map[string]db.WorkItemCrumbRow
+	projects map[string]db.ProjectLite
+	usage    map[string]db.ExecutionUsageTotals
+	// speedRows is every usage row of every execution in this snapshot, bucketed by execution id.
+	// Loaded beside `usage` in ONE query so a lane's speed costs nothing extra (constant query count).
+	speedRows     map[string][]db.SpeedSampleRow
+	texts         map[string][]db.SessionPart
+	activeCount   map[string]int
+	stuck         map[string][]db.ExecutionRow
+	limits        map[string]int
 	incoming      []db.WorkItemRow
 	workflowNames map[string]string
-	tokens      []int64
-	costUSD     float64
+	tokens        []int64
+	costUSD       float64
 }
 
 // assembleOpsSnapshot builds the tenant-wide operations picture with a CONSTANT number of DB
@@ -83,7 +92,7 @@ func assembleOpsSnapshot(ctx context.Context, tx pgx.Tx, tenantID string, in ops
 	}
 
 	for _, run := range runs {
-		lane := opsBuildLane(run, st, in.now)
+		lane := opsBuildLane(run, st, in.now, in.perRequest)
 		snap.Lanes = append(snap.Lanes, lane)
 	}
 
@@ -212,6 +221,14 @@ func opsLoadState(ctx context.Context, tx pgx.Tx, tenantID string, in opsInput, 
 		return err
 	}
 
+	// 8b. The raw timing rows behind those totals, in ONE query for every execution in the snapshot.
+	// Cost and tokens are SUMS (cheap to aggregate anywhere); speed is a mean over per-row rates and
+	// must go through the shared helper, so it needs the rows themselves rather than a column total.
+	st.speedRows, err = db.ListSpeedSamplesForExecutions(ctx, tx, tenantID, execIDs)
+	if err != nil {
+		return err
+	}
+
 	// 9. The TAIL of each active execution's transcript (never the whole transcript).
 	activeExecIDs := make([]string, 0, len(execIDs))
 	for _, sr := range st.stepRuns {
@@ -302,8 +319,24 @@ func opsBuildBreadcrumb(projectID string, workItemID string, st *opsState) []*ap
 	return out
 }
 
+// opsSamples maps stored usage rows onto aggregate inputs, resolving each row's prefill answer with
+// the INJECTED per-adapter resolver rather than an import (internal/adapter imports this package, so
+// the snapshot cannot call adapter.PerRequestTiming itself). A nil resolver answers false, which
+// withholds the prefill figure only — completion time and decode are unaffected.
+func opsSamples(rows []db.SpeedSampleRow, perRequest func(kind string) bool) []speed.Sample {
+	if len(rows) == 0 {
+		return nil
+	}
+	out := make([]speed.Sample, 0, len(rows))
+	for _, r := range rows {
+		per := perRequest != nil && perRequest(r.AdapterKind)
+		out = append(out, r.Sample(per))
+	}
+	return out
+}
+
 // opsBuildLane assembles one live run's lane from the pre-loaded state.
-func opsBuildLane(run db.WorkflowRunRow, st *opsState, now time.Time) *apiv1.OpsLane {
+func opsBuildLane(run db.WorkflowRunRow, st *opsState, now time.Time, perRequest func(kind string) bool) *apiv1.OpsLane {
 	lane := &apiv1.OpsLane{
 		Run:          runRowToProto(run),
 		WorkflowName: st.headers[db.WorkflowVersionKey(run.WorkflowID, run.WorkflowVersion)].Name,
@@ -369,13 +402,21 @@ func opsBuildLane(run db.WorkflowRunRow, st *opsState, now time.Time) *apiv1.Ops
 		}
 		laneExecIDs = append(laneExecIDs, sr.WorkerExecutionID)
 	}
+	// Whole run: every execution the run has ever stepped through, including retried ones — the same
+	// set the cost/token totals above sum over, so the two scopes on a lane can never disagree about
+	// which rows they describe.
+	var laneSamples []speed.Sample
 	for _, eid := range dedupe(laneExecIDs) {
 		tot, ok := st.usage[eid]
 		if ok {
 			lane.CostUsd += tot.CostUSD
 			lane.TotalTokens += tot.Tokens
 		}
+		laneSamples = append(laneSamples, opsSamples(st.speedRows[eid], perRequest)...)
 	}
+	// UNSET (nil) when the run has no usage rows at all: "not measured yet" is a different answer
+	// from 0 tok/s, and the wire type is a message precisely so the two cannot be confused.
+	lane.Speed = speedpb.Fold(laneSamples)
 	for _, sr := range st.stepRuns {
 		if sr.WorkflowRunID != run.ID || sr.Status != domain.StepRunRunning || sr.WorkerExecutionID == "" {
 			continue
@@ -452,4 +493,3 @@ func opsLastActivity(parts []db.SessionPart) string {
 	}
 	return text
 }
-
