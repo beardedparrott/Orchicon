@@ -69,6 +69,26 @@ export function formatSpeedSegments(s?: SpeedSummary | null): string[] {
   return segs;
 }
 
+/** fmtRate is the cell renderer for a tokens-per-second figure in a table: unset is an em dash. */
+export function fmtRate(tps: number | undefined): string {
+  return isFinitePositive(tps) ? formatRate(tps) : "\u2014";
+}
+
+/** fmtAvgDuration is the cell renderer for a completion time in a table: unset is an em dash. */
+export function fmtAvgDuration(ms: number | undefined): string {
+  return isFinitePositive(ms) ? formatAvgDuration(ms) : "\u2014";
+}
+
+/** fmtCount is the cell renderer for a sample count: zero reads as an em dash, never `0`. */
+export function fmtCount(n: number | undefined): string {
+  return typeof n === "number" && n > 0 ? String(n) : "\u2014";
+}
+
+/** fmtLabel is the cell renderer for an identifier (worker, adapter, model): empty reads as a dash. */
+export function fmtLabel(v: string | undefined): string {
+  return v && v.length ? v : "\u2014";
+}
+
 /** formatSpeed is the single-string form, for callers that render one line. */
 export function formatSpeed(s?: SpeedSummary | null): string {
   return formatSpeedSegments(s).join(SEGMENT_SEP);
