@@ -55,7 +55,7 @@ export function ActivityBar({
     return (
       <div
         data-testid="activity-bar-collapsed"
-        className="relative flex w-2 shrink-0 flex-col border-r border-border bg-background/95"
+        className="relative z-30 flex w-2.5 shrink-0 flex-col border-r border-border bg-background/95"
       >
         {onCollapsedChange && (
           <button
@@ -64,7 +64,7 @@ export function ActivityBar({
             title="Show sidebar"
             data-testid="activity-bar-expand"
             onClick={() => onCollapsedChange(false)}
-            className="absolute top-1/2 -right-3 z-20 flex h-8 w-4 -translate-y-1/2 items-center justify-center rounded-r-md border border-l-0 border-border bg-background/95 text-muted-foreground shadow-sm hover:bg-accent hover:text-foreground"
+            className="absolute top-1/2 -right-3 z-30 flex h-12 w-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-r-md border border-l-0 border-border bg-background/95 text-muted-foreground shadow-sm hover:bg-accent hover:text-foreground"
           >
             <ChevronRight className="size-3.5" aria-hidden />
           </button>
@@ -82,10 +82,10 @@ export function ActivityBar({
       data-orientation={narrow ? "horizontal" : "vertical"}
       {...(narrow ? { role: "tablist" } : {})}
       className={cn(
-        "relative shrink-0 border-border bg-background/95 backdrop-blur-sm",
+        "relative z-30 shrink-0 border-border bg-background/95 backdrop-blur-sm",
         narrow
           ? "flex w-full flex-row items-stretch overflow-x-auto border-b"
-          : "flex w-[76px] flex-col items-stretch gap-1 border-r py-2",
+          : "flex w-[88px] flex-col items-stretch gap-1 border-r py-2",
       )}
     >
       {PANE_IDS.map((id) => {
@@ -115,7 +115,7 @@ export function ActivityBar({
             )}
           >
             <Icon className="size-4 shrink-0" aria-hidden />
-            <span className="w-full truncate text-center leading-tight">{label}</span>
+            <span className="w-full whitespace-nowrap text-center leading-tight">{label}</span>
           </button>
         );
       })}
@@ -126,7 +126,7 @@ export function ActivityBar({
           title="Hide sidebar"
           data-testid="activity-bar-collapse"
           onClick={() => onCollapsedChange(true)}
-          className="absolute top-1/2 -right-3 z-20 flex h-8 w-4 -translate-y-1/2 items-center justify-center rounded-r-md border border-l-0 border-border bg-background/95 text-muted-foreground shadow-sm hover:bg-accent hover:text-foreground"
+          className="absolute top-1/2 -right-3 z-30 flex h-12 w-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-r-md border border-l-0 border-border bg-background/95 text-muted-foreground shadow-sm hover:bg-accent hover:text-foreground"
         >
           <ChevronLeft className="size-3.5" aria-hidden />
         </button>

@@ -64,7 +64,7 @@ export function previewScale(paneWidth: number, targetWidth: number): number {
 export function HtmlDesigner({ source, onChange, onPreviewSource, className }: HtmlDesignerProps) {
   const [viewport, setViewport] = useState<HtmlViewport>("desktop");
   const [layout, setLayout] = useState<HtmlLayout>("split");
-  const [paneWidth, setPaneWidth] = useState(0);
+  const [paneSize, setPaneSize] = useState({ width: 0, height: 0 });
   const paneRef = useRef<HTMLDivElement>(null);
 
   const debounced = useDebounced(source, PREVIEW_DEBOUNCE_MS);
@@ -80,14 +80,16 @@ export function HtmlDesigner({ source, onChange, onPreviewSource, className }: H
     const node = paneRef.current;
     if (!node || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) setPaneWidth(entry.contentRect.width);
+      for (const entry of entries) {
+        setPaneSize({ width: entry.contentRect.width, height: entry.contentRect.height });
+      }
     });
     ro.observe(node);
     return () => ro.disconnect();
   }, [layout]);
 
   const target = VIEWPORT_WIDTHS[viewport];
-  const scale = useMemo(() => previewScale(paneWidth, target), [paneWidth, target]);
+  const scale = useMemo(() => previewScale(paneSize.width, target), [paneSize.width, target]);
 
   return (
     <div data-testid="html-designer" className={cn("flex h-full min-h-0 flex-col", className)}>
@@ -135,36 +137,53 @@ export function HtmlDesigner({ source, onChange, onPreviewSource, className }: H
 
       <div className="flex min-h-0 flex-1">
         {layout !== "preview" && (
-          <div className={cn("flex min-w-0 flex-col", layout === "split" ? "w-1/2 border-r border-border/60" : "w-full")}>
+          <div className={cn("flex min-h-0 min-w-0 flex-col", layout === "split" ? "w-1/2 border-r border-border/60" : "w-full")}>
             <textarea
               value={source}
               onChange={(e) => onChange(e.target.value)}
               spellCheck={false}
               aria-label="HTML source"
               data-testid="designer-html-source"
-              className="h-full w-full resize-none bg-background p-2 font-mono text-[11px] leading-relaxed outline-none"
+              className="min-h-0 w-full flex-1 resize-none bg-background p-2 font-mono text-[11px] leading-relaxed outline-none"
             />
           </div>
         )}
         {layout !== "code" && (
-          <div ref={paneRef} className="min-w-0 flex-1 overflow-auto bg-muted/30">
-            <div style={{ width: target * scale, height: "100%" }} className="mx-auto">
-              {/* sandbox="allow-scripts" and deliberately NOT allow-same-origin:
-                  together they would let the previewed page read this document. */}
-              <iframe
-                title="HTML preview"
-                data-testid="designer-html-preview"
-                sandbox="allow-scripts"
-                srcDoc={debounced}
+          <div ref={paneRef} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto bg-muted/30">
+            {debounced.trim() ? (
+              <div
                 style={{
-                  width: target,
-                  height: scale < 1 ? `${100 / scale}%` : "100%",
-                  border: 0,
-                  transform: scale < 1 ? `scale(${scale})` : undefined,
-                  transformOrigin: "top left",
+                  width: target * scale,
+                  height: paneSize.height > 0 ? paneSize.height : "100%",
                 }}
-              />
-            </div>
+                className="mx-auto shrink-0"
+              >
+                {/* sandbox="allow-scripts" and deliberately NOT allow-same-origin:
+                    together they would let the previewed page read this document. */}
+                <iframe
+                  title="HTML preview"
+                  data-testid="designer-html-preview"
+                  sandbox="allow-scripts"
+                  srcDoc={debounced}
+                  style={{
+                    width: target,
+                    height:
+                      paneSize.height > 0
+                        ? scale < 1
+                          ? Math.round(paneSize.height / scale)
+                          : paneSize.height
+                        : "100%",
+                    border: 0,
+                    transform: scale < 1 ? `scale(${scale})` : undefined,
+                    transformOrigin: "top left",
+                  }}
+                />
+              </div>
+            ) : (
+              <div className="flex flex-1 items-center justify-center p-4 text-[11px] text-muted-foreground">
+                Empty HTML file
+              </div>
+            )}
           </div>
         )}
       </div>

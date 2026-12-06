@@ -163,14 +163,14 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
 
       <div className="flex min-h-0 flex-1">
         {layout !== "preview" && (
-          <div className={cn("flex min-w-0 flex-col", layout === "split" ? "w-1/2 border-r border-border/60" : "w-full")}>
+          <div className={cn("flex min-h-0 min-w-0 flex-col", layout === "split" ? "w-1/2 border-r border-border/60" : "w-full")}>
             <textarea
               value={source}
               onChange={(e) => onChange(e.target.value)}
               spellCheck={false}
               aria-label="SVG source"
               data-testid="designer-svg-source"
-              className="h-full w-full resize-none bg-background p-2 font-mono text-[11px] leading-relaxed outline-none"
+              className="min-h-0 w-full flex-1 resize-none bg-background p-2 font-mono text-[11px] leading-relaxed outline-none"
             />
           </div>
         )}
@@ -178,7 +178,7 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
           <div
             ref={viewportRef}
             data-testid="designer-svg-viewport"
-            className="designer-checkerboard min-w-0 flex-1 cursor-grab overflow-hidden active:cursor-grabbing"
+            className="designer-checkerboard min-h-0 min-w-0 flex-1 cursor-grab overflow-hidden active:cursor-grabbing"
             onPointerDown={(e) => {
               dragRef.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
               e.currentTarget.setPointerCapture(e.pointerId);
@@ -194,16 +194,20 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
             }}
           >
             <div
-              className="flex h-full w-full items-center justify-center"
+              className="flex h-full w-full items-center justify-center p-2"
               style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}
             >
-              <img
-                alt="SVG preview"
-                data-testid="designer-svg-preview"
-                src={url}
-                className="h-full w-full select-none object-contain"
-                draggable={false}
-              />
+              {source.trim() ? (
+                <img
+                  alt="SVG preview"
+                  data-testid="designer-svg-preview"
+                  src={url}
+                  className="h-full w-full select-none object-contain"
+                  draggable={false}
+                />
+              ) : (
+                <span className="text-[11px] text-muted-foreground">Empty SVG file</span>
+              )}
             </div>
           </div>
         )}

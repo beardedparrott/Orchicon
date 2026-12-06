@@ -2893,6 +2893,10 @@ function AskOrchiconPage() {
         onCollapsedChange={setActivityBarCollapsed}
       />
 
+      {/* THE WORKSPACE COLUMN: the pane row on top, and the decoupled chat composer pinned at the
+          bottom whenever a conversation is active so the operator can always send messages even
+          with the Chat transcript pane closed (e.g. full-screen Designer). */}
+      <div className="flex flex-1 min-w-0 min-h-0 flex-col">
       {/* THE PANE ROW. Panes are placed with CSS `order` and a FIXED DOM order, so reordering never
           remounts one — which would reload the Designer's iframe and drop the file tree. */}
       <div
@@ -3477,31 +3481,6 @@ function AskOrchiconPage() {
                 <div className="h-4" />
               </div>
             </ChatScrollContainer>
-
-            {/* Input — fixed at bottom */}
-            <div className="shrink-0 border-t pb-2">
-              <ChatInputField
-                onSend={handleSendMessage}
-                onStop={handleStopStreaming}
-                isStreaming={isStreaming}
-                pendingReplyId={activeConvId ? streams[activeConvId]?.pendingReplyId ?? null : null}
-                textareaRef={composerInputRef}
-                placeholder="Ask Orchicon Anything..."
-                mode={localMode}
-                onModeChange={handleModeChange}
-                projectOptions={composerProjectOptions}
-                projectId={effectiveProjectId}
-                onProjectChange={handleComposerProjectChange}
-                fullsend={activeConversationFullsend(activeConvId, conversations, activeConv)}
-                onFullsendChange={handleFullsendChange}
-                convId={activeConvId}
-                modelRef={askModel}
-                onModelChange={handleAskModelChange}
-                restoreDraft={restoreDraft}
-                onCompact={handleCompactConversation}
-                compacting={compactConv.isPending}
-              />
-            </div>
           </div>
         )}
           </div>,
@@ -3824,6 +3803,34 @@ function AskOrchiconPage() {
             embedded
           />,
         )}
+      </div>
+
+      {/* Persistent decoupled chat composer — stays at the bottom even when the Chat transcript pane is closed */}
+      {activeConvId && (
+        <div className="shrink-0 border-t bg-background/80 backdrop-blur-sm pb-2">
+          <ChatInputField
+            onSend={handleSendMessage}
+            onStop={handleStopStreaming}
+            isStreaming={isStreaming}
+            pendingReplyId={streams[activeConvId]?.pendingReplyId ?? null}
+            textareaRef={composerInputRef}
+            placeholder="Ask Orchicon Anything..."
+            mode={localMode}
+            onModeChange={handleModeChange}
+            projectOptions={composerProjectOptions}
+            projectId={effectiveProjectId}
+            onProjectChange={handleComposerProjectChange}
+            fullsend={activeConversationFullsend(activeConvId, conversations, activeConv)}
+            onFullsendChange={handleFullsendChange}
+            convId={activeConvId}
+            modelRef={askModel}
+            onModelChange={handleAskModelChange}
+            restoreDraft={restoreDraft}
+            onCompact={handleCompactConversation}
+            compacting={compactConv.isPending}
+          />
+        </div>
+      )}
       </div>
 
       {/* Mobile conversation sheet — route-scoped, lg:hidden per ADR-M10-01 */}
