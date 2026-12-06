@@ -1,0 +1,164 @@
+[
+  {
+    "name": "full: decode + duration + prefill with a healthy count",
+    "summary": {
+      "samples": 5,
+      "durationSamples": 5,
+      "decodeSamples": 5,
+      "prefillSamples": 5,
+      "avgDurationMs": 6100,
+      "avgDecodeTps": 42,
+      "avgPrefillTps": 1800
+    },
+    "want": "~42 tok/s · avg 6.1s · prefill 1.8k tok/s · n=5",
+    "thin": false
+  },
+  {
+    "name": "partial: an adapter that cannot measure prefill (agy)",
+    "summary": {
+      "samples": 4,
+      "durationSamples": 4,
+      "decodeSamples": 0,
+      "prefillSamples": 0,
+      "avgDurationMs": 6100
+    },
+    "want": "avg 6.1s · n=4",
+    "thin": false
+  },
+  {
+    "name": "partial: claude — decode + completion time, no prefill",
+    "summary": {
+      "samples": 7,
+      "durationSamples": 7,
+      "decodeSamples": 7,
+      "prefillSamples": 0,
+      "avgDurationMs": 9200,
+      "avgDecodeTps": 87.4
+    },
+    "want": "~87 tok/s · avg 9.2s · n=7",
+    "thin": false
+  },
+  {
+    "name": "thin: one sample is not a speed",
+    "summary": {
+      "samples": 1,
+      "durationSamples": 1,
+      "decodeSamples": 1,
+      "prefillSamples": 1,
+      "avgDurationMs": 2400,
+      "avgDecodeTps": 41.5,
+      "avgPrefillTps": 999
+    },
+    "want": "~42 tok/s · avg 2.4s · prefill 999 tok/s · n=1",
+    "thin": true
+  },
+  {
+    "name": "two samples: still below the low-sample threshold",
+    "summary": {
+      "samples": 2,
+      "durationSamples": 2,
+      "decodeSamples": 2,
+      "prefillSamples": 0,
+      "avgDurationMs": 850,
+      "avgDecodeTps": 310.2
+    },
+    "want": "~310 tok/s · avg 850ms · n=2",
+    "thin": true
+  },
+  {
+    "name": "exactly the threshold is not thin",
+    "summary": {
+      "samples": 3,
+      "durationSamples": 3,
+      "decodeSamples": 3,
+      "prefillSamples": 0,
+      "avgDurationMs": 12000,
+      "avgDecodeTps": 55
+    },
+    "want": "~55 tok/s · avg 12s · n=3",
+    "thin": false
+  },
+  {
+    "name": "duration under one second",
+    "summary": {
+      "samples": 9,
+      "durationSamples": 9,
+      "decodeSamples": 9,
+      "prefillSamples": 9,
+      "avgDurationMs": 124,
+      "avgDecodeTps": 999.6,
+      "avgPrefillTps": 1234
+    },
+    "want": "~1000 tok/s · avg 124ms · prefill 1.2k tok/s · n=9",
+    "thin": false
+  },
+  {
+    "name": "duration over a minute",
+    "summary": {
+      "samples": 4,
+      "durationSamples": 4,
+      "decodeSamples": 4,
+      "prefillSamples": 4,
+      "avgDurationMs": 125000,
+      "avgDecodeTps": 12345,
+      "avgPrefillTps": 2400
+    },
+    "want": "~12.3k tok/s · avg 2m05s · prefill 2.4k tok/s · n=4",
+    "thin": false
+  },
+  {
+    "name": "whole seconds under a minute",
+    "summary": {
+      "samples": 6,
+      "durationSamples": 6,
+      "decodeSamples": 6,
+      "prefillSamples": 0,
+      "avgDurationMs": 42000,
+      "avgDecodeTps": 23.4
+    },
+    "want": "~23 tok/s · avg 42s · n=6",
+    "thin": false
+  },
+  {
+    "name": "rounding: half-up, not banker's",
+    "summary": {
+      "samples": 5,
+      "durationSamples": 5,
+      "decodeSamples": 5,
+      "prefillSamples": 0,
+      "avgDurationMs": 43.5,
+      "avgDecodeTps": 43.5
+    },
+    "want": "~44 tok/s · avg 44ms · n=5",
+    "thin": false
+  },
+  {
+    "name": "all-NULL group: unset, never 0",
+    "summary": {
+      "samples": 0,
+      "durationSamples": 0,
+      "decodeSamples": 0,
+      "prefillSamples": 0
+    },
+    "want": "speed —",
+    "thin": false
+  },
+  {
+    "name": "no summary at all (nothing recorded yet)",
+    "summary": null,
+    "want": "speed —",
+    "thin": false
+  },
+  {
+    "name": "completion time only, single sample, unset rates stay unset",
+    "summary": {
+      "samples": 1,
+      "durationSamples": 1,
+      "decodeSamples": 0,
+      "prefillSamples": 0,
+      "avgDurationMs": 6100
+    },
+    "want": "avg 6.1s · n=1",
+    "thin": true
+  }
+]

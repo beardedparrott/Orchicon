@@ -15,6 +15,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/adapter"
 	"github.com/beardedparrott/orchicon/internal/db"
 	"github.com/beardedparrott/orchicon/internal/eventbus"
+	"github.com/beardedparrott/orchicon/internal/speed"
 	"github.com/beardedparrott/orchicon/internal/telemetry"
 	"github.com/beardedparrott/orchicon/internal/tenant"
 	"go.opentelemetry.io/otel/attribute"
@@ -447,6 +448,14 @@ type usageMetrics struct {
 	prefixMiss otelmetric.Int64Counter
 	prefixRate otelmetric.Float64Gauge
 
+	// speed metrics (child 2 of speed telemetry): per-turn completion time and the two token
+	// rates, as histograms so a dashboard can chart p95 as well as the mean. A NULL measurement is
+	// not recorded at all — a 0 in a histogram would drag every quantile down and read as
+	// "instant", which is the one thing these columns must never mean.
+	completionTimeMS otelmetric.Float64Histogram
+	decodeTPS        otelmetric.Float64Histogram
+	prefillTPS       otelmetric.Float64Histogram
+
 	initOnce sync.Once
 }
 
@@ -493,6 +502,24 @@ func (m *usageMetrics) ensure() {
 			otelmetric.WithDescription("Session prefix-cache hit rate (hits / turns) "),
 		); err == nil {
 			m.prefixRate = pr
+		}
+		if ct, err := telemetry.Meter().Float64Histogram(
+			"orchicon_turn_completion_time",
+			otelmetric.WithDescription("Wall-clock completion time per model request, in milliseconds (usage_records.duration_ms)"),
+		); err == nil {
+			m.completionTimeMS = ct
+		}
+		if dt, err := telemetry.Meter().Float64Histogram(
+			"orchicon_decode_tokens_per_second",
+			otelmetric.WithDescription("Decode rate per model request, completion tokens over the streaming decode window"),
+		); err == nil {
+			m.decodeTPS = dt
+		}
+		if pt, err := telemetry.Meter().Float64Histogram(
+			"orchicon_prefill_tokens_per_second",
+			otelmetric.WithDescription("Prefill rate per model request, non-cached prompt tokens over time-to-first-token"),
+		); err == nil {
+			m.prefillTPS = pt
 		}
 	})
 }
@@ -542,5 +569,40 @@ func (m *usageMetrics) emit(ctx context.Context, r *db.UsageRecordRow, modelCost
 			}
 			m.cost.Add(ctx, shares[i], otelmetric.WithAttributes(withTokenClass(attrs, class)...))
 		}
+	}
+	m.emitSpeed(ctx, attrs, r)
+}
+
+// emitSpeed records the per-turn speed figures. Each histogram sees ONLY the rows that measured that
+// figure, so the sample count of a histogram is its own — an adapter that cannot observe a prefill
+// rate simply never records one, rather than recording zeros that would sit at the bottom of every
+// quantile.
+func (m *usageMetrics) emitSpeed(ctx context.Context, attrs []attribute.KeyValue, r *db.UsageRecordRow) {
+	if m == nil {
+		return
+	}
+	if r.DurationMs != nil && m.completionTimeMS != nil {
+		m.completionTimeMS.Record(ctx, float64(*r.DurationMs), otelmetric.WithAttributes(attrs...))
+	}
+	// The rates come from speed.Compute, the same function the API aggregates: the dashboard and the
+	// Telemetry table cannot disagree about what "decode tok/s" means.
+	support, _ := adapter.TimingSupportFor(r.AdapterKind)
+	res := speed.Compute(speed.Input{
+		Durations: speed.Durations{
+			DurationMs: r.DurationMs,
+			TTFTMs:     r.TTFTMs,
+			DecodeMs:   r.DecodeMs,
+		},
+		PromptTokens:     r.PromptTokens,
+		CacheReadTokens:  r.CacheReadTokens,
+		CacheWriteTokens: r.CacheWriteTokens,
+		CompletionTokens: r.CompletionTokens,
+		PerRequest:       support.PerRequest,
+	})
+	if res.DecodeTPS != nil && m.decodeTPS != nil {
+		m.decodeTPS.Record(ctx, *res.DecodeTPS, otelmetric.WithAttributes(attrs...))
+	}
+	if res.PrefillTPS != nil && m.prefillTPS != nil {
+		m.prefillTPS.Record(ctx, *res.PrefillTPS, otelmetric.WithAttributes(attrs...))
 	}
 }

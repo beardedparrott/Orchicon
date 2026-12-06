@@ -42,6 +42,12 @@ export const TELEMETRY_METRICS = [
   "orchicon_tokens_consumed",
   "orchicon_cost_usd",
   "orchicon_executions_total",
+  // Speed — how fast the model answered (child 2 of speed telemetry). Histograms, so a chart here
+  // reads the mean of a quantile reduction; the per-worker/model table on the Telemetry page is the
+  // sample-counted view of the same data.
+  "orchicon_turn_completion_time",
+  "orchicon_decode_tokens_per_second",
+  "orchicon_prefill_tokens_per_second",
   // Dispatch and delivery health.
   "orchicon_worker_dispatch_deferred",
   "orchicon_outbox_lag",
@@ -65,6 +71,9 @@ const METRIC_UNITS: Record<string, string> = {
   orchicon_tokens_consumed: "tokens",
   orchicon_cost_usd: "USD",
   orchicon_executions_total: "executions",
+  orchicon_turn_completion_time: "ms",
+  orchicon_decode_tokens_per_second: "tok/s",
+  orchicon_prefill_tokens_per_second: "tok/s",
   orchicon_worker_dispatch_deferred: "deferrals",
   orchicon_outbox_lag: "lag",
   orchicon_outbox_oldest_unpublished_seconds: "s",
