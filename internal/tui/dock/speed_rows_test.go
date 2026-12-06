@@ -12,7 +12,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
+
+	"github.com/beardedparrott/orchicon/internal/tui/theme"
 )
 
 // fullSpeed is the four-segment shape a healthy composer shows.
@@ -111,11 +115,84 @@ func TestSpeedRowsNarrowWrapKeepsEverySegment(t *testing.T) {
 	}
 }
 
+// TestSpeedRowsThinStyledRowKeepsEveryCharacter is the regression guard for the thin count's
+// styling. The count is re-rendered from the row's PLAIN text so the warning colour lands on `n=5`
+// and the right-alignment padding survives — and a first version of that re-render trimmed trailing
+// spaces off the head, which ate the space belonging to the ` · ` separator and painted `·n=5`. The
+// figures were then run together at the exact moment the operator is being told the figure is
+// indicative. So the assertion is not "the count is coloured": it is that the STYLED row strips to the
+// EXACT plain row, character for character, at every width the AC names.
+func TestSpeedRowsThinStyledRowKeepsEveryCharacter(t *testing.T) {
+	for _, width := range []int{40, 60, 80, 120} {
+		m := New()
+		m.Width = width
+		m.Speed = fullSpeed
+		m.SpeedThin = true
+
+		inner := m.boxInner()
+		plain := m.speedLines(inner)
+		styled := m.speedLinesStyled(inner)
+		if len(plain) != len(styled) {
+			t.Fatalf("width=%d: plain rows=%d but styled rows=%d — styling changed the geometry",
+				width, len(plain), len(styled))
+		}
+		for i := range plain {
+			got := ansi.Strip(styled[i])
+			if got != plain[i] {
+				t.Errorf("width=%d row %d: the thin count changed the row\n  plain  %q\n  styled %q",
+					width, i, plain[i], got)
+			}
+			// Spelled out as well, so a failure names the bug rather than a diff.
+			if strings.Contains(got, "\u00b7n=") {
+				t.Errorf("width=%d: the separator space before the count was stripped (%q)", width, got)
+			}
+		}
+		// The count lands on the LAST wrapped row (it is the last segment), and there it is separated
+		// from the figure before it.
+		last := ansi.Strip(styled[len(styled)-1])
+		if !strings.Contains(last, " \u00b7 n=5") {
+			t.Errorf("width=%d: the last row %q does not end in a separated sample count", width, last)
+		}
+	}
+}
+
+// TestSpeedRowsUnsetRowIsPainted pins the other half of the unset state at the dock: the composer is
+// TOLD "speed \u2014", it does not go quiet. A dock handed the shared formatter's unset segments must
+// claim one row and paint it \u2014 the row's absence is how "no data" gets confused with "not implemented".
+func TestSpeedRowsUnsetRowIsPainted(t *testing.T) {
+	for _, width := range []int{40, 60, 80} {
+		m := New()
+		m.Width = width
+		m.Speed = []string{"speed \u2014"}
+
+		if m.SpeedRows() != 1 {
+			t.Fatalf("width=%d: the unset row claims %d line(s), want 1", width, m.SpeedRows())
+		}
+		v := ansi.Strip(m.View())
+		if !strings.Contains(v, "speed \u2014") {
+			t.Errorf("width=%d: a composer with nothing measured painted no em dash:\n%s", width, v)
+		}
+		if strings.Contains(v, "0 tok/s") {
+			t.Errorf("width=%d: the unset state rendered a zero rate:\n%s", width, v)
+		}
+	}
+}
+
 // TestSpeedRowsThinCountIsStyled is the low-sample state: the count is the segment that carries the
 // warning, and a thin figure must be visually distinguishable from a measured one.
+//
+// THE PROFILE IS PINNED TO TrueColor ON PURPOSE. The default profile in a test binary emits no SGR
+// at all, so "the styled render differs from the plain render" was true only while styling was
+// CORRUPTING the row (the old code trimmed the separator space off the head and printed `·n=5`). A
+// test that passes for the wrong reason protects nothing, so this one asks the question directly:
+// under a colour profile, does the warn colour land on the count and nothing else?
 func TestSpeedRowsThinCountIsStyled(t *testing.T) {
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	t.Cleanup(func() { lipgloss.SetColorProfile(termenv.Ascii) })
+
+	const width = 120
 	m := New()
-	m.Width = 120
+	m.Width = width
 	m.Speed = fullSpeed
 	m.SpeedThin = true
 
@@ -123,14 +200,25 @@ func TestSpeedRowsThinCountIsStyled(t *testing.T) {
 	if !strings.Contains(v, "n=5") {
 		t.Fatalf("the sample count must still render:\n%s", ansi.Strip(v))
 	}
-	// A styled row carries SGR escapes the plain row does not; that is what "amber" means in a
-	// terminal. Comparing the styled and unstyled renders is the only layout-free way to prove the
-	// count is not rendered as an ordinary number.
+	warn := theme.StatusWarn.Render("n=5")
+	if !strings.Contains(v, warn) {
+		t.Errorf("the sample count is not painted in the warning colour\n  want %q inside:\n%s",
+			warn, ansi.Strip(v))
+	}
+	// And the colour is on the COUNT ALONE: a figure before it must keep the ordinary meta colour, or
+	// the whole row would go amber and say nothing about which figure is indicative.
+	if strings.Contains(v, theme.StatusWarn.Render(ansi.Strip(strings.Join(fullSpeed, " · ")))) {
+		t.Error("the warning colour covers more than the sample count")
+	}
 	plain := New()
-	plain.Width = 120
+	plain.Width = width
 	plain.Speed = fullSpeed
 	if m.View() == plain.View() {
 		t.Error("a thin count renders identically to a healthy one — the warning style is missing")
+	}
+	// The geometry is untouched by the colour: same number of rows, same text.
+	if ansi.StringWidth(ansi.Strip(v)) != ansi.StringWidth(ansi.Strip(plain.View())) {
+		t.Error("the warning colour changed the rendered width")
 	}
 }
 

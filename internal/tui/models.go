@@ -305,23 +305,43 @@ func (m *App) refreshMetrics() tea.Cmd {
 			// Same scope as the read above (the conversation) and the same model ref, grouped by
 			// adapter × model: "this conversation's model ON ITS ADAPTER". The server splits the ref
 			// exactly as the usage recorder wrote it, so the rows matched are the rows described.
+			var groups []*apiv1.SpeedSummary
 			if sp, err := cl.AIGateway.GetSpeedSummary(ctx, connect.NewRequest(&apiv1.GetSpeedSummaryRequest{
 				SessionId: convID,
 				ModelRef:  model,
 				GroupBy:   apiv1.SpeedGroupBy_SPEED_GROUP_BY_ADAPTER_MODEL,
 			})); err == nil {
-				if g := sp.Msg.GetGroups(); len(g) > 0 {
-					out.speed = g[0]
-					out.speedSegs = overview.FormatSpeedSegments(g[0])
-					out.speedThin = overview.IsThinSpeed(g[0])
-				}
+				groups = sp.Msg.GetGroups()
 			}
-			// A failed speed read leaves the figures unset (the strip renders the em dash) and never
-			// fails the whole metrics read: tokens and cost are still worth showing.
+			// A failed read or an empty group list both land in the UNSET row, never in silence: the
+			// composer answers "nothing measured here" with `speed —`, which is the em dash the GUI's
+			// AskSpeedStats prints for the same summary. It never fails the whole metrics read either —
+			// tokens and cost are still worth showing.
+			segs, thin := speedFromGroups(groups)
+			out.speedSegs = segs
+			out.speedThin = thin
 			out.speedLoaded = true
 		}
 		return metricsMsg{convID: convID, m: out}
 	}
+}
+
+// speedFromGroups picks the open conversation's speed group and renders it through the SHARED
+// formatter (internal/tui/screens/overview/speed_format.go — the same code the GUI's
+// frontend/src/lib/speed-format.ts is checked against, so the two clients cannot print different
+// strings for the same session).
+//
+// NO GROUPS IS NOT NO ROW. An empty list — nothing measured for this model on this adapter, or a read
+// that failed — passes nil to the formatter, whose nil case IS the unset row: `speed —`. Leaving the
+// segments empty instead would drop the row entirely, and a composer that says nothing about speed is
+// indistinguishable from a composer whose speed figures were never implemented. Silence and
+// "nothing measured" are different claims; only the em dash states the second one.
+func speedFromGroups(groups []*apiv1.SpeedSummary) (segs []string, thin bool) {
+	var g *apiv1.SpeedSummary
+	if len(groups) > 0 {
+		g = groups[0]
+	}
+	return overview.FormatSpeedSegments(g), overview.IsThinSpeed(g)
 }
 
 // foldUsageRecords rolls a conversation's usage records (NEWEST FIRST) into the strip's numbers.

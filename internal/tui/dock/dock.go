@@ -797,6 +797,12 @@ func (m *Model) speedLines(inner int) []string {
 // speedLinesStyled is speedLines with the low-sample warning applied: the last segment (`n=…`) is the
 // count, so it is the one piece that gets the warning colour when the average rests on fewer than the
 // threshold of measured turns. Plain rows otherwise — no extra styling means no extra width.
+//
+// THE STRIP IS BYTE-IDENTICAL TO THE PLAIN ROW except for the colour. Styling re-renders the row from
+// its plain text, so every character the un-styled row had — the right-alignment padding at the front
+// and, above all, the trailing space of the ` · ` separator before the count — has to be reproduced.
+// Trimming that space is what a first version of this function did, and it printed `·n=5`: a run-together
+// figure at the exact moment the operator is being warned the figure is indicative.
 func (m *Model) speedLinesStyled(inner int) []string {
 	rows := m.speedLines(inner)
 	if !m.SpeedThin || len(rows) == 0 {
@@ -804,19 +810,17 @@ func (m *Model) speedLinesStyled(inner int) []string {
 	}
 	last := rows[len(rows)-1]
 	plain := ansi.Strip(last)
-	trimmed := strings.TrimRight(plain, " ")
-	if !strings.Contains(trimmed, "n=") {
-		return rows
-	}
-	// Re-render from the plain text so the warning style lands on the count and the right-alignment
-	// padding survives: styling an already-styled row would double the escape sequences.
-	idx := strings.LastIndex(trimmed, "n=")
+	idx := strings.LastIndex(plain, "n=")
 	if idx < 0 {
 		return rows
 	}
+	// SPLIT AT THE SEGMENT BOUNDARY AND KEEP EVERYTHING AROUND IT: `head` still carries the row's
+	// right-alignment padding and the separator's trailing space, so re-rendering head+tail reproduces
+	// the plain row exactly. Trailing-space trimming belongs to nothing here — speedLines right-aligns
+	// by front-padding, so a plain row never ends in a space to trim.
 	head, tail := plain[:idx], plain[idx:]
 	return append(append([]string{}, rows[:len(rows)-1]...),
-		theme.ListMeta.Render(strings.TrimRight(head, " "))+theme.StatusWarn.Render(tail))
+		theme.ListMeta.Render(head)+theme.StatusWarn.Render(tail))
 }
 
 // StatsRows is 1 when there is a stat strip / mode pill to draw, else 0. The
