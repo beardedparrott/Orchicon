@@ -1,0 +1,37 @@
+// markdownProjectContext — the bound project, available to EVERY <Markdown> on a page.
+//
+// WHY CONTEXT AND NOT PROPS: <Markdown> is rendered from AssistantBubble and UserBubble, which are
+// rendered from ask-orchicon.tsx and from several other pages. Threading `projectId`, `projectDir`,
+// `onOpenFile` and `onOpenInDesigner` down through both bubble components would add four props to two
+// shared components to serve one page — and every FUTURE consumer would have to remember them.
+//
+// THE CONTRACT IS "NULL WHEN THERE IS NO PROJECT". A page that does not provide this context renders
+// exactly what it rendered before (see markdown.tsx: the components object short-circuits to the shared
+// COMPONENTS when there is no project), so the executions page, the projects page and FileContent are
+// untouched by this feature.
+//
+// `Markdown` ALSO accepts `projectId`/`projectDir` props that OVERRIDE the context, for a page that
+// needs a project different from the one it wrapped itself in.
+
+import { createContext, useContext } from "react";
+
+import type { LineRange } from "@/lib/projectLinks";
+
+/** What a <Markdown> needs to know to turn a path into an action. */
+export interface MarkdownProjectValue {
+  /** The bound project's id — the `/api/v1/projects/{id}/media` route needs it. */
+  projectId: string;
+  /** The project's absolute directory; `file://` URLs are resolved against it and checked for containment. */
+  projectDir: string;
+  /** Open a project file in File View, optionally scrolled to a line range. */
+  onOpenFile: (path: string, range: LineRange | null) => void;
+  /** Open a project file in the Designer. */
+  onOpenInDesigner: (path: string) => void;
+}
+
+export const MarkdownProjectContext = createContext<MarkdownProjectValue | null>(null);
+
+/** useMarkdownProject — the bound project, or null when the page provides none. */
+export function useMarkdownProject(): MarkdownProjectValue | null {
+  return useContext(MarkdownProjectContext);
+}

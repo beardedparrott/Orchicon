@@ -156,6 +156,38 @@ func (Ask) ListMessages(_ context.Context, req *connect.Request[v1.ListMessagesR
 	return connect.NewResponse(&v1.ListMessagesResponse{Messages: msgs}), nil
 }
 
+// ChatStream streams ONE scripted turn: the ack, an echo of the operator's message, Done.
+//
+// WHY IT EXISTS. The Designer's "Note" button sends its note through the conversation composer,
+// and the reviewer's blocker was that the popover was rendered off-screen — so the browser proof
+// has to show the note actually REACHING the conversation, not merely that the box opened.
+// Without this handler the send 404s (the catch-all below answers zero messages) and the SPA
+// correctly reports a failure — which is right behaviour, but proves nothing about the note.
+//
+// IT ECHOES RATHER THAN REASONS, ON PURPOSE. This fixture answers "empty tenant"; a fabricated
+// model reply would be a claim about a model that never ran here.
+const echoPrefix = "note received: "
+
+func (Ask) ChatStream(
+	_ context.Context,
+	req *connect.Request[v1.ChatStreamRequest],
+	st *connect.ServerStream[v1.ChatStreamResponse],
+) error {
+	if err := st.Send(&v1.ChatStreamResponse{Event: &v1.ChatStreamResponse_TurnStarted{
+		TurnStarted: &v1.TurnStarted{AssistantMessageId: "m-echo"},
+	}}); err != nil {
+		return err
+	}
+	if err := st.Send(&v1.ChatStreamResponse{Event: &v1.ChatStreamResponse_TextChunk{
+		TextChunk: &v1.TextChunk{Content: echoPrefix + req.Msg.GetMessage()},
+	}}); err != nil {
+		return err
+	}
+	// DONE, then the stream closes: the completion is what lets the client clear its
+	// streaming line and hand the transcript its row back.
+	return st.Send(&v1.ChatStreamResponse{Event: &v1.ChatStreamResponse_Done{Done: &v1.DoneSignal{}}})
+}
+
 // Identities answers the tenant resolution probes so the shell settles without a prompt.
 //
 // NOTE on the session: the SPA's own session is PLAIN HTTP (`/auth/session`, served in Mux below),
@@ -320,6 +352,23 @@ func (p *probeRecorder) Write(b []byte) (int, error) {
 	p.wrote = true
 	return p.ResponseWriter.Write(b)
 }
+
+// Flush forwards a stream's flush to the wrapped writer.
+//
+// THIS IS LOAD-BEARING, NOT DECORATION. A SERVER-STREAMING Connect handler asserts
+// http.Flusher on its ResponseWriter and refuses to run without it: wrapping a writer for
+// observation must not silently strip an interface the handler depends on. Before ChatStream
+// existed the recorder never saw a streaming response, so the gap stayed invisible; the first
+// streamed turn failed with "does not implement http.Flusher" — which reads as a plane fault
+// but is a fixture fault.
+func (p *probeRecorder) Flush() {
+	if f, ok := p.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// Unwrap lets net/http and any middleware reach through to the real writer.
+func (p *probeRecorder) Unwrap() http.ResponseWriter { return p.ResponseWriter }
 
 // withPlaneHeader stamps every response so the spec can prove it was served here.
 func withPlaneHeader(next http.Handler) http.Handler {

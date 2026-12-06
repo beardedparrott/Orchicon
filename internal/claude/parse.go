@@ -552,6 +552,11 @@ func (m *Mapper) handleToolUse(ctx context.Context, tu ToolUse) {
 
 // handleToolResult maps one user tool_result block onto OnToolCall (the resolved output) plus a
 // durable part carrying the terminal status.
+//
+// ToolResult.Images is deliberately NOT consumed here: a WORKER transcript has no attachment sink
+// (there is no ChatMessage to attach a blob to), so the images the stream parser decoded are dropped
+// for worker runs. The Ask path (ask.go) is the only consumer of ToolResult.Images, where they become
+// SessionEvent.Media. See D8/D14 in the media design note.
 func (m *Mapper) handleToolResult(ctx context.Context, tr ToolResult) {
 	m.mu.Lock()
 	call := m.tools[tr.ToolUseID]

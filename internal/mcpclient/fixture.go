@@ -14,11 +14,17 @@ import (
 // re-exec, streamable HTTP via httptest + NewStreamableHTTPHandler).
 
 const (
-	fixtureToolEcho = "echo"
-	fixtureToolFail = "fail"
-	fixtureToolSlow = "slow"
-	fixtureToolDie  = "die"
+	fixtureToolEcho  = "echo"
+	fixtureToolFail  = "fail"
+	fixtureToolSlow  = "slow"
+	fixtureToolDie   = "die"
+	fixtureToolImage = "image"
 )
+
+// fixturePNG is a tiny fake PNG payload the image fixture returns. Nothing decodes it — a handful of
+// literal bytes is enough to prove the extraction path — so the fixture stays hermetic (no image file
+// on disk, no decoder dependency).
+var fixturePNG = []byte("\x89PNG\r\n\x1a\nfake-png-bytes")
 
 // fixtureRun is the re-exec entry point: run the fixture MCP server over stdio until the transport
 // closes.
@@ -95,6 +101,30 @@ func fixtureServer() *mcp.Server {
 				Content: []mcp.Content{&mcp.TextContent{Text: "slow done"}},
 			}, nil
 		}
+	})
+
+	// image is the media fixture: text + an ImageContent + an embedded image resource, the shape a
+	// real drawing server (aseprite, pixellab) returns. It exists so the extraction path is proven over
+	// BOTH transports with the same server the rest of the suite uses.
+	server.AddTool(&mcp.Tool{
+		Name:        fixtureToolImage,
+		Description: "Returns a text line plus an image content and an embedded image resource.",
+		InputSchema: map[string]any{
+			"type":       "object",
+			"properties": map[string]any{},
+		},
+	}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{
+			Content: []mcp.Content{
+				&mcp.TextContent{Text: "drew it"},
+				&mcp.ImageContent{Data: fixturePNG, MIMEType: "image/png"},
+				&mcp.EmbeddedResource{Resource: &mcp.ResourceContents{
+					URI:      "file:///sprite.png",
+					MIMEType: "image/png",
+					Blob:     fixturePNG,
+				}},
+			},
+		}, nil
 	})
 
 	// die is registered but intentionally not used by the stdio tests via re-exec (the child exits when

@@ -100,3 +100,25 @@ func TestBudgetSaveWithNoSourceStillWorks(t *testing.T) {
 		t.Fatalf("empty-blob save produced invalid JSON: %v", err)
 	}
 }
+
+func TestExcludeToolsRoundTrip(t *testing.T) {
+	if got := excludeToolsInitial(nil); got != "" {
+		t.Errorf("nil -> %q, want empty", got)
+	}
+	if got := excludeToolsInitial(&apiv1.ToolNameList{}); got != "[]" {
+		t.Errorf("empty list -> %q, want []", got)
+	}
+	if got := excludeToolsInitial(&apiv1.ToolNameList{Names: []string{"memory_search", "memory_read"}}); got != "memory_search, memory_read" {
+		t.Errorf("list -> %q", got)
+	}
+
+	if got := parseExcludeTools(""); got != nil {
+		t.Errorf("blank -> %v, want nil", got)
+	}
+	if got := parseExcludeTools("[]"); got == nil || len(got.Names) != 0 {
+		t.Errorf("[] -> %v, want non-nil empty list", got)
+	}
+	if got := parseExcludeTools(" memory_search , memory_read , "); got == nil || len(got.Names) != 2 || got.Names[0] != "memory_search" || got.Names[1] != "memory_read" {
+		t.Errorf("comma-separated -> %v", got)
+	}
+}

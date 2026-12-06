@@ -12,11 +12,12 @@ import (
 )
 
 // generatedProcedures is the number of Connect procedures the generated clients declare.
-// 248 = 247 (+ AskOrchiconService.SetConversationDisabledMCPServers, the per-conversation MCP toggle
-// behind the Scope popover — an RPC the operator drives from the UI, not a plane lifecycle control) =
-// 246 (child 2 in flight: Pause/Resume WorkflowRun et al. + WorkflowService.GetOpsSnapshot) +
-// ExecutionService.StreamOpsPulse (the Ops Deck's live "doing now" feed).
-const generatedProcedures = 248
+// 249 = 247 (child 2 in flight: Pause/Resume WorkflowRun et al. + WorkflowService.GetOpsSnapshot +
+// ExecutionService.StreamOpsPulse) + ProjectService.WriteProjectFile (Designer Mode saves edited
+// sprites/SVGs/HTML back to project_dir — added on purpose by the blob/media run) +
+// AskOrchiconService.SetConversationDisabledMCPServers (the per-conversation MCP toggle behind the
+// Scope popover — an RPC the operator drives from the UI, not a plane lifecycle control).
+const generatedProcedures = 249
 
 // lifecycleName matches a procedure or RPC that would put plane lifecycle control on the API.
 var lifecycleName = regexp.MustCompile(`(?i)(start|stop|restart|shutdown|lifecycle|status).*(plane|instance)|(plane|instance).*(start|stop|restart|shutdown|lifecycle)`)

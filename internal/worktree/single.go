@@ -168,6 +168,24 @@ func ReadRunTodoSnapshot(runStateDir string) ([]TodoItem, bool) {
 	return items, true
 }
 
+// ReadRunTodoSnapshotStat is ReadRunTodoSnapshot plus the file's modification time, so the plane can
+// tell WHICH execution on the run wrote it: the snapshot file is keyed by run, not execution, so a
+// resumed run (or the next step) would otherwise inherit its predecessor's crossed-off list.
+func ReadRunTodoSnapshotStat(runStateDir string) ([]TodoItem, time.Time, bool) {
+	if runStateDir == "" {
+		return nil, time.Time{}, false
+	}
+	fi, err := os.Stat(filepath.Join(runStateDir, TodoSnapshotName))
+	if err != nil {
+		return nil, time.Time{}, false
+	}
+	items, ok := ReadRunTodoSnapshot(runStateDir)
+	if !ok {
+		return nil, time.Time{}, false
+	}
+	return items, fi.ModTime(), true
+}
+
 // RenderTodoList renders a todo list as the human-readable text `todoread`
 // returns. Shared so the worktree-scoped and run-state reads cannot drift.
 func RenderTodoList(items []TodoItem) string {

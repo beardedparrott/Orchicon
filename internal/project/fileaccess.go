@@ -19,10 +19,11 @@ func ReadFileInDir(projectDir, path string) (*apiv1.ReadProjectFileResponse, err
 }
 
 // ListFilesInDir is ListProjectFiles' listing with the error mapping clients rely on:
-//   projectDir == ""              → CodeFailedPrecondition "project_dir is not set on this project"
-//     (same text as readfile.go, so isNoProjectDir matches)
-//   errors.Is(err, errOutsideRoot) → CodeInvalidArgument "path is outside the project directory"
-//   any other error                → CodeInternal "list directory failed" (fixed text; no paths)
+//
+//	projectDir == ""              → CodeFailedPrecondition "project_dir is not set on this project"
+//	  (same text as readfile.go, so isNoProjectDir matches)
+//	errors.Is(err, errOutsideRoot) → CodeInvalidArgument "path is outside the project directory"
+//	any other error                → CodeInternal "list directory failed" (fixed text; no paths)
 func ListFilesInDir(projectDir, subpath string) (*apiv1.ListProjectFilesResponse, error) {
 	if strings.TrimSpace(projectDir) == "" {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("project_dir is not set on this project"))

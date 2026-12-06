@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+
 	"github.com/beardedparrott/orchicon/internal/adapter"
 	"github.com/beardedparrott/orchicon/internal/askmode"
 	"github.com/beardedparrott/orchicon/internal/mcpclient"
@@ -671,10 +673,152 @@ func classifyBusEventIndexed(evt BusEvent, calls *toolCallIndex) *scheduler.Sess
 			if t, ok2 := part["text"].(string); ok2 {
 				e.Text = t
 			}
+		} else if etype == "tool_use" || etype == "file" {
+			// A resolved tool call and a completed file part are the two carriers of produced images.
+			// The bytes ride Media, never the part JSON: Part is mirrored to every client and logged, so
+			// a megabyte of base64 in it would be both a copy per consumer and an unbounded payload.
+			e.Media = mediaFromToolPart(part)
+			if etype == "file" && len(e.Media) > 0 {
+				// A file part with no other text still has to read as a part, so give it the name it
+				// carries rather than an empty event.
+				if st, ok2 := part["state"].(map[string]any); ok2 {
+					if name := firstNonEmpty(strOf(st["filename"]), strOf(part["id"])); name != "" {
+						e.Text = name
+					}
+				}
+			}
 		}
 		return e
 	}
 	return nil
+}
+
+// mediaFromToolPart extracts the IMAGES a resolved tool call produced.
+//
+// WHY TWO SHAPES. opencode 1.x put a tool's produced files in `part.state.attachments[]` (a FilePart:
+// {type:"file", mime, url:"data:...", filename}); 2.x moved them into the tool event's `content`, which
+// v2ToolLegacyEvent copies to `part.state.output` as an array of {type:"image", data, mimeType} or
+// {type:"file", mime, url}. Reading only one of them meant a 2.x tool that rendered an image produced
+// nothing — the part classified as a tool result with text and the artifact was gone.
+//
+// Only `data:` URLs are decoded (scheduler.MediaFromDataURL). A file:// or http URL is deliberately
+// IGNORED: this pipeline does not fetch, and reading a host path out of a tool's output would be a
+// file-read primitive rather than an attachment.
+func mediaFromToolPart(part map[string]any) []scheduler.ChatAttachment {
+	if part == nil {
+		return nil
+	}
+	var out []scheduler.ChatAttachment
+	// (0) A FILE part carries its own mime/url at the TOP level — that is the part's whole payload, so
+	// there is no state wrapper to look inside. Requiring `state` here is what made a completed file
+	// part produce nothing.
+	if strOf(part["type"]) == "file" {
+		if att, ok := mediaFromFileBlock(part); ok {
+			out = append(out, att)
+		}
+	}
+	state, _ := part["state"].(map[string]any)
+	if state == nil {
+		if len(out) == 0 {
+			return nil
+		}
+		if len(out) > scheduler.MaxMediaPerEvent {
+			out = out[:scheduler.MaxMediaPerEvent]
+		}
+		return out
+	}
+	// (a) 1.x: part.state.attachments[]
+	if arr, ok := state["attachments"].([]any); ok {
+		for _, item := range arr {
+			if m, ok := item.(map[string]any); ok {
+				if att, ok := mediaFromFileBlock(m); ok {
+					out = append(out, att)
+				}
+			}
+		}
+	}
+	// (b) 2.x: part.state.output as an array of content blocks.
+	if arr, ok := state["output"].([]any); ok {
+		for _, item := range arr {
+			if m, ok := item.(map[string]any); ok {
+				if att, ok := mediaFromContentBlock(m); ok {
+					out = append(out, att)
+				}
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	if len(out) > scheduler.MaxMediaPerEvent {
+		out = out[:scheduler.MaxMediaPerEvent]
+	}
+	return out
+}
+
+// mediaFromContentBlock decodes one 2.x content block that may carry an image.
+func mediaFromContentBlock(m map[string]any) (scheduler.ChatAttachment, bool) {
+	switch strOf(m["type"]) {
+	case "image":
+		// 2.x image blocks arrive as {type:"image", data, mimeType}, and the payload field is EITHER a
+		// `data:` URL or bare base64 depending on the surface — so test for the wrapper rather than
+		// assuming one. Feeding a `data:` URL to MediaFromBase64 silently fails and drops the image.
+		mime := firstNonEmpty(strOf(m["mimeType"]), strOf(m["mime"]))
+		name := strOf(m["filename"])
+		for _, field := range []string{"url", "data"} {
+			v := strOf(m[field])
+			if v == "" {
+				continue
+			}
+			if isDataURL(v) {
+				if att, ok := scheduler.MediaFromDataURL(name, v); ok {
+					return att, true
+				}
+				continue
+			}
+			if att, ok := scheduler.MediaFromBase64(name, mime, v); ok {
+				return att, true
+			}
+		}
+		return scheduler.ChatAttachment{}, false
+	case "file":
+		return mediaFromFileBlock(m)
+	default:
+		return scheduler.ChatAttachment{}, false
+	}
+}
+
+// mediaFromFileBlock decodes one FilePart / file content block, which always carries its bytes as a
+// `data:` URL. A non-data URL yields false (see mediaFromToolPart).
+func mediaFromFileBlock(m map[string]any) (scheduler.ChatAttachment, bool) {
+	url := strOf(m["url"])
+	if url == "" {
+		return scheduler.ChatAttachment{}, false
+	}
+	name := firstNonEmpty(strOf(m["filename"]), strOf(m["name"]))
+	return scheduler.MediaFromDataURL(name, url)
+}
+
+// isDataURL reports whether v carries an RFC-2397 `data:` URL (case-insensitive, matching the rule
+// scheduler.MediaFromDataURL applies).
+func isDataURL(v string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(v)), "data:")
+}
+
+// strOf is the tolerant string read the media path needs: a missing or wrong-typed field is "".
+func strOf(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+// firstNonEmpty returns the first non-empty of its arguments.
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // QueuesPrompts implements scheduler.SessionQueuesPrompts: the opencode serve holds a prompt sent

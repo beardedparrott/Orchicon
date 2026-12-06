@@ -1,6 +1,7 @@
-import { memo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { TerminalSquare } from "lucide-react";
 import type { ParsedTool } from "@/components/executions/sessionItems";
+import { MediaImage, extractToolMedia, redactMediaPayload } from "./media";
 import { collapseWhitespace, isWebTool, rowSubject } from "@/lib/tool-row-subject";
 
 interface ToolCardProps {
@@ -25,6 +26,22 @@ export const ToolCard = memo(function ToolCard({ tool, className }: ToolCardProp
   // line from the same fixture (internal/toolclass/row_subject.go).
   const subject = collapseWhitespace(rowSubject(tool.toolName, tool.input));
   const web = isWebTool(tool.toolName);
+  // MEDIA A TOOL PRODUCED, SURFACED INSTEAD OF DUMPED. A screenshot tool returns MCP image content:
+  // a few hundred kilobytes of base64 inside a JSON string. Rendering that raw (a) buries the
+  // operator under characters they cannot read and (b) is the only reason this card was ever worth
+  // expanding. So the images are extracted, drawn as tiles OUTSIDE the toggle (like the refusal
+  // above, which is the row's meaning rather than its detail), and the `<pre>` shows the payload
+  // with each base64 run replaced by a short `<image/png, 12.3 KB>` label.
+  //
+  // A FAILED CALL PRODUCES NO TILES: its output is a refusal reason, not media, and the same text
+  // is already drawn in full above the toggle.
+  const media = useMemo(
+    () => (tool.failed ? [] : extractToolMedia(tool.output)),
+    [tool.failed, tool.output],
+  );
+  // REDACTION IS DISPLAY-ONLY. `copy("output")` below still copies `tool.output` verbatim, so an
+  // operator who needs the raw payload can still have it.
+  const shownOutput = media.length > 0 ? redactMediaPayload(tool.output) : tool.output;
   const [copyState, setCopyState] = useState<"" | "input" | "output">("");
 
   const copy = (kind: "input" | "output") => {
@@ -51,10 +68,21 @@ export const ToolCard = memo(function ToolCard({ tool, className }: ToolCardProp
               {subject}
             </span>
           )}
-          {hasOutput && (
-            <span className="ml-auto shrink-0 rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-              {tool.output.length.toLocaleString()} bytes
+          {media.length > 0 ? (
+            // A byte count is the wrong summary for a result that is mostly pixels: it says "48,312
+            // bytes", which is true and useless. How many images is the fact.
+            <span
+              data-testid="tool-media-count"
+              className="ml-auto shrink-0 rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground"
+            >
+              {media.length === 1 ? "1 image" : `${media.length} images`}
             </span>
+          ) : (
+            hasOutput && (
+              <span className="ml-auto shrink-0 rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                {tool.output.length.toLocaleString()} bytes
+              </span>
+            )
           )}
           <span className="text-xs text-muted-foreground/60">
             {open ? "hide" : "view"}
@@ -70,6 +98,24 @@ export const ToolCard = memo(function ToolCard({ tool, className }: ToolCardProp
             className="whitespace-pre-wrap break-words border-t border-destructive/40 bg-destructive/10 px-3 py-2 font-mono text-xs leading-relaxed text-destructive"
           >
             {refusal}
+          </div>
+        )}
+        {/* THE MEDIA STRIP, OUTSIDE THE TOGGLE — the images ARE the result, so they are not behind a
+            click the operator has to guess to make. Zoomable on click, with "Open in Designer" in
+            the lightbox, exactly like an attachment tile. */}
+        {media.length > 0 && (
+          <div
+            data-testid="tool-media"
+            className="flex flex-wrap gap-2 border-t border-border/50 p-3"
+          >
+            {media.map((m, i) => (
+              <MediaImage
+                key={`${i}-${m.src.slice(0, 32)}`}
+                src={m.src}
+                mimeType={m.mimeType}
+                name={`${tool.toolName} #${i + 1}`}
+              />
+            ))}
           </div>
         )}
         {open && (
@@ -106,7 +152,9 @@ export const ToolCard = memo(function ToolCard({ tool, className }: ToolCardProp
                   </button>
                 </div>
                 <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded bg-background/70 p-2 font-mono text-[13px] leading-relaxed">
-                  {tool.output}
+                  {/* shownOutput, not tool.output: the tiles above already drew the images, so the
+                      base64 behind them is noise here. Copy still copies the original. */}
+                  {shownOutput}
                 </pre>
               </div>
             )}

@@ -225,6 +225,31 @@ message ReadProjectFileResponse {
   string media_type = 6;                      // extension-derived; empty if unknown
 }
 
+// WriteProjectFileRequest writes text or binary bytes to a regular file
+// inside a project's project_dir. Used by Designer Mode to save edited
+// sprites, SVGs, and HTML files back to disk. `content` is a bytes field:
+// JSON clients send it base64-encoded (the Connect-ES / proto3 JSON mapping),
+// which is exactly how binary payloads survive the wire.
+message WriteProjectFileRequest {
+  string id = 1;                              // project id; the file is written inside its project_dir
+  // Path inside project_dir (absolute as echoed by FileTreeEntry.path, or relative).
+  // Resolved by contextfiles.ResolveWithin and checked against protectedpath.Roots /
+  // StateRoots, so a path that escapes project_dir or targets protected plane state is refused.
+  string path = 2;
+  // The bytes to write. Empty content truncates/creates an empty file.
+  bytes content = 3;
+  // create_parents creates missing parent directories along path when set;
+  // when unset, the parent directory must already exist.
+  bool create_parents = 4;
+}
+
+// WriteProjectFileResponse reports the size and modification time of the
+// file that was written.
+message WriteProjectFileResponse {
+  int64 size = 1;                             // bytes written
+  google.protobuf.Timestamp modified_at = 2; // mtime after the atomic write
+}
+
 message ArchiveProjectRequest {
   string id = 1;
 }

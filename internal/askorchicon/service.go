@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -296,24 +297,14 @@ var toolValidateModelRef = func(ref string) error {
 // registerSessionTools adds tools that depend on service-injected
 // dependencies (beyond pool/log).
 func (s *Service) registerSessionTools() {
-	s.toolRegistry.Add(ToolDefinition{
-		Name:        "list_adapter_kinds",
-		Description: "List the adapter kinds currently registered with the dispatcher (e.g. \"opencode\"). New adapters appear automatically once registered. The model_ref grammar is adapter/provider/model; this tool tells you which adapter kinds exist to put in segment 1.",
-		Mutating:    false,
-		Fn: func(_ context.Context, _ *db.Pool, _ json.RawMessage) (json.RawMessage, error) {
-			kinds := []string{adapter.DefaultAdapterKind}
-			if s.adapterKinds != nil {
-				if k := s.adapterKinds(); len(k) > 0 {
-					kinds = k
-				}
-			}
-			b, err := json.Marshal(map[string]any{"adapter_kinds": kinds})
-			if err != nil {
-				return nil, err
-			}
-			return b, nil
-		},
-	})
+	// A CLOSURE, not `s.adapterKinds` passed by value: SetAdapterKinds runs AFTER NewService (which calls
+	// this), so a by-value capture would freeze a nil func and the tool would always report the default.
+	s.toolRegistry.Add(listAdapterKindsTool(func() []string {
+		if s.adapterKinds == nil {
+			return nil
+		}
+		return s.adapterKinds()
+	}))
 	s.toolRegistry.Add(ToolDefinition{
 		Name:        "send_execution_message",
 		Description: "Send a mid-run message to a live worker execution's opencode session (e.g. a nudge or a clarifying question). This does NOT create a new execution or work item — the worker answers within its current session and the reply streams back to the execution. Fails when the execution is not running on the session transport.",
@@ -343,6 +334,57 @@ func (s *Service) registerSessionTools() {
 			return json.RawMessage(`{"sent":true}`), nil
 		},
 	})
+}
+
+// listAdapterKindsTool builds the ONE definition of list_adapter_kinds, shared by the in-process Ask
+// service and the `orchicon mcp` sidecar so the two cannot drift. `kinds` is called per invocation and
+// may return nil/empty, in which case the built-in default is reported.
+func listAdapterKindsTool(kinds func() []string) ToolDefinition {
+	return ToolDefinition{
+		Name:        "list_adapter_kinds",
+		Description: "List the adapter kinds currently registered with the dispatcher (e.g. \"opencode\"). New adapters appear automatically once registered. The model_ref grammar is adapter/provider/model; this tool tells you which adapter kinds exist to put in segment 1.",
+		Mutating:    false,
+		Fn: func(_ context.Context, _ *db.Pool, _ json.RawMessage) (json.RawMessage, error) {
+			list := []string{adapter.DefaultAdapterKind}
+			if kinds != nil {
+				if k := kinds(); len(k) > 0 {
+					list = k
+				}
+			}
+			b, err := json.Marshal(map[string]any{"adapter_kinds": list})
+			if err != nil {
+				return nil, err
+			}
+			return b, nil
+		},
+	}
+}
+
+// RegisterSidecarTools adds the service-scoped Ask tools that can be honoured OUTSIDE the plane process
+// — the `orchicon mcp` sidecar, which builds a bare ToolRegistry and never a Service, so anything
+// registered only by (*Service).registerSessionTools is invisible to it.
+//
+// send_execution_message is DELIBERATELY NOT added. Its only implementation routes through the plane
+// process's in-memory live-session router (Service.sendMessage, installed by SetSendExecutionMessage);
+// a separate `orchicon mcp` process has no such router, so the tool could only ever answer "session
+// transport not available". Advertising a knob nothing honours is worse than not shipping it.
+func RegisterSidecarTools(r *ToolRegistry) {
+	if r == nil {
+		return
+	}
+	r.Add(listAdapterKindsTool(builtinAdapterKindsSorted))
+}
+
+// builtinAdapterKindsSorted is the sidecar's adapter-kind source: it has no Dispatcher, so it reports
+// the built-in catalog's kinds, sorted for a stable tools payload.
+func builtinAdapterKindsSorted() []string {
+	m := adapter.BuiltinAdapterKinds()
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // --- Conversations ---
@@ -1323,9 +1365,14 @@ func messageRowToProto(r db.MessageRow) *apiv1.ChatMessage {
 		Reasoning:      r.Reasoning,
 		ToolCalls:      toolCallsFromJSON(r.ToolCalls),
 		ToolResults:    toolResultsFromJSON(r.ToolResults),
-		Metadata:       meta,
-		CreatedAt:      timestamppb.New(r.CreatedAt),
-		Injected:       injected,
+		// Attachments are the images a turn produced, stored as blob refs by turn_media.go. Surfacing them
+		// here is part of the SERVER-SIDE contract: the proto field already existed and was always empty,
+		// which is why no client could show a produced picture. RENDERING them (web/TUI/desktop inline,
+		// Designer auto-open) is Feature 2 — the field, not the pixels, is what this change owns.
+		Attachments: attachmentsFromJSON(r.Attachments),
+		Metadata:    meta,
+		CreatedAt:   timestamppb.New(r.CreatedAt),
+		Injected:    injected,
 	}
 }
 

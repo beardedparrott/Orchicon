@@ -311,6 +311,29 @@ func (a *nativeAskTools) AskToolDefs(ctx context.Context) []orchicon.ToolDef {
 	return offered
 }
 
+// ExecuteAskToolRich runs one tool call keeping its IMAGES alongside the text (orchicon.AskToolRichProvider).
+//
+// WHY THIS IS THE ONLY METHOD THAT CHANGES HERE. The host suite's tools (read/write/bash) never produce
+// images, so wrapping every one of them would add a conversion and nothing else. Only the MCP branch can
+// draw, so only that branch takes the rich path; everything else falls through to the text-only result and
+// gets the same answer ExecuteAskTool gives.
+func (a *nativeAskTools) ExecuteAskToolRich(ctx context.Context, name, argsJSON string) (orchicon.AskToolOutput, error) {
+	if a.service == nil {
+		return orchicon.AskToolOutput{}, fmt.Errorf("ask tools unavailable")
+	}
+	// The mode refusal and the name normalisation are IDENTICAL to the text path — a mode may not do work
+	// it is not supposed to do whatever else about the call is true.
+	norm := normalizeAskToolName(name)
+	if ok, refusal := modeAllowsTool(askModeFromContext(ctx), norm); !ok {
+		return orchicon.AskToolOutput{}, errors.New(refusal)
+	}
+	if a.service.isAskMCPTool(ctx, norm) {
+		return a.service.executeAskMCPRich(ctx, norm, argsJSON)
+	}
+	out, err := a.ExecuteAskTool(ctx, name, argsJSON)
+	return orchicon.AskToolOutput{Text: out}, err
+}
+
 // ExecuteAskTool runs one tool call.
 func (a *nativeAskTools) ExecuteAskTool(ctx context.Context, name, argsJSON string) (string, error) {
 	if a.service == nil {

@@ -77,6 +77,13 @@ type ExecutionManifest struct {
 	// stubbed. nil/0 = disabled. Resolved from the tenant COLUMN, so the operator's Settings value and the
 	// adapters cannot disagree.
 	ContextEditingKeepToolCalls *int32
+	// The context-editing batching knobs, resolved from the tenant COLUMNS like keep_tool_calls (and left nil
+	// when the worker defines its own context_editing block, which replaces the tenant's entirely).
+	// TriggerTokens / ClearAtLeastTokens nil or 0 = unset. ExcludeTools is a JSON array of tool names:
+	// nil = unset (the memory tools), [] = exclude nothing.
+	ContextEditingTriggerTokens      *int64
+	ContextEditingClearAtLeastTokens *int64
+	ContextEditingExcludeTools       []byte
 
 	// SequenceContinue (opt-in, DEFAULT OFF) marks this execution as part of a sequence chain.
 	SequenceContinue      bool
@@ -196,6 +203,14 @@ type SessionQueuesPrompts interface {
 	QueuesPrompts() bool
 }
 
+// SessionQueuesTurns is the OPTIONAL refinement of SessionQueuesPrompts for an adapter whose queued
+// prompt runs as its OWN turn after the current one ends (claude CLI: queue drained at `result`), so
+// every accepted injection is answered by exactly one further idle. Opencode/native steer the prompt
+// into the running turn and emit one idle in total, so they do not implement this.
+type SessionQueuesTurns interface {
+	QueuedPromptsRunAsTurns() bool
+}
+
 // SessionOwner is the OPTIONAL capability for an adapter that can identify whether a session id
 // belongs to it.
 type SessionOwnerKind interface {
@@ -210,6 +225,14 @@ type InProcessToolRunner interface {
 	// ToolsRunInProcess reports whether every tool call this transport emits is executed by the
 	// transport itself.
 	ToolsRunInProcess() bool
+}
+
+// ChildTimesOwnTools is the OPTIONAL capability for an adapter whose CHILD process executes the
+// model's tools under its own timeouts (claude CLI). Silence while such a tool is open is a tool at
+// work, not a transport that never answered, so the Ask tool-wedge recycle does not apply; the
+// no-progress window still bounds it.
+type ChildTimesOwnTools interface {
+	ToolsTimedByChild() bool
 }
 
 // NativeSessionIDPrefix is the tag the native (orchicon) bridge prepends to its synthetic session
@@ -331,6 +354,13 @@ type SessionEvent struct {
 	ArgsJSON   string
 	Output     string
 	IsError    bool
+	// Media carries image output produced by the tool or turn (an MCP ImageContent, an Anthropic image
+	// block, an OpenCode `data:` file part, an ACP image content block). ToolCallID associates it with
+	// the tool result it came from when there is one; an opencode `part`/`file` event carries it without
+	// one. Output stays TEXT (with a `[image: name]` placeholder where an item was extracted) — bytes
+	// ride here, never inside Output, because events are passed in-process and a 10 MiB PNG in a
+	// string field is both a copy and an unbounded context cost.
+	Media []ChatAttachment
 	// --- Typed consent fields (Kind "permission") ---
 	Tool      string
 	Command   string

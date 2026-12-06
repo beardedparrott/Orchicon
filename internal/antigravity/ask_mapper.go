@@ -33,6 +33,7 @@ package antigravity
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -216,6 +217,11 @@ func (m *askMapper) handleToolUpdate(ctx context.Context, s *askSession, info ac
 	switch info.Status {
 	case acp.StatusCompleted, acp.StatusFailed:
 		output := toolOutput(info)
+		// MEDIA rides the TERMINAL event ONLY. The in-progress arm below streams partial content, and an
+		// image is not partial — emitting it there as well would persist the same picture several times
+		// (the collector stores each event's Media, it does not dedupe). The bytes ride outside Output so
+		// Output stays the text the model reads.
+		media := toolMedia(info)
 		s.busEmit(scheduler.SessionEvent{
 			Kind:       "tool_result",
 			Type:       "tool_result",
@@ -224,6 +230,7 @@ func (m *askMapper) handleToolUpdate(ctx context.Context, s *askSession, info ac
 			ArgsJSON:   jsonString(input),
 			Output:     output,
 			IsError:    info.Status == acp.StatusFailed,
+			Media:      media,
 		})
 		m.mu.Lock()
 		delete(m.tools, info.ToolCallID)
@@ -409,6 +416,81 @@ func jsonString(m map[string]any) string {
 		return ""
 	}
 	return string(out)
+}
+
+// toolMedia extracts the IMAGES a tool call produced from its ACP content, as neutral ChatAttachments.
+//
+// agy carries a tool's produced picture in one of two shapes, both handled here:
+//
+//  1. Nested: a `content` ToolContent whose Content block is an `image` — {type:"image", data:<raw
+//     base64>, mimeType:"image/png"}. data is RAW base64 (never a data: URL), so MediaFromBase64.
+//  2. Flattened: agy has been seen to put the image block at the TOP level of a ToolContent
+//     (c.Type=="image") rather than nesting it under c.Content; that raw form is recovered from c.Raw.
+//
+// An `image` resource (EmbeddedResource with a Blob) is also decoded, naming itself from its URI. A
+// non-image mime or a non-base64 payload yields nothing. Only the Ask mapper calls this; the worker
+// transcript has no attachment sink, so it never does.
+func toolMedia(info acp.ToolCallInfo) []scheduler.ChatAttachment {
+	var out []scheduler.ChatAttachment
+	n := 0
+	add := func(name, mime, b64 string) {
+		if b64 == "" || !scheduler.IsImageMIME(mime) {
+			return
+		}
+		n++
+		if name == "" {
+			name = "image-" + strconv.Itoa(n) + scheduler.MediaExt(mime)
+		}
+		att, ok := scheduler.MediaFromBase64(name, mime, b64)
+		if ok {
+			out = append(out, att)
+		}
+	}
+	for _, c := range info.Content {
+		// Shape 1: the nested image block.
+		if c.Content != nil && c.Content.Type == "image" {
+			add("", c.Content.MimeType, c.Content.Data)
+		}
+		// An image resource (EmbeddedResource with a Blob), named from its URI.
+		if c.Content != nil && c.Content.Resource != nil && c.Content.Resource.Blob != "" {
+			r := c.Content.Resource
+			add(resourceNameFromURI(r.URI), r.MimeType, r.Blob)
+		}
+		// Shape 2: a flattened top-level image block, recovered from the raw JSON.
+		if c.Type == "image" && len(c.Raw) > 0 {
+			var flat struct {
+				Data     string `json:"data"`
+				MimeType string `json:"mimeType"`
+			}
+			if err := json.Unmarshal(c.Raw, &flat); err == nil {
+				add("", flat.MimeType, flat.Data)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	if len(out) > scheduler.MaxMediaPerEvent {
+		out = out[:scheduler.MaxMediaPerEvent]
+	}
+	return out
+}
+
+// resourceNameFromURI turns a resource URI into a file name ("file:///tmp/sprite.png" → "sprite.png"),
+// stripping any fragment/query. An empty or unusable URI yields "" so the caller names it itself. This
+// mirrors mcpclient.resourceName under a package-local name (antigravity must not import mcpclient).
+func resourceNameFromURI(uri string) string {
+	u := strings.TrimSpace(uri)
+	if u == "" {
+		return ""
+	}
+	if i := strings.LastIndexAny(u, "/\\"); i >= 0 {
+		u = u[i+1:]
+	}
+	if i := strings.IndexAny(u, "?#"); i >= 0 {
+		u = u[:i]
+	}
+	return strings.TrimSpace(u)
 }
 
 // sessionEvent is this package's local alias for the bus event, so a test can name the type without

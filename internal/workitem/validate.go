@@ -235,6 +235,23 @@ func IsActiveRunStatus(status string) bool {
 	}
 }
 
+// runStatusBlocksRestart reports whether the workflow RUN bound to a leaf work item still owns it,
+// so a RESTART must be refused. Only a LIVE run (pending/running/paused) blocks; a terminal run
+// (completed/failed/aborted) has released the item. AbortWorkflow leaves
+// work_items.workflow_run_id pointing at the aborted run, so checking the ID alone made abort a
+// one-way door for RESTART. Note this is a WORKFLOW RUN status, not a work-item status — do not
+// confuse it with IsActiveRunStatus.
+func runStatusBlocksRestart(status string) bool {
+	switch status {
+	// Paused blocks because a paused run is RESUMEd in place; firing a second run would
+	// orphan it.
+	case domain.WorkflowRunPending, domain.WorkflowRunRunning, domain.WorkflowRunPaused:
+		return true
+	default:
+		return false
+	}
+}
+
 // IsIdeaStatus reports whether a work item status is the system-managed idea state (feature
 // 4.1/5.1).
 func IsIdeaStatus(status string) bool {
