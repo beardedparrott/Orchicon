@@ -1,6 +1,10 @@
 package orchicon
 
-import "context"
+import (
+	"context"
+
+	"github.com/beardedparrott/orchicon/internal/speed"
+)
 
 // --- Normalized event model (D2) ------------------------------------------
 //
@@ -72,7 +76,7 @@ const (
 	StopOther         StopReason = "other"
 )
 
-// Usage carries token accounting.
+// Usage carries token accounting for ONE provider turn.
 type Usage struct {
 	InputTokens      int64
 	OutputTokens     int64
@@ -80,6 +84,14 @@ type Usage struct {
 	CacheReadTokens  int64
 	CacheWriteTokens int64
 	CostUSD          float64
+	// Timing is how fast that turn was: what the streaming loop observed about when the request was
+	// sent and when the tokens arrived (speed.Marks — instants, not arithmetic).
+	//
+	// It rides on Usage rather than beside it because the sample and its timing are ONE observation of
+	// ONE turn, emitted together: a Usage that carries tokens but no timing would be a row the schema
+	// stores with NULL speed columns and no record of whether the adapter measured or could not.
+	// The zero value means "not measured", and the usage mapper turns it into NULL, never zero.
+	Timing speed.Marks
 }
 
 // TotalTokens is input + output (cache tokens are input sub-classes, and

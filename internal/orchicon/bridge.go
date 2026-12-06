@@ -704,6 +704,9 @@ func (b *NativeBridge) emitTurnUsage(ctx context.Context, exec db.ExecutionRow, 
 		AdapterKind:   "orchicon",
 		CorrelationID: exec.ID,
 		WorkflowRunID: exec.WorkflowRunID,
+		// SPEED: the instants the streaming loop observed for this turn. The single mapper reduces them
+		// to nullable milliseconds, so a turn that streamed nothing lands as NULL rather than 0.
+		Timing: u.Timing,
 	})
 }
 

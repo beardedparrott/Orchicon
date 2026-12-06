@@ -16,6 +16,7 @@ import (
 
 	"github.com/beardedparrott/orchicon/internal/checkpoint"
 	"github.com/beardedparrott/orchicon/internal/scheduler"
+	"github.com/beardedparrott/orchicon/internal/speed"
 )
 
 // Loop tuning constants (env-tunable, matching the opencode parity
@@ -273,6 +274,12 @@ func (s *Session) Run(ctx context.Context, callbacks scheduler.ExecutionCallback
 			return nil
 		}
 
+		// SPEED: the clock for THIS turn's provider call. It is stamped HERE, at the instant the request is
+		// handed to the provider, so queueing and prefill are inside the measurement rather than excluded
+		// by starting the clock at the first delta. One turn is one model request, so the clock is a
+		// per-turn local and needs no lock — only this goroutine streams the turn.
+		var clk speed.Clock
+		clk.Begin(time.Now())
 		stream, err := s.provider.StreamTurn(ctx, req)
 		if err != nil {
 			// Pre-stream failure → execution fails (error surfaced).
@@ -289,7 +296,7 @@ func (s *Session) Run(ctx context.Context, callbacks scheduler.ExecutionCallback
 		awaitingProbeBeforeTurn := s.completionProbeAwaiting
 		s.noteMu.Unlock()
 
-		text, reasoning, finish, toolCalls, usage, streamErr := s.drain(ctx, callbacks, stream)
+		text, reasoning, finish, toolCalls, usage, streamErr := s.drain(ctx, callbacks, stream, &clk)
 		_ = stream.Close()
 		s.pm.observeStepFinish(usage)
 		// Classify the isolated turn text for WORKING before falling into StopStop so concatenated
@@ -761,9 +768,11 @@ func (s *Session) runLengthContinuation(ctx context.Context, callbacks scheduler
 	return true
 }
 
-// drain reads the turn stream until Finish, mapping every event type onto callbacks (no silent
-// gaps).
-func (s *Session) drain(ctx context.Context, callbacks scheduler.ExecutionCallbacks, stream TurnStream) (string, string, StopReason, []ToolCall, Usage, error) {
+// drain reads the turn stream until Finish, mapping every event type onto callbacks (no silent gaps).
+//
+// `clk` receives the instants observed while draining — the request start is already stamped by the
+// caller — so the returned Usage carries how FAST the turn was as well as what it cost.
+func (s *Session) drain(ctx context.Context, callbacks scheduler.ExecutionCallbacks, stream TurnStream, clk *speed.Clock) (string, string, StopReason, []ToolCall, Usage, error) {
 	var text strings.Builder
 	var reasoning strings.Builder
 	var finish StopReason
@@ -784,6 +793,7 @@ func (s *Session) drain(ctx context.Context, callbacks scheduler.ExecutionCallba
 			text.WriteString(e.Text)
 			s.output.WriteString(e.Text)
 			s.pm.observeText()
+			clk.Token(time.Now()) // generated output: the first one is time-to-first-token
 			// Only REAL content is reply evidence: an empty-text delta (providers emit these as keep-alives /
 			// turn boundaries) proves nothing.
 			if e.Text != "" {
@@ -797,6 +807,9 @@ func (s *Session) drain(ctx context.Context, callbacks scheduler.ExecutionCallba
 			// into the assistant message (appendAssistantToolUse) so a provider that demands it back receives.
 			s.pm.observeText()
 			s.nudgeObserved()
+			// Reasoning is generated output too: a model that thinks before it speaks still produced its first
+			// token here, and measuring TTFT from the first VISIBLE text would overstate prefill.
+			clk.Token(time.Now())
 			payload := map[string]any{"kind": "reasoning", "text": e.Text}
 			callbacks.OnText(ctx, s.id, mustJSON(payload))
 			_ = s.transcript.Append(TransReasoning, map[string]any{"text": e.Text})
@@ -805,6 +818,7 @@ func (s *Session) drain(ctx context.Context, callbacks scheduler.ExecutionCallba
 		case ToolCallDelta:
 			if tc, ok := inflight[e.Index]; ok {
 				tc.ArgsJSON += e.ArgsJSONDelta
+				clk.Token(time.Now()) // streamed tool-call arguments are generated output
 			}
 		case ToolCallEnd:
 			// Complete: promoted to the turn's pending set and counted toward the tool_call_count budget
@@ -825,6 +839,9 @@ func (s *Session) drain(ctx context.Context, callbacks scheduler.ExecutionCallba
 			usage = e.Usage
 		}
 	}
+	// The stream ended: stamp the completion instant. When nothing was ever streamed FirstToken stays
+	// zero, so the clock records a completion time and NULL speed columns instead of a fabricated zero.
+	usage.Timing = clk.Done(time.Now())
 	return text.String(), reasoning.String(), finish, calls, usage, nil
 }
 
@@ -1272,10 +1289,10 @@ const toolOutputOffloadRatio = 2
 
 // maxToolOutputBytes resolves the per-tool-result cap, in precedence order:
 //
-//	1. the OPERATOR'S SETTING (tenant settings → ExecutionManifest.MaxToolOutputBytes), delivered per
-//	   execution in the manifest;
-//	2. the ORCHICON_MAX_TOOL_OUTPUT_BYTES env var (dev / air-gapped override);
-//	3. the built-in default.
+//  1. the OPERATOR'S SETTING (tenant settings → ExecutionManifest.MaxToolOutputBytes), delivered per
+//     execution in the manifest;
+//  2. the ORCHICON_MAX_TOOL_OUTPUT_BYTES env var (dev / air-gapped override);
+//  3. the built-in default.
 //
 // The manifest comes FIRST so the Settings value and the adapters cannot disagree — both engines resolve
 // from the same field. This is the single largest lever on per-turn context: every byte kept here is
