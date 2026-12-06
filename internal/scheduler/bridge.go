@@ -36,6 +36,16 @@ type ExecutionManifest struct {
 	// DisabledMCPServers is the work item's MCP denylist (work_items.disabled_mcp_servers): servers whose
 	// id or name is listed are dropped from the execution's resolved MCP set.
 	DisabledMCPServers []string
+	// Secrets is the DECRYPTED value of every tenant secret the operator attached to the work item
+	// (work_items.secret_ids), keyed by secret NAME (which is already a valid env var name). It is how a
+	// LOCAL-mode (in-process) worker receives the credentials a runtime-mode worker gets through its
+	// container env — every adapter that spawns or hosts the worker's shell must apply it, and none may
+	// log or serialise it.
+	//
+	// THE json:"-" TAG IS LOAD-BEARING: the manifest is marshalled into logs, transcripts and resume
+	// seeds in places, and plaintext credentials must never ride along. A manifest copied by value shares
+	// the map, so adapters treat it as read-only.
+	Secrets map[string]string `json:"-"`
 	// ProjectDir is the project root: the container bind-mount source and
 	// the daemon-level guard/serve boundary. Always the true project dir.
 	ProjectDir string
@@ -434,6 +444,10 @@ type ContinueSessionOpts struct {
 	ContextWindow      int64
 	// DisabledMCPServers is the work item's MCP denylist, carried into the follow-up session.
 	DisabledMCPServers []string
+	// Secrets is the decrypted value of every secret attached to the work item, for a LOCAL-mode follow-up
+	// (see ExecutionManifest.Secrets): a worker continued after it finished must still hold the credentials
+	// it was started with. json:"-" for the same reason — never serialised or logged.
+	Secrets map[string]string `json:"-"`
 }
 
 // UsageRecord is the usage sample a bridge emits on step_finish (docs/04 §6.1 step_finish carries

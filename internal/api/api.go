@@ -280,6 +280,8 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 	if deps.ContinueSession != nil {
 		execSvc.SetContinueSession(deps.ContinueSession)
 	}
+	// Local-mode follow-ups carry the secrets the operator attached to the work item.
+	execSvc.SetSecretResolver(secrets.New(deps.Pool, deps.SecretsKEK))
 	if deps.AbortExecution != nil {
 		execSvc.SetAbortExecution(deps.AbortExecution)
 	}

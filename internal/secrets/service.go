@@ -262,6 +262,11 @@ func (s *Service) DecryptForInjection(ctx context.Context, tenantID string, ids 
 			return nil, fmt.Errorf("decrypt %s: %w", row.Name, err)
 		}
 		out[row.Name] = string(pt)
+		// THE ATTACHED-SECRET READ IS AUDITED, like `orchicon secret get` is (secret.read): handing a
+		// credential to a worker's environment is a read of it. Names and ids only — never the value.
+		_ = audit.Record(ctx, tx.Tx, audit.Entry{
+			TenantID: tenantID, Action: "secret.injected", TargetType: "secret", TargetID: id,
+		})
 	}
 	_ = tx.Commit(ctx)
 	return out, nil

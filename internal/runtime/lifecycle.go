@@ -22,7 +22,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/domain"
 	"github.com/beardedparrott/orchicon/internal/mcpclient"
 	"github.com/beardedparrott/orchicon/internal/mcpsettings"
-	"github.com/beardedparrott/orchicon/internal/secretcrypto"
+	"github.com/beardedparrott/orchicon/internal/secrets"
 	"github.com/beardedparrott/orchicon/internal/tenant"
 	"github.com/beardedparrott/orchicon/internal/workflow"
 	"github.com/jackc/pgx/v5"
@@ -341,32 +341,32 @@ func (l *Lifecycle) buildCreateRequest(ctx context.Context, run db.WorkflowRunRo
 			l.resolveRunUnion(ctx, run), l.runContainerProviders(ctx, run.TenantID), l.resolveRunWorkers(ctx, run))
 	}
 	// Secrets: decrypt per-work-item selection and inject as container env.
-	if run.WorkItemID != "" && len(l.secretsKEK) == 32 {
-		// Reuse the tx already opened above if still in scope; open a fresh one for secrets.
+	// THE SAME decrypt path a local-mode run uses (secrets.Service.DecryptForInjection), so the two
+	// execution modes cannot drift about what "the secrets attached to this item" means. It used to be an
+	// inline copy that skipped any secret it could not resolve WITHOUT SAYING SO: the container then
+	// started with a credential missing and the run failed later with no obvious cause. A secret the
+	// operator attached and the plane cannot supply now fails the container request, loudly.
+	if run.WorkItemID != "" {
 		ttx2, terr := l.pool.BeginTenantTx(ctx, run.TenantID)
-		if terr == nil {
-			defer ttx2.Rollback(ctx)
-			if wi, werr := db.GetWorkItem(ctx, ttx2.Tx, run.TenantID, run.WorkItemID); werr == nil {
-				var ids []string
-				if len(wi.SecretIDs) > 0 {
-					_ = json.Unmarshal(wi.SecretIDs, &ids)
-				}
-				if len(ids) > 0 {
-					m, merr := db.BatchGetSecrets(ctx, ttx2.Tx, run.TenantID, ids)
-					if merr == nil && len(m) == len(ids) {
-						if req.Secrets == nil {
-							req.Secrets = map[string]string{}
-						}
-						for _, id := range ids {
-							row := m[id]
-							if pt, derr := secretcrypto.Decrypt(row.Ciphertext, l.secretsKEK); derr == nil {
-								req.Secrets[row.Name] = string(pt)
-							}
-						}
-					}
-				}
+		if terr != nil {
+			return CreateRequest{}, fmt.Errorf("attached secrets: open tx: %w", terr)
+		}
+		wi, werr := db.GetWorkItem(ctx, ttx2.Tx, run.TenantID, run.WorkItemID)
+		_ = ttx2.Commit(ctx)
+		if werr != nil {
+			return CreateRequest{}, fmt.Errorf("attached secrets: read work item %s: %w", run.WorkItemID, werr)
+		}
+		if ids := wi.SecretIDList(); len(ids) > 0 {
+			vals, serr := secrets.New(l.pool, l.secretsKEK).DecryptForInjection(ctx, run.TenantID, ids)
+			if serr != nil {
+				return CreateRequest{}, fmt.Errorf("attached secrets: %w", serr)
 			}
-			_ = ttx2.Commit(ctx)
+			if req.Secrets == nil {
+				req.Secrets = map[string]string{}
+			}
+			for name, value := range vals {
+				req.Secrets[name] = value
+			}
 		}
 	}
 	return req, nil

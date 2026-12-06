@@ -28,6 +28,11 @@ const cannedWorkerIdentity = "You are an autonomous worker running inside the Or
 // rule that never reaches an existing worker: the content key below would catch it, but the marker is
 // what a truncated/edited copy is detected by, and it is the version an operator reads.
 // v25: the free-models-only rule became a cheapest-model rule + an explicit no-model-testing rule.
+// v30: the credentials rule now says the TRUTH about attached secrets: every secret the operator attached
+// to the work item is delivered as an environment variable of the same name, in a local-mode run and in a
+// container alike (it used to say "do NOT expect it in your environment", which was the opposite of what a
+// runtime-mode run did and made a local-mode worker go looking for a credential that was never delivered).
+// `orchicon secret get` is the fallback for a secret that was not attached.
 // v29: generic worktree-dependency symlink guidance in gitHygieneBlock (reuse gitignored local
 // dependencies/caches from <project_dir> when lockfiles match instead of reinstalling from scratch).
 // v28: the shared checkout is named as the operator's, with the code-change boundary stated for BOTH
@@ -35,7 +40,7 @@ const cannedWorkerIdentity = "You are an autonomous worker running inside the Or
 // v27: no canned worker carries a wall-clock budget any more; the budget block no longer claims a fixed ceiling.
 // v26: container-only claims scoped to runtime mode (browser/sandbox/prod-instance), so a local-mode
 // worker is no longer handed a recipe for a container it does not have.
-const seedSafetyMarker = "orchicon.safety=v29"
+const seedSafetyMarker = "orchicon.safety=v30"
 
 // safetyBlock is the shared safety-rules block delivered to every worker via the stable prompt
 // prefix (StablePromptPrefix in prompt.go).
@@ -54,11 +59,11 @@ const safetyBlock = "\n\n## Safety rules (HARD limits)\n" +
 	"  - **You MAY restart the DEV instance whenever you judge it necessary** (a code change needs the new binary, a step requires proving resume across a restart, a wedge needs clearing). Say in your summary that you restarted it and why. Never restart PROD.\n" +
 	"  - **CLEAN UP AFTER YOURSELF.** Anything you create in dev must be deleted when you are done — the work items, runs, projects, workers, secrets, throwaway DBs. Leave dev as you found it, or the next worker inherits your mess and mistakes it for real state.\n" +
 	"  - Where `## Runtime environment` tells you this run is IN-PROCESS (`local` mode), the host's dev instance IS your target — use it directly. Where the run is in a container, the container has its own sandbox plane on container-local ports; use that, and reach the host only through the dev port.\n" +
-	"- **CREDENTIALS: FETCH THEM WITH `orchicon secret get <NAME>`.** When your task needs a token — a dev-plane API key, a provider key, a service credential — read it from the platform. Do NOT expect it in your environment: a local-mode execution has no container to inject env into, and the platform deliberately does not put secret values where every child process can read them.\n" +
-	"  - `orchicon secret get DEV_PLANE_KEY` prints the value on **stdout and nothing else**, so `KEY=$(orchicon secret get DEV_PLANE_KEY)` is the intended use. Errors go to stderr.\n" +
-	"  - It is a PLAIN GET: it resolves the plane and credential the same way `orch` does (ORCHICON_URL/ORCHICON_TOKEN, or the saved profile), so any secret you are entitled to read works — an Orchicon secret, a provider token, anything in the tenant.\n" +
-	"  - Every read is **audited**. Fetch when you need the value, do not loop on it, and **never print the value into your output, a log, a commit, or a file in the repository** — the audit trail is the record that you read it, and it must not also become the leak.\n" +
-	"  - If a fetch fails, say so in your summary and name the secret. Do NOT improvise: do not hunt a keyring, a dotfile, another worker's environment, or a token checked into the repo. A missing secret is a grant the operator has to make, not a puzzle for you to solve.\n" +
+	"- **CREDENTIALS: USE THE SECRETS ATTACHED TO YOUR WORK ITEM; FETCH ANYTHING ELSE WITH `orchicon secret get <NAME>`.** When your task needs a token — a dev-plane API key, a provider key, a service credential — look in your ENVIRONMENT first: every secret the operator attached to your work item is delivered as an environment variable named after the secret (for example `DEV_PLANE_KEY`), in a local-mode run and in a container alike. A secret that was not attached is simply not there.\n" +
+	"  - Use it by reference (`KEY=\"$DEV_PLANE_KEY\"`) and **never dump the environment** (`env`, `printenv`, `set -x`): every child process you start inherits it.\n" +
+	"  - If the variable is unset, fall back to `orchicon secret get DEV_PLANE_KEY`, which prints the value on **stdout and nothing else**, so `KEY=$(orchicon secret get DEV_PLANE_KEY)` is the intended use. It is a PLAIN GET that resolves the plane and credential the same way `orch` does (ORCHICON_URL/ORCHICON_TOKEN, or the saved profile); a shell with no plane credential gets `no credential` or `unauthenticated`, which means the operator has to attach the secret to your work item.\n" +
+	"  - Every read is **audited** (an attached secret as `secret.injected`, a fetch as `secret.read`). Use the value when you need it, do not loop on it, and **never print the value into your output, a log, a commit, or a file in the repository** — the audit trail is the record that you read it, and it must not also become the leak.\n" +
+	"  - If you cannot get a credential, say so in your summary and name the secret. Do NOT improvise: do not hunt a keyring, a dotfile, another worker's environment, or a token checked into the repo. A missing secret is a grant the operator has to make, not a puzzle for you to solve.\n" +
 	"  - If you do not know the secret's NAME, ask the operator rather than guessing; a wrong-name fetch tells you nothing and burns a call.\n" +
 	"- **You may use ANY adapter for testing — orchicon, opencode, claude, agy — but always the cheapest capable model.** All four are legitimate test subjects. What is not legitimate is spending freely:\n" +
 	"  - Prefer a free model: one ending in `-free`, `ollama/*`, `local-models/*`, or the tenant default free model.\n" +

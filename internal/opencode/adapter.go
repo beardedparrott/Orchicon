@@ -243,13 +243,20 @@ func (a *Adapter) sessionClientFor(ctx context.Context, manifest scheduler.Execu
 		h := a.host
 		if a.hostPool != nil {
 			set := a.hostResolvedSet(ctx, manifest, tenantID)
-			pooled, perr := a.hostPool.ServeFor(ctx, set)
+			pooled, perr := a.hostPool.ServeForSecrets(ctx, set, manifest.Secrets)
 			if perr != nil {
 				a.log.Warn("session transport: host serve pool has no serve for this MCP set — failing execution",
 					"execution", manifest.ExecutionID, "servers", mcpclient.ProvenanceString(set.Servers), "error", perr)
 				return nil
 			}
 			h = pooled
+		} else if len(manifest.Secrets) > 0 {
+			// NO POOL, BUT THE ITEM ATTACHED SECRETS: the single default serve has one fixed env and
+			// cannot carry them. Starting anyway would run the worker without the credential it was
+			// promised and fail later with no obvious cause — fail HERE, loudly.
+			a.log.Warn("session transport: the work item attaches secrets but no host serve pool is wired to carry them — failing execution",
+				"execution", manifest.ExecutionID, "secrets", len(manifest.Secrets))
+			return nil
 		}
 		if err := h.EnsureStarted(ctx); err != nil {
 			a.log.Warn("session transport: host opencode serve unavailable — failing execution",
