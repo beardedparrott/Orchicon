@@ -207,9 +207,15 @@ func WrapSegments(prefix string, segs []string, width int) []string {
 		if put(item) {
 			continue
 		}
-		// The whole item did not fit: break, then place it on the continuation line. If it is wider
-		// than a line of its own, hard-wrap it by runes. Splitting a figure is ugly; hiding it is a bug.
-		newline()
+		// The whole item did not fit.
+		//
+		// If THIS IS THE FIRST item the line is still holding nothing but the prefix, so breaking
+		// first would emit a row containing an icon and no figure — a wasted line and an orphan glyph
+		// at the narrowest widths. Instead the item starts right after the prefix and only LATER
+		// items break to a continuation line.
+		if cur != prefix {
+			newline()
+		}
 		r := []rune(item)
 		for len(r) > 0 {
 			room := width - fitWidth(cur)
