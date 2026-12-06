@@ -102,6 +102,10 @@ service AskOrchiconService {
   // is re-resolved per turn, so no restart and no push are needed.
   rpc SetConversationDisabledMCPServers(SetConversationDisabledMCPServersRequest) returns (SetConversationDisabledMCPServersResponse);
 
+  // SetConversationEnabledMCPServers REPLACES the conversation's per-conversation MCP allowlist (ids of
+  // project-disabled servers enabled for THIS conversation only).
+  rpc SetConversationEnabledMCPServers(SetConversationEnabledMCPServersRequest) returns (SetConversationEnabledMCPServersResponse);
+
   // Messages.
 
   // ListMessages returns messages for a conversation, ordered by
@@ -362,6 +366,16 @@ message SetConversationDisabledMCPServersRequest {
 }
 
 message SetConversationDisabledMCPServersResponse {
+  Conversation conversation = 1;
+}
+
+message SetConversationEnabledMCPServersRequest {
+  string id = 1;
+  // server_ids REPLACES the conversation's per-conversation MCP allowlist. An empty list clears it.
+  repeated string server_ids = 2;
+}
+
+message SetConversationEnabledMCPServersResponse {
   Conversation conversation = 1;
 }
 

@@ -110,11 +110,21 @@ func (r *Resolver) resolveConversation(ctx context.Context, tenantID, projectID,
 	if err != nil {
 		return mcpclient.Resolution{}, err
 	}
-	// The conversation carries its own persisted denylist; a failed read applies none rather than failing
-	// the turn's resolution over it (same posture as resolveRun's work-item read).
+	// The conversation carries its own persisted denylist and allowlist; a failed read applies none rather than
+	// failing the turn's resolution over it (same posture as resolveRun's work-item read).
+	var allow denySet
 	if conversationID != "" {
 		if conv, cerr := db.GetConversation(ctx, tx.Tx, tenantID, conversationID); cerr == nil {
 			disabled = append(append([]string(nil), disabled...), conv.DisabledMCPServerList()...)
+			allow = newDenySet(conv.EnabledMCPServerList())
+		}
+	}
+	if len(allow) > 0 {
+		for i := range rows {
+			if rows[i].ConversationID == "" && !rows[i].Enabled &&
+				(allow[strings.ToLower(rows[i].ID)] || allow[strings.ToLower(rows[i].Name)]) {
+				rows[i].Enabled = true
+			}
 		}
 	}
 	deny := newDenySet(disabled)

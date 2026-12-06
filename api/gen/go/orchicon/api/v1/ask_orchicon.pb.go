@@ -195,8 +195,11 @@ type Conversation struct {
 	// reload and a plane restart, and applied on every turn's re-resolution — so flipping a toggle reaches a
 	// conversation that is already running, on its next turn, without a restart.
 	DisabledMcpServers []string `protobuf:"bytes,18,rep,name=disabled_mcp_servers,json=disabledMcpServers,proto3" json:"disabled_mcp_servers,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// enabled_mcp_servers are project-disabled MCP server ids the operator switched ON for THIS conversation
+	// only. The resolver promotes them to enabled in the conversation scope without mutating mcp_servers.enabled.
+	EnabledMcpServers []string `protobuf:"bytes,19,rep,name=enabled_mcp_servers,json=enabledMcpServers,proto3" json:"enabled_mcp_servers,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *Conversation) Reset() {
@@ -351,6 +354,13 @@ func (x *Conversation) GetSkillFiles() []string {
 func (x *Conversation) GetDisabledMcpServers() []string {
 	if x != nil {
 		return x.DisabledMcpServers
+	}
+	return nil
+}
+
+func (x *Conversation) GetEnabledMcpServers() []string {
+	if x != nil {
+		return x.EnabledMcpServers
 	}
 	return nil
 }
@@ -1405,7 +1415,7 @@ var File_orchicon_api_v1_ask_orchicon_proto protoreflect.FileDescriptor
 
 const file_orchicon_api_v1_ask_orchicon_proto_rawDesc = "" +
 	"\n" +
-	"\"orchicon/api/v1/ask_orchicon.proto\x12\x0forchicon.api.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x80\x06\n" +
+	"\"orchicon/api/v1/ask_orchicon.proto\x12\x0forchicon.api.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xb0\x06\n" +
 	"\fConversation\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x14\n" +
@@ -1430,7 +1440,8 @@ const file_orchicon_api_v1_ask_orchicon_proto_rawDesc = "" +
 	"\bfullsend\x18\x10 \x01(\bR\bfullsend\x12\x1f\n" +
 	"\vskill_files\x18\x11 \x03(\tR\n" +
 	"skillFiles\x120\n" +
-	"\x14disabled_mcp_servers\x18\x12 \x03(\tR\x12disabledMcpServers\"\xe0\x03\n" +
+	"\x14disabled_mcp_servers\x18\x12 \x03(\tR\x12disabledMcpServers\x12.\n" +
+	"\x13enabled_mcp_servers\x18\x13 \x03(\tR\x11enabledMcpServers\"\xe0\x03\n" +
 	"\vChatMessage\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12'\n" +
 	"\x0fconversation_id\x18\x02 \x01(\tR\x0econversationId\x12\x12\n" +

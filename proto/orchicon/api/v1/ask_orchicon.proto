@@ -143,6 +143,9 @@ message Conversation {
   // reload and a plane restart, and applied on every turn's re-resolution — so flipping a toggle reaches a
   // conversation that is already running, on its next turn, without a restart.
   repeated string disabled_mcp_servers = 18;
+  // enabled_mcp_servers are project-disabled MCP server ids the operator switched ON for THIS conversation
+  // only. The resolver promotes them to enabled in the conversation scope without mutating mcp_servers.enabled.
+  repeated string enabled_mcp_servers = 19;
 }
 
 // ChatMessage is a single message within a conversation.

@@ -16,7 +16,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import userEvent from "@testing-library/user-event";
 
 import { useMCPServerList } from "@/api/mcpServers";
-import { useSetConversationDisabledMCPServers } from "@/api/askOrchicon";
+import {
+  useSetConversationDisabledMCPServers,
+  useSetConversationEnabledMCPServers,
+} from "@/api/askOrchicon";
 import { MCPServerTransport } from "@/api/gen/orchicon/api/v1/mcp_server_pb";
 
 vi.mock("@/api/mcpServers", () => ({
@@ -25,6 +28,12 @@ vi.mock("@/api/mcpServers", () => ({
 vi.mock("@/api/askOrchicon", () => ({
   useGetConversation: vi.fn(() => ({ data: undefined, isLoading: false })),
   useSetConversationDisabledMCPServers: vi.fn(() => ({
+    mutate: vi.fn(),
+    isPending: false,
+    isError: false,
+    error: null,
+  })),
+  useSetConversationEnabledMCPServers: vi.fn(() => ({
     mutate: vi.fn(),
     isPending: false,
     isError: false,
@@ -47,7 +56,8 @@ const BETA = { ...ALPHA, id: "srv_beta", name: "beta", args: ["-y", "beta"] };
 const GAMMA_OFF = { ...ALPHA, id: "srv_gamma", name: "gamma", enabled: false };
 
 let mutate: ReturnType<typeof vi.fn>;
-const setMutation = (over: Record<string, unknown> = {}) =>
+let mutateEnabled: ReturnType<typeof vi.fn>;
+const setMutation = (over: Record<string, unknown> = {}) => {
   vi.mocked(useSetConversationDisabledMCPServers).mockReturnValue({
     mutate,
     isPending: false,
@@ -55,6 +65,13 @@ const setMutation = (over: Record<string, unknown> = {}) =>
     error: null,
     ...over,
   } as never);
+  vi.mocked(useSetConversationEnabledMCPServers).mockReturnValue({
+    mutate: mutateEnabled,
+    isPending: false,
+    isError: false,
+    error: null,
+  } as never);
+};
 
 function renderToggles(opts: { projectId?: string } = {}) {
   const { projectId = "proj_1" } = opts;
@@ -78,16 +95,19 @@ const toggleFor = (i: number) =>
 // mockReturnValue) because a case sets it in its own body, which runs AFTER beforeEach — a value captured
 // at beforeEach time would silently be the empty list every time.
 let disabled: string[] = [];
+let enabled: string[] = [];
 
 beforeEach(() => {
   mutate = vi.fn();
+  mutateEnabled = vi.fn();
   disabled = [];
+  enabled = [];
   vi.mocked(useMCPServerList).mockReturnValue({
     data: [ALPHA, BETA, GAMMA_OFF] as never,
     isLoading: false,
   } as never);
   vi.mocked(useGetConversation).mockImplementation(
-    () => ({ data: { id: "conv_1", disabledMcpServers: disabled }, isLoading: false }) as never,
+    () => ({ data: { id: "conv_1", disabledMcpServers: disabled, enabledMcpServers: enabled }, isLoading: false }) as never,
   );
   setMutation();
 });
@@ -130,9 +150,7 @@ describe("ConversationMCPToggles", () => {
     expect(screen.getByText(/Demo Project defines no MCP servers/).textContent).toBeTruthy();
   });
 
-  it("reads each switch from the conversation's denylist, not the server row", () => {
-    // gamma is OFF ON THE PROJECT and beta is off FOR THIS CONVERSATION: the two are different facts and
-    // the switch must report the second one.
+  it("reads each switch from the conversation's denylist/allowlist and allows enabling project-disabled servers", () => {
     disabled = ["srv_beta"];
     renderToggles();
     const alpha = toggleFor(0);
@@ -140,17 +158,13 @@ describe("ConversationMCPToggles", () => {
     const gamma = toggleFor(2);
     expect(alpha.getAttribute("aria-checked")).toBe("true");
     expect(beta.getAttribute("aria-checked")).toBe("false");
-    // gamma's switch reports what THIS conversation wants (on — it was never denied) even though the
-    // project turned it off; the inertness is what the project's own flag means.
-    expect(gamma.getAttribute("aria-checked")).toBe("true");
-    expect(gamma.getAttribute("aria-disabled")).toBe("true");
-    expect((gamma as HTMLButtonElement).disabled).toBe(true);
-    // And the accessible name carries both the server and the scope the switch applies to.
-    expect(gamma.parentElement?.parentElement?.textContent).toContain(
-      "gamma: on for this conversation",
-    );
-    // The row also says whose flag the second fact is.
+    expect(gamma.getAttribute("aria-checked")).toBe("false");
+    expect((gamma as HTMLButtonElement).disabled).toBe(false);
     expect(screen.getByText("disabled on the project").textContent).toBeTruthy();
+
+    fireEvent.click(gamma);
+    expect(mutateEnabled).toHaveBeenCalledTimes(1);
+    expect((mutateEnabled.mock.calls.at(-1) ?? [])[0]).toEqual(["srv_gamma"]);
   });
 
   it("sends the whole next list, not just the id that moved", async () => {

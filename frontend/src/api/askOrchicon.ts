@@ -214,6 +214,23 @@ export function useSetConversationDisabledMCPServers(id: string) {
   });
 }
 
+// useSetConversationEnabledMCPServers replaces the conversation's per-conversation MCP allowlist
+// (project-disabled servers switched ON for this conversation only).
+export function useSetConversationEnabledMCPServers(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (serverIds: string[]) => {
+      const res = await askOrchiconClient.setConversationEnabledMCPServers({ id, serverIds });
+      return res.conversation as Conversation | undefined;
+    },
+    onSuccess: (conv) => {
+      seedConversationCache(qc, id, conv);
+      qc.invalidateQueries({ queryKey: askKeys.conversations });
+      qc.invalidateQueries({ queryKey: askKeys.conversation(id) });
+    },
+  });
+}
+
 export function useDeleteConversation() {
   const qc = useQueryClient();
   return useMutation({
