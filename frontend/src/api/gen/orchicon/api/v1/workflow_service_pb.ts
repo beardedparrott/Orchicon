@@ -23,6 +23,7 @@ import { GitStrategy } from "./project_pb.js";
 import { StepKind, StepRunStatus, Workflow, WorkflowEvent, WorkflowRun, WorkflowRunStatus, WorkflowStatus, WorkflowStepRun, WorkflowVersion } from "./workflow_pb.js";
 import { Category, CategoryAssignment } from "./category_pb.js";
 import { EditLock } from "./worker_pb.js";
+import { SpeedSummary } from "./ai_gateway_service_pb.js";
 
 /**
  * @generated from message orchicon.api.v1.CreateWorkflowRequest
@@ -3071,6 +3072,18 @@ export class OpsActiveExecution extends Message<OpsActiveExecution> {
    */
   totalTokens = protoInt64.zero;
 
+  /**
+   * THIS execution's speed: one speed.Aggregate(rows, GroupAll) over its own
+   * usage records, the same call the execution page's headline uses. A message
+   * field, so unset means "no usage row with timings yet" — never 0 tok/s.
+   * Refreshed by the snapshot poll (the execution hub publishes no usage
+   * event, so the pulse deliberately carries none; OpsPulse.tokens_delta is
+   * always 0 for the same reason).
+   *
+   * @generated from field: orchicon.api.v1.SpeedSummary speed = 11;
+   */
+  speed?: SpeedSummary;
+
   constructor(data?: PartialMessage<OpsActiveExecution>) {
     super();
     proto3.util.initPartial(data, this);
@@ -3089,6 +3102,7 @@ export class OpsActiveExecution extends Message<OpsActiveExecution> {
     { no: 8, name: "last_activity", kind: "scalar", T: 9 /* ScalarType.STRING */ },
     { no: 9, name: "cost_usd", kind: "scalar", T: 1 /* ScalarType.DOUBLE */ },
     { no: 10, name: "total_tokens", kind: "scalar", T: 3 /* ScalarType.INT64 */ },
+    { no: 11, name: "speed", kind: "message", T: SpeedSummary },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): OpsActiveExecution {
@@ -3173,6 +3187,18 @@ export class OpsLane extends Message<OpsLane> {
    */
   blockageDetail = "";
 
+  /**
+   * WHOLE RUN's speed: one speed.Aggregate(rows, GroupAll) over every usage
+   * record of every execution the run ever had, retries included — the same
+   * scope as cost_usd/total_tokens, so the two figures cannot disagree.
+   * Unset (never 0) when no row of the run has timings yet. Like the vitals
+   * and the pulse, this refreshes with the snapshot: no hub event carries
+   * usage, so the pulse never blanks or zeroes it.
+   *
+   * @generated from field: orchicon.api.v1.SpeedSummary speed = 12;
+   */
+  speed?: SpeedSummary;
+
   constructor(data?: PartialMessage<OpsLane>) {
     super();
     proto3.util.initPartial(data, this);
@@ -3192,6 +3218,7 @@ export class OpsLane extends Message<OpsLane> {
     { no: 9, name: "total_tokens", kind: "scalar", T: 3 /* ScalarType.INT64 */ },
     { no: 10, name: "blockage_kind", kind: "scalar", T: 9 /* ScalarType.STRING */ },
     { no: 11, name: "blockage_detail", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 12, name: "speed", kind: "message", T: SpeedSummary },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): OpsLane {

@@ -43,6 +43,13 @@ const (
 	SpeedGroupBy_SPEED_GROUP_BY_MODEL                SpeedGroupBy = 3 // provider + model, across workers and adapters
 	SpeedGroupBy_SPEED_GROUP_BY_ADAPTER              SpeedGroupBy = 4 // adapter kind only
 	SpeedGroupBy_SPEED_GROUP_BY_ADAPTER_MODEL        SpeedGroupBy = 5 // the Ask composer: this model on this adapter
+	// One group over every row in scope: the "fold everything" shape the
+	// execution page's headline figure and the Ops Deck's per-execution /
+	// per-run speed share, so all of them are the SAME call
+	// (speed.Aggregate(rows, GroupAll)). Key fields are echoed only when
+	// every row in the group agrees on them, so a mixed group leaves them
+	// empty instead of naming one arbitrary member.
+	SpeedGroupBy_SPEED_GROUP_BY_ALL SpeedGroupBy = 6
 )
 
 // Enum value maps for SpeedGroupBy.
@@ -54,6 +61,7 @@ var (
 		3: "SPEED_GROUP_BY_MODEL",
 		4: "SPEED_GROUP_BY_ADAPTER",
 		5: "SPEED_GROUP_BY_ADAPTER_MODEL",
+		6: "SPEED_GROUP_BY_ALL",
 	}
 	SpeedGroupBy_value = map[string]int32{
 		"SPEED_GROUP_BY_UNSPECIFIED":          0,
@@ -62,6 +70,7 @@ var (
 		"SPEED_GROUP_BY_MODEL":                3,
 		"SPEED_GROUP_BY_ADAPTER":              4,
 		"SPEED_GROUP_BY_ADAPTER_MODEL":        5,
+		"SPEED_GROUP_BY_ALL":                  6,
 	}
 )
 
@@ -1441,8 +1450,14 @@ type GetSpeedSummaryRequest struct {
 	GroupBy  SpeedGroupBy `protobuf:"varint,7,opt,name=group_by,json=groupBy,proto3,enum=orchicon.api.v1.SpeedGroupBy" json:"group_by,omitempty"`
 	// Window. When both are unset AND session/execution/task are all empty,
 	// the server defaults to the last 7 days; otherwise unbounded.
-	Start         *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=start,proto3" json:"start,omitempty"`
-	End           *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=end,proto3" json:"end,omitempty"`
+	Start *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=start,proto3" json:"start,omitempty"`
+	End   *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=end,proto3" json:"end,omitempty"`
+	// Optional: one worker's rows. The execution page uses this to ask for the
+	// worker/model average beside this execution's own figure. Matched on the
+	// same resolution as usage listings (workflow_execution.worker_id, falling
+	// back to the usage row's own worker_id), so a worker's steps count whether
+	// or not the run stamped them.
+	WorkerId      string `protobuf:"bytes,10,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1538,6 +1553,13 @@ func (x *GetSpeedSummaryRequest) GetEnd() *timestamppb.Timestamp {
 		return x.End
 	}
 	return nil
+}
+
+func (x *GetSpeedSummaryRequest) GetWorkerId() string {
+	if x != nil {
+		return x.WorkerId
+	}
+	return ""
 }
 
 type SpeedSummary struct {
@@ -1866,7 +1888,7 @@ const file_orchicon_api_v1_ai_gateway_service_proto_rawDesc = "" +
 	"\x11cache_read_tokens\x18\b \x01(\x03R\x0fcacheReadTokens\x12,\n" +
 	"\x12cache_write_tokens\x18\t \x01(\x03R\x10cacheWriteTokens\x12)\n" +
 	"\x10reasoning_tokens\x18\n" +
-	" \x01(\x03R\x0freasoningTokens\"\xe6\x02\n" +
+	" \x01(\x03R\x0freasoningTokens\"\x83\x03\n" +
 	"\x16GetSpeedSummaryRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1d\n" +
 	"\n" +
@@ -1878,7 +1900,9 @@ const file_orchicon_api_v1_ai_gateway_service_proto_rawDesc = "" +
 	"\tmodel_ref\x18\x06 \x01(\tR\bmodelRef\x128\n" +
 	"\bgroup_by\x18\a \x01(\x0e2\x1d.orchicon.api.v1.SpeedGroupByR\agroupBy\x120\n" +
 	"\x05start\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\x05start\x12,\n" +
-	"\x03end\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\x03end\"\xf6\x03\n" +
+	"\x03end\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\x03end\x12\x1b\n" +
+	"\tworker_id\x18\n" +
+	" \x01(\tR\bworkerId\"\xf6\x03\n" +
 	"\fSpeedSummary\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1f\n" +
 	"\vworker_name\x18\x02 \x01(\tR\n" +
@@ -1902,14 +1926,15 @@ const file_orchicon_api_v1_ai_gateway_service_proto_rawDesc = "" +
 	"\fwindow_start\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\vwindowStart\x129\n" +
 	"\n" +
 	"window_end\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\twindowEnd\x12\x1c\n" +
-	"\ttruncated\x18\x04 \x01(\bR\ttruncated*\xca\x01\n" +
+	"\ttruncated\x18\x04 \x01(\bR\ttruncated*\xe2\x01\n" +
 	"\fSpeedGroupBy\x12\x1e\n" +
 	"\x1aSPEED_GROUP_BY_UNSPECIFIED\x10\x00\x12'\n" +
 	"#SPEED_GROUP_BY_WORKER_ADAPTER_MODEL\x10\x01\x12\x19\n" +
 	"\x15SPEED_GROUP_BY_WORKER\x10\x02\x12\x18\n" +
 	"\x14SPEED_GROUP_BY_MODEL\x10\x03\x12\x1a\n" +
 	"\x16SPEED_GROUP_BY_ADAPTER\x10\x04\x12 \n" +
-	"\x1cSPEED_GROUP_BY_ADAPTER_MODEL\x10\x052\x8f\a\n" +
+	"\x1cSPEED_GROUP_BY_ADAPTER_MODEL\x10\x05\x12\x16\n" +
+	"\x12SPEED_GROUP_BY_ALL\x10\x062\x8f\a\n" +
 	"\x10AIGatewayService\x12g\n" +
 	"\x10ListAdapterKinds\x12(.orchicon.api.v1.ListAdapterKindsRequest\x1a).orchicon.api.v1.ListAdapterKindsResponse\x12^\n" +
 	"\rListProviders\x12%.orchicon.api.v1.ListProvidersRequest\x1a&.orchicon.api.v1.ListProvidersResponse\x12m\n" +

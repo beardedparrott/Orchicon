@@ -3541,8 +3541,15 @@ type OpsActiveExecution struct {
 	// This execution's OWN cost/tokens (SUM over its usage records). OpsLane.cost_usd is the RUN's total — every
 	// execution the run ever had, failed retries included — so on a long-lived run the lane's figure dwarfs the
 	// vitals' "$ / last hour" and reads as a discrepancy unless the current execution's share is shown beside it.
-	CostUsd       float64 `protobuf:"fixed64,9,opt,name=cost_usd,json=costUsd,proto3" json:"cost_usd,omitempty"`
-	TotalTokens   int64   `protobuf:"varint,10,opt,name=total_tokens,json=totalTokens,proto3" json:"total_tokens,omitempty"`
+	CostUsd     float64 `protobuf:"fixed64,9,opt,name=cost_usd,json=costUsd,proto3" json:"cost_usd,omitempty"`
+	TotalTokens int64   `protobuf:"varint,10,opt,name=total_tokens,json=totalTokens,proto3" json:"total_tokens,omitempty"`
+	// THIS execution's speed: one speed.Aggregate(rows, GroupAll) over its own
+	// usage records, the same call the execution page's headline uses. A message
+	// field, so unset means "no usage row with timings yet" — never 0 tok/s.
+	// Refreshed by the snapshot poll (the execution hub publishes no usage
+	// event, so the pulse deliberately carries none; OpsPulse.tokens_delta is
+	// always 0 for the same reason).
+	Speed         *SpeedSummary `protobuf:"bytes,11,opt,name=speed,proto3" json:"speed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3647,6 +3654,13 @@ func (x *OpsActiveExecution) GetTotalTokens() int64 {
 	return 0
 }
 
+func (x *OpsActiveExecution) GetSpeed() *SpeedSummary {
+	if x != nil {
+		return x.Speed
+	}
+	return nil
+}
+
 type OpsLane struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Run            *WorkflowRun           `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
@@ -3660,8 +3674,15 @@ type OpsLane struct {
 	TotalTokens    int64                  `protobuf:"varint,9,opt,name=total_tokens,json=totalTokens,proto3" json:"total_tokens,omitempty"`
 	BlockageKind   string                 `protobuf:"bytes,10,opt,name=blockage_kind,json=blockageKind,proto3" json:"blockage_kind,omitempty"`
 	BlockageDetail string                 `protobuf:"bytes,11,opt,name=blockage_detail,json=blockageDetail,proto3" json:"blockage_detail,omitempty"` // from RunDiagnosis; "" when not blocked
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// WHOLE RUN's speed: one speed.Aggregate(rows, GroupAll) over every usage
+	// record of every execution the run ever had, retries included — the same
+	// scope as cost_usd/total_tokens, so the two figures cannot disagree.
+	// Unset (never 0) when no row of the run has timings yet. Like the vitals
+	// and the pulse, this refreshes with the snapshot: no hub event carries
+	// usage, so the pulse never blanks or zeroes it.
+	Speed         *SpeedSummary `protobuf:"bytes,12,opt,name=speed,proto3" json:"speed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *OpsLane) Reset() {
@@ -3769,6 +3790,13 @@ func (x *OpsLane) GetBlockageDetail() string {
 		return x.BlockageDetail
 	}
 	return ""
+}
+
+func (x *OpsLane) GetSpeed() *SpeedSummary {
+	if x != nil {
+		return x.Speed
+	}
+	return nil
 }
 
 type OpsIncoming struct {
@@ -3999,7 +4027,7 @@ var File_orchicon_api_v1_workflow_service_proto protoreflect.FileDescriptor
 
 const file_orchicon_api_v1_workflow_service_proto_rawDesc = "" +
 	"\n" +
-	"&orchicon/api/v1/workflow_service.proto\x12\x0forchicon.api.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1eorchicon/api/v1/workflow.proto\x1a\x1eorchicon/api/v1/category.proto\x1a\x1dorchicon/api/v1/project.proto\x1a\x1corchicon/api/v1/worker.proto\"\xcc\x02\n" +
+	"&orchicon/api/v1/workflow_service.proto\x12\x0forchicon.api.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a(orchicon/api/v1/ai_gateway_service.proto\x1a\x1eorchicon/api/v1/workflow.proto\x1a\x1eorchicon/api/v1/category.proto\x1a\x1dorchicon/api/v1/project.proto\x1a\x1corchicon/api/v1/worker.proto\"\xcc\x02\n" +
 	"\x15CreateWorkflowRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1d\n" +
 	"\n" +
@@ -4252,7 +4280,7 @@ const file_orchicon_api_v1_workflow_service_proto_rawDesc = "" +
 	"\x06status\x18\x04 \x01(\x0e2\x1e.orchicon.api.v1.StepRunStatusR\x06status\x12\x1f\n" +
 	"\vqueue_index\x18\x05 \x01(\x05R\n" +
 	"queueIndex\x12!\n" +
-	"\floop_outcome\x18\x06 \x01(\tR\vloopOutcome\"\xf2\x02\n" +
+	"\floop_outcome\x18\x06 \x01(\tR\vloopOutcome\"\xa7\x03\n" +
 	"\x12OpsActiveExecution\x12!\n" +
 	"\fexecution_id\x18\x01 \x01(\tR\vexecutionId\x12\x1e\n" +
 	"\vstep_run_id\x18\x02 \x01(\tR\tstepRunId\x12\x1b\n" +
@@ -4266,7 +4294,8 @@ const file_orchicon_api_v1_workflow_service_proto_rawDesc = "" +
 	"\rlast_activity\x18\b \x01(\tR\flastActivity\x12\x19\n" +
 	"\bcost_usd\x18\t \x01(\x01R\acostUsd\x12!\n" +
 	"\ftotal_tokens\x18\n" +
-	" \x01(\x03R\vtotalTokens\"\xd8\x03\n" +
+	" \x01(\x03R\vtotalTokens\x123\n" +
+	"\x05speed\x18\v \x01(\v2\x1d.orchicon.api.v1.SpeedSummaryR\x05speed\"\x8d\x04\n" +
 	"\aOpsLane\x12.\n" +
 	"\x03run\x18\x01 \x01(\v2\x1c.orchicon.api.v1.WorkflowRunR\x03run\x12#\n" +
 	"\rworkflow_name\x18\x02 \x01(\tR\fworkflowName\x12\x1d\n" +
@@ -4282,7 +4311,8 @@ const file_orchicon_api_v1_workflow_service_proto_rawDesc = "" +
 	"\ftotal_tokens\x18\t \x01(\x03R\vtotalTokens\x12#\n" +
 	"\rblockage_kind\x18\n" +
 	" \x01(\tR\fblockageKind\x12'\n" +
-	"\x0fblockage_detail\x18\v \x01(\tR\x0eblockageDetail\"\xb0\x02\n" +
+	"\x0fblockage_detail\x18\v \x01(\tR\x0eblockageDetail\x123\n" +
+	"\x05speed\x18\f \x01(\v2\x1d.orchicon.api.v1.SpeedSummaryR\x05speed\"\xb0\x02\n" +
 	"\vOpsIncoming\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12 \n" +
 	"\fwork_item_id\x18\x02 \x01(\tR\n" +
@@ -4440,6 +4470,7 @@ var file_orchicon_api_v1_workflow_service_proto_goTypes = []any{
 	(*timestamppb.Timestamp)(nil),            // 77: google.protobuf.Timestamp
 	(StepKind)(0),                            // 78: orchicon.api.v1.StepKind
 	(StepRunStatus)(0),                       // 79: orchicon.api.v1.StepRunStatus
+	(*SpeedSummary)(nil),                     // 80: orchicon.api.v1.SpeedSummary
 }
 var file_orchicon_api_v1_workflow_service_proto_depIdxs = []int32{
 	66, // 0: orchicon.api.v1.CreateWorkflowRequest.git_strategy:type_name -> orchicon.api.v1.GitStrategy
@@ -4484,75 +4515,77 @@ var file_orchicon_api_v1_workflow_service_proto_depIdxs = []int32{
 	78, // 39: orchicon.api.v1.OpsStepBead.kind:type_name -> orchicon.api.v1.StepKind
 	79, // 40: orchicon.api.v1.OpsStepBead.status:type_name -> orchicon.api.v1.StepRunStatus
 	77, // 41: orchicon.api.v1.OpsActiveExecution.started_at:type_name -> google.protobuf.Timestamp
-	72, // 42: orchicon.api.v1.OpsLane.run:type_name -> orchicon.api.v1.WorkflowRun
-	60, // 43: orchicon.api.v1.OpsLane.breadcrumb:type_name -> orchicon.api.v1.OpsCrumb
-	61, // 44: orchicon.api.v1.OpsLane.steps:type_name -> orchicon.api.v1.OpsStepBead
-	62, // 45: orchicon.api.v1.OpsLane.active:type_name -> orchicon.api.v1.OpsActiveExecution
-	60, // 46: orchicon.api.v1.OpsIncoming.breadcrumb:type_name -> orchicon.api.v1.OpsCrumb
-	77, // 47: orchicon.api.v1.OpsIncoming.at:type_name -> google.protobuf.Timestamp
-	60, // 48: orchicon.api.v1.OpsAttention.breadcrumb:type_name -> orchicon.api.v1.OpsCrumb
-	77, // 49: orchicon.api.v1.OpsAttention.created_at:type_name -> google.protobuf.Timestamp
-	0,  // 50: orchicon.api.v1.WorkflowService.CreateWorkflow:input_type -> orchicon.api.v1.CreateWorkflowRequest
-	2,  // 51: orchicon.api.v1.WorkflowService.PublishWorkflow:input_type -> orchicon.api.v1.PublishWorkflowRequest
-	4,  // 52: orchicon.api.v1.WorkflowService.DeprecateWorkflow:input_type -> orchicon.api.v1.DeprecateWorkflowRequest
-	6,  // 53: orchicon.api.v1.WorkflowService.DeleteWorkflow:input_type -> orchicon.api.v1.DeleteWorkflowRequest
-	8,  // 54: orchicon.api.v1.WorkflowService.GetWorkflow:input_type -> orchicon.api.v1.GetWorkflowRequest
-	10, // 55: orchicon.api.v1.WorkflowService.ListWorkflows:input_type -> orchicon.api.v1.ListWorkflowsRequest
-	12, // 56: orchicon.api.v1.WorkflowService.ListWorkflowVersions:input_type -> orchicon.api.v1.ListWorkflowVersionsRequest
-	14, // 57: orchicon.api.v1.WorkflowService.CreateWorkflowVersion:input_type -> orchicon.api.v1.CreateWorkflowVersionRequest
-	16, // 58: orchicon.api.v1.WorkflowService.DeleteWorkflowVersion:input_type -> orchicon.api.v1.DeleteWorkflowVersionRequest
-	18, // 59: orchicon.api.v1.WorkflowService.UpdateWorkflowVersion:input_type -> orchicon.api.v1.UpdateWorkflowVersionRequest
-	22, // 60: orchicon.api.v1.WorkflowService.StartWorkflow:input_type -> orchicon.api.v1.StartWorkflowRequest
-	26, // 61: orchicon.api.v1.WorkflowService.PauseWorkflowRun:input_type -> orchicon.api.v1.PauseWorkflowRunRequest
-	28, // 62: orchicon.api.v1.WorkflowService.ResumeWorkflowRun:input_type -> orchicon.api.v1.ResumeWorkflowRunRequest
-	24, // 63: orchicon.api.v1.WorkflowService.AbortWorkflow:input_type -> orchicon.api.v1.AbortWorkflowRequest
-	30, // 64: orchicon.api.v1.WorkflowService.GetWorkflowRun:input_type -> orchicon.api.v1.GetWorkflowRunRequest
-	32, // 65: orchicon.api.v1.WorkflowService.ListWorkflowRuns:input_type -> orchicon.api.v1.ListWorkflowRunsRequest
-	34, // 66: orchicon.api.v1.WorkflowService.GetWorkflowStepRuns:input_type -> orchicon.api.v1.GetWorkflowStepRunsRequest
-	36, // 67: orchicon.api.v1.WorkflowService.RetryStepRun:input_type -> orchicon.api.v1.RetryStepRunRequest
-	44, // 68: orchicon.api.v1.WorkflowService.GetWorkflowRunDiagnosis:input_type -> orchicon.api.v1.GetWorkflowRunDiagnosisRequest
-	56, // 69: orchicon.api.v1.WorkflowService.GetOpsSnapshot:input_type -> orchicon.api.v1.GetOpsSnapshotRequest
-	38, // 70: orchicon.api.v1.WorkflowService.ForceProgressWorkflowRun:input_type -> orchicon.api.v1.ForceProgressWorkflowRunRequest
-	40, // 71: orchicon.api.v1.WorkflowService.RetryFailedWorkflowRun:input_type -> orchicon.api.v1.RetryFailedWorkflowRunRequest
-	46, // 72: orchicon.api.v1.WorkflowService.DeleteWorkflowRun:input_type -> orchicon.api.v1.DeleteWorkflowRunRequest
-	48, // 73: orchicon.api.v1.WorkflowService.StreamWorkflowEvents:input_type -> orchicon.api.v1.StreamWorkflowEventsRequest
-	50, // 74: orchicon.api.v1.WorkflowService.AcquireEditLock:input_type -> orchicon.api.v1.AcquireWorkflowEditLockRequest
-	52, // 75: orchicon.api.v1.WorkflowService.ReleaseEditLock:input_type -> orchicon.api.v1.ReleaseWorkflowEditLockRequest
-	54, // 76: orchicon.api.v1.WorkflowService.GetEditLock:input_type -> orchicon.api.v1.GetWorkflowEditLockRequest
-	20, // 77: orchicon.api.v1.WorkflowService.UpdateWorkflow:input_type -> orchicon.api.v1.UpdateWorkflowRequest
-	1,  // 78: orchicon.api.v1.WorkflowService.CreateWorkflow:output_type -> orchicon.api.v1.CreateWorkflowResponse
-	3,  // 79: orchicon.api.v1.WorkflowService.PublishWorkflow:output_type -> orchicon.api.v1.PublishWorkflowResponse
-	5,  // 80: orchicon.api.v1.WorkflowService.DeprecateWorkflow:output_type -> orchicon.api.v1.DeprecateWorkflowResponse
-	7,  // 81: orchicon.api.v1.WorkflowService.DeleteWorkflow:output_type -> orchicon.api.v1.DeleteWorkflowResponse
-	9,  // 82: orchicon.api.v1.WorkflowService.GetWorkflow:output_type -> orchicon.api.v1.GetWorkflowResponse
-	11, // 83: orchicon.api.v1.WorkflowService.ListWorkflows:output_type -> orchicon.api.v1.ListWorkflowsResponse
-	13, // 84: orchicon.api.v1.WorkflowService.ListWorkflowVersions:output_type -> orchicon.api.v1.ListWorkflowVersionsResponse
-	15, // 85: orchicon.api.v1.WorkflowService.CreateWorkflowVersion:output_type -> orchicon.api.v1.CreateWorkflowVersionResponse
-	17, // 86: orchicon.api.v1.WorkflowService.DeleteWorkflowVersion:output_type -> orchicon.api.v1.DeleteWorkflowVersionResponse
-	19, // 87: orchicon.api.v1.WorkflowService.UpdateWorkflowVersion:output_type -> orchicon.api.v1.UpdateWorkflowVersionResponse
-	23, // 88: orchicon.api.v1.WorkflowService.StartWorkflow:output_type -> orchicon.api.v1.StartWorkflowResponse
-	27, // 89: orchicon.api.v1.WorkflowService.PauseWorkflowRun:output_type -> orchicon.api.v1.PauseWorkflowRunResponse
-	29, // 90: orchicon.api.v1.WorkflowService.ResumeWorkflowRun:output_type -> orchicon.api.v1.ResumeWorkflowRunResponse
-	25, // 91: orchicon.api.v1.WorkflowService.AbortWorkflow:output_type -> orchicon.api.v1.AbortWorkflowResponse
-	31, // 92: orchicon.api.v1.WorkflowService.GetWorkflowRun:output_type -> orchicon.api.v1.GetWorkflowRunResponse
-	33, // 93: orchicon.api.v1.WorkflowService.ListWorkflowRuns:output_type -> orchicon.api.v1.ListWorkflowRunsResponse
-	35, // 94: orchicon.api.v1.WorkflowService.GetWorkflowStepRuns:output_type -> orchicon.api.v1.GetWorkflowStepRunsResponse
-	37, // 95: orchicon.api.v1.WorkflowService.RetryStepRun:output_type -> orchicon.api.v1.RetryStepRunResponse
-	45, // 96: orchicon.api.v1.WorkflowService.GetWorkflowRunDiagnosis:output_type -> orchicon.api.v1.GetWorkflowRunDiagnosisResponse
-	57, // 97: orchicon.api.v1.WorkflowService.GetOpsSnapshot:output_type -> orchicon.api.v1.GetOpsSnapshotResponse
-	39, // 98: orchicon.api.v1.WorkflowService.ForceProgressWorkflowRun:output_type -> orchicon.api.v1.ForceProgressWorkflowRunResponse
-	41, // 99: orchicon.api.v1.WorkflowService.RetryFailedWorkflowRun:output_type -> orchicon.api.v1.RetryFailedWorkflowRunResponse
-	47, // 100: orchicon.api.v1.WorkflowService.DeleteWorkflowRun:output_type -> orchicon.api.v1.DeleteWorkflowRunResponse
-	49, // 101: orchicon.api.v1.WorkflowService.StreamWorkflowEvents:output_type -> orchicon.api.v1.StreamWorkflowEventsResponse
-	51, // 102: orchicon.api.v1.WorkflowService.AcquireEditLock:output_type -> orchicon.api.v1.AcquireWorkflowEditLockResponse
-	53, // 103: orchicon.api.v1.WorkflowService.ReleaseEditLock:output_type -> orchicon.api.v1.ReleaseWorkflowEditLockResponse
-	55, // 104: orchicon.api.v1.WorkflowService.GetEditLock:output_type -> orchicon.api.v1.GetWorkflowEditLockResponse
-	21, // 105: orchicon.api.v1.WorkflowService.UpdateWorkflow:output_type -> orchicon.api.v1.UpdateWorkflowResponse
-	78, // [78:106] is the sub-list for method output_type
-	50, // [50:78] is the sub-list for method input_type
-	50, // [50:50] is the sub-list for extension type_name
-	50, // [50:50] is the sub-list for extension extendee
-	0,  // [0:50] is the sub-list for field type_name
+	80, // 42: orchicon.api.v1.OpsActiveExecution.speed:type_name -> orchicon.api.v1.SpeedSummary
+	72, // 43: orchicon.api.v1.OpsLane.run:type_name -> orchicon.api.v1.WorkflowRun
+	60, // 44: orchicon.api.v1.OpsLane.breadcrumb:type_name -> orchicon.api.v1.OpsCrumb
+	61, // 45: orchicon.api.v1.OpsLane.steps:type_name -> orchicon.api.v1.OpsStepBead
+	62, // 46: orchicon.api.v1.OpsLane.active:type_name -> orchicon.api.v1.OpsActiveExecution
+	80, // 47: orchicon.api.v1.OpsLane.speed:type_name -> orchicon.api.v1.SpeedSummary
+	60, // 48: orchicon.api.v1.OpsIncoming.breadcrumb:type_name -> orchicon.api.v1.OpsCrumb
+	77, // 49: orchicon.api.v1.OpsIncoming.at:type_name -> google.protobuf.Timestamp
+	60, // 50: orchicon.api.v1.OpsAttention.breadcrumb:type_name -> orchicon.api.v1.OpsCrumb
+	77, // 51: orchicon.api.v1.OpsAttention.created_at:type_name -> google.protobuf.Timestamp
+	0,  // 52: orchicon.api.v1.WorkflowService.CreateWorkflow:input_type -> orchicon.api.v1.CreateWorkflowRequest
+	2,  // 53: orchicon.api.v1.WorkflowService.PublishWorkflow:input_type -> orchicon.api.v1.PublishWorkflowRequest
+	4,  // 54: orchicon.api.v1.WorkflowService.DeprecateWorkflow:input_type -> orchicon.api.v1.DeprecateWorkflowRequest
+	6,  // 55: orchicon.api.v1.WorkflowService.DeleteWorkflow:input_type -> orchicon.api.v1.DeleteWorkflowRequest
+	8,  // 56: orchicon.api.v1.WorkflowService.GetWorkflow:input_type -> orchicon.api.v1.GetWorkflowRequest
+	10, // 57: orchicon.api.v1.WorkflowService.ListWorkflows:input_type -> orchicon.api.v1.ListWorkflowsRequest
+	12, // 58: orchicon.api.v1.WorkflowService.ListWorkflowVersions:input_type -> orchicon.api.v1.ListWorkflowVersionsRequest
+	14, // 59: orchicon.api.v1.WorkflowService.CreateWorkflowVersion:input_type -> orchicon.api.v1.CreateWorkflowVersionRequest
+	16, // 60: orchicon.api.v1.WorkflowService.DeleteWorkflowVersion:input_type -> orchicon.api.v1.DeleteWorkflowVersionRequest
+	18, // 61: orchicon.api.v1.WorkflowService.UpdateWorkflowVersion:input_type -> orchicon.api.v1.UpdateWorkflowVersionRequest
+	22, // 62: orchicon.api.v1.WorkflowService.StartWorkflow:input_type -> orchicon.api.v1.StartWorkflowRequest
+	26, // 63: orchicon.api.v1.WorkflowService.PauseWorkflowRun:input_type -> orchicon.api.v1.PauseWorkflowRunRequest
+	28, // 64: orchicon.api.v1.WorkflowService.ResumeWorkflowRun:input_type -> orchicon.api.v1.ResumeWorkflowRunRequest
+	24, // 65: orchicon.api.v1.WorkflowService.AbortWorkflow:input_type -> orchicon.api.v1.AbortWorkflowRequest
+	30, // 66: orchicon.api.v1.WorkflowService.GetWorkflowRun:input_type -> orchicon.api.v1.GetWorkflowRunRequest
+	32, // 67: orchicon.api.v1.WorkflowService.ListWorkflowRuns:input_type -> orchicon.api.v1.ListWorkflowRunsRequest
+	34, // 68: orchicon.api.v1.WorkflowService.GetWorkflowStepRuns:input_type -> orchicon.api.v1.GetWorkflowStepRunsRequest
+	36, // 69: orchicon.api.v1.WorkflowService.RetryStepRun:input_type -> orchicon.api.v1.RetryStepRunRequest
+	44, // 70: orchicon.api.v1.WorkflowService.GetWorkflowRunDiagnosis:input_type -> orchicon.api.v1.GetWorkflowRunDiagnosisRequest
+	56, // 71: orchicon.api.v1.WorkflowService.GetOpsSnapshot:input_type -> orchicon.api.v1.GetOpsSnapshotRequest
+	38, // 72: orchicon.api.v1.WorkflowService.ForceProgressWorkflowRun:input_type -> orchicon.api.v1.ForceProgressWorkflowRunRequest
+	40, // 73: orchicon.api.v1.WorkflowService.RetryFailedWorkflowRun:input_type -> orchicon.api.v1.RetryFailedWorkflowRunRequest
+	46, // 74: orchicon.api.v1.WorkflowService.DeleteWorkflowRun:input_type -> orchicon.api.v1.DeleteWorkflowRunRequest
+	48, // 75: orchicon.api.v1.WorkflowService.StreamWorkflowEvents:input_type -> orchicon.api.v1.StreamWorkflowEventsRequest
+	50, // 76: orchicon.api.v1.WorkflowService.AcquireEditLock:input_type -> orchicon.api.v1.AcquireWorkflowEditLockRequest
+	52, // 77: orchicon.api.v1.WorkflowService.ReleaseEditLock:input_type -> orchicon.api.v1.ReleaseWorkflowEditLockRequest
+	54, // 78: orchicon.api.v1.WorkflowService.GetEditLock:input_type -> orchicon.api.v1.GetWorkflowEditLockRequest
+	20, // 79: orchicon.api.v1.WorkflowService.UpdateWorkflow:input_type -> orchicon.api.v1.UpdateWorkflowRequest
+	1,  // 80: orchicon.api.v1.WorkflowService.CreateWorkflow:output_type -> orchicon.api.v1.CreateWorkflowResponse
+	3,  // 81: orchicon.api.v1.WorkflowService.PublishWorkflow:output_type -> orchicon.api.v1.PublishWorkflowResponse
+	5,  // 82: orchicon.api.v1.WorkflowService.DeprecateWorkflow:output_type -> orchicon.api.v1.DeprecateWorkflowResponse
+	7,  // 83: orchicon.api.v1.WorkflowService.DeleteWorkflow:output_type -> orchicon.api.v1.DeleteWorkflowResponse
+	9,  // 84: orchicon.api.v1.WorkflowService.GetWorkflow:output_type -> orchicon.api.v1.GetWorkflowResponse
+	11, // 85: orchicon.api.v1.WorkflowService.ListWorkflows:output_type -> orchicon.api.v1.ListWorkflowsResponse
+	13, // 86: orchicon.api.v1.WorkflowService.ListWorkflowVersions:output_type -> orchicon.api.v1.ListWorkflowVersionsResponse
+	15, // 87: orchicon.api.v1.WorkflowService.CreateWorkflowVersion:output_type -> orchicon.api.v1.CreateWorkflowVersionResponse
+	17, // 88: orchicon.api.v1.WorkflowService.DeleteWorkflowVersion:output_type -> orchicon.api.v1.DeleteWorkflowVersionResponse
+	19, // 89: orchicon.api.v1.WorkflowService.UpdateWorkflowVersion:output_type -> orchicon.api.v1.UpdateWorkflowVersionResponse
+	23, // 90: orchicon.api.v1.WorkflowService.StartWorkflow:output_type -> orchicon.api.v1.StartWorkflowResponse
+	27, // 91: orchicon.api.v1.WorkflowService.PauseWorkflowRun:output_type -> orchicon.api.v1.PauseWorkflowRunResponse
+	29, // 92: orchicon.api.v1.WorkflowService.ResumeWorkflowRun:output_type -> orchicon.api.v1.ResumeWorkflowRunResponse
+	25, // 93: orchicon.api.v1.WorkflowService.AbortWorkflow:output_type -> orchicon.api.v1.AbortWorkflowResponse
+	31, // 94: orchicon.api.v1.WorkflowService.GetWorkflowRun:output_type -> orchicon.api.v1.GetWorkflowRunResponse
+	33, // 95: orchicon.api.v1.WorkflowService.ListWorkflowRuns:output_type -> orchicon.api.v1.ListWorkflowRunsResponse
+	35, // 96: orchicon.api.v1.WorkflowService.GetWorkflowStepRuns:output_type -> orchicon.api.v1.GetWorkflowStepRunsResponse
+	37, // 97: orchicon.api.v1.WorkflowService.RetryStepRun:output_type -> orchicon.api.v1.RetryStepRunResponse
+	45, // 98: orchicon.api.v1.WorkflowService.GetWorkflowRunDiagnosis:output_type -> orchicon.api.v1.GetWorkflowRunDiagnosisResponse
+	57, // 99: orchicon.api.v1.WorkflowService.GetOpsSnapshot:output_type -> orchicon.api.v1.GetOpsSnapshotResponse
+	39, // 100: orchicon.api.v1.WorkflowService.ForceProgressWorkflowRun:output_type -> orchicon.api.v1.ForceProgressWorkflowRunResponse
+	41, // 101: orchicon.api.v1.WorkflowService.RetryFailedWorkflowRun:output_type -> orchicon.api.v1.RetryFailedWorkflowRunResponse
+	47, // 102: orchicon.api.v1.WorkflowService.DeleteWorkflowRun:output_type -> orchicon.api.v1.DeleteWorkflowRunResponse
+	49, // 103: orchicon.api.v1.WorkflowService.StreamWorkflowEvents:output_type -> orchicon.api.v1.StreamWorkflowEventsResponse
+	51, // 104: orchicon.api.v1.WorkflowService.AcquireEditLock:output_type -> orchicon.api.v1.AcquireWorkflowEditLockResponse
+	53, // 105: orchicon.api.v1.WorkflowService.ReleaseEditLock:output_type -> orchicon.api.v1.ReleaseWorkflowEditLockResponse
+	55, // 106: orchicon.api.v1.WorkflowService.GetEditLock:output_type -> orchicon.api.v1.GetWorkflowEditLockResponse
+	21, // 107: orchicon.api.v1.WorkflowService.UpdateWorkflow:output_type -> orchicon.api.v1.UpdateWorkflowResponse
+	80, // [80:108] is the sub-list for method output_type
+	52, // [52:80] is the sub-list for method input_type
+	52, // [52:52] is the sub-list for extension type_name
+	52, // [52:52] is the sub-list for extension extendee
+	0,  // [0:52] is the sub-list for field type_name
 }
 
 func init() { file_orchicon_api_v1_workflow_service_proto_init() }
@@ -4560,6 +4593,7 @@ func file_orchicon_api_v1_workflow_service_proto_init() {
 	if File_orchicon_api_v1_workflow_service_proto != nil {
 		return
 	}
+	file_orchicon_api_v1_ai_gateway_service_proto_init()
 	file_orchicon_api_v1_workflow_proto_init()
 	file_orchicon_api_v1_category_proto_init()
 	file_orchicon_api_v1_project_proto_init()
