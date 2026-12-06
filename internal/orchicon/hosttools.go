@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/beardedparrott/orchicon/internal/runtime"
+	"github.com/beardedparrott/orchicon/internal/secretenv"
 	"github.com/beardedparrott/orchicon/internal/worktree"
 	"github.com/bmatcuk/doublestar/v4"
 
@@ -36,6 +37,10 @@ type HostTools struct {
 	homeDir string
 	// envForBash, when set, REPLACES the inherited environment for in-process bash (cmd.Env).
 	envForBash func() []string
+	// secretEnv is the tenant secrets the operator attached to the work item (manifest.Secrets). Applied
+	// AFTER the plane-state scrub in bashEnviron so the scrub can never strip a credential the operator
+	// asked this worker to have. Nil for Ask conversations and for runs that attached none.
+	secretEnv map[string]string
 	// pathPolicy, when set, is consulted with every path-like argument of every call BEFORE the call is
 	// dispatched, and its error aborts the call verbatim.
 	pathPolicy func(paths []string) error
@@ -178,7 +183,24 @@ func (h *HostTools) bashEnviron() []string {
 	if h.envForBash != nil {
 		base = h.envForBash()
 	}
-	return sandboxedBashEnviron(base, h.scratchSessionDir())
+	env := sandboxedBashEnviron(base, h.scratchSessionDir())
+	// The worker's attached secrets, last, so they win over an inherited variable of the same name and
+	// survive the scrub above. Reserved names were already refused in SetSecretEnv.
+	env, _ = secretenv.Merge(env, h.secretEnv)
+	return env
+}
+
+// SetSecretEnv installs the secrets this worker's bash receives (manifest.Secrets) and returns the
+// NAMES (never values) refused because they would override the child's own critical environment
+// (PATH, HOME, GIT_*, ORCHICON_* …) — the caller logs them so a missing credential is explained.
+func (h *HostTools) SetSecretEnv(secrets map[string]string) (skipped []string) {
+	if len(secrets) == 0 {
+		h.secretEnv = nil
+		return nil
+	}
+	_, skipped = secretenv.Merge(nil, secrets)
+	h.secretEnv = secrets
+	return skipped
 }
 
 // SetBashEnviron wires the environment factory for IN-PROCESS bash (cmd.Env).

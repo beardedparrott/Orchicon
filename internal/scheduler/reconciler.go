@@ -112,6 +112,40 @@ type TaskReconciler struct {
 	// dispatchOverlap is a test-only hook invoked with the current number of reconcileOne calls in
 	// flight whenever the scan fan-out acquires a semaphore slot.
 	dispatchOverlap func(inFlight int)
+
+	// secretResolver decrypts the tenant secrets a work item has attached (work_items.secret_ids) so a
+	// LOCAL-mode execution receives them on its manifest. Nil on a plane whose secrets store is disabled
+	// (no KEK) — dispatch of an item that attaches secrets then fails LOUD rather than starting without
+	// the credential the operator asked for.
+	secretResolver SecretResolver
+}
+
+// SecretResolver decrypts tenant secrets by id into a name -> plaintext map. *secrets.Service
+// satisfies it (DecryptForInjection); it is an interface here so the scheduler does not import the
+// secrets package and tests can fake it.
+type SecretResolver interface {
+	DecryptForInjection(ctx context.Context, tenantID string, ids []string) (map[string]string, error)
+}
+
+// SetSecretResolver injects the attached-secret decrypter (see secretResolver).
+func (r *TaskReconciler) SetSecretResolver(sr SecretResolver) { r.secretResolver = sr }
+
+// resolveAttachedSecrets returns the decrypted secrets the work item attached, or nil when it attached
+// none. An item that attaches secrets which cannot be resolved is an ERROR, never an empty map: a
+// worker that silently starts without its credential fails at run time with no obvious cause (the
+// incident this exists for).
+func (r *TaskReconciler) resolveAttachedSecrets(ctx context.Context, tenantID string, ids []string) (map[string]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if r.secretResolver == nil {
+		return nil, fmt.Errorf("work item attaches %d secret(s) but this plane's secrets store is unavailable (no KEK)", len(ids))
+	}
+	out, err := r.secretResolver.DecryptForInjection(ctx, tenantID, ids)
+	if err != nil {
+		return nil, fmt.Errorf("resolve attached secrets: %w", err)
+	}
+	return out, nil
 }
 
 // NewTaskReconciler creates a TaskReconciler.
@@ -996,7 +1030,24 @@ func (r *TaskReconciler) startExecution(ctx context.Context, exec db.ExecutionRo
 		tenantSettingsRow.ContextEditingTriggerTokens, tenantSettingsRow.ContextEditingClearAtLeastTokens,
 		tenantSettingsRow.ContextEditingExcludeTools, version.BudgetOverrides)
 
+	// The secrets the operator attached to the work item. A RUNTIME-mode run gets them through its
+	// container env (runtime.Lifecycle), so only a LOCAL-mode run carries them on the manifest. Resolved
+	// HERE, once, and failed LOUD: an item that attaches a credential the plane cannot supply must not
+	// start without it.
+	var attachedSecrets map[string]string
+	if executionMode == db.ExecutionModeLocal {
+		var serr error
+		attachedSecrets, serr = r.resolveAttachedSecrets(context.Background(), exec.TenantID, task.SecretIDList())
+		if serr != nil {
+			r.log.Error("attached secrets could not be resolved — failing dispatch instead of starting without them",
+				"execution", exec.ID, "task", exec.TaskID, "error", serr)
+			r.markFailedToStart(context.Background(), exec, serr.Error())
+			return
+		}
+	}
+
 	manifest := ExecutionManifest{
+		Secrets:                      attachedSecrets,
 		DisabledMCPServers:           task.DisabledMCPServerList(),
 		ExecutionID:                  exec.ID,
 		TaskID:                       exec.TaskID,

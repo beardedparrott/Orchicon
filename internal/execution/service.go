@@ -63,6 +63,10 @@ type Service struct {
 	// *scheduler.ExecutionReaper.ReapProject).
 	releaseStuck func(ctx context.Context, projectID string) ([]string, int, error)
 
+	// secretResolver decrypts the secrets a work item attached, so a LOCAL-mode follow-up carries them
+	// (see scheduler.TaskReconciler.resolveAttachedSecrets — the same contract, the same service).
+	secretResolver scheduler.SecretResolver
+
 	// In-memory approval registry: pending Tier 2 per-tool-call approval requests (docs/05 §7.1).
 	mu        sync.Mutex
 	approvals map[string]*pendingApproval
@@ -79,6 +83,9 @@ func (s *Service) SetSendExecutionMessage(fn func(ctx context.Context, execID, m
 func (s *Service) SetContinueSession(fn func(ctx context.Context, opts scheduler.ContinueSessionOpts) (string, error)) {
 	s.continueSession = fn
 }
+
+// SetSecretResolver injects the attached-secret decrypter used by local-mode follow-ups.
+func (s *Service) SetSecretResolver(sr scheduler.SecretResolver) { s.secretResolver = sr }
 
 // SetAbortExecution injects the live-session abort hook (the opencode adapter's AbortExecution).
 func (s *Service) SetAbortExecution(fn func(ctx context.Context, execID, reason string) error) {
@@ -1300,9 +1307,10 @@ func (s *Service) ContinueExecutionSession(ctx context.Context, req *connect.Req
 	if err != nil {
 		return nil, mapDBError(err)
 	}
-	if err := ttx.Commit(ctx); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
-	}
+	// THE TRANSACTION STAYS OPEN until the work item below has been read. It used to be committed here, so
+	// the GetWorkItem read ran on a CLOSED tx, failed, and its error was swallowed by `werr == nil` — every
+	// follow-up silently lost the item's runtime image, execution mode and MCP denylist (and, now, its
+	// attached secrets).
 
 	// Resolve the run's runtime image so the follow-up system prompt can open with the same stable
 	// prompt prefix as the original composite prompt — the shared head carries the worker identity.
@@ -1310,16 +1318,39 @@ func (s *Service) ContinueExecutionSession(ctx context.Context, req *connect.Req
 	executionMode := db.ExecutionModeRuntime
 	var wiTitle, wiContext string
 	wiContextWindow := 0
-	var wiDisabledMCP []string
+	var wiDisabledMCP, wiSecretIDs []string
 	if wi, werr := db.GetWorkItem(ctx, ttx.Tx, tenantID, exec.TaskID); werr == nil {
 		runtimeImage = wi.RuntimeImage
 		wiTitle = wi.Title
 		wiContext = wi.Description
 		wiContextWindow = wi.ContextWindow
 		wiDisabledMCP = wi.DisabledMCPServerList()
+		wiSecretIDs = wi.SecretIDList()
 		// The follow-up turn's honest prompt must agree with where the ORIGINAL run executed, so it uses
 		// the SAME resolver as dispatch (item override -> project -> tenant default) — never a second.
 		executionMode = db.EffectiveExecutionMode(ctx, ttx.Tx, tenantID, wi.ExecutionMode, wi.ProjectID)
+	} else {
+		s.log.Warn("follow-up: work item unreadable — continuing without its runtime image, execution mode, MCP denylist or secrets",
+			"execution", msg.ExecutionId, "task", exec.TaskID, "error", werr)
+	}
+	if err := ttx.Commit(ctx); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	// The secrets the operator attached to the item, for a LOCAL-mode follow-up (a runtime-mode follow-up
+	// never routes to the container, and its container env is gone with the run). Failed LOUD: continuing
+	// the worker without the credential it was started with would fail later with no obvious cause.
+	var followUpSecrets map[string]string
+	if executionMode == db.ExecutionModeLocal && len(wiSecretIDs) > 0 {
+		if s.secretResolver == nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition,
+				fmt.Errorf("the work item attaches %d secret(s) but this plane's secrets store is unavailable", len(wiSecretIDs)))
+		}
+		vals, serr := s.secretResolver.DecryptForInjection(ctx, tenantID, wiSecretIDs)
+		if serr != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("resolve attached secrets: %w", serr))
+		}
+		followUpSecrets = vals
 	}
 	context, sessionID, serveURL, servePassword, recordedAdapterKind := renderSessionContext(parts)
 	systemPrompt := composeFollowUpPrompt(version, runtimeImage, executionMode)
@@ -1351,6 +1382,7 @@ func (s *Service) ContinueExecutionSession(ctx context.Context, req *connect.Req
 
 	reply, err := s.continueSession(ctx, scheduler.ContinueSessionOpts{
 		DisabledMCPServers: wiDisabledMCP,
+		Secrets:            followUpSecrets,
 		ExecutionID:        msg.ExecutionId,
 		TenantID:           tenantID,
 		SystemPrompt:       systemPrompt,

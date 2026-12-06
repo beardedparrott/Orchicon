@@ -393,7 +393,7 @@ func printHelp() {
 		{cmd: bin + " backfill-pr", desc: []string{"Backfill real PR URLs for completed git-backed runs"}},
 		{cmd: bin + " prune-executions", desc: []string{"Report (or with --apply, delete) executions older than the newest N"}},
 		{cmd: bin + " run-context", desc: []string{"Print a run's .orchicon archive (steps/summary) for context-by-reference"}},
-		{cmd: bin + " secret get", desc: []string{"Print a tenant secret granted to THIS execution (audited; for workers, not humans)"}},
+		{cmd: bin + " secret get", desc: []string{"Print a tenant secret by name (audited; the fallback for a secret not attached to the work item)"}},
 
 		{section: "Integration helpers (invoked by the runtime, not usually by hand):"},
 		{cmd: bin + " mcp", desc: []string{"Run the MCP stdio server (for opencode tool integration)"}},
