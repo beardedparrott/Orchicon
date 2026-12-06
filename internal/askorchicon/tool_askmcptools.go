@@ -50,6 +50,13 @@ func toolAskMCPTools(ctx context.Context, svc *Service) (json.RawMessage, error)
 		Tools:        []string{},
 	}
 
+	// RECONCILE FIRST, then read. askMCPFor serves the per-conversation CACHE, and the cache is only
+	// reconciled by AskToolDefs — which a model that calls this tool mid-turn, or a caller outside a
+	// turn, does not go through. Without the refresh here the tool answers "what was mounted when the
+	// client started", so a server the operator enabled a minute ago reads as absent — which is
+	// precisely the question being asked. refreshAskMCP is fingerprint-guarded and idempotent, so an
+	// unchanged set costs one resolve and no respawn.
+	svc.refreshAskMCP(ctx)
 	entry, err := svc.askMCPFor(ctx)
 	if err != nil {
 		// THE ERROR IS THE ANSWER. A resolution or connect failure is exactly what the model needs to report,

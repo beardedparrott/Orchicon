@@ -71,6 +71,9 @@ const (
 	// AskOrchiconServiceSetConversationSkillFilesProcedure is the fully-qualified name of the
 	// AskOrchiconService's SetConversationSkillFiles RPC.
 	AskOrchiconServiceSetConversationSkillFilesProcedure = "/orchicon.api.v1.AskOrchiconService/SetConversationSkillFiles"
+	// AskOrchiconServiceSetConversationDisabledMCPServersProcedure is the fully-qualified name of the
+	// AskOrchiconService's SetConversationDisabledMCPServers RPC.
+	AskOrchiconServiceSetConversationDisabledMCPServersProcedure = "/orchicon.api.v1.AskOrchiconService/SetConversationDisabledMCPServers"
 	// AskOrchiconServiceListMessagesProcedure is the fully-qualified name of the AskOrchiconService's
 	// ListMessages RPC.
 	AskOrchiconServiceListMessagesProcedure = "/orchicon.api.v1.AskOrchiconService/ListMessages"
@@ -183,6 +186,18 @@ type AskOrchiconServiceClient interface {
 	// invisible to a container-hosted worker, so it is rejected rather than silently
 	// rendering a "could not read" note).
 	SetConversationSkillFiles(context.Context, *connect.Request[v1.SetConversationSkillFilesRequest]) (*connect.Response[v1.SetConversationSkillFilesResponse], error)
+	// SetConversationDisabledMCPServers REPLACES the conversation's per-conversation MCP denylist (an empty
+	// list clears it). This is the RPC behind the Scope popover's on/off toggle: it switches a server off
+	// for THIS conversation only, leaving the server's own `enabled` flag untouched, so every other
+	// conversation in the project still resolves it.
+	//
+	// Every id must be an MCP server VISIBLE TO THE CONVERSATION's scope (its project's rows plus its own);
+	// an id outside that set is rejected rather than stored, so the denylist can never name a server the
+	// conversation could not reach anyway.
+	//
+	// It takes effect on the NEXT turn of a conversation that is already running: the conversation's MCP set
+	// is re-resolved per turn, so no restart and no push are needed.
+	SetConversationDisabledMCPServers(context.Context, *connect.Request[v1.SetConversationDisabledMCPServersRequest]) (*connect.Response[v1.SetConversationDisabledMCPServersResponse], error)
 	// ListMessages returns messages for a conversation, ordered by
 	// created_at ascending (oldest first).
 	ListMessages(context.Context, *connect.Request[v1.ListMessagesRequest]) (*connect.Response[v1.ListMessagesResponse], error)
@@ -386,6 +401,12 @@ func NewAskOrchiconServiceClient(httpClient connect.HTTPClient, baseURL string, 
 			connect.WithSchema(askOrchiconServiceMethods.ByName("SetConversationSkillFiles")),
 			connect.WithClientOptions(opts...),
 		),
+		setConversationDisabledMCPServers: connect.NewClient[v1.SetConversationDisabledMCPServersRequest, v1.SetConversationDisabledMCPServersResponse](
+			httpClient,
+			baseURL+AskOrchiconServiceSetConversationDisabledMCPServersProcedure,
+			connect.WithSchema(askOrchiconServiceMethods.ByName("SetConversationDisabledMCPServers")),
+			connect.WithClientOptions(opts...),
+		),
 		listMessages: connect.NewClient[v1.ListMessagesRequest, v1.ListMessagesResponse](
 			httpClient,
 			baseURL+AskOrchiconServiceListMessagesProcedure,
@@ -481,31 +502,32 @@ func NewAskOrchiconServiceClient(httpClient connect.HTTPClient, baseURL string, 
 
 // askOrchiconServiceClient implements AskOrchiconServiceClient.
 type askOrchiconServiceClient struct {
-	listConversations         *connect.Client[v1.ListConversationsRequest, v1.ListConversationsResponse]
-	getConversation           *connect.Client[v1.GetConversationRequest, v1.GetConversationResponse]
-	createConversation        *connect.Client[v1.CreateConversationRequest, v1.CreateConversationResponse]
-	deleteConversation        *connect.Client[v1.DeleteConversationRequest, v1.DeleteConversationResponse]
-	updateConversationTitle   *connect.Client[v1.UpdateConversationTitleRequest, v1.UpdateConversationTitleResponse]
-	setConversationMode       *connect.Client[v1.SetConversationModeRequest, v1.SetConversationModeResponse]
-	setConversationModel      *connect.Client[v1.SetConversationModelRequest, v1.SetConversationModelResponse]
-	setConversationFullsend   *connect.Client[v1.SetConversationFullsendRequest, v1.SetConversationFullsendResponse]
-	setConversationProject    *connect.Client[v1.SetConversationProjectRequest, v1.SetConversationProjectResponse]
-	setConversationSkillFiles *connect.Client[v1.SetConversationSkillFilesRequest, v1.SetConversationSkillFilesResponse]
-	listMessages              *connect.Client[v1.ListMessagesRequest, v1.ListMessagesResponse]
-	deleteConversationMessage *connect.Client[v1.DeleteConversationMessageRequest, v1.DeleteConversationMessageResponse]
-	chatStream                *connect.Client[v1.ChatStreamRequest, v1.ChatStreamResponse]
-	abortConversationTurn     *connect.Client[v1.AbortConversationTurnRequest, v1.AbortConversationTurnResponse]
-	interjectConversationTurn *connect.Client[v1.InterjectConversationTurnRequest, v1.ChatStreamResponse]
-	watchTurnStream           *connect.Client[v1.WatchTurnStreamRequest, v1.ChatStreamResponse]
-	replyPermissionAsk        *connect.Client[v1.ReplyPermissionAskRequest, v1.ReplyPermissionAskResponse]
-	listPermissionGrants      *connect.Client[v1.ListPermissionGrantsRequest, v1.ListPermissionGrantsResponse]
-	listPendingAsks           *connect.Client[v1.ListPendingAsksRequest, v1.ListPendingAsksResponse]
-	revokePermissionGrant     *connect.Client[v1.RevokePermissionGrantRequest, v1.RevokePermissionGrantResponse]
-	compactConversation       *connect.Client[v1.CompactConversationRequest, v1.CompactConversationResponse]
-	uploadAttachment          *connect.Client[v1.UploadAttachmentRequest, v1.UploadAttachmentResponse]
-	getAgentConfig            *connect.Client[v1.GetAgentConfigRequest, v1.GetAgentConfigResponse]
-	updateAgentConfig         *connect.Client[v1.UpdateAgentConfigRequest, v1.UpdateAgentConfigResponse]
-	getModelCapabilities      *connect.Client[v1.GetModelCapabilitiesRequest, v1.GetModelCapabilitiesResponse]
+	listConversations                 *connect.Client[v1.ListConversationsRequest, v1.ListConversationsResponse]
+	getConversation                   *connect.Client[v1.GetConversationRequest, v1.GetConversationResponse]
+	createConversation                *connect.Client[v1.CreateConversationRequest, v1.CreateConversationResponse]
+	deleteConversation                *connect.Client[v1.DeleteConversationRequest, v1.DeleteConversationResponse]
+	updateConversationTitle           *connect.Client[v1.UpdateConversationTitleRequest, v1.UpdateConversationTitleResponse]
+	setConversationMode               *connect.Client[v1.SetConversationModeRequest, v1.SetConversationModeResponse]
+	setConversationModel              *connect.Client[v1.SetConversationModelRequest, v1.SetConversationModelResponse]
+	setConversationFullsend           *connect.Client[v1.SetConversationFullsendRequest, v1.SetConversationFullsendResponse]
+	setConversationProject            *connect.Client[v1.SetConversationProjectRequest, v1.SetConversationProjectResponse]
+	setConversationSkillFiles         *connect.Client[v1.SetConversationSkillFilesRequest, v1.SetConversationSkillFilesResponse]
+	setConversationDisabledMCPServers *connect.Client[v1.SetConversationDisabledMCPServersRequest, v1.SetConversationDisabledMCPServersResponse]
+	listMessages                      *connect.Client[v1.ListMessagesRequest, v1.ListMessagesResponse]
+	deleteConversationMessage         *connect.Client[v1.DeleteConversationMessageRequest, v1.DeleteConversationMessageResponse]
+	chatStream                        *connect.Client[v1.ChatStreamRequest, v1.ChatStreamResponse]
+	abortConversationTurn             *connect.Client[v1.AbortConversationTurnRequest, v1.AbortConversationTurnResponse]
+	interjectConversationTurn         *connect.Client[v1.InterjectConversationTurnRequest, v1.ChatStreamResponse]
+	watchTurnStream                   *connect.Client[v1.WatchTurnStreamRequest, v1.ChatStreamResponse]
+	replyPermissionAsk                *connect.Client[v1.ReplyPermissionAskRequest, v1.ReplyPermissionAskResponse]
+	listPermissionGrants              *connect.Client[v1.ListPermissionGrantsRequest, v1.ListPermissionGrantsResponse]
+	listPendingAsks                   *connect.Client[v1.ListPendingAsksRequest, v1.ListPendingAsksResponse]
+	revokePermissionGrant             *connect.Client[v1.RevokePermissionGrantRequest, v1.RevokePermissionGrantResponse]
+	compactConversation               *connect.Client[v1.CompactConversationRequest, v1.CompactConversationResponse]
+	uploadAttachment                  *connect.Client[v1.UploadAttachmentRequest, v1.UploadAttachmentResponse]
+	getAgentConfig                    *connect.Client[v1.GetAgentConfigRequest, v1.GetAgentConfigResponse]
+	updateAgentConfig                 *connect.Client[v1.UpdateAgentConfigRequest, v1.UpdateAgentConfigResponse]
+	getModelCapabilities              *connect.Client[v1.GetModelCapabilitiesRequest, v1.GetModelCapabilitiesResponse]
 }
 
 // ListConversations calls orchicon.api.v1.AskOrchiconService.ListConversations.
@@ -556,6 +578,12 @@ func (c *askOrchiconServiceClient) SetConversationProject(ctx context.Context, r
 // SetConversationSkillFiles calls orchicon.api.v1.AskOrchiconService.SetConversationSkillFiles.
 func (c *askOrchiconServiceClient) SetConversationSkillFiles(ctx context.Context, req *connect.Request[v1.SetConversationSkillFilesRequest]) (*connect.Response[v1.SetConversationSkillFilesResponse], error) {
 	return c.setConversationSkillFiles.CallUnary(ctx, req)
+}
+
+// SetConversationDisabledMCPServers calls
+// orchicon.api.v1.AskOrchiconService.SetConversationDisabledMCPServers.
+func (c *askOrchiconServiceClient) SetConversationDisabledMCPServers(ctx context.Context, req *connect.Request[v1.SetConversationDisabledMCPServersRequest]) (*connect.Response[v1.SetConversationDisabledMCPServersResponse], error) {
+	return c.setConversationDisabledMCPServers.CallUnary(ctx, req)
 }
 
 // ListMessages calls orchicon.api.v1.AskOrchiconService.ListMessages.
@@ -698,6 +726,18 @@ type AskOrchiconServiceHandler interface {
 	// invisible to a container-hosted worker, so it is rejected rather than silently
 	// rendering a "could not read" note).
 	SetConversationSkillFiles(context.Context, *connect.Request[v1.SetConversationSkillFilesRequest]) (*connect.Response[v1.SetConversationSkillFilesResponse], error)
+	// SetConversationDisabledMCPServers REPLACES the conversation's per-conversation MCP denylist (an empty
+	// list clears it). This is the RPC behind the Scope popover's on/off toggle: it switches a server off
+	// for THIS conversation only, leaving the server's own `enabled` flag untouched, so every other
+	// conversation in the project still resolves it.
+	//
+	// Every id must be an MCP server VISIBLE TO THE CONVERSATION's scope (its project's rows plus its own);
+	// an id outside that set is rejected rather than stored, so the denylist can never name a server the
+	// conversation could not reach anyway.
+	//
+	// It takes effect on the NEXT turn of a conversation that is already running: the conversation's MCP set
+	// is re-resolved per turn, so no restart and no push are needed.
+	SetConversationDisabledMCPServers(context.Context, *connect.Request[v1.SetConversationDisabledMCPServersRequest]) (*connect.Response[v1.SetConversationDisabledMCPServersResponse], error)
 	// ListMessages returns messages for a conversation, ordered by
 	// created_at ascending (oldest first).
 	ListMessages(context.Context, *connect.Request[v1.ListMessagesRequest]) (*connect.Response[v1.ListMessagesResponse], error)
@@ -897,6 +937,12 @@ func NewAskOrchiconServiceHandler(svc AskOrchiconServiceHandler, opts ...connect
 		connect.WithSchema(askOrchiconServiceMethods.ByName("SetConversationSkillFiles")),
 		connect.WithHandlerOptions(opts...),
 	)
+	askOrchiconServiceSetConversationDisabledMCPServersHandler := connect.NewUnaryHandler(
+		AskOrchiconServiceSetConversationDisabledMCPServersProcedure,
+		svc.SetConversationDisabledMCPServers,
+		connect.WithSchema(askOrchiconServiceMethods.ByName("SetConversationDisabledMCPServers")),
+		connect.WithHandlerOptions(opts...),
+	)
 	askOrchiconServiceListMessagesHandler := connect.NewUnaryHandler(
 		AskOrchiconServiceListMessagesProcedure,
 		svc.ListMessages,
@@ -1009,6 +1055,8 @@ func NewAskOrchiconServiceHandler(svc AskOrchiconServiceHandler, opts ...connect
 			askOrchiconServiceSetConversationProjectHandler.ServeHTTP(w, r)
 		case AskOrchiconServiceSetConversationSkillFilesProcedure:
 			askOrchiconServiceSetConversationSkillFilesHandler.ServeHTTP(w, r)
+		case AskOrchiconServiceSetConversationDisabledMCPServersProcedure:
+			askOrchiconServiceSetConversationDisabledMCPServersHandler.ServeHTTP(w, r)
 		case AskOrchiconServiceListMessagesProcedure:
 			askOrchiconServiceListMessagesHandler.ServeHTTP(w, r)
 		case AskOrchiconServiceDeleteConversationMessageProcedure:
@@ -1086,6 +1134,10 @@ func (UnimplementedAskOrchiconServiceHandler) SetConversationProject(context.Con
 
 func (UnimplementedAskOrchiconServiceHandler) SetConversationSkillFiles(context.Context, *connect.Request[v1.SetConversationSkillFilesRequest]) (*connect.Response[v1.SetConversationSkillFilesResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.AskOrchiconService.SetConversationSkillFiles is not implemented"))
+}
+
+func (UnimplementedAskOrchiconServiceHandler) SetConversationDisabledMCPServers(context.Context, *connect.Request[v1.SetConversationDisabledMCPServersRequest]) (*connect.Response[v1.SetConversationDisabledMCPServersResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.AskOrchiconService.SetConversationDisabledMCPServers is not implemented"))
 }
 
 func (UnimplementedAskOrchiconServiceHandler) ListMessages(context.Context, *connect.Request[v1.ListMessagesRequest]) (*connect.Response[v1.ListMessagesResponse], error) {

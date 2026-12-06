@@ -40,6 +40,7 @@ import {
 } from "@/api/mcpServers";
 import { MCPServerTransport } from "@/api/gen/orchicon/api/v1/mcp_server_pb";
 import { useCreateSecret, useSecretList, useUpdateSecret } from "@/api/secrets";
+import { ConversationMCPToggles } from "@/components/conversations/ConversationMCPToggles";
 import { attachSecret, credentialKeyCandidates, existingReference, inlineSpecIsHTTP, withReference } from "@/lib/mcpInlineCredential";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -941,7 +942,18 @@ export function MCPServersPanel({ scope, readOnly = false, inheritedFrom }: MCPS
         </p>
       </div>
 
-      {inheritedFrom && scope.kind !== "project" && (
+      {/* At a CONVERSATION scope the inherited rows are the operator's own control, not a read-only
+          explanation: each project server gets an on/off switch that applies to THIS conversation only
+          (Conversation.disabled_mcp_servers) and leaves the project's setting alone. The worker-version
+          scope has no conversation to write to, so it keeps the read-only rendering. */}
+      {inheritedFrom && scope.kind === "conversation" && (
+        <ConversationMCPToggles
+          conversationId={scope.conversationId}
+          projectId={inheritedFrom.projectId}
+          projectName={inheritedFrom.projectName}
+        />
+      )}
+      {inheritedFrom && scope.kind === "workerVersion" && (
         <InheritedServers projectId={inheritedFrom.projectId} projectName={inheritedFrom.projectName} />
       )}
 
