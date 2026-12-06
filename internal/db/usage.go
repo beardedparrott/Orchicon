@@ -58,6 +58,18 @@ type UsageRecordRow struct {
 	// renders "ctx 6.0M/1.0M". The real figure — agy's `usage_update.used` — travels beside it, and
 	// this column is where it is kept so the strip can show it.
 	ContextTokens int64
+	// DurationMs, TTFTMs and DecodeMs are the SPEED columns of this row (migration
+	// 20261204000000_usage_timing.sql): request start→last token, request start→first token, and the
+	// decode window with tool-execution gaps excluded.
+	//
+	// nil MEANS NOT MEASURED, and is never coerced to 0. Not every adapter observes every window —
+	// internal/adapter/timing.go declares which, and why — so a nil here is a statement about the CLI,
+	// not a missing value. A 0 would claim "instant", which is the opposite of unknown. The
+	// tokens/second figures are not stored: they are a pure function of these three plus the token
+	// columns, and internal/speed.Compute owns that math.
+	DurationMs    *int64
+	TTFTMs        *int64
+	DecodeMs      *int64
 	CorrelationID string
 	TraceID       string
 	OccurredAt    time.Time
@@ -85,13 +97,17 @@ func CreateUsageRecord(ctx context.Context, tx pgx.Tx, row UsageRecordRow) (Usag
 		(id, tenant_id, project_id, task_id, execution_id, worker_id,
 		 adapter_kind, session_id, provider, model, prompt_tokens, completion_tokens,
 		 total_tokens, cost_usd, correlation_id, trace_id, occurred_at, created_at,
-		 workflow_run_id, cache_read_tokens, cache_write_tokens, reasoning_tokens, billing, context_tokens)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)`
+		 workflow_run_id, cache_read_tokens, cache_write_tokens, reasoning_tokens, billing, context_tokens,
+		 duration_ms, ttft_ms, decode_ms)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)`
 	if _, err := tx.Exec(ctx, q,
 		row.ID, row.TenantID, row.ProjectID, row.TaskID, row.ExecutionID, row.WorkerID,
 		row.AdapterKind, row.SessionID, row.Provider, row.Model, row.PromptTokens, row.CompletionTokens,
 		row.TotalTokens, row.CostUSD, row.CorrelationID, row.TraceID, row.OccurredAt, row.CreatedAt,
 		row.WorkflowRunID, row.CacheReadTokens, row.CacheWriteTokens, row.ReasoningTokens, row.Billing, row.ContextTokens,
+		// A nil *int64 is written by pgx as SQL NULL — which is the whole point: unmeasured stays
+		// unmeasured in the table instead of becoming a zero that reads as "instant".
+		row.DurationMs, row.TTFTMs, row.DecodeMs,
 	); err != nil {
 		return UsageRecordRow{}, fmt.Errorf("db: create usage record: %w", err)
 	}
@@ -129,7 +145,8 @@ func ListUsageRecords(ctx context.Context, tx pgx.Tx, f ListUsageRecordsFilter) 
 	const q = `SELECT ur.id, ur.tenant_id, ur.project_id, ur.task_id, ur.execution_id, ur.worker_id,
 		ur.adapter_kind, ur.provider, ur.model, ur.session_id, ur.prompt_tokens, ur.completion_tokens, ur.cache_read_tokens,
 		ur.cache_write_tokens, ur.reasoning_tokens, ur.total_tokens,
-		ur.cost_usd, ur.billing, ur.context_tokens, ur.correlation_id, ur.trace_id, ur.occurred_at, ur.created_at,
+		ur.cost_usd, ur.billing, ur.context_tokens, ur.duration_ms, ur.ttft_ms, ur.decode_ms,
+		ur.correlation_id, ur.trace_id, ur.occurred_at, ur.created_at,
 		COALESCE(w.name, '') AS worker_name,
 		COALESCE(wi.title, '') AS task_title
 		FROM usage_records ur
@@ -541,7 +558,11 @@ func scanUsageRecord(ctx context.Context, rows pgx.Rows) (UsageRecordRow, error)
 		&r.ID, &r.TenantID, &r.ProjectID, &r.TaskID, &r.ExecutionID, &r.WorkerID,
 		&r.AdapterKind, &r.Provider, &r.Model, &r.SessionID, &r.PromptTokens, &r.CompletionTokens, &r.CacheReadTokens,
 		&r.CacheWriteTokens, &r.ReasoningTokens, &r.TotalTokens,
-		&r.CostUSD, &r.Billing, &r.ContextTokens, &r.CorrelationID, &r.TraceID, &occurredAt, &createdAt,
+		// Scan order matches the SELECT above: the three speed columns sit between context_tokens and
+		// correlation_id. pgx scans a SQL NULL into a *int64 as nil, which is what keeps "not measured"
+		// distinct from 0 on the way back out.
+		&r.CostUSD, &r.Billing, &r.ContextTokens, &r.DurationMs, &r.TTFTMs, &r.DecodeMs,
+		&r.CorrelationID, &r.TraceID, &occurredAt, &createdAt,
 		&r.WorkerName, &r.TaskTitle,
 	); err != nil {
 		return UsageRecordRow{}, fmt.Errorf("db: scan usage record: %w", err)

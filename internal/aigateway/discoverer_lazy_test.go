@@ -26,11 +26,11 @@ import (
 
 // countingFactory hands out a discoverer on the Nth call, and counts how many times it was asked.
 type countingFactory struct {
-	mu     sync.Mutex
-	calls  int
+	mu        sync.Mutex
+	calls     int
 	succeedOn int // the call number (1-based) that starts succeeding; 0 means "always"
-	err    error
-	model  *ModelDiscoverer
+	err       error
+	model     *ModelDiscoverer
 }
 
 func (f *countingFactory) build() (*ModelDiscoverer, *MCPDiscoverer, error) {

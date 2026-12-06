@@ -23,6 +23,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/mcpclient"
 	"github.com/beardedparrott/orchicon/internal/runtime"
 	"github.com/beardedparrott/orchicon/internal/scheduler"
+	"github.com/beardedparrott/orchicon/internal/speed"
 	"github.com/beardedparrott/orchicon/internal/telemetry"
 	"github.com/beardedparrott/orchicon/internal/tenant"
 	"github.com/beardedparrott/orchicon/internal/worktree"
@@ -698,6 +699,15 @@ type execStreamState struct {
 	// output during this run (batch_write family).
 	engineEditedPaths map[string]bool
 
+	// clock is the SPEED observation for the step currently streaming: opencode emits one usage row per
+	// STEP, so one clock covers one step and is cut over at every step_start/step_finish boundary.
+	//
+	// speedClockMu guards it because the step's instants are stamped on the bus-subscriber goroutine
+	// while run() reads stats on its own goroutine at the end (the same crossing writtenFiles makes).
+	speedClockMu sync.Mutex
+	clock        speed.Clock
+	clockNowFunc func() time.Time // test seam; nil means time.Now
+
 	// truncatedFinish marks a FINAL step_finish that indicates the model turn was interrupted rather
 	// than completed: reason "unknown" with zero tokens (the signature of a truncated/aborted response.
 	truncatedFinish bool
@@ -710,6 +720,66 @@ func (s *execStreamState) unfinished() bool {
 		return false
 	}
 	return s.stepStarts > s.stepFinishes || s.truncatedFinish
+}
+
+// --- speed observation (one clock per step) ----------------------------------------------
+//
+// Every method is nil-receiver safe: parseEvent and handleEvent are called from tests with a bare
+// &execStreamState{} and from paths where stats is legitimately absent, and a missing clock must mean
+// "nothing measured" (NULL columns) rather than a panic.
+
+// noteStepStart marks a new model request beginning. It is a no-op when a start is already recorded,
+// so a step_start that arrives after the prompt POST that triggered it does not move the start later.
+func (s *execStreamState) noteStepStart() {
+	if s == nil {
+		return
+	}
+	s.speedClockMu.Lock()
+	defer s.speedClockMu.Unlock()
+	s.clock.Begin(s.stamp())
+}
+
+// noteToken records one generated token (a text or reasoning delta, or a tool call being issued).
+func (s *execStreamState) noteToken() {
+	if s == nil {
+		return
+	}
+	s.speedClockMu.Lock()
+	defer s.speedClockMu.Unlock()
+	s.clock.Token(s.stamp())
+}
+
+// noteGap closes the streaming span that is open now. Everything between the last generated token and
+// the next one — a tool executing, the serve thinking about the next request — is NOT decode time, so
+// the decode window is the sum of the spans rather than the whole wall clock.
+func (s *execStreamState) noteGap() {
+	if s == nil {
+		return
+	}
+	s.speedClockMu.Lock()
+	defer s.speedClockMu.Unlock()
+	s.clock.Gap()
+}
+
+// finishStep closes the step and returns its marks. The clock is cut over afterwards so the NEXT step's
+// row is measured on its own spans instead of inheriting this step's start.
+func (s *execStreamState) finishStep() speed.Marks {
+	if s == nil {
+		return speed.Marks{}
+	}
+	s.speedClockMu.Lock()
+	defer s.speedClockMu.Unlock()
+	marks := s.clock.Done(s.stamp())
+	s.clock.Reset()
+	return marks
+}
+
+// stamp reads the clock's notion of "now", honouring the test seam.
+func (s *execStreamState) stamp() time.Time {
+	if s.clockNowFunc != nil {
+		return s.clockNowFunc()
+	}
+	return time.Now()
 }
 
 // allTokensZero reports whether a step_finish's tokens map is empty or all counts are zero.
@@ -774,6 +844,9 @@ func (a *Adapter) parseEvent(ctx context.Context, execRow db.ExecutionRow, manif
 	case evtStepStart:
 		if stats != nil {
 			stats.stepStarts++
+			// SPEED: the step's model request begins HERE — opencode emits step_start as the step's stream
+			// begins, which is the closest observable instant to "the request was handed to the model".
+			stats.noteStepStart()
 		}
 		a.log.Info("opencode step started", "execution", execID)
 	case evtText:
@@ -789,6 +862,9 @@ func (a *Adapter) parseEvent(ctx context.Context, execRow db.ExecutionRow, manif
 	case evtToolUse:
 		if stats != nil {
 			stats.toolUses++
+			// A tool call RESOLVED (v1 carries input+output in this one event): whatever happened in between
+			// was not the model decoding, so close the span.
+			stats.noteGap()
 		}
 		// opencode v1.x: input + output both arrive in a single `tool_use` event.
 		toolName, _ := part["tool"].(string)
@@ -917,7 +993,8 @@ func (a *Adapter) parseEvent(ctx context.Context, execRow db.ExecutionRow, manif
 			}
 		}
 		a.log.Info("opencode step finished", "execution", execID, "cost", cost, "tokens", tokens)
-		a.recordUsage(ctx, execRow, manifest, tokens, cost)
+		// The step's speed rides out WITH its tokens: one row per step, measured on that step's spans.
+		a.recordUsage(ctx, execRow, manifest, tokens, cost, stats.finishStep())
 		// Feed the compact-budget spend accumulator (same token/cost
 		// unpacking recordUsage just used — no second pricing formula).
 		if budget != nil {
@@ -1046,7 +1123,7 @@ func (a *Adapter) emitReasoningChunked(ctx context.Context, callbacks scheduler.
 
 // recordUsage records a usage sample from a step_finish event via the AI Gateway dual-write
 // (docs/08 §5.2).
-func (a *Adapter) recordUsage(ctx context.Context, execRow db.ExecutionRow, manifest scheduler.ExecutionManifest, tokens map[string]any, cost float64) {
+func (a *Adapter) recordUsage(ctx context.Context, execRow db.ExecutionRow, manifest scheduler.ExecutionManifest, tokens map[string]any, cost float64, timing speed.Marks) {
 	if a.usageRecorder == nil {
 		return
 	}
@@ -1081,6 +1158,10 @@ func (a *Adapter) recordUsage(ctx context.Context, execRow db.ExecutionRow, mani
 		ReasoningTokens:  reasoningTokens,
 		CostUSD:          cost,
 		WorkflowRunID:    execRow.WorkflowRunID,
+		// SPEED: the instants this step's stream produced. The single mapper (aigateway
+		// UsageInputFromRecord) reduces them to nullable milliseconds, so a step that streamed nothing
+		// records NULL rather than a fabricated zero.
+		Timing: timing,
 	}
 	if err := a.usageRecorder(ctx, in); err != nil {
 		a.log.Warn("usage record failed", "execution", execRow.ID, "error", err)

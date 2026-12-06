@@ -192,12 +192,12 @@ func (r *TenantSettingsRow) ApplyBudgetJSON(budgets []byte) error {
 		return nil
 	}
 	var raw struct {
-		Tokens            *float64 `json:"tokens"`
-		CostUSD           *float64 `json:"cost_usd"`
-		ToolCallCount     *float64 `json:"tool_call_count"`
-		WallClockSecs     *float64 `json:"wall_clock_seconds"`
-		CompactMaxTurns   *float64 `json:"compact_max_turns"`
-		CompactTiers      []bool   `json:"compact_tiers"`
+		Tokens          *float64 `json:"tokens"`
+		CostUSD         *float64 `json:"cost_usd"`
+		ToolCallCount   *float64 `json:"tool_call_count"`
+		WallClockSecs   *float64 `json:"wall_clock_seconds"`
+		CompactMaxTurns *float64 `json:"compact_max_turns"`
+		CompactTiers    []bool   `json:"compact_tiers"`
 
 		ContextCompaction *struct {
 			Enabled      *bool    `json:"enabled"`
@@ -208,7 +208,7 @@ func (r *TenantSettingsRow) ApplyBudgetJSON(budgets []byte) error {
 			KeepToolCalls *int `json:"keep_tool_calls"`
 		} `json:"context_editing"`
 		MaxToolOutputBytes *float64 `json:"max_tool_output_bytes"`
-		Memory *struct {
+		Memory             *struct {
 			Enabled       *bool `json:"enabled"`
 			DigestEntries *int  `json:"digest_entries"`
 		} `json:"memory"`

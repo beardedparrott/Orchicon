@@ -329,6 +329,12 @@ func (s *session) driveTurns(ctx context.Context, conv *acp.Session, first queue
 
 		// EVERY TURN'S PROMPT IS BOUNDED BY THE ONE WALL-CLOCK DEADLINE, derived fresh here so turn N is
 		// bounded by the same instant as turn 1 rather than by a deadline that resets each turn.
+		// SPEED: the request start is the instant the prompt is handed to agy — stamped BEFORE the call so
+		// queueing and prefill are inside the measurement rather than excluded by starting at the first
+		// chunk. Cut over per turn: every turn writes its own usage row.
+		if s.mapper != nil {
+			s.mapper.noteBegin(time.Now())
+		}
 		promptCtx, cancelPrompt := s.promptContext(ctx)
 		res, err := conv.Prompt(promptCtx, []acp.ContentBlock{acp.TextBlock(turn.text)})
 		// CAPTURE THE EXPIRY BEFORE RELEASING THE CONTEXT: cancelPrompt() sets context.Canceled, which erases

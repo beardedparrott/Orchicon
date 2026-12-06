@@ -25,6 +25,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/opencode"
 	"github.com/beardedparrott/orchicon/internal/orchicon"
 	"github.com/beardedparrott/orchicon/internal/scheduler"
+	"github.com/beardedparrott/orchicon/internal/speed"
 )
 
 // defaultHandshakeTimeout bounds how long a chat turn's attempt waits for the serve to ACCEPT the
@@ -1851,6 +1852,15 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 			c()
 		}
 	}()
+	// SPEED: what this attempt observed about how fast the model answered. One clock per attempt, and
+	// no lock is needed because everything that touches it — the send below, the delta arms and the
+	// step_finish arm in the drain loop — runs on THIS goroutine.
+	//
+	// The zero value measures nothing, so an attempt that never streamed a single delta records no
+	// first-token time: the row gets a completion time and NULL speed columns rather than a fabricated
+	// zero. Begin is stamped at the send (the prompt is what the model is being asked) and cut over at
+	// each step boundary, which is the granularity the usage rows are emitted at.
+	var clk speed.Clock
 	sendCtx, cancelSend := context.WithCancel(subCtx)
 	sendCancels = append(sendCancels, cancelSend)
 	dispatchSend := func() {
@@ -1872,6 +1882,9 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 			sendCh <- c.client.SendTurnMessage(sendCtx, c.convID, sid, system, c.modelRef, c.userMsg)
 		}()
 	}
+	// The request clock starts HERE, at the instant the prompt is handed to the session — not at the
+	// instant the first delta arrives, which would drop queueing and prefill out of the measurement.
+	clk.Begin(s.clockNow())
 	dispatchSend()
 	// handshakeAttempts counts ACCEPT attempts. The first is dispatched above; a timeout re-dispatches
 	// up to the budget, and only then does the operator see the message.
@@ -2205,6 +2218,9 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 				}
 				monitor.observe("text", nil)
 				progress()
+				// A generated text delta: the first one fixes time-to-first-token, the rest extend the
+				// decode window.
+				clk.Token(s.clockNow())
 				// Suspect-kind gate: while the folded-think segmenter has a think run open, even a native
 				// `reasoning` delta is suspect (the serve streams text AND reasoning through the same field:"text".
 				if evt.IsReasoning && !segThink.inThink() {
@@ -2261,6 +2277,10 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 				// some OTHER open call, which would strand the real one with no clock at all.
 				monitor.observeToolStart(evt.Text, evt.ToolCallID)
 				progress()
+				// A tool call ISSUED is output the model generated (its arguments are output tokens), so it
+				// counts as a token for timing — but the EXECUTION that follows is not decode time, and the
+				// tool_result arm closes the span so a long-running command is not billed to the model.
+				clk.Token(s.clockNow())
 				endedOnTool, lastTool = true, evt.Text
 				// Live tool ledger: the call is recorded the moment it is issued (not at completion) and mirrored
 				// immediately, so a session killed while the tool runs still shows the call.
@@ -2275,6 +2295,10 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 				if !sent {
 					continue
 				}
+				// Whatever happened between the call being issued and this result — a shell command, a build,
+				// a human answering an approval — was NOT the model decoding. Close the streaming span so the
+				// decode window is the sum of the spans, not the whole wall clock.
+				clk.Gap()
 				c.ledger.recordToolResolution(evt.ToolName, evt.ArgsJSON, evt.Output, evt.IsError)
 				// STORE THE TURN'S IMAGES NOW (D11): the partial mirror snapshots them, so a client that lost
 				// the live stream still gets the attachment reference, and the terminal write carries the same
@@ -2379,9 +2403,20 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 							})
 						}
 					}
+				case "step_start":
+					// A NEW model request began. Usage rows are emitted per step, so the clock is cut over
+					// here: the previous step's timings belong to the previous row, and this step's start is
+					// now rather than the moment the turn's first prompt was sent.
+					clk.Reset()
+					clk.Begin(s.clockNow())
 				case "step_finish":
-					// Step completion carries token usage + cost (docs/04 §6.1).
-					s.recordTurnUsage(ctx, c, evt.Part)
+					// Step completion carries token usage + cost (docs/04 §6.1), plus the speed observed for
+					// the step that just finished. The clock is cut over so the NEXT step's row is measured on
+					// its own spans rather than inheriting this one's start.
+					marks := clk.Done(s.clockNow())
+					s.recordTurnUsage(ctx, c, evt.Part, marks)
+					clk.Reset()
+					clk.Begin(s.clockNow())
 				case "tool_use":
 					// Live tool ledger: a completed tool call resolves the in-flight entry (arguments backfilled,
 					// result appended) and mirrors immediately — a killed session leaves the tool activity visible.
@@ -2398,7 +2433,15 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 
 // recordTurnUsage captures a live usage sample from an Ask step_finish event (docs/04 §6.1: the
 // opencode tokens/cost shape) through the canonical aigateway dual-write worker executions use.
-func (s *Service) recordTurnUsage(ctx context.Context, c turnCollectOpts, part map[string]any) {
+// clockNow reads the service's notion of "now", honouring the test seam.
+func (s *Service) clockNow() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+func (s *Service) recordTurnUsage(ctx context.Context, c turnCollectOpts, part map[string]any, timing speed.Marks) {
 	if s.usageRecorder == nil {
 		return
 	}
@@ -2419,7 +2462,10 @@ func (s *Service) recordTurnUsage(ctx context.Context, c turnCollectOpts, part m
 	if !ok {
 		provider, model = "unknown", "unknown"
 	}
-	_, _ = s.usageRecorder.Record(context.WithoutCancel(ctx), aigateway.UsageInput{
+	// Through THE ONE MAPPER (aigateway.UsageInputFromRecord), like every other usage producer: the
+	// speed columns are reduced from `timing` there, so this path cannot ship NULL timings while its
+	// neighbour's rows carry them.
+	_, _ = s.usageRecorder.Record(context.WithoutCancel(ctx), aigateway.UsageInputFromRecord(scheduler.UsageRecord{
 		TenantID:         c.tenantID,
 		Provider:         provider,
 		Model:            model,
@@ -2431,7 +2477,8 @@ func (s *Service) recordTurnUsage(ctx context.Context, c turnCollectOpts, part m
 		CostUSD:          cost,
 		AdapterKind:      adapter.AdapterKind(c.modelRef),
 		SessionID:        c.convID,
-	})
+		Timing:           timing,
+	}))
 }
 
 // turnCacheToken reads a sub-count from the opencode tokens.cache sub-object (e.g.

@@ -469,8 +469,8 @@ func (p *containerProc) finish(code int, err error) {
 }
 
 func (p *containerProc) WriteLine(b []byte) error { return p.sess.Send(string(b)) }
-func (p *containerProc) Lines() <-chan []byte    { return p.lines }
-func (p *containerProc) Stderr() <-chan []byte   { return p.stderr }
+func (p *containerProc) Lines() <-chan []byte     { return p.lines }
+func (p *containerProc) Stderr() <-chan []byte    { return p.stderr }
 
 func (p *containerProc) Wait() (int, error) {
 	<-p.done

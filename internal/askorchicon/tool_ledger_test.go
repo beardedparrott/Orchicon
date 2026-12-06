@@ -2,7 +2,6 @@ package askorchicon
 
 import "testing"
 
-
 // TestIsAskToolNameCoversEveryAdapterSpelling is the three-adapter pin: the native bridge records
 // `orchicon_ask_user`, claude records the MCP-qualified `mcp__orchicon__ask_user`, and agy (Antigravity)
 // spells MCP tools `mcp_<server>_<tool>` with SINGLE underscores while the tool keeps its own prefix — so its

@@ -689,6 +689,12 @@ func (r *sessionRun) run() error {
 	if agentPromptCarried {
 		goalSystem = trimCarriedAgentPrompt(r.a.log, r.execRow.ID, goalSystem, r.manifest.AgentPromptLen)
 	}
+	// SPEED: the FIRST model request of the run is handed to the serve by the prompt POST below, so the
+	// clock is stamped at that instant. This covers the case where no step_start was ever seen for the
+	// first step (opencode does not always emit one): a later step_start is a no-op on the clock, so it
+	// cannot move a start that was already recorded, and it only ever makes the start EARLIER — the
+	// honest instant, since the request was already in flight.
+	r.stats.noteStepStart()
 	if err := client.SendMessageCarryingSystem(r.parentCtx, sid, goalSystem, r.modelRef, r.manifest.Goal); err != nil {
 		_ = client.Abort(r.parentCtx, sid)
 		return fmt.Errorf("send goal: %w", err)
@@ -763,6 +769,9 @@ func (r *sessionRun) handleEvent(evt BusEvent) {
 	if _, ok := TokenDeltaFromBus(evt); ok {
 		r.resolveProbe()
 		r.noteSessionProgress()
+		// SPEED: a mid-generation delta IS the model generating. The first one is time-to-first-token for
+		// the step in flight, the rest extend its decode window.
+		r.stats.noteToken()
 		// Token deltas are MODEL generation — the model only generates between tool calls, never while a
 		// tool is in flight (it waits for the result).
 		r.observeToolEnd()
@@ -782,6 +791,11 @@ func (r *sessionRun) handleEvent(evt BusEvent) {
 	}
 	if tool, isStart := ToolStartFromBus(evt); isStart {
 		r.observeToolStart(tool)
+		// SPEED: a tool call being ISSUED is generated output (its arguments are output tokens), and the
+		// execution that follows is not decode time — close the span so a long command is not billed to
+		// the model.
+		r.stats.noteToken()
+		r.stats.noteGap()
 	}
 	if legacy, ok := LegacyEventFromBus(evt); ok {
 		r.fillV2Tool(legacy)

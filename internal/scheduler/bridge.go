@@ -7,6 +7,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/audit"
 	"github.com/beardedparrott/orchicon/internal/db"
 	"github.com/beardedparrott/orchicon/internal/runtime"
+	"github.com/beardedparrott/orchicon/internal/speed"
 )
 
 // ExecutionManifest is the StartExecution payload sent to the adapter
@@ -486,6 +487,15 @@ type UsageRecord struct {
 	// back to the row's input side. See db.UsageRecordRow.ContextTokens for why it must not be
 	// inferred from the token counts.
 	ContextTokens int64
+	// Timing is the SPEED the adapter observed while producing this sample: when the request was
+	// sent, when the first generated token arrived, and the decode window between them. Adapters
+	// fill it by driving a speed.Clock; the zero value means "not measured", which the single mapper
+	// (aigateway.UsageInputFromRecord) turns into NULL columns — never zeros.
+	//
+	// WHY IT IS MARKS AND NOT MILLISECONDS: an adapter that did its own arithmetic could report a
+	// duration in a different unit or window than its neighbour, and the two would be compared in the
+	// same UI. Instants in, math out, in exactly one place.
+	Timing speed.Marks
 }
 
 // UsageRecorderFunc records a usage sample.

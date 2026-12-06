@@ -76,6 +76,12 @@ func usageRowToProto(r *db.UsageRecordRow) *apiv1.UsageRecord {
 		TaskTitle:        r.TaskTitle,
 		Billing:          r.Billing,
 		ContextTokens:    r.ContextTokens,
+		// SPEED. The pointers are copied verbatim: a row whose ttft_ms is SQL NULL leaves the proto field
+		// UNSET, which is how a client tells "this adapter cannot measure time to first token" from
+		// "the first token arrived immediately". Coercing here would lose that distinction permanently.
+		DurationMs: r.DurationMs,
+		TtftMs:     r.TTFTMs,
+		DecodeMs:   r.DecodeMs,
 	}
 }
 
@@ -125,6 +131,12 @@ func parseUsageEvent(data []byte) (*apiv1.UsageEvent, error) {
 		CostUSD          float64 `json:"cost_usd"`
 		CorrelationID    string  `json:"correlation_id"`
 		OccurredAt       string  `json:"occurred_at"`
+		// SPEED, in milliseconds, as pointers: an event whose ttft_ms key is ABSENT (because the adapter
+		// could not observe a first token) decodes to nil and leaves the proto field unset. Decoding it
+		// into an int64 would turn "not measured" into 0 and the consumer could not tell the difference.
+		DurationMs *int64 `json:"duration_ms"`
+		TTFTMs     *int64 `json:"ttft_ms"`
+		DecodeMs   *int64 `json:"decode_ms"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, err
@@ -146,6 +158,9 @@ func parseUsageEvent(data []byte) (*apiv1.UsageEvent, error) {
 		TotalTokens:      raw.TotalTokens,
 		CostUsd:          raw.CostUSD,
 		CorrelationId:    raw.CorrelationID,
+		DurationMs:       raw.DurationMs,
+		TtftMs:           raw.TTFTMs,
+		DecodeMs:         raw.DecodeMs,
 	}
 	if raw.OccurredAt != "" {
 		if t, err := time.Parse(time.RFC3339Nano, raw.OccurredAt); err == nil {
@@ -175,6 +190,11 @@ type usageEventEnvelope struct {
 	CostUSD          float64 `json:"cost_usd"`
 	CorrelationID    string  `json:"correlation_id"`
 	OccurredAt       string  `json:"occurred_at"`
+	// SPEED, in milliseconds. `omitempty` on a *int64 drops the key when it is nil, so an unmeasured
+	// window is ABSENT from the event rather than present as 0 — the same distinction the proto carries.
+	DurationMs *int64 `json:"duration_ms,omitempty"`
+	TTFTMs     *int64 `json:"ttft_ms,omitempty"`
+	DecodeMs   *int64 `json:"decode_ms,omitempty"`
 }
 
 func usageEventPayload(r *db.UsageRecordRow) []byte {
@@ -196,6 +216,9 @@ func usageEventPayload(r *db.UsageRecordRow) []byte {
 		CostUSD:          r.CostUSD,
 		CorrelationID:    r.CorrelationID,
 		OccurredAt:       r.OccurredAt.UTC().Format(time.RFC3339Nano),
+		DurationMs:       r.DurationMs,
+		TTFTMs:           r.TTFTMs,
+		DecodeMs:         r.DecodeMs,
 	}
 	b, _ := json.Marshal(e)
 	return b

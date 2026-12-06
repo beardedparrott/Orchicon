@@ -24,6 +24,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/mcpclient"
 	"github.com/beardedparrott/orchicon/internal/permpolicy"
 	"github.com/beardedparrott/orchicon/internal/scheduler"
+	"github.com/beardedparrott/orchicon/internal/speed"
 	"github.com/beardedparrott/orchicon/internal/tenant"
 )
 
@@ -142,6 +143,10 @@ type askSession struct {
 	seeded  bool                   // whether the system prompt has been sent
 	// lastCtx is the latest request's context occupancy in tokens (see ask_usage.go); reset each turn.
 	lastCtx int64
+	// clock is the SPEED observation for the turn currently streaming: Begin at the stdin write, Token
+	// on every generated delta, Gap at every tool result, Done at the terminal `result`. Guarded by mu,
+	// which the surrounding methods already take.
+	clock speed.Clock
 	// openTurns is how many user turns have been written to the LIVE child and not yet answered by a
 	// `result`. It is what lets prepareAskTurn recognise "a respawn now would kill the turn the
 	// operator is waiting on" and DEFER the project/MCP respawn to the next turn instead.
@@ -782,6 +787,9 @@ func (s *askSession) writeUserTurn(system string, content []map[string]any) erro
 	if !seeded && strings.TrimSpace(system) != "" {
 		blocks = prependSystemPrompt(content, "=== SYSTEM ===\n"+strings.TrimSpace(system)+"\n\n")
 	}
+	// SPEED: the request start is the instant the prompt is handed to the child's stdin — stamped before
+	// the write, so setup and prefill are inside the measurement.
+	s.noteBegin(time.Now())
 	if err := proc.WriteTurn(userTurnPayloadContent(blocks)); err != nil {
 		slog.Default().Warn("claude ask: could not write the turn to the child", "conversation", s.convID, "error", err)
 		return fmt.Errorf("claude ask: write turn: %w", err)
@@ -1146,10 +1154,12 @@ func (s *askSession) handleLine(ctx context.Context, line []byte) {
 
 	case "text_delta":
 		s.busEmit(scheduler.SessionEvent{Kind: "delta", Type: "text", Text: ev.Text})
+		s.noteToken() // generated output: the first one is time-to-first-token
 
 	case "thinking_delta":
 		// REASONING, on its own type.
 		s.busEmit(scheduler.SessionEvent{Kind: "delta", Type: "reasoning", IsReasoning: true, Text: ev.Text})
+		s.noteToken() // generated output too
 
 	case "assistant":
 		if ev.UsagePresent {
@@ -1159,11 +1169,15 @@ func (s *askSession) handleLine(ctx context.Context, line []byte) {
 		// thinking precedes the answer it produced.
 		if ev.Reasoning != "" {
 			s.busEmit(scheduler.SessionEvent{Kind: "part", Type: "reasoning", IsReasoning: true, Text: ev.Reasoning})
+			s.noteToken()
 		}
 		if ev.Text != "" {
 			s.busEmit(scheduler.SessionEvent{Kind: "part", Type: "text", Text: ev.Text})
+			s.noteToken()
 		}
 		for _, tu := range ev.ToolUses {
+			// A tool call ISSUED is generated output — its arguments are output tokens.
+			s.noteToken()
 			s.rememberTool(tu)
 			s.busEmit(scheduler.SessionEvent{
 				Kind: "part",
@@ -1197,6 +1211,9 @@ func (s *askSession) handleLine(ctx context.Context, line []byte) {
 
 	case "user":
 		for _, tr := range ev.ToolResults {
+			// A tool call RESOLVED: what ran in between was not the model decoding, so the streaming span
+			// closes here and a new one opens on the next token.
+			s.noteGap()
 			call := s.takeTool(tr.ToolUseID)
 			// THE DIFF LEDGER, FIRED WHERE THE FILE IS ON DISK.
 			if !tr.IsError && s.b.askFileEdits != nil && call.name != "" {
@@ -1219,7 +1236,8 @@ func (s *askSession) handleLine(ctx context.Context, line []byte) {
 
 	case "result":
 		// The turn's tokens, cost and context fill — recorded BEFORE idle, which ends the collector's drain.
-		s.recordTurnUsage(ctx, ev)
+		marks := s.finishTurnTiming()
+		s.recordTurnUsage(ctx, ev, marks)
 		// One turn is over. `idle` ends the collector's drain; an error result
 		// ends it as a failure so the turn is not reported as a clean answer.
 		if ev.IsError {

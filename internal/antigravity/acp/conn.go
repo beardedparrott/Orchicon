@@ -135,11 +135,11 @@ type conn struct {
 	serveCtx    context.Context
 	serveCancel context.CancelCauseFunc
 
-	done           chan struct{}
-	doneOnce       sync.Once
-	exitCode       int
-	exitErr        error
-	readerDone     chan struct{}
+	done       chan struct{}
+	doneOnce   sync.Once
+	exitCode   int
+	exitErr    error
+	readerDone chan struct{}
 }
 
 func newConn(proc Proc, handler Handler, logger *slog.Logger, stderr *stderrRing) *conn {

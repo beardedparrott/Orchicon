@@ -15,6 +15,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/db"
 	"github.com/beardedparrott/orchicon/internal/domain"
 	"github.com/beardedparrott/orchicon/internal/scheduler"
+	"github.com/beardedparrott/orchicon/internal/speed"
 	"github.com/beardedparrott/orchicon/internal/worktree"
 )
 
@@ -75,6 +76,23 @@ type Mapper struct {
 	turnUsage   Usage
 	turnCost    float64
 	turnUsageOK bool
+
+	// clock/clockMu are the SPEED observation for the turn currently streaming.
+	//
+	// WHY ONE CLOCK FOR A WHOLE CLAUDE TURN: claude's usage row is emitted once, on the terminal
+	// `result`, and its token totals are the aggregate across every model request the turn's tool loop
+	// made — there is no per-request row to attach a per-request clock to. So the turn's streaming
+	// spans are measured directly: Begin at the stdin write, Token on every generated delta, Gap at every
+	// tool RESULT (closing a span, so the seconds a shell command ran are not billed to the decoder),
+	// Done at the terminal result.
+	//
+	// The row is declared NOT one model request (adapter.TimingSupportFor(KindClaude).PerRequest=false),
+	// so a prefill RATE is left NULL rather than derived from a cumulative prompt against the first
+	// request's TTFT.
+	clock   speed.Clock
+	clockMu sync.Mutex
+	// now is the clock's notion of "now"; a test seam, nil means time.Now.
+	now func() time.Time
 }
 
 // sessionIDFor reads the claude session id the stream reported ("" until
@@ -282,9 +300,53 @@ func (m *Mapper) ledgerPath(p string) string {
 	return filepath.ToSlash(rel)
 }
 
+// --- speed observation (one clock per turn) ---------------------------------------------
+
+// noteBegin stamps the request start: the instant a prompt is handed to the claude child's stdin.
+//
+// It CUTS THE CLOCK OVER (Reset then Begin) rather than latching, because a claude session can write
+// several turns to one child and each write is a fresh model request with its own row — a latching Begin
+// would leave turn two's row measuring from turn one's start.
+func (m *Mapper) noteBegin(t time.Time) {
+	m.clockMu.Lock()
+	defer m.clockMu.Unlock()
+	m.clock.Reset()
+	m.clock.Begin(t)
+}
+
+// noteToken records one generated token (a text/reasoning delta, or a tool call being issued).
+func (m *Mapper) noteToken() {
+	m.clockMu.Lock()
+	defer m.clockMu.Unlock()
+	m.clock.Token(m.nowOrNow())
+}
+
+// noteGap closes the open streaming span: a tool call's execution is not decode time.
+func (m *Mapper) noteGap() {
+	m.clockMu.Lock()
+	defer m.clockMu.Unlock()
+	m.clock.Gap()
+}
+
+// finishTiming closes the turn and returns its marks.
+func (m *Mapper) finishTiming() speed.Marks {
+	m.clockMu.Lock()
+	defer m.clockMu.Unlock()
+	return m.clock.Done(m.nowOrNow())
+}
+
+// nowOrNow reads the clock's notion of now, honouring the test seam. Callers hold clockMu.
+func (m *Mapper) nowOrNow() time.Time {
+	if m.now != nil {
+		return m.now()
+	}
+	return time.Now()
+}
+
 // recordUsage forwards one usage sample (the terminal turn aggregate, or the accumulated
-// per-message fallback) to the shared recorder, attributed to THIS execution.
-func (m *Mapper) recordUsage(ctx context.Context, usage Usage, costUSD float64, numTurns int) {
+// per-message fallback) to the shared recorder, attributed to THIS execution, together with the
+// `timing` its stream observed about how fast the turn was.
+func (m *Mapper) recordUsage(ctx context.Context, usage Usage, costUSD float64, numTurns int, timing speed.Marks) {
 	if m.deps.UsageRecorder == nil {
 		return
 	}
@@ -342,6 +404,9 @@ func (m *Mapper) recordUsage(ctx context.Context, usage Usage, costUSD float64, 
 		CostUSD:          canon.CostUSD,
 		AdapterKind:      canon.AdapterKind,
 		WorkflowRunID:    canon.WorkflowRunID,
+		// SPEED: the turn's observed instants. Through the single mapper these become the row's nullable
+		// duration/ttft/decode columns; a turn that streamed nothing lands as NULL rather than 0.
+		Timing: timing,
 	}
 	if err := m.deps.UsageRecorder(ctx, in); err != nil {
 		m.deps.Log.Warn("claude: record usage failed", "execution", m.execID, "error", err)
@@ -450,23 +515,34 @@ func (m *Mapper) Handle(ctx context.Context, ev StreamEvent) bool {
 	case ev.Type == "text_delta":
 		if ev.Text != "" {
 			m.emitText(ctx, ev.Text)
+			m.noteToken() // generated output: the first one is time-to-first-token
 		}
 	case ev.Type == "thinking_delta":
 		m.emitReasoning(ev.Text)
+		// Reasoning is generated output too: a model that thinks before speaking would otherwise be
+		// reported as taking its whole prefill to say the first visible word.
+		m.noteToken()
 	case ev.Type == "assistant":
 		// Reasoning FIRST, then text: a single assistant message can carry both, and thinking precedes the
 		// answer it produced.
 		if ev.Reasoning != "" {
 			m.emitReasoning(ev.Reasoning)
+			m.noteToken()
 		}
 		if ev.Text != "" {
 			m.emitText(ctx, ev.Text)
+			m.noteToken()
 		}
 		for _, tu := range ev.ToolUses {
+			// A tool call ISSUED is generated output — its arguments are output tokens.
+			m.noteToken()
 			m.handleToolUse(ctx, tu)
 		}
 	case ev.Type == "user":
 		for _, tr := range ev.ToolResults {
+			// A tool call RESOLVED: whatever ran in between (a build, a test suite) was not the model
+			// decoding, so the streaming span closes here and a new one opens on the next token.
+			m.noteGap()
 			m.handleToolResult(ctx, tr)
 		}
 	case ev.IsTerminalResult():
@@ -474,9 +550,11 @@ func (m *Mapper) Handle(ctx context.Context, ev StreamEvent) bool {
 		// transcript's reasoning-before-text grouping holds after the flush.
 		m.flushReasoning(ctx)
 		m.flushText(ctx)
+		// The turn's speed closes HERE, at the terminal result, and rides out with its tokens.
+		marks := m.finishTiming()
 		usage, ok := m.takeTurnUsage(ev)
 		if ok {
-			m.recordUsage(ctx, usage, ev.TotalCostUSD, ev.NumTurns)
+			m.recordUsage(ctx, usage, ev.TotalCostUSD, ev.NumTurns, marks)
 		}
 		// Publish the turn's LIVE figures for the shared budget gate (the cache-aware cost the provider
 		// priced, and the cache-read tokens) so the claude bridge charges the SAME numbers it reports.

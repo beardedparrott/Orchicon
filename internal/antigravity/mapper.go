@@ -33,12 +33,15 @@ import (
 	"strings"
 	"sync"
 
+	"time"
+
 	"github.com/beardedparrott/orchicon/internal/adapter"
 	"github.com/beardedparrott/orchicon/internal/antigravity/acp"
 	"github.com/beardedparrott/orchicon/internal/antigravity/authmethod"
 	"github.com/beardedparrott/orchicon/internal/db"
 	"github.com/beardedparrott/orchicon/internal/domain"
 	"github.com/beardedparrott/orchicon/internal/scheduler"
+	"github.com/beardedparrott/orchicon/internal/speed"
 	"github.com/beardedparrott/orchicon/internal/worktree"
 )
 
@@ -111,6 +114,19 @@ type Mapper struct {
 	// ctxUsed/ctxSize are the last context-window gauge agy reported.
 	ctxUsed int64
 	ctxSize int64
+
+	// clock/clockMu are the SPEED observation for the turn currently streaming: Begin when the prompt is
+	// sent, Token on every agent message/thought chunk, Done when the turn's result is mapped.
+	//
+	// What the marks are USED FOR is narrow, and deliberately: agy declares (adapter/timing.go)
+	// TTFT observable and DECODE NOT. agy runs many internal model requests per session/prompt, does not
+	// stream tool-call arguments as chunks, and its output-token count includes them — so a chunk-span
+	// decode window would be a fabricated rate. Only the completion time and time-to-first-token ride
+	// out; the decode window is left NULL on purpose.
+	clock   speed.Clock
+	clockMu sync.Mutex
+	// now is the clock's notion of "now"; a test seam, nil means time.Now.
+	now func() time.Time
 	// turn is the 1-based count of completed turns; it is the usage fingerprint's discriminator.
 	turn int
 	// boundOnce guards the session-id bind so a replayed session_info_update re-binds once only.
@@ -362,7 +378,43 @@ func (m *Mapper) callFileEditHook(ctx context.Context, canonical, path string) {
 // input+output+cachedRead+cachedWrite), which is NOT Anthropic's semantics (where input excludes
 // cache-read AND cache-creation separately, and the sum is derived). Running agy's numbers through the
 // Anthropic transform would subtract the cache a second time and under-report the prompt.
-func (m *Mapper) recordUsage(ctx context.Context, res *acp.PromptResult) {
+// --- speed observation (one clock per turn) ---------------------------------------------
+
+// noteBegin stamps the request start: the instant the turn's prompt was handed to agy.
+func (m *Mapper) noteBegin(t time.Time) {
+	m.clockMu.Lock()
+	defer m.clockMu.Unlock()
+	m.clock.Reset()
+	m.clock.Begin(t)
+}
+
+// noteToken records one generated chunk (an agent message or thought chunk). The first one is
+// time-to-first-token for the turn.
+func (m *Mapper) noteToken() {
+	m.clockMu.Lock()
+	defer m.clockMu.Unlock()
+	m.clock.Token(m.nowOrNow())
+}
+
+// finishTiming closes the turn and returns its marks, with NoDecode set: agy's chunk spans are not an
+// honest decode window (see the clock's comment and adapter.TimingSupportFor(KindAntigravity)).
+func (m *Mapper) finishTiming() speed.Marks {
+	m.clockMu.Lock()
+	defer m.clockMu.Unlock()
+	marks := m.clock.Done(m.nowOrNow())
+	marks.NoDecode = true
+	return marks
+}
+
+// nowOrNow reads the clock's notion of now, honouring the test seam. Callers hold clockMu.
+func (m *Mapper) nowOrNow() time.Time {
+	if m.now != nil {
+		return m.now()
+	}
+	return time.Now()
+}
+
+func (m *Mapper) recordUsage(ctx context.Context, res *acp.PromptResult, timing speed.Marks) {
 	if m.deps.UsageRecorder == nil || res == nil {
 		return
 	}
@@ -428,6 +480,9 @@ func (m *Mapper) recordUsage(ctx context.Context, res *acp.PromptResult) {
 		ReasoningTokens:  u.ThoughtTokens,
 		AdapterKind:      adapter.KindAntigravity,
 		WorkflowRunID:    m.deps.Manifest.RuntimeWorkflowID,
+		// SPEED: the turn's observed instants. Only completion time and TTFT survive — NoDecode is set on
+		// the marks, so the decode window lands as NULL rather than a rate built from chunk spans.
+		Timing: timing,
 		// agy reports NO money figure (docs §8 row 8), so cost is left for the usage layer to price
 		// from the tokens. Reporting 0 here is honest; the recorder prices it.
 		//
@@ -520,6 +575,8 @@ func (m *Mapper) Handle(ctx context.Context, u acp.Update) {
 		if up.Content.Type == "text" || up.Content.Type == "" {
 			m.emitText(ctx, up.Content.Text)
 		}
+		// SPEED: an agent message chunk is agy generating. The first one is the turn's time-to-first-token.
+		m.noteToken()
 
 	case acp.AgentThoughtChunk:
 		// agy 1.5.13 never sends this (docs §3.1); a future agy might. There is no reasoning CALLBACK
@@ -528,6 +585,7 @@ func (m *Mapper) Handle(ctx context.Context, u acp.Update) {
 		if up.Content.Type == "text" || up.Content.Type == "" {
 			m.emitReasoning(up.Content.Text)
 		}
+		m.noteToken() // generated output too
 
 	case acp.UserMessageChunk:
 		// A `session/load` replay of the original prompt. Forwarding it as output would attribute the
@@ -744,8 +802,10 @@ func (m *Mapper) RecordTurn(ctx context.Context, res *acp.PromptResult) {
 	m.turnCost = 0
 	m.turnUsageOK = false
 	m.mu.Unlock()
+	// The turn's speed closes HERE, once its stream has settled, and rides out with its tokens.
+	marks := m.finishTiming()
 	if res != nil {
-		m.recordUsage(ctx, res)
+		m.recordUsage(ctx, res, marks)
 	}
 	m.cbs.OnHealth(ctx, m.execID, domain.HealthHealthy)
 }

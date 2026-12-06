@@ -49,7 +49,7 @@ func TestV1PromptsGoToTheRouteThatStartsTheTurn(t *testing.T) {
 func TestV1CarriesTheModelInThePromptBody(t *testing.T) {
 	sh, _ := apiShapeForVersion("1.19.5")
 	if sh.setModelPath != nil {
-		t.Errorf("1.x resolves to a shape that sets the model on the session — prompt_async carries the model "+
+		t.Errorf("1.x resolves to a shape that sets the model on the session — prompt_async carries the model " +
 			"in its own body, and the session route belongs to the 2.x wire")
 	}
 	if sh.modelFieldName != "modelID" {

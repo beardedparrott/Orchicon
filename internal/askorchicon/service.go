@@ -56,6 +56,8 @@ type Service struct {
 	// usageRecorder captures Ask session LLM usage via the canonical aigateway dual-write (Postgres +
 	// OTel), mirroring worker executions.
 	usageRecorder usageRecorder
+	// now is the service's notion of "now"; a test seam, nil means time.Now.
+	now func() time.Time
 	// turns is the in-flight turn registry (one turn per conversation):
 	// the one-turn gate + the Stop path's deterministic collector cancel.
 	turns *turnRegistry

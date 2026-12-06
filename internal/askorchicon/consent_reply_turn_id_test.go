@@ -120,7 +120,7 @@ func TestAPromotedAskAnswerReturnsTheNewTurnsAssistantMessageID(t *testing.T) {
 			"/ short-reply-never symptom")
 	}
 	if got == msgID {
-		t.Fatalf("the reply reused the ASKING message's id (%s) instead of the new turn's — a client " +
+		t.Fatalf("the reply reused the ASKING message's id (%s) instead of the new turn's — a client "+
 			"would re-attach to a turn that is already finished", got)
 	}
 

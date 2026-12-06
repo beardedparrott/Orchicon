@@ -20,6 +20,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/adapter"
 	"github.com/beardedparrott/orchicon/internal/db"
 	"github.com/beardedparrott/orchicon/internal/scheduler"
+	"github.com/beardedparrott/orchicon/internal/speed"
 	"github.com/beardedparrott/orchicon/internal/tenant"
 )
 
@@ -907,8 +908,17 @@ func (b *NativeBridge) dispatchTurnMessage(ctx context.Context, conversationID, 
 	// The turn context is derived from the request ctx so AbortConversationSession can cancel it
 	// mid-flight (D7) — including the provider HTTP calls on every tool round.
 	turnCtx, cancel := context.WithCancel(ctx)
+	// SPEED: the clock for the CURRENT provider round. One Ask turn is several model calls (one per tool
+	// round), and the usage rows are emitted per round, so the clock is cut over at every round boundary:
+	// a row's timings must describe the request that produced it, not the whole turn.
+	//
+	// No lock is needed — startRound, drainOneRound and the usage sink all run on this drain goroutine.
+	var clk speed.Clock
 	// Start the stream SYNCHRONOUSLY so a pre-stream failure surfaces as a send-accept failure (the
 	// collector fails the turn) rather than a dropped first delta (D4).
+	// The request clock starts BEFORE the call, so connection setup and prefill are inside the
+	// measurement rather than excluded by starting at the first delta.
+	clk.Begin(time.Now())
 	stream, err := b.startTurnWithContextRecovery(turnCtx, prov, &req, sessionID)
 	if err != nil {
 		cancel()
@@ -935,7 +945,10 @@ func (b *NativeBridge) dispatchTurnMessage(ctx context.Context, conversationID, 
 	bus.adopt()
 	b.mu.Unlock()
 
-	go b.drainChatTurn(turnCtx, prov, bus, stream, req, conversationID, sessionID, token, history, b.askUsageSink(prov, tenantID, conversationID, sessionID, modelRef, providerID, model))
+	// The clock HANDS OVER to the drain goroutine: the first stream above was already opened, so its
+	// start belongs to the first round's timings rather than being re-stamped by the drain. The `go`
+	// statement is the happens-before edge, and from here only the drain goroutine touches it.
+	go b.drainChatTurn(turnCtx, prov, bus, stream, req, conversationID, sessionID, token, history, b.askUsageSink(prov, tenantID, conversationID, sessionID, modelRef, providerID, model), &clk)
 
 	// Return nil (accepted) BEFORE the drain goroutine emits, so the
 	// collector observes every event with sent == true (D4).
@@ -944,7 +957,7 @@ func (b *NativeBridge) dispatchTurnMessage(ctx context.Context, conversationID, 
 
 // drainChatTurn reads the provider's TurnStream(s) and maps events onto the SessionBus vocabulary
 // (D3): TextDelta → delta(text) + accumulate into the part buffer.
-func (b *NativeBridge) drainChatTurn(ctx context.Context, prov Provider, bus *chatBus, stream TurnStream, req TurnRequest, conversationID, sessionID string, token uint64, history []Message, usageSink func(context.Context, Usage)) {
+func (b *NativeBridge) drainChatTurn(ctx context.Context, prov Provider, bus *chatBus, stream TurnStream, req TurnRequest, conversationID, sessionID string, token uint64, history []Message, usageSink func(context.Context, Usage), clk *speed.Clock) {
 	defer bus.release()
 	defer func() {
 		// THE TURN IS OVER, so it can no longer drain a note that arrived in the last microseconds.
@@ -1004,6 +1017,9 @@ func (b *NativeBridge) drainChatTurn(ctx context.Context, prov Provider, bus *ch
 	// when the turn must end (the failure has already been reported and committed).
 	startRound := func() (TurnStream, bool) {
 		req.Messages = append([]Message(nil), working...)
+		// A NEW provider round: cut the clock over so this round's timings are its own, not the turn's.
+		clk.Reset()
+		clk.Begin(time.Now())
 		next, err := prov.StreamTurn(ctx, req)
 		if err != nil {
 			// COMMIT WHAT THE TURN ALREADY PRODUCED BEFORE LEAVING.
@@ -1019,7 +1035,7 @@ func (b *NativeBridge) drainChatTurn(ctx context.Context, prov Provider, bus *ch
 	}
 
 	for round := 0; ; round++ {
-		roundDone, calls, usage, aborted := b.drainOneRound(ctx, bus, stream, &roundReply, &reasoning, &roundReasoning)
+		roundDone, calls, usage, aborted := b.drainOneRound(ctx, bus, stream, &roundReply, &reasoning, &roundReasoning, clk)
 		// Report the round's REAL usage (never estimated).
 		if usageSink != nil {
 			usageSink(ctx, usage)
@@ -1091,7 +1107,10 @@ func (b *NativeBridge) drainChatTurn(ctx context.Context, prov Provider, bus *ch
 
 // drainOneRound consumes one provider stream until its Finish event (or an error/early end),
 // live-emitting deltas onto the bus and accumulating the reply text.
-func (b *NativeBridge) drainOneRound(ctx context.Context, bus *chatBus, stream TurnStream, reply, reasoning, roundReasoning *strings.Builder) (roundDone bool, calls []ToolCall, usage Usage, aborted bool) {
+//
+// `clk` receives the instants observed for this round (its start is already stamped by the caller) so
+// the returned Usage carries the round's speed as well as its tokens.
+func (b *NativeBridge) drainOneRound(ctx context.Context, bus *chatBus, stream TurnStream, reply, reasoning, roundReasoning *strings.Builder, clk *speed.Clock) (roundDone bool, calls []ToolCall, usage Usage, aborted bool) {
 	for {
 		evt, ok, err := stream.Next(ctx)
 		if err != nil {
@@ -1108,10 +1127,14 @@ func (b *NativeBridge) drainOneRound(ctx context.Context, bus *chatBus, stream T
 		case TextDelta:
 			reply.WriteString(e.Text)
 			bus.emit(scheduler.SessionEvent{Kind: "delta", Type: "text", Text: e.Text})
+			clk.Token(b.clockNow()) // generated output: the first one is time-to-first-token
 		case ReasoningDelta:
 			reasoning.WriteString(e.Text)
 			roundReasoning.WriteString(e.Text)
 			bus.emit(scheduler.SessionEvent{Kind: "delta", Type: "reasoning", Text: e.Text, IsReasoning: true})
+			// Reasoning is generated output too, so a model that thinks before speaking is not reported as
+			// having taken its whole prefill to say the first visible word.
+			clk.Token(b.clockNow())
 		case ToolCall:
 			// The call id travels with the start so a tool_result carrying the SAME id can
 			// pair with it (see askorchicon's closeToolID); an empty id leaves the call
@@ -1123,11 +1146,15 @@ func (b *NativeBridge) drainOneRound(ctx context.Context, bus *chatBus, stream T
 				ToolCallID: e.ToolCallID,
 			})
 			calls = append(calls, e)
+			clk.Token(b.clockNow()) // a tool call issued is generated output
 		case StreamError:
 			bus.emit(scheduler.SessionEvent{Kind: "error", Type: "error", Text: e.Err.Error()})
 			return false, nil, Usage{}, false
 		case Finish:
-			// The round's REAL provider usage rides the Finish event.
+			// The round's REAL provider usage rides the Finish event — and the round's timing rides with it,
+			// stamped at the instant the stream ended. A round that streamed nothing keeps a zero FirstToken,
+			// which the mapper stores as NULL rather than a fabricated zero.
+			e.Usage.Timing = clk.Done(b.clockNow())
 			return true, calls, e.Usage, false
 		}
 	}
@@ -1165,6 +1192,9 @@ func (b *NativeBridge) askUsageSink(prov Provider, tenantID, conversationID, ses
 			CostUSD:          u.CostUSD,
 			AdapterKind:      adapter.AdapterKind(modelRef),
 			SessionID:        conversationID,
+			// SPEED: the instants the round's streaming loop observed. Through the single mapper (the one
+			// every other producer uses) these become the row's nullable duration/ttft/decode columns.
+			Timing: u.Timing,
 		})
 	}
 }

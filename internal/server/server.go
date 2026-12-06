@@ -482,33 +482,13 @@ func New(cfg config.Config, log *slog.Logger, logWriter *logging.RotatingWriter)
 		deps.AskService.SetScopeResolver(mcpsettings.NewResolver(pool))
 		deps.AskService.SetSecretKEK(secretsKEK)
 	}
+	// ONE MAPPER FOR EVERY PRODUCER. This closure used to carry its own hand-written copy of the
+	// UsageRecord→UsageInput field list, and it had already drifted from the one the worker adapter's
+	// usageRecorderFn uses. Both now call the same function, so every adapter's rows get the same
+	// attribution AND the same speed timings — a producer cannot quietly ship NULL speed columns while
+	// its neighbour's rows carry them, with nothing in the schema to explain the difference.
 	nativeBridge.SetUsageRecorder(func(ctx context.Context, in scheduler.UsageRecord) error {
-		_, err := usageRecorder.Record(ctx, aigateway.UsageInput{
-			TenantID:         in.TenantID,
-			ProjectID:        in.ProjectID,
-			TaskID:           in.TaskID,
-			ExecutionID:      in.ExecutionID,
-			WorkerID:         in.WorkerID,
-			Provider:         in.Provider,
-			Model:            in.Model,
-			PromptTokens:     in.PromptTokens,
-			CacheReadTokens:  in.CacheReadTokens,
-			CacheWriteTokens: in.CacheWriteTokens,
-			CompletionTokens: in.CompletionTokens,
-			ReasoningTokens:  in.ReasoningTokens,
-			CostUSD:          in.CostUSD,
-			// AdapterKind/SessionID are carried through so ONE callback serves both shapes: a worker execution
-			// self-describes with its adapter kind and an empty SessionID, while an Ask turn carries the
-			// conversation id in SessionID. Dropping SessionID here orphans every non-native Ask usage row
-			// (its session_id persists as "") so GetUsage({SessionId}) never sees those turns.
-			AdapterKind:   in.AdapterKind,
-			SessionID:     in.SessionID,
-			CorrelationID: in.CorrelationID,
-			TraceID:       in.TraceID,
-			WorkflowRunID: in.WorkflowRunID,
-			Billing:       in.Billing,
-			ContextTokens: in.ContextTokens,
-		})
+		_, err := usageRecorder.Record(ctx, usageInputFromRecord(in))
 		return err
 	})
 	// Session-terminal prefix-cache telemetry (D3: the native bridge drains the

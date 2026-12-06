@@ -60,6 +60,16 @@ type UsageInput struct {
 	// ContextTokens is the adapter-reported context-window occupancy for this sample (0 = not
 	// reported). Persisted verbatim; see db.UsageRecordRow.ContextTokens.
 	ContextTokens int64
+	// DurationMs, TTFTMs and DecodeMs are the SPEED of this sample, in milliseconds (request start→last
+	// token, request start→first token, and the decode window with tool-execution gaps excluded).
+	//
+	// POINTER, AND nil IS THE ANSWER: nil means the adapter could not observe that window (declared per
+	// kind in internal/adapter/timing.go), which is a different claim from 0 ms. Nobody sets these by
+	// hand — the single mapper UsageInputFromRecord derives them from a scheduler.UsageRecord's
+	// speed.Marks — so an adapter cannot accidentally report a duration in its own unit or window.
+	DurationMs *int64
+	TTFTMs     *int64
+	DecodeMs   *int64
 }
 
 // Record performs the dual-write: inserts a usage_records row in Postgres (in its own transaction —
@@ -89,6 +99,11 @@ func (u *UsageRecorder) Record(ctx context.Context, in UsageInput) (db.UsageReco
 		WorkflowRunID:    in.WorkflowRunID,
 		Billing:          in.Billing,
 		ContextTokens:    in.ContextTokens,
+		// Speed: pointers are copied as-is, so an unmeasured window stays SQL NULL on its way into the
+		// table instead of becoming a zero that reads as "instant".
+		DurationMs: in.DurationMs,
+		TTFTMs:     in.TTFTMs,
+		DecodeMs:   in.DecodeMs,
 	}
 
 	// Cost authority: if a pricing resolver is wired, the catalog price is authoritative — even when it

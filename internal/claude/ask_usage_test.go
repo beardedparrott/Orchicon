@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/beardedparrott/orchicon/internal/scheduler"
+	"github.com/beardedparrott/orchicon/internal/speed"
 )
 
 type usageSink struct {
@@ -123,11 +124,11 @@ func TestAskNoUsageRecordsNothing(t *testing.T) {
 }
 
 func TestAskUsageRecordStripsModelPrefix(t *testing.T) {
-	r, ok := askUsageRecord("t", "p", "c", "claude/anthropic/claude-opus-4", Usage{InputTokens: 1}, 0, 0)
+	r, ok := askUsageRecord("t", "p", "c", "claude/anthropic/claude-opus-4", Usage{InputTokens: 1}, 0, 0, speed.Marks{})
 	if !ok || r.Model != "claude-opus-4" {
 		t.Errorf("record = %+v ok=%v", r, ok)
 	}
-	if _, ok := askUsageRecord("t", "p", "c", "m", Usage{}, 0, 0); ok {
+	if _, ok := askUsageRecord("t", "p", "c", "m", Usage{}, 0, 0, speed.Marks{}); ok {
 		t.Error("an all-zero turn must not produce a row")
 	}
 }

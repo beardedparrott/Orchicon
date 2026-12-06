@@ -123,7 +123,7 @@ func TestListModelsMissingBinarySaysToInstall(t *testing.T) {
 		t.Errorf("error %v does not match ErrModelListNotInstalled, so the providers tier cannot say 'install it'", err)
 	}
 	if errors.Is(err, ErrModelListAuthRequired) {
-		t.Errorf("a missing binary also matched ErrModelListAuthRequired — the client would tell the operator "+
+		t.Errorf("a missing binary also matched ErrModelListAuthRequired — the client would tell the operator " +
 			"to sign in to a CLI that is not installed")
 	}
 	if got := err.Error(); got != adapter.AntigravityNotInstalledMessage {

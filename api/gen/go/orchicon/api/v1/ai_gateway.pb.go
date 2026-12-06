@@ -120,8 +120,20 @@ type UsageEvent struct {
 	CacheReadTokens  int64                  `protobuf:"varint,15,opt,name=cache_read_tokens,json=cacheReadTokens,proto3" json:"cache_read_tokens,omitempty"`
 	CacheWriteTokens int64                  `protobuf:"varint,16,opt,name=cache_write_tokens,json=cacheWriteTokens,proto3" json:"cache_write_tokens,omitempty"`
 	ReasoningTokens  int64                  `protobuf:"varint,17,opt,name=reasoning_tokens,json=reasoningTokens,proto3" json:"reasoning_tokens,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// SPEED of this sample, in milliseconds. All three are optional: UNSET MEANS NOT MEASURED, never 0.
+	// Clients must render "—" for an unset field rather than a zero, because a zero would claim the
+	// model answered instantly when in fact the adapter could not observe that window (each adapter kind
+	// declares what it can see in internal/adapter/timing.go).
+	//
+	//	duration_ms — request start to last token;
+	//	ttft_ms     — request start to FIRST generated token (time to first token);
+	//	decode_ms   — the decode window, with tool-execution gaps excluded (so a turn that waits on a
+	//	              shell command is not reported as decoding for that whole time).
+	DurationMs    *int64 `protobuf:"varint,18,opt,name=duration_ms,json=durationMs,proto3,oneof" json:"duration_ms,omitempty"`
+	TtftMs        *int64 `protobuf:"varint,19,opt,name=ttft_ms,json=ttftMs,proto3,oneof" json:"ttft_ms,omitempty"`
+	DecodeMs      *int64 `protobuf:"varint,20,opt,name=decode_ms,json=decodeMs,proto3,oneof" json:"decode_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *UsageEvent) Reset() {
@@ -273,6 +285,27 @@ func (x *UsageEvent) GetReasoningTokens() int64 {
 	return 0
 }
 
+func (x *UsageEvent) GetDurationMs() int64 {
+	if x != nil && x.DurationMs != nil {
+		return *x.DurationMs
+	}
+	return 0
+}
+
+func (x *UsageEvent) GetTtftMs() int64 {
+	if x != nil && x.TtftMs != nil {
+		return *x.TtftMs
+	}
+	return 0
+}
+
+func (x *UsageEvent) GetDecodeMs() int64 {
+	if x != nil && x.DecodeMs != nil {
+		return *x.DecodeMs
+	}
+	return 0
+}
+
 // AIProvider is a configured LLM provider known to the gateway.
 type AIProvider struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -396,6 +429,17 @@ type UsageRecord struct {
 	// behind one usage row (agy) records the turn's CUMULATIVE spend in those
 	// columns, which can exceed the window many times over.
 	ContextTokens int64 `protobuf:"varint,22,opt,name=context_tokens,json=contextTokens,proto3" json:"context_tokens,omitempty"`
+	// SPEED of this sample, in milliseconds. Mirrors UsageEvent.duration_ms/ttft_ms/decode_ms and the
+	// usage_records columns of the same name (migration 20261204000000_usage_timing.sql).
+	//
+	// OPTIONAL, AND THE PRESENCE IS THE POINT: unset means NOT MEASURED, which is a different claim from
+	// 0 ms. A worker whose adapter cannot observe a first token leaves ttft_ms unset; a client that read
+	// that as 0 would show "first token in 0ms". Derive tokens/second from these and the token columns
+	// with ONE function (internal/speed.Compute) rather than per-client arithmetic — the rates are
+	// deliberately not stored, so the durations stay the single source of truth.
+	DurationMs    *int64 `protobuf:"varint,23,opt,name=duration_ms,json=durationMs,proto3,oneof" json:"duration_ms,omitempty"` // request start → last token
+	TtftMs        *int64 `protobuf:"varint,24,opt,name=ttft_ms,json=ttftMs,proto3,oneof" json:"ttft_ms,omitempty"`             // request start → first generated token
+	DecodeMs      *int64 `protobuf:"varint,25,opt,name=decode_ms,json=decodeMs,proto3,oneof" json:"decode_ms,omitempty"`       // first → last generated token, tool gaps excluded
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -580,6 +624,27 @@ func (x *UsageRecord) GetBilling() string {
 func (x *UsageRecord) GetContextTokens() int64 {
 	if x != nil {
 		return x.ContextTokens
+	}
+	return 0
+}
+
+func (x *UsageRecord) GetDurationMs() int64 {
+	if x != nil && x.DurationMs != nil {
+		return *x.DurationMs
+	}
+	return 0
+}
+
+func (x *UsageRecord) GetTtftMs() int64 {
+	if x != nil && x.TtftMs != nil {
+		return *x.TtftMs
+	}
+	return 0
+}
+
+func (x *UsageRecord) GetDecodeMs() int64 {
+	if x != nil && x.DecodeMs != nil {
+		return *x.DecodeMs
 	}
 	return 0
 }
@@ -1233,7 +1298,7 @@ var File_orchicon_api_v1_ai_gateway_proto protoreflect.FileDescriptor
 
 const file_orchicon_api_v1_ai_gateway_proto_rawDesc = "" +
 	"\n" +
-	" orchicon/api/v1/ai_gateway.proto\x12\x0forchicon.api.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xdc\x04\n" +
+	" orchicon/api/v1/ai_gateway.proto\x12\x0forchicon.api.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xec\x05\n" +
 	"\n" +
 	"UsageEvent\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
@@ -1255,14 +1320,23 @@ const file_orchicon_api_v1_ai_gateway_proto_rawDesc = "" +
 	"\x0ecorrelation_id\x18\x0e \x01(\tR\rcorrelationId\x12*\n" +
 	"\x11cache_read_tokens\x18\x0f \x01(\x03R\x0fcacheReadTokens\x12,\n" +
 	"\x12cache_write_tokens\x18\x10 \x01(\x03R\x10cacheWriteTokens\x12)\n" +
-	"\x10reasoning_tokens\x18\x11 \x01(\x03R\x0freasoningTokens\"z\n" +
+	"\x10reasoning_tokens\x18\x11 \x01(\x03R\x0freasoningTokens\x12$\n" +
+	"\vduration_ms\x18\x12 \x01(\x03H\x00R\n" +
+	"durationMs\x88\x01\x01\x12\x1c\n" +
+	"\attft_ms\x18\x13 \x01(\x03H\x01R\x06ttftMs\x88\x01\x01\x12 \n" +
+	"\tdecode_ms\x18\x14 \x01(\x03H\x02R\bdecodeMs\x88\x01\x01B\x0e\n" +
+	"\f_duration_msB\n" +
+	"\n" +
+	"\b_ttft_msB\f\n" +
+	"\n" +
+	"_decode_ms\"z\n" +
 	"\n" +
 	"AIProvider\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
 	"\aenabled\x18\x03 \x01(\bR\aenabled\x12\x16\n" +
 	"\x06models\x18\x04 \x03(\tR\x06models\x12\x16\n" +
-	"\x06custom\x18\x05 \x01(\bR\x06custom\"\xfd\x05\n" +
+	"\x06custom\x18\x05 \x01(\bR\x06custom\"\x8d\a\n" +
 	"\vUsageRecord\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x1d\n" +
@@ -1291,7 +1365,16 @@ const file_orchicon_api_v1_ai_gateway_proto_rawDesc = "" +
 	"\n" +
 	"session_id\x18\x14 \x01(\tR\tsessionId\x12\x18\n" +
 	"\abilling\x18\x15 \x01(\tR\abilling\x12%\n" +
-	"\x0econtext_tokens\x18\x16 \x01(\x03R\rcontextTokens\"\x87\x06\n" +
+	"\x0econtext_tokens\x18\x16 \x01(\x03R\rcontextTokens\x12$\n" +
+	"\vduration_ms\x18\x17 \x01(\x03H\x00R\n" +
+	"durationMs\x88\x01\x01\x12\x1c\n" +
+	"\attft_ms\x18\x18 \x01(\x03H\x01R\x06ttftMs\x88\x01\x01\x12 \n" +
+	"\tdecode_ms\x18\x19 \x01(\x03H\x02R\bdecodeMs\x88\x01\x01B\x0e\n" +
+	"\f_duration_msB\n" +
+	"\n" +
+	"\b_ttft_msB\f\n" +
+	"\n" +
+	"_decode_ms\"\x87\x06\n" +
 	"\vCostSummary\x12\x19\n" +
 	"\bgroup_by\x18\x01 \x01(\tR\agroupBy\x12\x1b\n" +
 	"\tgroup_key\x18\x02 \x01(\tR\bgroupKey\x12\x1d\n" +
@@ -1422,6 +1505,8 @@ func file_orchicon_api_v1_ai_gateway_proto_init() {
 	if File_orchicon_api_v1_ai_gateway_proto != nil {
 		return
 	}
+	file_orchicon_api_v1_ai_gateway_proto_msgTypes[0].OneofWrappers = []any{}
+	file_orchicon_api_v1_ai_gateway_proto_msgTypes[2].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
