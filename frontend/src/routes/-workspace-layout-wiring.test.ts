@@ -140,7 +140,10 @@ describe("panes are placed by CSS order and separated by a real handle", () => {
 
   it("reorders by dropping a pane onto another pane's header", () => {
     expect(ask).toContain(
-      `onDropPane: (dragged: PaneId) => workspaceDispatch({ type: "reorder", id: dragged, toIndex: i })`,
+      `onDropPane: (dragged: PaneId) => {`,
+    );
+    expect(ask).toContain(
+      `workspaceDispatch({ type: "reorder", id: dragged, toIndex: i })`,
     );
   });
 });

@@ -1,4 +1,4 @@
-import { FolderTree, GitCompare, History, MessageSquare, Palette } from "lucide-react";
+import { FolderTree, GitCompare, History, MessageSquare, Palette, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
 import { PANE_IDS, PANE_LABELS, type PaneId, type WorkspaceLayout } from "./workspaceLayout";
@@ -38,9 +38,39 @@ export interface ActivityBarProps {
   onToggle: (id: PaneId) => void;
   /** Narrow mode: a click SELECTS the pane (and opens it if it was closed). */
   onSelect: (id: PaneId) => void;
+  /** Optional hide/show toggle for the ActivityBar itself on wide screens. */
+  collapsed?: boolean;
+  onCollapsedChange?: (collapsed: boolean) => void;
 }
 
-export function ActivityBar({ layout, narrow, onToggle, onSelect }: ActivityBarProps) {
+export function ActivityBar({
+  layout,
+  narrow,
+  onToggle,
+  onSelect,
+  collapsed = false,
+  onCollapsedChange,
+}: ActivityBarProps) {
+  if (!narrow && collapsed) {
+    return (
+      <div
+        data-testid="activity-bar-collapsed"
+        className="flex shrink-0 flex-col items-center border-r border-border bg-background/95 py-2 px-1"
+      >
+        <button
+          type="button"
+          aria-label="Show sidebar"
+          title="Show sidebar"
+          data-testid="activity-bar-expand"
+          onClick={() => onCollapsedChange?.(false)}
+          className="rounded-md p-1.5 text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+        >
+          <PanelLeftOpen className="size-4" aria-hidden />
+        </button>
+      </div>
+    );
+  }
+
   return (
     <nav
       aria-label="Workspace panes"
@@ -50,10 +80,10 @@ export function ActivityBar({ layout, narrow, onToggle, onSelect }: ActivityBarP
       data-orientation={narrow ? "horizontal" : "vertical"}
       {...(narrow ? { role: "tablist" } : {})}
       className={cn(
-        "shrink-0 border-border bg-sidebar",
+        "shrink-0 border-border bg-background/95 backdrop-blur-sm",
         narrow
           ? "flex w-full flex-row items-stretch overflow-x-auto border-b"
-          : "flex w-14 flex-col items-stretch gap-1 border-r py-2",
+          : "flex w-[76px] flex-col items-stretch gap-1 border-r py-2",
       )}
     >
       {PANE_IDS.map((id) => {
@@ -82,11 +112,23 @@ export function ActivityBar({ layout, narrow, onToggle, onSelect }: ActivityBarP
                   : "text-muted-foreground hover:bg-accent/40 hover:text-foreground",
             )}
           >
-            <Icon className="size-4" aria-hidden />
-            <span className="leading-tight">{label}</span>
+            <Icon className="size-4 shrink-0" aria-hidden />
+            <span className="w-full truncate text-center leading-tight">{label}</span>
           </button>
         );
       })}
+      {!narrow && onCollapsedChange && (
+        <button
+          type="button"
+          aria-label="Hide sidebar"
+          title="Hide sidebar"
+          data-testid="activity-bar-collapse"
+          onClick={() => onCollapsedChange(true)}
+          className="mt-auto mx-1 flex items-center justify-center rounded-md py-1.5 text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+        >
+          <PanelLeftClose className="size-4" aria-hidden />
+        </button>
+      )}
     </nav>
   );
 }

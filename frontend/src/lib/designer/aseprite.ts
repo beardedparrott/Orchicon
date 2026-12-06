@@ -120,7 +120,20 @@ export interface AsepriteFile {
 export function readHeader(bytes: Uint8Array): AsepriteHeader {
   if (bytes.length < HEADER_SIZE) throw new Error("not an .aseprite file (too short)");
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  // The magic is a uint32 whose low half is 0xA5E0 and whose high half is 0.
+  // Real Aseprite 1.3 files store DWORD file_size at 0..3 and WORD magic 0xA5E0 at 4..5.
+  if (view.getUint16(4, true) === MAGIC) {
+    const frames = view.getUint16(6, true);
+    const width = view.getUint16(8, true);
+    const height = view.getUint16(10, true);
+    const depth = view.getUint16(12, true);
+    const flags = view.getUint32(14, true);
+    if (width === 0 || height === 0) {
+      throw new Error("not an .aseprite file (zero dimensions)");
+    }
+    if (frames === 0) throw new Error("not an .aseprite file (no frames)");
+    return { frames, width, height, depth, flags };
+  }
+  // Synthetic fixture layout (magic at 0..3).
   const low = view.getUint16(0, true);
   const high = view.getUint16(2, true);
   if (low !== MAGIC || high !== 0) {
@@ -409,6 +422,196 @@ export async function decodeCelPixels(
   return { width, height, rgba };
 }
 
+const REAL_FRAME_MAGIC = 0xf1fa;
+const REAL_PALETTE_CHUNK = 0x2019;
+
+async function decodeRawOrCompressedPixels(
+  rawOrZlib: Uint8Array,
+  compressed: boolean,
+  width: number,
+  height: number,
+  depth: number,
+  palette: Array<[number, number, number, number]>,
+): Promise<Uint8Array | null> {
+  if (width <= 0 || height <= 0) return null;
+  let raw = rawOrZlib;
+  if (compressed) {
+    try {
+      raw = await inflate(rawOrZlib);
+    } catch {
+      return null;
+    }
+  }
+  const rgba = new Uint8Array(width * height * 4);
+  if (depth === 32) {
+    for (let i = 0; i < width * height; i += 1) {
+      const from = i * 4;
+      if (from + 4 > raw.length) break;
+      rgba[from] = raw[from]!;
+      rgba[from + 1] = raw[from + 1]!;
+      rgba[from + 2] = raw[from + 2]!;
+      rgba[from + 3] = raw[from + 3]!;
+    }
+  } else if (depth === 16) {
+    // 16bpp grayscale+alpha in Aseprite (gray, alpha)
+    for (let i = 0; i < width * height; i += 1) {
+      const from = i * 2;
+      if (from + 2 > raw.length) break;
+      const g = raw[from]!;
+      const a = raw[from + 1]!;
+      const to = i * 4;
+      rgba[to] = g;
+      rgba[to + 1] = g;
+      rgba[to + 2] = g;
+      rgba[to + 3] = a;
+    }
+  } else if (depth === 8) {
+    for (let i = 0; i < width * height; i += 1) {
+      if (i >= raw.length) break;
+      const entry = palette[raw[i]!];
+      const to = i * 4;
+      if (entry) {
+        rgba[to] = entry[0];
+        rgba[to + 1] = entry[1];
+        rgba[to + 2] = entry[2];
+        rgba[to + 3] = entry[3];
+      }
+    }
+  } else {
+    return null;
+  }
+  return rgba;
+}
+
+/**
+ * parseRealAseprite13 — parses standard Aseprite 1.3 files (magic 0xA5E0 at offset 4,
+ * 16-byte 0xF1FA frame headers, 6-byte chunk headers, 0x2019 palette, 0x2004 layers,
+ * and 0x2005 cels of type 0 raw / 1 linked / 2 zlib-compressed).
+ */
+async function parseRealAseprite13(bytes: Uint8Array, header: AsepriteHeader): Promise<AsepriteFile> {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let palette: Array<[number, number, number, number]> = [];
+  const layers: AsepriteLayer[] = [];
+  const frames: AsepriteFrame[] = [];
+  const cels: AsepriteCel[] = [];
+
+  let at = HEADER_SIZE;
+  for (let frameIndex = 0; frameIndex < header.frames && at + 16 <= bytes.length; frameIndex += 1) {
+    const frameBytes = view.getUint32(at, true);
+    const frameMagic = view.getUint16(at + 4, true);
+    if (frameMagic !== REAL_FRAME_MAGIC || frameBytes < 16) break;
+    const oldChunks = view.getUint16(at + 6, true);
+    const durationMs = view.getUint16(at + 8, true);
+    const newChunks = view.getUint32(at + 12, true);
+    const chunkCount = newChunks !== 0 ? newChunks : oldChunks === 0xffff ? 0 : oldChunks;
+    frames.push({ durationMs: durationMs > 0 ? durationMs : 100 });
+
+    const frameEnd = Math.min(bytes.length, at + frameBytes);
+    let cAt = at + 16;
+    for (let c = 0; c < chunkCount && cAt + 6 <= frameEnd; c += 1) {
+      const cSize = view.getUint32(cAt, true);
+      const cType = view.getUint16(cAt + 4, true);
+      if (cSize < 6 || cAt + cSize > frameEnd) break;
+      const cData = bytes.subarray(cAt + 6, cAt + cSize);
+      const cView = new DataView(cData.buffer, cData.byteOffset, cData.byteLength);
+
+      if (cType === REAL_PALETTE_CHUNK && cData.length >= 20) {
+        const total = cView.getUint32(0, true);
+        const first = cView.getUint32(4, true);
+        const last = cView.getUint32(8, true);
+        if (palette.length < total) {
+          palette = [...palette, ...Array.from({ length: total - palette.length }, () => [0, 0, 0, 0] as [number, number, number, number])];
+        }
+        let pAt = 20;
+        for (let idx = first; idx <= last && pAt + 6 <= cData.length; idx += 1) {
+          const entryFlags = cView.getUint16(pAt, true);
+          palette[idx] = [cData[pAt + 2]!, cData[pAt + 3]!, cData[pAt + 4]!, cData[pAt + 5]!];
+          pAt += 6;
+          if ((entryFlags & 1) !== 0 && pAt + 2 <= cData.length) {
+            const nameLen = cView.getUint16(pAt, true);
+            pAt += 2 + nameLen;
+          }
+        }
+      } else if (cType === CHUNK.oldPalette && palette.length === 0 && cData.length >= 2) {
+        const packets = cView.getUint16(0, true);
+        let pAt = 2;
+        let idx = 0;
+        for (let pk = 0; pk < packets && pAt + 2 <= cData.length; pk += 1) {
+          idx += cData[pAt]!;
+          const cnt = cData[pAt + 1]! === 0 ? 256 : cData[pAt + 1]!;
+          pAt += 2;
+          for (let j = 0; j < cnt && pAt + 3 <= cData.length; j += 1) {
+            palette[idx] = [cData[pAt]!, cData[pAt + 1]!, cData[pAt + 2]!, 255];
+            idx += 1;
+            pAt += 3;
+          }
+        }
+      } else if (cType === CHUNK.newLayer && cData.length >= 18) {
+        const layerFlags = cView.getUint16(0, true);
+        const type = cView.getUint16(2, true);
+        const blendMode = cView.getUint16(10, true);
+        const opacity = cData[12]!;
+        const nameLen = cView.getUint16(16, true);
+        const name =
+          18 + nameLen <= cData.length
+            ? new TextDecoder().decode(cData.subarray(18, 18 + nameLen))
+            : "";
+        layers.push({
+          id: layers.length,
+          name: name || (type === 1 ? "Group" : "Layer"),
+          type,
+          opacity,
+          visible: (layerFlags & 1) !== 0,
+          blendMode,
+        });
+      } else if (cType === CHUNK.newCel && cData.length >= 16) {
+        const layerIndex = cView.getUint16(0, true);
+        const x = cView.getInt16(2, true);
+        const y = cView.getInt16(4, true);
+        const opacity = cData[6]!;
+        const celType = cView.getUint16(7, true);
+        if (celType === 1 && cData.length >= 18) {
+          // Linked cel: copy pixels from an earlier frame on the same layer.
+          const linkedFrame = cView.getUint16(16, true);
+          const src = cels.find((prev) => prev.layerIndex === layerIndex && prev.frameIndex === linkedFrame);
+          if (src) {
+            cels.push({ ...src, frameIndex, x, y, opacity });
+          }
+        } else if ((celType === 0 || celType === 2) && cData.length >= 20) {
+          const width = cView.getUint16(16, true);
+          const height = cView.getUint16(18, true);
+          const rgba = await decodeRawOrCompressedPixels(
+            cData.subarray(20),
+            celType === 2,
+            width,
+            height,
+            header.depth,
+            palette,
+          );
+          cels.push({
+            layerIndex,
+            frameIndex,
+            x,
+            y,
+            width,
+            height,
+            opacity,
+            type: celType,
+            rgba,
+          });
+        }
+      }
+      cAt += cSize;
+    }
+    at += frameBytes;
+  }
+
+  if (layers.length === 0) {
+    throw new Error("not an .aseprite file (no layers found)");
+  }
+  return { header, palette, layers, frames, cels };
+}
+
 /**
  * parseAseprite — a `.aseprite` file into its layers, frames and cels.
  *
@@ -417,6 +620,10 @@ export async function decodeCelPixels(
  */
 export async function parseAseprite(bytes: Uint8Array): Promise<AsepriteFile> {
   const header = readHeader(bytes);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint16(4, true) === MAGIC) {
+    return parseRealAseprite13(bytes, header);
+  }
   const chunks = walkChunks(bytes);
 
   let palette: Array<[number, number, number, number]> = [];
@@ -548,7 +755,10 @@ function hex(n: number): string {
 export function looksLikeAseprite(bytes: Uint8Array): boolean {
   if (bytes.length < HEADER_SIZE) return false;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  return view.getUint16(0, true) === MAGIC && view.getUint16(2, true) === 0;
+  return (
+    view.getUint16(4, true) === MAGIC ||
+    (view.getUint16(0, true) === MAGIC && view.getUint16(2, true) === 0)
+  );
 }
 
 export { normaliseDuration };

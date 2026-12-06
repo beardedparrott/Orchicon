@@ -79,6 +79,7 @@ export function DesignerCanvas({
 
   const [textDraft, setTextDraft] = useState<string | null>(null);
   const [doc, setDoc] = useState<SpriteDoc | null>(null);
+  const [docError, setDocError] = useState<string | null>(null);
   const [savePathInput, setSavePathInput] = useState("");
   const [noteOpen, setNoteOpen] = useState(false);
   const [saveAsOpen, setSaveAsOpen] = useState(false);
@@ -197,6 +198,7 @@ export function DesignerCanvas({
       setNoteOpen(false);
       setSaveAsOpen(false);
       setDoc(null);
+      setDocError(null);
 
       // Restore THIS file's draft, if one exists. Project assets only: a chat attachment has no
       // projectId:path identity to file it under, and its edits are never persisted.
@@ -234,8 +236,14 @@ export function DesignerCanvas({
       // its own extension.
       mimeType: asset.source === "url" ? asset.mimeType : undefined,
     })
-      .then((parsed) => setDoc(parsed))
-      .catch(() => setDoc(blankDoc()));
+      .then((parsed) => {
+        setDocError(null);
+        setDoc(parsed);
+      })
+      .catch((err) => {
+        setDocError(err instanceof Error ? err.message : String(err));
+        setDoc(null);
+      });
   }, [asset, key, kind, state.bytes, projectId, flushDraft, reloadNonce]);
 
   const handleText = useCallback(
@@ -613,7 +621,16 @@ export function DesignerCanvas({
       <div className="min-h-0 flex-1">
         {kind === "html" && <HtmlDesigner source={currentText} onChange={handleText} />}
         {kind === "svg" && <SvgDesigner source={currentText} onChange={handleText} />}
-        {kind === "pixel" && (
+        {kind === "pixel" && docError && (
+          <div
+            role="alert"
+            data-testid="designer-doc-error"
+            className="m-2 rounded border border-destructive/40 bg-destructive/10 p-2 text-[11px] text-destructive"
+          >
+            {docError}
+          </div>
+        )}
+        {kind === "pixel" && !docError && (
           <PixelEditor doc={doc ?? blankDoc()} onDocChange={handleDoc} />
         )}
         {kind === null && (

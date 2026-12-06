@@ -140,10 +140,12 @@ export interface FileRailProps {
   pairedWidth?: number | null;
   /** Header label. */
   title?: string;
+  /** Optional project list + handler so File View can switch projects independently of the conversation. */
+  projects?: Array<{ id: string; title: string }>;
+  onProjectChange?: (projectId: string) => void;
   /**
-   * "Open in Designer" for the selected file. Rendered in the pane header ONLY
-   * when supplied AND the selected path is one the Designer can open, so a host
-   * that does not have a Designer tab simply does not pass it.
+   * "Open in Designer" for the selected file. When supplied, clicking a Designer-capable file in
+   * the tree opens it directly in Designer Mode.
    */
   onOpenInDesigner?: (path: string) => void;
 }
@@ -165,6 +167,8 @@ export function FileRail({
   containerRef,
   pairedWidth,
   title = "Files",
+  projects,
+  onProjectChange,
   onOpenInDesigner,
 }: FileRailProps) {
   // ---- hooks, all of them, unconditionally (see the header note) ----
@@ -208,9 +212,13 @@ export function FileRail({
   const selectFile = useCallback(
     (path: string) => {
       onSelectPath(path);
+      if (onOpenInDesigner && isDesignerPath(path)) {
+        onOpenInDesigner(path);
+        return;
+      }
       onTabChange("file");
     },
-    [onSelectPath, onTabChange],
+    [onSelectPath, onTabChange, onOpenInDesigner],
   );
 
   // ---- below this line the rail may return nothing ----
@@ -291,9 +299,24 @@ export function FileRail({
   );
 
   const header = (showTabs: boolean, showClose: boolean) => (
-    <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-2">
+    <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/60 px-3 py-2">
       <FolderTree aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
       <span className="truncate text-xs font-semibold">{title}</span>
+      {projects && projects.length > 0 && onProjectChange && (
+        <select
+          aria-label="File browser project"
+          data-testid="file-rail-project-select"
+          value={projectId}
+          onChange={(e) => onProjectChange(e.target.value)}
+          className="max-w-[140px] truncate rounded border border-border/60 bg-background/80 px-1.5 py-0.5 text-[11px] text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+        >
+          {projects.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.title}
+            </option>
+          ))}
+        </select>
+      )}
       {showTabs && (
         <div className="ml-auto flex items-center gap-1" role="group" aria-label="File rail view">
           <TabButton value="tree" label="Tree" />

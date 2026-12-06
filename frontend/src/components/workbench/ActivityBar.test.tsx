@@ -146,3 +146,35 @@ describe("ActivityBar — a close from the pane hides its button's pressed state
     expect(screen.getByLabelText("File View").getAttribute("aria-pressed")).toBe("false");
   });
 });
+
+describe("ActivityBar — collapse toggle", () => {
+  it("renders a Hide sidebar button when onCollapsedChange is provided and collapses to Show sidebar", () => {
+    const onCollapsedChange = vi.fn();
+    const { rerender } = render(
+      <ActivityBar
+        layout={DEFAULT_LAYOUT}
+        narrow={false}
+        onToggle={vi.fn()}
+        onSelect={vi.fn()}
+        collapsed={false}
+        onCollapsedChange={onCollapsedChange}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("activity-bar-collapse"));
+    expect(onCollapsedChange).toHaveBeenCalledWith(true);
+
+    rerender(
+      <ActivityBar
+        layout={DEFAULT_LAYOUT}
+        narrow={false}
+        onToggle={vi.fn()}
+        onSelect={vi.fn()}
+        collapsed
+        onCollapsedChange={onCollapsedChange}
+      />,
+    );
+    expect(screen.queryByTestId("activity-bar")).toBeNull();
+    fireEvent.click(screen.getByTestId("activity-bar-expand"));
+    expect(onCollapsedChange).toHaveBeenCalledWith(false);
+  });
+});

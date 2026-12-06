@@ -54,7 +54,7 @@ import {
 import { frameAtTime, nextFrame } from "@/lib/designer/playback";
 import { hexToRgba, rgbaToHex, type RGBA } from "@/lib/designer/sprite";
 
-export type PixelTool = "pencil" | "eraser" | "fill" | "eyedropper";
+export type PixelTool = "select" | "pencil" | "eraser" | "fill" | "eyedropper";
 
 /** Zoom is an integer multiple of one sprite pixel: 1x..32x. */
 export const MIN_ZOOM = 1;
@@ -187,10 +187,25 @@ export function PixelEditor({ doc, onDocChange, onExportRequest, className }: Pi
     [activeLayer?.id, activeFrame?.id, color, onDocChange],
   );
 
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const panRef = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
+
   const onPointerDown = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
+      if (tool === "select" || e.button === 1) {
+        const scroller = scrollRef.current;
+        if (!scroller) return;
+        canvas.setPointerCapture(e.pointerId);
+        panRef.current = {
+          x: e.clientX,
+          y: e.clientY,
+          left: scroller.scrollLeft,
+          top: scroller.scrollTop,
+        };
+        return;
+      }
       const cell = cellFromEvent(e, canvas);
       if (!cell) return;
       canvas.setPointerCapture(e.pointerId);
@@ -217,7 +232,15 @@ export function PixelEditor({ doc, onDocChange, onExportRequest, className }: Pi
 
   const onPointerMove = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
-      if (tool === "eyedropper" || tool === "fill") return;
+      if (panRef.current) {
+        const scroller = scrollRef.current;
+        if (scroller) {
+          scroller.scrollLeft = panRef.current.left - (e.clientX - panRef.current.x);
+          scroller.scrollTop = panRef.current.top - (e.clientY - panRef.current.y);
+        }
+        return;
+      }
+      if (tool === "select" || tool === "eyedropper" || tool === "fill") return;
       const canvas = canvasRef.current;
       if (!canvas || !lastCellRef.current) return;
       const cell = cellFromEvent(e, canvas);
@@ -233,6 +256,10 @@ export function PixelEditor({ doc, onDocChange, onExportRequest, className }: Pi
   const onPointerUp = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
       canvasRef.current?.releasePointerCapture(e.pointerId);
+      if (panRef.current) {
+        panRef.current = null;
+        return;
+      }
       const last = lastCellRef.current;
       lastCellRef.current = null;
       if (!last) return;
@@ -266,6 +293,9 @@ export function PixelEditor({ doc, onDocChange, onExportRequest, className }: Pi
         return;
       }
       switch (e.key.toLowerCase()) {
+        case "v":
+          setTool("select");
+          break;
         case "b":
           setTool("pencil");
           break;
@@ -402,6 +432,7 @@ export function PixelEditor({ doc, onDocChange, onExportRequest, className }: Pi
       {/* toolbar */}
       <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border/60 px-2 py-1">
         {([
+          ["select", "Select / Pan", "V"],
           ["pencil", "Pencil", "B"],
           ["eraser", "Eraser", "E"],
           ["fill", "Fill bucket", "G"],
@@ -588,7 +619,10 @@ export function PixelEditor({ doc, onDocChange, onExportRequest, className }: Pi
       <div className="flex min-h-0 flex-1">
         {/* canvas */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <div className="designer-checkerboard flex min-h-0 flex-1 items-center justify-center overflow-auto p-2">
+          <div
+            ref={scrollRef}
+            className="designer-checkerboard flex min-h-0 flex-1 items-center justify-center overflow-auto p-2"
+          >
             <div className="relative" style={{ width: present.width * zoom, height: present.height * zoom }}>
               <canvas
                 ref={overlayRef}
@@ -607,7 +641,10 @@ export function PixelEditor({ doc, onDocChange, onExportRequest, className }: Pi
                   width: present.width * zoom,
                   height: present.height * zoom,
                 }}
-                className="relative touch-none"
+                className={cn(
+                  "relative touch-none",
+                  tool === "select" ? "cursor-grab active:cursor-grabbing" : "cursor-crosshair",
+                )}
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}

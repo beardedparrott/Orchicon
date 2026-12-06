@@ -167,8 +167,9 @@ describe("the Ask page renders the file rail as an EMBEDDED pane, not a rail", (
     expect(ask).not.toContain("<WorkbenchRail");
   });
 
-  it("resolves the pane's project from the view's effective project", () => {
-    expect(fileRailMount(ask)).toContain("projectId={effectiveProjectId}");
+  it("resolves the pane's project from the file project override or the view's effective project", () => {
+    expect(ask).toContain("const resolvedFileProjectId = fileProjectId || effectiveProjectId;");
+    expect(fileRailMount(ask)).toContain("projectId={resolvedFileProjectId}");
   });
 
   it("no longer passes a pairedWidth — one rail means one width", () => {
