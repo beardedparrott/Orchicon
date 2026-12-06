@@ -136,5 +136,6 @@ func withCLIRetries(ctx context.Context, log interface {
 	}
 	return 0, lastErr
 }
+
 // withCLIRetries runs fn, retrying a TRANSIENT failure and returning a deterministic one
 // immediately.
