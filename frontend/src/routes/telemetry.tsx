@@ -16,6 +16,7 @@ import {
   TracesPanel,
 } from "@/components/telemetry/graphs";
 import { ReportsPanel } from "@/components/telemetry/reports-panel";
+import { SpeedPanel } from "@/components/telemetry/speed-table";
 import { StatCard, fmtInt } from "@/components/telemetry/states";
 import {
   DEFAULT_TELEMETRY_FILTERS,
@@ -39,11 +40,12 @@ export const Route = createRoute({
   component: TelemetryPage,
 });
 
-type Tab = "overview" | "reports" | "traces" | "metrics" | "logs" | "credits";
+type Tab = "overview" | "reports" | "speed" | "traces" | "metrics" | "logs" | "credits";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "reports", label: "Reports" },
+  { id: "speed", label: "Speed" },
   { id: "traces", label: "Traces" },
   { id: "metrics", label: "Metrics" },
   { id: "logs", label: "Logs" },
@@ -180,6 +182,7 @@ function TelemetryPage() {
       >
         {tab === "overview" && <OverviewPanel query={query} />}
         {tab === "reports" && <ReportsPanel filters={query} />}
+        {tab === "speed" && <SpeedPanel filters={query} />}
         {tab === "traces" && <TracesPanel filters={query} />}
         {tab === "metrics" && <MetricsGraphPanel filters={query} />}
         {tab === "logs" && <LogsPanel filters={query} />}
