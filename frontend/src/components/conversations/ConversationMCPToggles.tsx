@@ -79,7 +79,8 @@ export function ConversationMCPToggles({
       // An explicit no-op keeps the override alive until the mutation state changes; the effect above is
       // what releases it, so both paths land on the server's value.
       onSettled: () => setPending((prev) => {
-        const { [s.id]: _dropped, ...rest } = prev;
+        const rest = { ...prev };
+        delete rest[s.id];
         return rest;
       }),
     });
