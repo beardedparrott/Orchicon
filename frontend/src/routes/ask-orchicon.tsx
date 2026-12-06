@@ -2360,7 +2360,14 @@ function AskOrchiconPage() {
   const [manualAsset, setManualAsset] = useState<DesignerAsset | null>(null);
   // The asset the auto-open rule has already been applied for (see the effect below).
   const [autoOpenClaim, setAutoOpenClaim] = useState<string | null>(null);
-  const autoOpen = useDesignerAutoOpen(messages, turnInFlight, effectiveProjectId);
+  const effectiveProjectDir =
+    projects?.find((p) => p.id === effectiveProjectId)?.projectDir ?? "";
+  const autoOpen = useDesignerAutoOpen(
+    messages,
+    turnInFlight,
+    effectiveProjectId,
+    effectiveProjectDir,
+  );
   const designerAsset = manualAsset ?? autoOpen.asset;
   activeDesignerPathRef.current =
     workspace.open.designer && designerAsset

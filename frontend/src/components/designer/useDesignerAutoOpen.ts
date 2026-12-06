@@ -1,28 +1,36 @@
-// useDesignerAutoOpen — open the Designer when a turn produces an asset.
+// useDesignerAutoOpen — open the Designer ONLY when the finished turn actually
+// produced a Designer asset (wrote/edited a Designer file or emitted an image
+// attachment), or when the operator clicks "Open in Designer".
 //
-// THE RULE lives in lib/designer/autoOpen.ts (pure, tested). This hook is the DOM
-// half: it watches the transcript for a turn that FINISHED, hands the finished
-// turn's text and tool output to that rule, and returns the asset to load.
-//
-// WHY SCAN THE FINISHED TURN AND NOT EVERY STREAM CHUNK: a streaming reply is
-// half-written, so a path mentioned mid-sentence would open the rail on a file the
-// model has not finished naming. Waiting for `turnInFlight` to go false costs one
-// render and is correct.
-//
-// WHY THE RAW JSON: the transcript's blocks are a union the route already reduces,
-// and the file paths this needs live inside TOOL OUTPUTS (a WriteProjectFile result,
-// a tool result's image attachment). Re-reducing the blocks here would duplicate
-// the route's own grouping for no gain, so the scan reads the serialised turn and
-// lets `autoOpenDecision` decide. That keeps the DECISION in one tested place.
+// WHY NOT JSON.stringify(messages.slice(-3)): scanning raw serialised transcript
+// text matched filenames inside user prompts, read-only tool calls (read_file,
+// grep, git status), and previous turns — popping the Designer open after every
+// ordinary turn. Inspecting only the current turn's write/create tool calls and
+// image attachments keeps the Designer closed unless the agent actually created
+// or generated something for the user to see.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { DesignerAsset } from "@/lib/designer/asset";
+import { designerKindFor } from "@/lib/designer/assetKind";
 import { OPEN_IN_DESIGNER_EVENT, type DesignerMedia } from "@/components/chat/media";
-import { autoOpenDecision } from "@/lib/designer/autoOpen";
+import { autoOpenDecision, type ToolImage } from "@/lib/designer/autoOpen";
 
-/** How many trailing messages a finished turn's scan looks at. */
-const SCAN_TAIL = 3;
+/** Tool names that create or modify a file (never read/search/shell tools). */
+const WRITE_TOOL_NAMES = new Set([
+  "write_file",
+  "edit_file",
+  "batch_write",
+  "create_file",
+  "save_file",
+  "write",
+  "edit",
+  "write_project_file",
+  "writeprojectfile",
+  "create_or_update_file",
+  "replace_file_content",
+  "multi_replace_file_content",
+]);
 
 /** The image attachments (data: URIs) in a blob of tool output. */
 export function imagesInText(text: string): Array<{ src: string; mimeType: string }> {
@@ -43,17 +51,141 @@ export interface AutoOpenResult {
   open: boolean;
 }
 
+function normalizeToolName(raw: string): string {
+  const noPrefix = raw.includes(":") ? raw.slice(raw.lastIndexOf(":") + 1) : raw;
+  const segments = noPrefix.split("__");
+  return (segments[segments.length - 1] ?? noPrefix).trim().toLowerCase();
+}
+
+function toProjectRelative(rawPath: string, projectDir?: string): string {
+  const trimmed = rawPath.trim();
+  if (!trimmed) return "";
+  if (projectDir) {
+    const base = projectDir.replace(/\/+$/, "");
+    if (trimmed === base) return "";
+    if (trimmed.startsWith(`${base}/`)) {
+      return trimmed.slice(base.length + 1);
+    }
+  }
+  return trimmed;
+}
+
+function extractPathsFromArgs(argsText: string, projectDir?: string): string[] {
+  if (!argsText) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(argsText);
+  } catch {
+    return [];
+  }
+  if (!parsed || typeof parsed !== "object") return [];
+  const rec = parsed as Record<string, unknown>;
+  const candidates: string[] = [];
+  for (const key of ["path", "Path", "file_path", "filePath", "target_file", "TargetFile"]) {
+    const val = rec[key];
+    if (typeof val === "string" && val.trim()) {
+      candidates.push(toProjectRelative(val, projectDir));
+    }
+  }
+  if (Array.isArray(rec.files)) {
+    for (const f of rec.files) {
+      if (f && typeof f === "object") {
+        const p = (f as Record<string, unknown>).path ?? (f as Record<string, unknown>).Path;
+        if (typeof p === "string" && p.trim()) {
+          candidates.push(toProjectRelative(p, projectDir));
+        }
+      }
+    }
+  }
+  return candidates.filter(Boolean);
+}
+
+/**
+ * extractTurnDesignerCandidate — inspect ONLY the current finished turn's
+ * assistant/tool messages (everything after the last user message) for:
+ *  1) a file-write tool call whose target is a Designer asset, or
+ *  2) an image attachment / data:image URI produced by the assistant or its tools.
+ */
+export function extractTurnDesignerCandidate(
+  messages: unknown[],
+  projectDir?: string,
+): { path?: string; images: ToolImage[] } {
+  // Find the last user message so we never re-trigger on earlier turns or user uploads.
+  let startIdx = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i] as Record<string, unknown> | null | undefined;
+    if (msg?.role === "user") {
+      startIdx = i + 1;
+      break;
+    }
+  }
+
+  let writtenDesignerPath: string | undefined;
+  const images: ToolImage[] = [];
+
+  for (let i = startIdx; i < messages.length; i++) {
+    const msg = messages[i] as Record<string, unknown> | null | undefined;
+    if (!msg || (msg.role !== "assistant" && msg.role !== "tool")) continue;
+
+    // 1. Structured write/edit tool calls in this turn.
+    const toolCalls = (msg.toolCalls ?? msg.tool_calls) as Array<Record<string, unknown>> | undefined;
+    if (Array.isArray(toolCalls)) {
+      for (const tc of toolCalls) {
+        const fn = String(tc?.functionName ?? tc?.function_name ?? "");
+        if (!WRITE_TOOL_NAMES.has(normalizeToolName(fn))) continue;
+        const args = String(tc?.arguments ?? "");
+        for (const p of extractPathsFromArgs(args, projectDir)) {
+          if (designerKindFor(p)) {
+            writtenDesignerPath = p;
+          }
+        }
+      }
+    }
+
+    // 2. Assistant message attachments (e.g. generated images).
+    const attachments = msg.attachments as Array<Record<string, unknown>> | undefined;
+    if (Array.isArray(attachments)) {
+      for (const att of attachments) {
+        const url = String(att?.url ?? att?.src ?? "").trim();
+        const name = String(att?.name ?? "").trim();
+        const mimeType = String(att?.mimeType ?? att?.mime_type ?? "").trim();
+        const attType = String(att?.attachmentType ?? att?.attachment_type ?? "").trim();
+        if (url && (attType === "image" || designerKindFor(name, mimeType))) {
+          images.push({ url, name: name || undefined, mimeType: mimeType || undefined });
+        }
+      }
+    }
+
+    // 3. Inline data:image/... URIs inside tool results or assistant content.
+    const toolResults = (msg.toolResults ?? msg.tool_results) as Array<Record<string, unknown>> | undefined;
+    if (Array.isArray(toolResults)) {
+      for (const tr of toolResults) {
+        const out = String(tr?.output ?? "");
+        if (out) images.push(...imagesInText(out));
+      }
+    }
+    const content = typeof msg.content === "string" ? msg.content : "";
+    if (content) {
+      images.push(...imagesInText(content));
+    }
+  }
+
+  return { path: writtenDesignerPath, images };
+}
+
 /**
  * useDesignerAutoOpen — the asset + open flag for a finished turn.
  *
- * `messages` is the transcript as the route holds it (anything JSON-serialisable);
- * `turnInFlight` gates the scan so a half-written reply never triggers it.
- * `projectId` scopes a found path to a project asset.
+ * `messages` is the transcript as the route holds it;
+ * `turnInFlight` gates the scan so a half-written reply never triggers it;
+ * `projectId` scopes a found path to a project asset;
+ * `projectDir` normalizes absolute write_file paths to project-relative paths.
  */
 export function useDesignerAutoOpen(
   messages: unknown[] | undefined,
   turnInFlight: boolean,
   projectId: string,
+  projectDir?: string,
 ): AutoOpenResult {
   const [asset, setAsset] = useState<DesignerAsset | null>(null);
   const [open, setOpen] = useState(false);
@@ -66,14 +198,12 @@ export function useDesignerAutoOpen(
     wasInFlight.current = turnInFlight;
     if (!justFinished || !messages || messages.length === 0) return;
 
-    const tail = messages.slice(-SCAN_TAIL);
-    const text = safeStringify(tail);
-    if (!text) return;
+    const candidate = extractTurnDesignerCandidate(messages, projectDir);
+    if (!candidate.path && candidate.images.length === 0) return;
 
     const decision = autoOpenDecision({
-      path: undefined,
-      text,
-      images: imagesInText(text),
+      path: candidate.path,
+      images: candidate.images,
     });
     if (!decision.open) return;
 
@@ -89,7 +219,7 @@ export function useDesignerAutoOpen(
       });
     }
     setOpen(true);
-  }, [messages, turnInFlight, projectId]);
+  }, [messages, turnInFlight, projectId, projectDir]);
 
   // "Open in Designer" from a chat bubble: the media module dispatches this on
   // window, and it must work even mid-turn (an operator looking at an image wants
@@ -112,19 +242,4 @@ export function useDesignerAutoOpen(
   }, []);
 
   return useMemo(() => ({ asset, open }), [asset, open]);
-}
-
-/**
- * safeStringify — JSON with cycles tolerated.
- *
- * Transcript objects are plain data in practice, but a query cache holding a
- * circular reference would otherwise throw inside an effect and take the render
- * with it. Falling back to "" means "no scan this turn", which is safe.
- */
-function safeStringify(value: unknown): string {
-  try {
-    return JSON.stringify(value) ?? "";
-  } catch {
-    return "";
-  }
 }
