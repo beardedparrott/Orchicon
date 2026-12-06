@@ -1305,6 +1305,13 @@ export class ChatStreamRequest extends Message<ChatStreamRequest> {
    */
   attachments: AttachmentInput[] = [];
 
+  /**
+   * Optional project-relative path (or attachment name) currently open in the Designer pane.
+   *
+   * @generated from field: string active_designer_path = 4;
+   */
+  activeDesignerPath = "";
+
   constructor(data?: PartialMessage<ChatStreamRequest>) {
     super();
     proto3.util.initPartial(data, this);
@@ -1316,6 +1323,7 @@ export class ChatStreamRequest extends Message<ChatStreamRequest> {
     { no: 1, name: "conversation_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
     { no: 2, name: "message", kind: "scalar", T: 9 /* ScalarType.STRING */ },
     { no: 3, name: "attachments", kind: "message", T: AttachmentInput, repeated: true },
+    { no: 4, name: "active_designer_path", kind: "scalar", T: 9 /* ScalarType.STRING */ },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): ChatStreamRequest {
@@ -1712,6 +1720,13 @@ export class InterjectConversationTurnRequest extends Message<InterjectConversat
    */
   attachments: AttachmentInput[] = [];
 
+  /**
+   * Optional project-relative path (or attachment name) currently open in the Designer pane.
+   *
+   * @generated from field: string active_designer_path = 4;
+   */
+  activeDesignerPath = "";
+
   constructor(data?: PartialMessage<InterjectConversationTurnRequest>) {
     super();
     proto3.util.initPartial(data, this);
@@ -1723,6 +1738,7 @@ export class InterjectConversationTurnRequest extends Message<InterjectConversat
     { no: 1, name: "conversation_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
     { no: 2, name: "message", kind: "scalar", T: 9 /* ScalarType.STRING */ },
     { no: 3, name: "attachments", kind: "message", T: AttachmentInput, repeated: true },
+    { no: 4, name: "active_designer_path", kind: "scalar", T: 9 /* ScalarType.STRING */ },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): InterjectConversationTurnRequest {

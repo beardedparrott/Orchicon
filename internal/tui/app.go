@@ -488,7 +488,8 @@ func (m *App) splitAdjustable() bool {
 // splitWidthStep widens or narrows the split IN FRONT OF THE OPERATOR.
 func (m *App) splitWidthStep(delta int) bool {
 	if m.fileRailOpen() && m.fileFocus {
-		return m.fileRailWidthStep(delta)
+		// The file rail sits on the RIGHT, so ctrl+left (delta=-1) widens it and ctrl+right (delta=+1) narrows it.
+		return m.fileRailWidthStep(-delta)
 	}
 	if m.diffRailWidthStep(delta) {
 		return true
@@ -513,7 +514,7 @@ func (m *App) splitWidthStep(delta int) bool {
 		// further must not fall through to a screen and do something unrelated.
 		return true
 	}
-	if m.fileRailWidthStep(delta) {
+	if m.fileRailWidthStep(-delta) {
 		return true
 	}
 	return false

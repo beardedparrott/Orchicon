@@ -441,6 +441,8 @@ message ChatStreamRequest {
   string conversation_id = 1;
   string message = 2;
   repeated AttachmentInput attachments = 3;
+  // Optional project-relative path (or attachment name) currently open in the Designer pane.
+  string active_designer_path = 4;
 }
 
 message ChatStreamResponse {
@@ -524,6 +526,8 @@ message InterjectConversationTurnRequest {
   string conversation_id = 1;
   string message = 2;
   repeated AttachmentInput attachments = 3;
+  // Optional project-relative path (or attachment name) currently open in the Designer pane.
+  string active_designer_path = 4;
 }
 
 // CompactConversationRequest identifies the conversation to compact.

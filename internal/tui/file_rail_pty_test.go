@@ -339,16 +339,16 @@ func TestPTYFileRailRealMouseAndKeys(t *testing.T) {
 			}
 			dumpFrame(t, fmt.Sprintf("filerail-%dx%d-go", cols, rows), scr)
 
-			// ctrl+right widens the focused file rail, ctrl+left narrows it back.
+			// ctrl+left widens the focused file rail (moves divider left), ctrl+right narrows it back.
 			leftBefore, _ := railColumnSpan(scr, bodyTop, bodyBottom)
-			_, _ = s.tty.WriteString("\x1b[1;5C") // ctrl+right
+			_, _ = s.tty.WriteString("\x1b[1;5D") // ctrl+left
 			time.Sleep(300 * time.Millisecond)
 			scr = replay(t, s, cols, rows)
 			leftAfter, _ := railColumnSpan(scr, bodyTop, bodyBottom)
 			if leftAfter >= leftBefore {
-				t.Fatalf("ctrl+right did not widen the file rail: left %d -> %d\n%s", leftBefore, leftAfter, screenText(scr))
+				t.Fatalf("ctrl+left did not widen the file rail: left %d -> %d\n%s", leftBefore, leftAfter, screenText(scr))
 			}
-			_, _ = s.tty.WriteString("\x1b[1;5D") // ctrl+left
+			_, _ = s.tty.WriteString("\x1b[1;5C") // ctrl+right
 			time.Sleep(300 * time.Millisecond)
 
 			// Clicking the ✕ on the file rail header (in ModeFile!) closes the rail.

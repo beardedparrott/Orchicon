@@ -479,11 +479,11 @@ func TestFileRailLeavesCtrlArrowsToTheSplitAndDiffRail(t *testing.T) {
 	m.refreshLayout()
 	fileBefore := m.filePaneWidth()
 
-	// Focused file rail: ctrl+right widens it.
-	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlRight})
+	// Focused file rail: ctrl+left widens it (moves left divider left), ctrl+right narrows it.
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlLeft})
 	m = nm.(*App)
 	if got := m.filePaneWidth(); got != fileBefore+fileResizeStep {
-		t.Errorf("ctrl+right with fileFocus=true gave %d, want %d", got, fileBefore+fileResizeStep)
+		t.Errorf("ctrl+left with fileFocus=true gave %d, want %d", got, fileBefore+fileResizeStep)
 	}
 
 	// Unfocused file rail with DIFF rail open: ctrl+right resizes the diff rail, not the file rail's override.

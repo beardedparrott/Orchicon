@@ -1565,8 +1565,10 @@ type ChatStreamRequest struct {
 	ConversationId string                 `protobuf:"bytes,1,opt,name=conversation_id,json=conversationId,proto3" json:"conversation_id,omitempty"`
 	Message        string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
 	Attachments    []*AttachmentInput     `protobuf:"bytes,3,rep,name=attachments,proto3" json:"attachments,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Optional project-relative path (or attachment name) currently open in the Designer pane.
+	ActiveDesignerPath string `protobuf:"bytes,4,opt,name=active_designer_path,json=activeDesignerPath,proto3" json:"active_designer_path,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *ChatStreamRequest) Reset() {
@@ -1618,6 +1620,13 @@ func (x *ChatStreamRequest) GetAttachments() []*AttachmentInput {
 		return x.Attachments
 	}
 	return nil
+}
+
+func (x *ChatStreamRequest) GetActiveDesignerPath() string {
+	if x != nil {
+		return x.ActiveDesignerPath
+	}
+	return ""
 }
 
 type ChatStreamResponse struct {
@@ -2120,8 +2129,10 @@ type InterjectConversationTurnRequest struct {
 	ConversationId string                 `protobuf:"bytes,1,opt,name=conversation_id,json=conversationId,proto3" json:"conversation_id,omitempty"`
 	Message        string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
 	Attachments    []*AttachmentInput     `protobuf:"bytes,3,rep,name=attachments,proto3" json:"attachments,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Optional project-relative path (or attachment name) currently open in the Designer pane.
+	ActiveDesignerPath string `protobuf:"bytes,4,opt,name=active_designer_path,json=activeDesignerPath,proto3" json:"active_designer_path,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *InterjectConversationTurnRequest) Reset() {
@@ -2173,6 +2184,13 @@ func (x *InterjectConversationTurnRequest) GetAttachments() []*AttachmentInput {
 		return x.Attachments
 	}
 	return nil
+}
+
+func (x *InterjectConversationTurnRequest) GetActiveDesignerPath() string {
+	if x != nil {
+		return x.ActiveDesignerPath
+	}
+	return ""
 }
 
 // CompactConversationRequest identifies the conversation to compact.
@@ -3463,11 +3481,12 @@ const file_orchicon_api_v1_ask_orchicon_service_proto_rawDesc = "" +
 	"\x04mode\x18\x03 \x01(\x0e2\".orchicon.api.v1.MessageDeleteModeR\x04mode\"m\n" +
 	"!DeleteConversationMessageResponse\x12#\n" +
 	"\rdeleted_count\x18\x01 \x01(\x05R\fdeletedCount\x12#\n" +
-	"\rsession_reset\x18\x02 \x01(\bR\fsessionReset\"\x9a\x01\n" +
+	"\rsession_reset\x18\x02 \x01(\bR\fsessionReset\"\xcc\x01\n" +
 	"\x11ChatStreamRequest\x12'\n" +
 	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12B\n" +
-	"\vattachments\x18\x03 \x03(\v2 .orchicon.api.v1.AttachmentInputR\vattachments\"\xc4\x05\n" +
+	"\vattachments\x18\x03 \x03(\v2 .orchicon.api.v1.AttachmentInputR\vattachments\x120\n" +
+	"\x14active_designer_path\x18\x04 \x01(\tR\x12activeDesignerPath\"\xc4\x05\n" +
 	"\x12ChatStreamResponse\x12;\n" +
 	"\n" +
 	"text_chunk\x18\x01 \x01(\v2\x1a.orchicon.api.v1.TextChunkH\x00R\ttextChunk\x12H\n" +
@@ -3494,11 +3513,12 @@ const file_orchicon_api_v1_ask_orchicon_service_proto_rawDesc = "" +
 	"\x1dAbortConversationTurnResponse\"s\n" +
 	"\x16WatchTurnStreamRequest\x12'\n" +
 	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\x120\n" +
-	"\x14assistant_message_id\x18\x02 \x01(\tR\x12assistantMessageId\"\xa9\x01\n" +
+	"\x14assistant_message_id\x18\x02 \x01(\tR\x12assistantMessageId\"\xdb\x01\n" +
 	" InterjectConversationTurnRequest\x12'\n" +
 	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12B\n" +
-	"\vattachments\x18\x03 \x03(\v2 .orchicon.api.v1.AttachmentInputR\vattachments\"]\n" +
+	"\vattachments\x18\x03 \x03(\v2 .orchicon.api.v1.AttachmentInputR\vattachments\x120\n" +
+	"\x14active_designer_path\x18\x04 \x01(\tR\x12activeDesignerPath\"]\n" +
 	"\x1aCompactConversationRequest\x12'\n" +
 	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\"\xd3\x01\n" +

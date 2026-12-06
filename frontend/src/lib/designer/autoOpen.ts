@@ -50,7 +50,7 @@ export interface AutoOpenDecision {
 }
 
 /** A path mentioned in free text: `assets/hero.svg` or `hero.svg`, quoted or bare. */
-const PATH_IN_TEXT = /([\w./~-]+\.(?:svg|html|htm|png|gif|webp|aseprite|ase))\b/i;
+const PATH_IN_TEXT = /([\w./~-]+\.(?:svg|html|htm|png|jpg|jpeg|gif|webp|aseprite|ase))\b/i;
 
 const NO: AutoOpenDecision = { open: false, kind: null, path: "", src: "", reason: "" };
 

@@ -1747,6 +1747,7 @@ function AskOrchiconPage() {
   // while the user is browsing a different conversation. Returns `true`
   // when the stream observed TurnStarted (server acked/persisted the
   // user message); `false` on any pre-ack failure.
+  const activeDesignerPathRef = useRef("");
   const runStream = useCallback(
     async (
       convId: string,
@@ -1762,6 +1763,7 @@ function AskOrchiconPage() {
       streamAbortRef.current[convId] = ac;
       streamAckedRef.current[convId] = false;
 
+      const activeDesignerPath = activeDesignerPathRef.current;
       const stream =
         mode === "interject"
           ? askOrchiconClient.interjectConversationTurn(
@@ -1769,6 +1771,7 @@ function AskOrchiconPage() {
                 conversationId: convId,
                 message: text,
                 attachments: attachments ?? [],
+                activeDesignerPath,
               },
               { signal: ac.signal },
             )
@@ -1777,6 +1780,7 @@ function AskOrchiconPage() {
                 conversationId: convId,
                 message: text,
                 attachments: attachments ?? [],
+                activeDesignerPath,
               },
               { signal: ac.signal },
             );
@@ -2357,6 +2361,12 @@ function AskOrchiconPage() {
   const [autoOpenClaim, setAutoOpenClaim] = useState<string | null>(null);
   const autoOpen = useDesignerAutoOpen(messages, turnInFlight, effectiveProjectId);
   const designerAsset = manualAsset ?? autoOpen.asset;
+  activeDesignerPathRef.current =
+    workspace.open.designer && designerAsset
+      ? designerAsset.source === "project"
+        ? designerAsset.path
+        : designerAsset.name
+      : "";
 
   // AC4: a turn that produced a Designer asset opens the rail ON THE DESIGNER TAB.
   //

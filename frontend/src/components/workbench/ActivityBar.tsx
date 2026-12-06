@@ -1,4 +1,4 @@
-import { FolderTree, GitCompare, History, MessageSquare, Palette, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { ChevronLeft, ChevronRight, FolderTree, GitCompare, History, MessageSquare, Palette } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
 import { PANE_IDS, PANE_LABELS, type PaneId, type WorkspaceLayout } from "./workspaceLayout";
@@ -55,18 +55,20 @@ export function ActivityBar({
     return (
       <div
         data-testid="activity-bar-collapsed"
-        className="flex shrink-0 flex-col items-center border-r border-border bg-background/95 py-2 px-1"
+        className="relative flex w-2 shrink-0 flex-col border-r border-border bg-background/95"
       >
-        <button
-          type="button"
-          aria-label="Show sidebar"
-          title="Show sidebar"
-          data-testid="activity-bar-expand"
-          onClick={() => onCollapsedChange?.(false)}
-          className="rounded-md p-1.5 text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-        >
-          <PanelLeftOpen className="size-4" aria-hidden />
-        </button>
+        {onCollapsedChange && (
+          <button
+            type="button"
+            aria-label="Show sidebar"
+            title="Show sidebar"
+            data-testid="activity-bar-expand"
+            onClick={() => onCollapsedChange(false)}
+            className="absolute top-1/2 -right-3 z-20 flex h-8 w-4 -translate-y-1/2 items-center justify-center rounded-r-md border border-l-0 border-border bg-background/95 text-muted-foreground shadow-sm hover:bg-accent hover:text-foreground"
+          >
+            <ChevronRight className="size-3.5" aria-hidden />
+          </button>
+        )}
       </div>
     );
   }
@@ -80,7 +82,7 @@ export function ActivityBar({
       data-orientation={narrow ? "horizontal" : "vertical"}
       {...(narrow ? { role: "tablist" } : {})}
       className={cn(
-        "shrink-0 border-border bg-background/95 backdrop-blur-sm",
+        "relative shrink-0 border-border bg-background/95 backdrop-blur-sm",
         narrow
           ? "flex w-full flex-row items-stretch overflow-x-auto border-b"
           : "flex w-[76px] flex-col items-stretch gap-1 border-r py-2",
@@ -124,9 +126,9 @@ export function ActivityBar({
           title="Hide sidebar"
           data-testid="activity-bar-collapse"
           onClick={() => onCollapsedChange(true)}
-          className="mt-auto mx-1 flex items-center justify-center rounded-md py-1.5 text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+          className="absolute top-1/2 -right-3 z-20 flex h-8 w-4 -translate-y-1/2 items-center justify-center rounded-r-md border border-l-0 border-border bg-background/95 text-muted-foreground shadow-sm hover:bg-accent hover:text-foreground"
         >
-          <PanelLeftClose className="size-4" aria-hidden />
+          <ChevronLeft className="size-3.5" aria-hidden />
         </button>
       )}
     </nav>

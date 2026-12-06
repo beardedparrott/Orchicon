@@ -507,7 +507,9 @@ func (s *Service) ChatStream(ctx context.Context, req *connect.Request[apiv1.Cha
 		return err
 	}
 
-	assistantID, streamEventCh, st, err := s.startConversationTurn(ctx, tenantID, req.Msg.ConversationId, msg, req.Msg.Attachments)
+	assistantID, streamEventCh, st, err := s.startConversationTurnOpts(ctx, tenantID, req.Msg.ConversationId, msg, req.Msg.Attachments, turnDispatchOpts{
+		activeDesignerPath: req.Msg.ActiveDesignerPath,
+	})
 	if err != nil {
 		return err
 	}
@@ -544,7 +546,9 @@ func (s *Service) InterjectConversationTurn(ctx context.Context, req *connect.Re
 	}
 
 	// Wedged (recycle) or idle (start a turn).
-	assistantID, streamEventCh, st, err := s.startConversationTurnOpts(ctx, tenantID, req.Msg.ConversationId, msg, req.Msg.Attachments, turnDispatchOpts{supersede: running})
+	opts := turnDispatchOpts{supersede: running}
+	opts.activeDesignerPath = req.Msg.ActiveDesignerPath
+	assistantID, streamEventCh, st, err := s.startConversationTurnOpts(ctx, tenantID, req.Msg.ConversationId, msg, req.Msg.Attachments, opts)
 	if err != nil {
 		return err
 	}
@@ -888,6 +892,8 @@ type turnDispatchOpts struct {
 	// skipPersist says this message's USER ROW ALREADY EXISTS, so the dispatch must not insert it
 	// again.
 	skipPersist bool
+	// activeDesignerPath names the file (or attachment) currently open in the Designer pane.
+	activeDesignerPath string
 }
 
 // userSendFlags says how an operator message entered the conversation, for the audit trail.
@@ -1113,6 +1119,9 @@ func (s *Service) startConversationTurnOpts(ctx context.Context, tenantID, convI
 	// worker and NO Ask conversation. Same renderer, so the two cannot drift.
 	if ctxFiles := s.projectContextFilesSection(ctx, tenantID, conv); ctxFiles != "" {
 		convProject = convProject + "\n" + ctxFiles
+	}
+	if p := strings.TrimSpace(opts.activeDesignerPath); p != "" {
+		convProject = convProject + "\n\n## Active Designer View\nThe operator currently has `" + p + "` open in the Designer pane."
 	}
 	// AND THIS CONVERSATION'S SKILLS — the SELECTABLE skill artifacts, rendered by the ONE shared
 	// platform renderer (contextfiles.RenderManifest) over the union of the conversation's skill_files.
