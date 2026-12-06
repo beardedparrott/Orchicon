@@ -15,20 +15,20 @@ type TenantSettingsRow struct {
 	DefaultWorkerModel      string
 	DefaultAskOrchiconModel string
 	// Stall thresholds.
-	StallNoProgressWindowSeconds     *int64
-	StallNoFileDiffWindowSeconds     *int64
-	StallTextLoopWindowSeconds       *int64
-	StallRepetitionCount             *int32
-	StallRepetitionWindowSeconds     *int64
-	StallNudgeMax                    *int32
-	StallNudgeReplyWindowSeconds     *int64
-	StallNudgeCooldownSeconds        *int64
-	StallToolHangSeconds             *int64
+	StallNoProgressWindowSeconds *int64
+	StallNoFileDiffWindowSeconds *int64
+	StallTextLoopWindowSeconds   *int64
+	StallRepetitionCount         *int32
+	StallRepetitionWindowSeconds *int64
+	StallNudgeMax                *int32
+	StallNudgeReplyWindowSeconds *int64
+	StallNudgeCooldownSeconds    *int64
+	StallToolHangSeconds         *int64
 	// MaxToolOutputBytes is the per-tool-result cap (bytes); nil = unset.
 	MaxToolOutputBytes *int64
 	// ContextEditingKeepToolCalls is how many of the newest tool results stay verbatim before older
 	// ones are stubbed; nil = unset (disabled).
-	ContextEditingKeepToolCalls *int32
+	ContextEditingKeepToolCalls      *int32
 	DefaultBudgetOverrides           []byte       // jsonb: default budget JSON transport (see BudgetLadder for the typed source of truth); a worker's budget_overrides overrides these
 	Budget                           BudgetLadder // typed budget ladder + gates (authoritative; the jsonb BudgetLadder... is the wire transport)
 	ExecutionReapGraceSeconds        int64        // liveness reaper: min age before an execution is reaping-eligible
@@ -50,11 +50,11 @@ type TenantSettingsRow struct {
 	// Antigravity (agy) adapter: how the ACP server authenticates, and whether Google may
 	// receive usage telemetry. The JSON tags are part of the MCP `get_settings` surface: that
 	// tool marshals this struct DIRECTLY, so these keys are the literal names an operator sees.
-	AntigravityAuthMethod         string `json:"antigravity_auth_method"`     // one of authmethod.Methods(); "" = unchanged on update
-	AntigravityShareTelemetry     bool   `json:"antigravity_share_telemetry"` // false = pass --disable-telemetry
+	AntigravityAuthMethod     string `json:"antigravity_auth_method"`     // one of authmethod.Methods(); "" = unchanged on update
+	AntigravityShareTelemetry bool   `json:"antigravity_share_telemetry"` // false = pass --disable-telemetry
 	// Ask Orchicon stall windows; nil = blank = built-in default, 0 = disabled.
-	StallAskNoToolWindowSeconds *int64 `json:"stall_ask_no_tool_window_seconds"`
-	StallAskToolWedgeSeconds    *int64 `json:"stall_ask_tool_wedge_seconds"`
+	StallAskNoToolWindowSeconds   *int64 `json:"stall_ask_no_tool_window_seconds"`
+	StallAskToolWedgeSeconds      *int64 `json:"stall_ask_tool_wedge_seconds"`
 	LogMaxFiles                   int32  // max rotated log files kept; 0 = default
 	MaxConcurrentRuns             int    // tenant-wide cap on concurrently running executions; 0 = no cap
 	MaxConcurrentRunsSet          bool   // true when the update explicitly sets max_concurrent_runs (0 is meaningful)
@@ -483,8 +483,8 @@ func (r TenantSettingsRow) AuditFields() map[string]any {
 		"execution_retention_timeout_seconds": r.ExecutionRetentionTimeoutSeconds,
 		"outbox_retention_days":               r.OutboxRetentionDays,
 
-		"antigravity_auth_method":     r.AntigravityAuthMethod,
-		"antigravity_share_telemetry": r.AntigravityShareTelemetry,
+		"antigravity_auth_method":          r.AntigravityAuthMethod,
+		"antigravity_share_telemetry":      r.AntigravityShareTelemetry,
 		"stall_ask_no_tool_window_seconds": r.StallAskNoToolWindowSeconds,
 		"stall_ask_tool_wedge_seconds":     r.StallAskToolWedgeSeconds,
 	}

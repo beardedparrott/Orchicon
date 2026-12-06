@@ -29,8 +29,8 @@ import (
 // cannot silently drift back into contradiction. The real ports: dev is 8080/5433, prod is 8091/5432.
 
 const (
-	devPort = "8080"
-	devDB   = "5433"
+	devPort  = "8080"
+	devDB    = "5433"
 	prodPort = "8091"
 	prodDB   = "5432"
 )
@@ -143,9 +143,9 @@ func TestAllAdaptersPermittedForTesting(t *testing.T) {
 // states) and tells the worker to ask the plane for anything else.
 func TestPromptDoesNotAssertADatabasePort(t *testing.T) {
 	for name, blk := range map[string]string{
-		"safetyBlock":         safetyBlock,
-		"sandboxPlaneBlock":   sandboxPlaneBlock,
-		"localEnvironment":    localEnvironmentBlock(),
+		"safetyBlock":       safetyBlock,
+		"sandboxPlaneBlock": sandboxPlaneBlock,
+		"localEnvironment":  localEnvironmentBlock(),
 	} {
 		for _, dbPort := range []string{"DB 5432", "DB 5433", "database `127.0.0.1:5432`"} {
 			if strings.Contains(blk, dbPort) {
