@@ -10,6 +10,8 @@ import { describe, expect, it } from "vitest";
 import {
   LOW_SAMPLE_THRESHOLD,
   SPEED_UNSET,
+  fmtAvgDuration,
+  fmtRate,
   formatAvgDuration,
   formatRate,
   formatSpeed,
@@ -27,7 +29,9 @@ type VecSummary = {
   avgDecodeTps?: number;
   avgPrefillTps?: number;
 };
-type Vec = { name: string; summary: VecSummary | null; want: string; thin: boolean };
+/** The per-figure cell rendering of a summary — what a table column or detail pane prints. */
+type VecCells = { decode: string; prefill: string; duration: string };
+type Vec = { name: string; summary: VecSummary | null; want: string; thin: boolean; cells: VecCells };
 
 // The Go testdata directory sits outside frontend/, so the path is relative to this module.
 const VECTOR_PATH = new URL(
@@ -48,6 +52,32 @@ describe("speed-format matches the shared vectors", () => {
       expect(isThinSpeed(v.summary as SpeedSummary | null)).toBe(v.thin);
     });
   }
+});
+
+describe("the per-figure cells match the shared vectors", () => {
+  // fmtRate/fmtAvgDuration OMIT-then-dash: a summary line omits an unmeasured figure (right for a
+  // one-liner, wrong for a column), so a cell renderer prints an em dash in its place. The Go half
+  // (FmtRateCell/FmtAvgDurationCell) asserts these same strings from these same entries, which is why
+  // the vector file carries a `cells` block rather than this test recomputing the expected values.
+  const cellsOf = (s: SpeedSummary | null): VecCells => ({
+    decode: fmtRate(s?.avgDecodeTps),
+    prefill: fmtRate(s?.avgPrefillTps),
+    duration: fmtAvgDuration(s?.avgDurationMs),
+  });
+
+  for (const v of vectors) {
+    it(v.name, () => {
+      expect(cellsOf(v.summary as SpeedSummary | null)).toEqual(v.cells);
+    });
+  }
+
+  it("renders an unmeasured figure as an em dash, never 0", () => {
+    expect(fmtRate(undefined)).toBe("—");
+    expect(fmtRate(0)).toBe("—");
+    expect(fmtRate(Number.NaN)).toBe("—");
+    expect(fmtAvgDuration(undefined)).toBe("—");
+    expect(fmtAvgDuration(0)).toBe("—");
+  });
 });
 
 describe("the rules behind the vectors", () => {
