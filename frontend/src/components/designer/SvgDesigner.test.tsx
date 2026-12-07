@@ -22,10 +22,16 @@ import { findElement, parseSvg, type ParsedSvg } from "@/lib/designer/svgDoc";
 
 import { SvgDesigner } from "./SvgDesigner";
 
-/** A stand-in for jsdom's missing PointerEvent, carrying the fields the canvas reads. */
+/**
+ * A stand-in for jsdom's missing PointerEvent, carrying the fields the canvas reads.
+ *
+ * `pointerId` is widened onto the init object because lib.dom's `MouseEventInit` does not
+ * declare it (it lives on `PointerEventInit`, which jsdom never ships a constructor for) —
+ * and `tsc -b`, which covers test files, rejects reading it from the narrow type.
+ */
 class PointerEventPolyfill extends MouseEvent {
   pointerId: number;
-  constructor(type: string, init: MouseEventInit = {}) {
+  constructor(type: string, init: MouseEventInit & { pointerId?: number } = {}) {
     super(type, init);
     this.pointerId = init.pointerId ?? 1;
   }
