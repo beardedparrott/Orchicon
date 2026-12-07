@@ -25,8 +25,13 @@ package filebrowsere2e
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 
 	"connectrpc.com/connect"
 
@@ -122,9 +127,60 @@ func (p *Projects) ReadProjectFile(_ context.Context, req *connect.Request[v1.Re
 	return connect.NewResponse(resp), nil
 }
 
+// WriteMDToken is the operator message that makes a turn a SCRIPTED markdown write.
+//
+// WHY A TOKEN AND NOT A MODEL. The Designer's auto-open of a written `.md` is driven by the
+// transcript, and fabricating a model reply would be a claim about a model that never ran here.
+// The token makes the turn explicit: the operator types it, the plane records that the turn wrote
+// a file, and ListMessages then reports the tool call the real auto-open code looks for.
+//
+// WHAT FOLLOWS THE TOKEN selects the target: `project` writes a project-relative `.md`,
+// `artifact` writes one OUTSIDE the project tree (a conversation artifact). Two turns are needed
+// to prove both, because a single turn's project path outranks its artifact path in the hook.
+const WriteMDToken = "FBE2E_WRITE_MD"
+
+// Write targets, the words that follow WriteMDToken in the operator message.
+const (
+	writeTargetProject  = "project"
+	writeTargetArtifact = "artifact"
+)
+
+// AskState is the ONLY conversation state this fixture keeps, and it is deliberately tiny: the
+// list of scripted write targets, in order. Everything else about the transcript is derived.
+type AskState struct {
+	mu      sync.Mutex
+	targets []string
+}
+
+// record appends one scripted turn's target.
+func (s *AskState) record(target string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.targets = append(s.targets, target)
+	s.mu.Unlock()
+}
+
+// turns snapshots the recorded targets.
+func (s *AskState) turns() []string {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.targets...)
+}
+
 // Ask serves the one conversation the Ask page renders.
 type Ask struct {
 	apiv1connect.UnimplementedAskOrchiconServiceHandler
+	// State carries the scripted write turns. Nil is legal and means "no scripted turn"
+	// (a zero-message Ask behaves exactly as it did before this fixture grew the token).
+	State *AskState
+	// ArtifactRoot is the directory the conversation artifact route serves from. Empty means
+	// the route answers 404 and a scripted `artifact` turn emits no tool call.
+	ArtifactRoot string
 }
 
 func (Ask) ListConversations(context.Context, *connect.Request[v1.ListConversationsRequest]) (*connect.Response[v1.ListConversationsResponse], error) {
@@ -139,8 +195,16 @@ func (Ask) GetConversation(_ context.Context, req *connect.Request[v1.GetConvers
 	}}), nil
 }
 
-func (Ask) ListMessages(_ context.Context, req *connect.Request[v1.ListMessagesRequest]) (*connect.Response[v1.ListMessagesResponse], error) {
-	msgs := make([]*v1.ChatMessage, 0, MsgRows)
+// ListMessages returns the filler transcript plus one user+assistant row pair per SCRIPTED write
+// turn, the assistant rows carrying the `write_file` tool calls the Designer's auto-open hook
+// scans for.
+//
+// WHY THE ROWS ARE APPENDED AT THE END. extractTurnDesignerCandidate scans only what follows the
+// LAST user message, so a scripted pair must sit after all the filler or the scan never sees it.
+// The filler alternates user/assistant and ends on an assistant row, which keeps the parity of
+// the appended pairs intact.
+func (a Ask) ListMessages(_ context.Context, req *connect.Request[v1.ListMessagesRequest]) (*connect.Response[v1.ListMessagesResponse], error) {
+	msgs := make([]*v1.ChatMessage, 0, MsgRows+2*len(a.State.turns()))
 	for i := 1; i <= MsgRows; i++ {
 		role := "user"
 		if i%2 == 0 {
@@ -153,7 +217,56 @@ func (Ask) ListMessages(_ context.Context, req *connect.Request[v1.ListMessagesR
 			Content:        msgText(i),
 		})
 	}
+	for n, target := range a.State.turns() {
+		convID := req.Msg.GetConversationId()
+		msgs = append(msgs,
+			&v1.ChatMessage{
+				Id:             "m-wr-" + strconv.Itoa(n+1) + "-u",
+				ConversationId: convID,
+				Role:           "user",
+				Content:        WriteMDToken + " " + target,
+			},
+			&v1.ChatMessage{
+				Id:             "m-wr-" + strconv.Itoa(n+1) + "-a",
+				ConversationId: convID,
+				Role:           "assistant",
+				Content:        "wrote " + target + " markdown",
+				ToolCalls:      a.writeToolCalls(target, "tc-wr-"+strconv.Itoa(n+1)),
+			},
+		)
+	}
 	return connect.NewResponse(&v1.ListMessagesResponse{Messages: msgs}), nil
+}
+
+// writeToolCalls is the `write_file` call a scripted turn reports for its target.
+//
+// THE PATH SHAPE IS THE WHOLE POINT. A project-relative path is a project asset; an ABSOLUTE path
+// outside project_dir is a conversation artifact — the client splits the two on exactly that
+// (toProjectRelative leaves an out-of-project absolute path absolute). An empty ArtifactRoot means
+// the artifact target has nothing to point at, so no tool call is emitted rather than a broken one.
+func (a Ask) writeToolCalls(target, id string) []*v1.ToolCall {
+	var path string
+	switch target {
+	case writeTargetProject:
+		path = WrittenProjectMDPath
+	case writeTargetArtifact:
+		if a.ArtifactRoot == "" {
+			return nil
+		}
+		path = filepath.Join(a.ArtifactRoot, ConvID, ArtifactPlanName)
+	default:
+		return nil
+	}
+	args, err := json.Marshal(map[string]string{"path": path})
+	if err != nil {
+		return nil
+	}
+	return []*v1.ToolCall{{
+		Id:           id,
+		Type:         "function",
+		FunctionName: "write_file",
+		Arguments:    string(args),
+	}}
 }
 
 // ChatStream streams ONE scripted turn: the ack, an echo of the operator's message, Done.
@@ -168,11 +281,16 @@ func (Ask) ListMessages(_ context.Context, req *connect.Request[v1.ListMessagesR
 // model reply would be a claim about a model that never ran here.
 const echoPrefix = "note received: "
 
-func (Ask) ChatStream(
+func (a Ask) ChatStream(
 	_ context.Context,
 	req *connect.Request[v1.ChatStreamRequest],
 	st *connect.ServerStream[v1.ChatStreamResponse],
 ) error {
+	// A scripted write turn is recorded BEFORE the stream opens, so the transcript the client
+	// refetches when the turn ends already carries the tool call the auto-open hook scans.
+	if target, ok := writeTargetFor(req.Msg.GetMessage()); ok {
+		a.State.record(target)
+	}
 	if err := st.Send(&v1.ChatStreamResponse{Event: &v1.ChatStreamResponse_TurnStarted{
 		TurnStarted: &v1.TurnStarted{AssistantMessageId: "m-echo"},
 	}}); err != nil {
@@ -222,6 +340,27 @@ func fixtureIdentity() *v1.Identity {
 	}
 }
 
+// writeTargetFor reads the scripted write target out of an operator message.
+//
+// The token alone is not enough: `project` and `artifact` are different proofs, and a turn that
+// says neither gets no tool call rather than a guessed one.
+func writeTargetFor(message string) (string, bool) {
+	idx := strings.Index(message, WriteMDToken)
+	if idx < 0 {
+		return "", false
+	}
+	rest := strings.TrimSpace(message[idx+len(WriteMDToken):])
+	if rest == "" {
+		return "", false
+	}
+	target := strings.ToLower(strings.Fields(rest)[0])
+	switch target {
+	case writeTargetProject, writeTargetArtifact:
+		return target, true
+	}
+	return "", false
+}
+
 func msgID(i int) string { return "m" + pad(i) }
 
 func msgText(i int) string { return "transcript row " + pad(i) }
@@ -245,11 +384,16 @@ func itoa(i int) string {
 
 // Mux builds the whole fixture plane: the Connect services (path/handler pairs taken from the
 // generated constructors, so the wire paths are the server's own), a zero-answer catch-all for the
-// services the file browser does not exercise, and the SPA's plain-HTTP auth routes.
-func Mux(dirs map[string]string) http.Handler {
+// services the file browser does not exercise, the SPA's plain-HTTP auth routes, and the
+// conversation artifact route.
+//
+// artifactRoot may be empty, which makes the artifact route answer 404 for everything — the
+// harness then proves only the project-asset leg.
+func Mux(dirs map[string]string, artifactRoot string) http.Handler {
 	mux := http.NewServeMux()
+	state := &AskState{}
 
-	ap, ah := apiv1connect.NewAskOrchiconServiceHandler(Ask{})
+	ap, ah := apiv1connect.NewAskOrchiconServiceHandler(Ask{State: state, ArtifactRoot: artifactRoot})
 	mux.Handle(ap, ah)
 	pp, ph := apiv1connect.NewProjectServiceHandler(&Projects{Dirs: dirs})
 	mux.Handle(pp, ph)
@@ -288,7 +432,64 @@ func Mux(dirs map[string]string) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	})
 
+	// Conversation artifact markdown — the SAME route the shipped server mounts
+	// (internal/api/api.go), so the SPA's URL builder is exercised against the real path shape.
+	mux.HandleFunc("/api/v1/ask/conversations/{id}/artifact", func(w http.ResponseWriter, r *http.Request) {
+		serveFixtureArtifact(w, r, artifactRoot)
+	})
+
 	return withFallback(withPlaneHeader(mux))
+}
+
+// WrittenProjectMDPath is the project-relative `.md` a scripted `project` turn reports writing.
+const WrittenProjectMDPath = "notes/agent-written.md"
+
+// ArtifactPlanName is the ONE basename the fixture's artifact route will serve.
+const ArtifactPlanName = "plan.md"
+
+// serveFixtureArtifact answers GET /api/v1/ask/conversations/{id}/artifact?path=...
+//
+// WHAT IS NOT REAL. The shipped handler (internal/askorchicon/artifact_http.go) resolves the
+// conversation through the DB and authorises the caller against its tenant, neither of which this
+// plane has. Containment and tenant isolation are therefore proven by the GO tests
+// (internal/askorchicon/artifact_http_test.go), not here. What the browser leg proves is the other
+// half: that the SPA builds this URL from a written absolute `.md` and the Designer renders what
+// comes back.
+//
+// The refusals are still real refusals, just a narrower rule: only ConvID, and only the one
+// allowlisted basename, resolved inside the artifact root. Anything else is a 404.
+func serveFixtureArtifact(w http.ResponseWriter, r *http.Request, artifactRoot string) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	id := r.PathValue("id")
+	reqPath := r.URL.Query().Get("path")
+	if artifactRoot == "" || id != ConvID || filepath.Base(reqPath) != ArtifactPlanName || !artifactPathSafe(reqPath) {
+		http.NotFound(w, r)
+		return
+	}
+	body, err := os.ReadFile(filepath.Join(artifactRoot, id, ArtifactPlanName))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+	_, _ = io.WriteString(w, string(body))
+}
+
+// artifactPathSafe rejects an empty path, a NUL, or any ".." segment under either separator —
+// the same lexical guard the real handler runs before it resolves.
+func artifactPathSafe(reqPath string) bool {
+	if reqPath == "" || strings.ContainsRune(reqPath, 0) {
+		return false
+	}
+	for _, seg := range strings.FieldsFunc(reqPath, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 // withFallback answers any unrouted Connect procedure with a ZERO message.
