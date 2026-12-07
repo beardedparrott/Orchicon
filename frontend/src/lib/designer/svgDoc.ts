@@ -573,6 +573,131 @@ export function scaleElement(
 }
 
 /**
+ * setElementBounds — make an element occupy `box` in its own user space.
+ *
+ * The mapping is per-tag, because "the box" means different attributes to different
+ * shapes: the four x/y/width/height tags are written directly, ellipse and circle are
+ * re-centred, a line's endpoints are remapped PROPORTIONALLY (so dragging the corner of
+ * a diagonal moves both ends rather than translating the line), and anything whose
+ * geometry cannot be read from attributes — text, path, g, polygon, polyline — is
+ * scaled about the box's opposite edge, the same wrapper `scaleElement` uses.
+ *
+ * The anchor is DERIVED, not passed: an edge that did not move stays put, an edge that
+ * did anchors on the opposite one. That is what lets a caller resize from a handle
+ * without telling us which handle it was.
+ *
+ * Inlined rather than delegating to the exported `scaleElement`/`moveElementBy`: those
+ * parse the source themselves, and a resize must be ONE parse so the rest of the
+ * document is not rewritten twice.
+ */
+export function setElementBounds(source: string, ref: SvgRef, box: Bounds): string {
+  if (
+    !Number.isFinite(box.x) ||
+    !Number.isFinite(box.y) ||
+    !Number.isFinite(box.width) ||
+    !Number.isFinite(box.height) ||
+    box.width < 0 ||
+    box.height < 0
+  ) {
+    throw new SvgDocError("setElementBounds needs a finite, non-negative box");
+  }
+  return mutate(source, ref, (_p, el) => {
+    const tag = el.localName;
+    const set = (name: string, value: number): void => {
+      el.setAttribute(name, fmt(value));
+    };
+    if (tag === "rect" || tag === "image" || tag === "use" || tag === "foreignObject") {
+      set("x", box.x);
+      set("y", box.y);
+      set("width", box.width);
+      set("height", box.height);
+      return;
+    }
+    if (tag === "ellipse") {
+      set("cx", box.x + box.width / 2);
+      set("cy", box.y + box.height / 2);
+      set("rx", box.width / 2);
+      set("ry", box.height / 2);
+      return;
+    }
+    if (tag === "circle") {
+      set("cx", box.x + box.width / 2);
+      set("cy", box.y + box.height / 2);
+      // A circle has one radius, so a non-square box keeps the smaller axis and the
+      // shape stays a circle; the box is the caller's, not the shape's.
+      set("r", Math.min(box.width, box.height) / 2);
+      return;
+    }
+    if (tag === "line") {
+      const before = localBounds(el);
+      if (!before) throw new SvgDocError("<line> has no readable bounds to resize");
+      // A degenerate axis (a vertical or horizontal line) has no span to scale, so
+      // the delta is added instead of multiplied — otherwise the line would collapse.
+      const mapX = (v: number): number =>
+        before.width > 0
+          ? box.x + ((v - before.x) * box.width) / before.width
+          : v + (box.x - before.x);
+      const mapY = (v: number): number =>
+        before.height > 0
+          ? box.y + ((v - before.y) * box.height) / before.height
+          : v + (box.y - before.y);
+      set("x1", mapX(num(el, "x1")));
+      set("y1", mapY(num(el, "y1")));
+      set("x2", mapX(num(el, "x2")));
+      set("y2", mapY(num(el, "y2")));
+      return;
+    }
+    const before = localBounds(el);
+    if (!before) throw new SvgDocError(`<${tag}> has no readable bounds to resize`);
+    // text carries x/y but no width/height, so its box is a zero-sized point: moving it
+    // is exact, and scaling it has nothing to scale FROM.
+    if (tag === "text" && box.width === 0 && box.height === 0) {
+      set("x", box.x);
+      set("y", box.y);
+      return;
+    }
+    if (before.width <= 0 || before.height <= 0) {
+      throw new SvgDocError(`<${tag}> cannot be resized: one of its dimensions is zero`);
+    }
+    const sx = box.width / before.width;
+    const sy = box.height / before.height;
+    if (sx === 1 && sy === 1) {
+      const dx = box.x - before.x;
+      const dy = box.y - before.y;
+      if (dx === 0 && dy === 0) return;
+      const existing = el.getAttribute("transform");
+      const shift = `translate(${fmt(dx)} ${fmt(dy)})`;
+      // PREPENDED, so the shift applies after whatever transform the element already
+      // has: a resize/move in local space must not be re-rotated by its own rotation.
+      el.setAttribute("transform", existing === null ? shift : `${shift} ${existing}`);
+      return;
+    }
+    // The anchor is the corner that did NOT move: a left edge still at `before.x` means
+    // the right edge moved, so `before.x` stays; an unchanged right edge means `nw` moved
+    // and `before.x + width` stays. Dragging `se` therefore pins `nw` — and the caller
+    // (svgCanvas.resizeBox) clamps a dragged handle so it never crosses to the other side,
+    // which would otherwise make both edges "moved" and pick an edge that is moving.
+    const ax = box.x === before.x ? before.x : before.x + before.width;
+    const ay = box.y === before.y ? before.y : before.y + before.height;
+    const cx = fmt(ax);
+    const cy = fmt(ay);
+    const group = `translate(${cx} ${cy}) scale(${fmt(sx)} ${fmt(sy)}) translate(${fmt(-ax)} ${fmt(-ay)})`;
+    const existing = el.getAttribute("transform");
+    el.setAttribute("transform", existing === null ? group : `${existing} ${group}`);
+  });
+}
+
+/**
+ * elementBox — an element's box from its attributes alone, or null when it has none.
+ *
+ * The inspector needs a box without a DOM (so it works in tests and before layout), and
+ * `localBounds` is attribute-only by design — this is the string-facing entry point.
+ */
+export function elementBox(source: string, ref: SvgRef): Bounds | null {
+  return localBounds(findElement(parseSvg(source), ref));
+}
+
+/**
  * setElementAttrs — set or remove attributes on one element.
  *
  * `null` removes. Prefixed names resolve their namespace (decision 9), `on*` handlers and

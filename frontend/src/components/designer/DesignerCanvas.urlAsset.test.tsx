@@ -60,10 +60,17 @@ describe("DesignerCanvas — a URL asset opens with its content", () => {
     const pane = screen.getByTestId("designer-svg-source") as HTMLTextAreaElement;
     expect(pane.value).toBe(SVG);
 
-    // The preview is a data: image URL built FROM the source, so its presence and
-    // content are both asserted rather than just "an <img> exists".
-    const img = screen.getByTestId("designer-svg-preview") as HTMLImageElement;
-    expect(img.getAttribute("src")).toContain(encodeURIComponent("<svg"));
+    // The preview is an INLINE render, not a data: URL image: interactive editing needs
+    // real DOM elements to hit-test and to draw handles on. So the assertion is on the
+    // shape actually being in the live document, with its geometry intact.
+    const canvas = screen.getByTestId("designer-svg-canvas");
+    const circle = canvas.querySelector("circle");
+    expect(circle).not.toBeNull();
+    expect(circle?.getAttribute("fill")).toBe("#38bdf8");
+    expect(circle?.getAttribute("r")).toBe("18");
+    // The interactive surface is present too: a canvas you cannot pick a shape from is
+    // the read-only preview this replaced.
+    expect(screen.getByTestId("designer-svg-tool-select")).toBeTruthy();
   });
 
   it("fills the HTML editor and previews the page in a sandboxed iframe", async () => {

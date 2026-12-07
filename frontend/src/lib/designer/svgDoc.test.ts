@@ -15,6 +15,7 @@ import {
   commitSvg,
   createSvgHistory,
   deleteElement,
+  elementBox,
   findElement,
   insertShapeElement,
   listSelectableElements,
@@ -28,6 +29,7 @@ import {
   scaleElement,
   serializeSvg,
   setElementAttrs,
+  setElementBounds,
   undoSvg,
   redoSvg,
 } from "./svgDoc";
@@ -53,6 +55,42 @@ const FIXTURE = `<?xml version="1.0" encoding="UTF-8"?>
   <use xlink:href="#a"/>
 </svg>
 <!-- trailing comment -->
+`;
+
+/**
+ * Shapes `insertShapeElement` cannot make (its ShapeKind is the five it knows) but the
+ * bounds writer still has to handle, because an operator's document can contain any of
+ * them: refs are the root's direct children, 0=circle, 1=polygon, 2=path.
+ */
+const WITH_OTHER_TAGS = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <circle cx="0" cy="0" r="10"/>
+  <polygon points="0,0 10,0 10,10"/>
+  <path d="M0 0 L10 10"/>
+</svg>
+`;
+
+/** A polygon collapsed onto one axis: no span to scale from. */
+const FLAT_POLYGON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <polygon points="0,0 10,0"/>
+</svg>
+`;
+
+/** A diagonal line: the proportional endpoint mapping needs a span on both axes. */
+const LINES = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <line x1="0" y1="0" x2="20" y2="10"/>
+</svg>
+`;
+
+/** A vertical line: zero width, so proportional mapping has nothing to scale. */
+const VERTICAL_LINE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <line x1="5" y1="0" x2="5" y2="10"/>
+</svg>
+`;
+
+/** Text: x/y position, no width/height, so its box is a point. */
+const TEXT = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <text x="0" y="10">Hi</text>
+</svg>
 `;
 
 /** A source with no XML declaration, single quotes, and an open-close `rect`. */
@@ -444,5 +482,108 @@ describe("refOf / findElement", () => {
     const p = parseSvg(FIXTURE);
     expect(() => findElement(p, "x")).toThrow(SvgDocError);
     expect(() => findElement(p, "-1")).toThrow(SvgDocError);
+  });
+});
+
+describe("setElementBounds", () => {
+  /** Attribute read out of the element at `ref` in the returned source. */
+  const attr = (source: string, ref: string, name: string): string | null =>
+    findElement(parseSvg(source), ref).getAttribute(name);
+
+  it("writes x/y/width/height directly on a rect", () => {
+    const out = setElementBounds(FIXTURE, "1", { x: 20, y: 30, width: 40, height: 50 });
+    expect(attr(out, "1", "x")).toBe("20");
+    expect(attr(out, "1", "y")).toBe("30");
+    expect(attr(out, "1", "width")).toBe("40");
+    expect(attr(out, "1", "height")).toBe("50");
+    expect(attr(out, "1", "transform")).toBeNull();
+  });
+
+  it("re-centres an ellipse onto the box", () => {
+    // ref 2/0 is ellipse#e inside g#grp: cx 5 cy 5 rx 5 ry 5.
+    const out = setElementBounds(FIXTURE, "2/0", { x: 0, y: 0, width: 20, height: 10 });
+    expect(attr(out, "2/0", "cx")).toBe("10");
+    expect(attr(out, "2/0", "cy")).toBe("5");
+    expect(attr(out, "2/0", "rx")).toBe("10");
+    expect(attr(out, "2/0", "ry")).toBe("5");
+    expect(elementBox(out, "2/0")).toEqual({ x: 0, y: 0, width: 20, height: 10 });
+  });
+
+  it("keeps a circle a circle, taking the smaller axis", () => {
+    const out = setElementBounds(WITH_OTHER_TAGS, "0", { x: 0, y: 0, width: 30, height: 6 });
+    expect(attr(out, "0", "r")).toBe("3");
+    expect(attr(out, "0", "cx")).toBe("15");
+    expect(attr(out, "0", "cy")).toBe("3");
+  });
+
+  it("remaps a line's endpoints proportionally", () => {
+    // Box (0,0)-(20,10) scaled to (0,0)-(40,20): both endpoints double.
+    const out = setElementBounds(LINES, "0", { x: 0, y: 0, width: 40, height: 20 });
+    expect(attr(out, "0", "x1")).toBe("0");
+    expect(attr(out, "0", "y1")).toBe("0");
+    expect(attr(out, "0", "x2")).toBe("40");
+    expect(attr(out, "0", "y2")).toBe("20");
+  });
+
+  it("shifts a degenerate line instead of collapsing it", () => {
+    // A vertical line has zero width: proportional mapping would collapse x, so the
+    // delta is added.
+    const out = setElementBounds(VERTICAL_LINE, "0", { x: 15, y: 0, width: 0, height: 10 });
+    expect(attr(out, "0", "x1")).toBe("15");
+    expect(attr(out, "0", "x2")).toBe("15");
+    expect(attr(out, "0", "y1")).toBe("0");
+    expect(attr(out, "0", "y2")).toBe("10");
+  });
+
+  it("repositions a text whose box is a point", () => {
+    // Text carries x/y but no width/height, so its box is a zero-sized point and
+    // dragging it rewrites x/y rather than scaling anything.
+    const moved = setElementBounds(TEXT, "0", { x: 7, y: 9, width: 0, height: 0 });
+    expect(attr(moved, "0", "x")).toBe("7");
+    expect(attr(moved, "0", "y")).toBe("9");
+    expect(attr(moved, "0", "transform")).toBeNull();
+  });
+
+  it("scales a polygon about the edge that did not move", () => {
+    // A polygon has readable bounds but no width/height attributes, so it takes the
+    // scale path: dragging `se` pins the `nw` corner, which is what a corner handle means.
+    const scaled = setElementBounds(WITH_OTHER_TAGS, "1", { x: 0, y: 0, width: 20, height: 20 });
+    expect(attr(scaled, "1", "transform")).toContain("scale(2 2)");
+    // The scale is fixed at `nw` (0,0) — the corner that did not move.
+    expect(attr(scaled, "1", "transform")).toContain("translate(0 0) scale(2 2) translate(0 0)");
+    // Dragging the `nw` corner instead pins the opposite (bottom-right) corner: the
+    // left edge MOVED, so the anchor is the far one.
+    const other = setElementBounds(WITH_OTHER_TAGS, "1", { x: 5, y: 5, width: 15, height: 15 });
+    expect(attr(other, "1", "transform")).toContain("translate(10 10) scale(1.5 1.5) translate(-10 -10)");
+  });
+
+  it("throws for geometry it cannot read from attributes", () => {
+    // path has no x/y/width/height and no points: there is nothing to anchor a scale on.
+    expect(() => setElementBounds(WITH_OTHER_TAGS, "2", { x: 0, y: 0, width: 1, height: 1 })).toThrow(SvgDocError);
+    expect(() => setElementBounds(FIXTURE, "1/0/0", { x: 0, y: 0, width: 1, height: 1 })).toThrow(SvgDocError);
+  });
+
+  it("rejects a non-finite or negative box", () => {
+    expect(() => setElementBounds(FIXTURE, "1", { x: 0, y: 0, width: -5, height: 5 })).toThrow(SvgDocError);
+    expect(() => setElementBounds(FIXTURE, "1", { x: 0, y: 0, width: Number.NaN, height: 5 })).toThrow(SvgDocError);
+  });
+
+  it("allows a zero axis on an ellipse but not on a flat polygon", () => {
+    // An ellipse maps the box straight onto rx/ry, so a flat box is just flat.
+    const out = setElementBounds(FIXTURE, "2/0", { x: 0, y: 0, width: 10, height: 0 });
+    expect(attr(out, "2/0", "ry")).toBe("0");
+    // A degenerate polygon has no span to scale FROM, so there is nothing to anchor on.
+    expect(() => setElementBounds(FLAT_POLYGON, "0", { x: 0, y: 0, width: 20, height: 20 })).toThrow(SvgDocError);
+  });
+});
+
+describe("elementBox", () => {
+  it("reads a rect's box from the source alone", () => {
+    expect(elementBox(FIXTURE, "1")).toEqual({ x: 10, y: 10, width: 20, height: 20 });
+  });
+
+  it("returns null for geometry it cannot read and throws for a bad ref", () => {
+    expect(elementBox(FIXTURE, "2/1")).toBeNull(); // path#p
+    expect(() => elementBox(FIXTURE, "9")).toThrow(SvgDocError);
   });
 });
