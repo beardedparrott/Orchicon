@@ -32,6 +32,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"connectrpc.com/connect"
 
@@ -296,11 +297,23 @@ func (a Ask) ChatStream(
 	}}); err != nil {
 		return err
 	}
+	// The stream must SPEND TIME, not complete in one flush.
+	//
+	// useDesignerAutoOpen scans the transcript on the FALSE edge of turnInFlight — the render where
+	// a streaming turn stops. A stream that sends all three events and returns before React paints
+	// is never observed in-flight, so that edge never fires and a perfectly recorded tool call is
+	// never scanned. Real turns take time; so must this one.
 	if err := st.Send(&v1.ChatStreamResponse{Event: &v1.ChatStreamResponse_TextChunk{
 		TextChunk: &v1.TextChunk{Content: echoPrefix + req.Msg.GetMessage()},
 	}}); err != nil {
 		return err
 	}
+	// HOLD THE STREAM OPEN before the Done.
+	//
+	// Without this the three events flush in one go and the client never paints an
+	// in-flight turn, so useDesignerAutoOpen's FALSE edge (the render where streaming
+	// stops) never fires and a perfectly recorded tool call is never scanned.
+	time.Sleep(1500 * time.Millisecond)
 	// DONE, then the stream closes: the completion is what lets the client clear its
 	// streaming line and hand the transcript its row back.
 	return st.Send(&v1.ChatStreamResponse{Event: &v1.ChatStreamResponse_Done{Done: &v1.DoneSignal{}}})

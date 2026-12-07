@@ -233,6 +233,23 @@ def open_ask(page, *, files_tab: bool = True) -> None:
         open_workbench_files(page)
 
 
+def reset_rail_tab(page) -> None:
+    """Force the chat rail back to its TREE tab.
+
+    The tab is persisted (ask-orchicon:fileTab) and a tree click switches it to "file", so any LATER
+    tree_click in the same context finds no tree at all and times out on a row that is rendered but
+    not in the DOM. Resetting before every click is what makes the search phase's three surfaces
+    independent of the order they ran in.
+    """
+    tab = page.locator('[data-testid="file-rail"] [data-rail-tab="tree"]')
+    if tab.count():
+        try:
+            tab.first.click(timeout=5_000)
+            page.wait_for_timeout(200)
+        except PWTimeout:
+            pass
+
+
 def open_workbench_files(page) -> None:
     """Open the workbench rail on the Files tab.
 
@@ -297,6 +314,11 @@ def send_and_wait(page, text: str, h: Harness, name: str) -> bool:
     box.fill(text)
     box.press("Enter")
     page.wait_for_timeout(1500)
+    # The send is verified by the TRANSCRIPT, not by the composer's value: a sent turn clears the
+    # box, and an unsent one leaves the token sitting there. This is the cheapest possible check
+    # that the turn actually reached the plane.
+    if text not in page.locator("body").inner_text():
+        return False
     return True
 
 
@@ -305,7 +327,11 @@ def tree_click(page, name: str, *, rail: str = '[data-testid="file-rail"]') -> N
 
     `rail` may be "body": the /files page renders the SHARED FileRail with layout="page", which
     has no `file-rail` testid at all, so scoping there by testid matches nothing.
+
+    The rail is forced back to its tree tab first, because a previous click left it on "file".
     """
+    if rail != "body":
+        reset_rail_tab(page)
     scope = page.locator("body" if rail == "body" else rail).first
     row = scope.locator(f'button[data-kind="file"]:has-text("{name}")').first
     # Let the tree populate before looking for the row: on a cold context the file list is an
@@ -450,12 +476,31 @@ def phase_svg(page, out: Path, h: Harness) -> None:
     if not cb:
         h.check("the text tool inserts a <text>", False, "canvas has no box")
         return
+    # A CLEAN DESIGNER, freshly reopened. The drag above may have left an operation-error banner or
+    # a moved element, and both shift the toolbar — which is how the text tool's own button started
+    # timing out for reasons that had nothing to do with the text tool. Reopening costs one click
+    # and makes this check independent of the drag's outcome.
+    tree_click(page, "apple-touch-icon.svg")
+    page.wait_for_selector('[data-testid="svg-designer"]', timeout=30_000)
+
+    # The VIEWPORT, not the canvas host div: the host is the element the SVG is injected into and
+    # the pointer handlers live on the viewport that wraps it. Aiming at the viewport's own box is
+    # what guarantees the coordinates are inside the drawing surface the handlers measure.
+    vp = page.locator('[data-testid="designer-svg-viewport"]').first
+    vb = vp.bounding_box() if vp.count() else None
+    cb = vb or cb
+    if not cb:
+        h.check("the text tool inserts a <text>", False, "neither viewport nor canvas has a box")
+        return
     cx, cy = cb["x"] + cb["width"] * 0.5, cb["y"] + cb["height"] * 0.5
+    page.locator('[data-testid="designer-svg-tool-text"]').first.click(timeout=10_000)
     page.mouse.click(cx, cy)
     page.wait_for_timeout(700)
     inserted = "<text" in source_text(page)
+    err = page.locator('[data-testid="designer-svg-op-error"]')
     h.check("the text tool inserts a <text>", inserted,
-            f"document contains <text>={inserted}")
+            f"document contains <text>={inserted}"
+            + (f" op-error={err.inner_text()[:90]!r}" if err.count() else ""))
     shot(page, out, "a4-svg-text-inserted")
 
     page.mouse.dblclick(cx, cy)
@@ -540,7 +585,9 @@ def phase_file_to_designer(page, out: Path, h: Harness, *, artifact: bool) -> No
 
     # --- a turn-written PROJECT .md auto-opens ----------------------------------------
     open_ask(page)
-    send_and_wait(page, f"{WRITE_TOKEN} project", h, "composer accepted the scripted project turn")
+    sent = send_and_wait(page, f"{WRITE_TOKEN} project", h, "scripted project turn reached the plane")
+    h.check("the scripted project turn reached the plane", sent,
+            "the token never appeared in the transcript — the composer send did not land")
     try:
         page.wait_for_selector('[data-testid="designer-canvas"]', timeout=60_000)
         kind, got = designer_kind(page), designer_name(page)
@@ -558,7 +605,9 @@ def phase_file_to_designer(page, out: Path, h: Harness, *, artifact: bool) -> No
                 "plane started WITHOUT -artifact-root; leg not exercised")
         return
     open_ask(page)
-    send_and_wait(page, f"{WRITE_TOKEN} artifact", h, "composer accepted the scripted artifact turn")
+    sent = send_and_wait(page, f"{WRITE_TOKEN} artifact", h, "scripted artifact turn reached the plane")
+    h.check("the scripted artifact turn reached the plane", sent,
+            "the token never appeared in the transcript — the composer send did not land")
     try:
         page.wait_for_selector('[data-testid="designer-canvas"]', timeout=60_000)
         kind, got = designer_kind(page), designer_name(page)
