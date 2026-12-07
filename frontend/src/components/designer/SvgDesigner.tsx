@@ -271,7 +271,11 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
     const svg = hostRef.current?.firstElementChild ?? null;
     const r = (svg ?? hostRef.current)?.getBoundingClientRect?.();
     if (!r) return;
-    setAnchor({ left: r.left, top: r.top, width: r.width });
+    // Bail when nothing moved: the effect runs on every document change, and setting a
+    // fresh object each time would re-render the whole component for no reason.
+    setAnchor((prev) =>
+      prev.left === r.left && prev.top === r.top && prev.width === r.width ? prev : { left: r.left, top: r.top, width: r.width },
+    );
   };
 
   // Wheel zoom, centred on the pointer. `passive: false` is required: a React
@@ -540,6 +544,9 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
       if (d.kind === "create") {
         created = createDrag(d, final);
         applyEdit(created.source, created.ref);
+        // Back to Select, as Figma does: the shape is placed and the operator is now
+        // moving it around, not drawing another one by accident.
+        setTool("select");
         return;
       }
       applyEdit(draftFor(d, final, e.shiftKey));
@@ -744,6 +751,9 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
                       <svg
                         data-testid="designer-svg-overlay"
                         className="pointer-events-none absolute inset-0 h-full w-full"
+                        // Visible, because the rotate handle sits a stem's length ABOVE the
+                        // box and is clipped off the canvas for a shape near the top edge.
+                        overflow="visible"
                         width={px(vb.width)}
                         height={px(vb.height)}
                         viewBox={`${px(vb.x)} ${px(vb.y)} ${px(vb.width)} ${px(vb.height)}`}
