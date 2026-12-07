@@ -65,6 +65,17 @@ export const INLINE_IMAGE_EXTS: readonly string[] = [
 ];
 
 /**
+ * ARTIFACT_LINK_EXTS — the extensions that qualify as conversation ARTIFACT links.
+ *
+ * Artifacts are the markdown files a turn writes OUTSIDE the bound project (into the
+ * conversation's per-conversation Ask directory, served by
+ * `GET /api/v1/ask/conversations/{id}/artifact`). Markdown only, because the artifact
+ * endpoint serves `.md`/`.mdx` and nothing else — a link to anything else is not an
+ * artifact link and must stay ordinary text.
+ */
+export const ARTIFACT_LINK_EXTS: readonly string[] = [".md", ".mdx"];
+
+/**
  * A scheme prefix. `file:` is the ONLY scheme this module understands; anything else
  * (`https:`, `mailto:`, `javascript:`, `data:`) is someone else's job, and returning null
  * for it is what keeps a `javascript:` href out of the in-app renderer.
@@ -267,4 +278,77 @@ export function projectPathFromMediaUrl(url: string): string | null {
   if (!m) return null;
   const path = decodeSafely(m[1]!);
   return path === "" || path.includes("\0") ? null : path;
+}
+
+/**
+ * resolveArtifactLink — the raw markdown URL → an absolute artifact path, or null.
+ *
+ * THE MIRROR IMAGE of resolveProjectLink: a project link is an absolute path INSIDE
+ * projectDir; an artifact link is an absolute path OUTSIDE it (the conversation's Ask
+ * directory, e.g. `/tmp/orchicon-ask/<conv>/plan.md`), markdown only. The two predicates
+ * are disjoint by construction — underDir() routes every inside-project path back to the
+ * project renderer — so a model that writes both kinds of link in one reply gets the
+ * right action on each without either renderer guessing.
+ *
+ * RETURNS NULL (renders as ordinary text, never a live link) for everything
+ * resolveProjectLink refuses for the same reasons — empty/whitespace, NUL, protocol-relative,
+ * any scheme other than `file:` — plus:
+ *   - relative paths (`plan.md`): an artifact is always referenced by its absolute path;
+ *   - non-markdown extensions (`.txt`, `.csv`, no extension): the artifact endpoint is
+ *     markdown-only, so there is nothing to open;
+ *   - any path containing a `..` segment — checked AFTER percent-decoding, so `%2e%2e`
+ *     cannot smuggle one past;
+ *   - a path inside projectDir — that is a PROJECT link (resolveProjectLink owns it).
+ *
+ * RETURNS the decoded absolute path for an absolute markdown path that is NOT inside
+ * projectDir. `file://` URLs are unwrapped the same way resolveProjectLink unwraps them
+ * (`file://` and `file://localhost` stripped), and a `#L10-L20` fragment / `?query` is
+ * split off before decoding.
+ */
+export function resolveArtifactLink(raw: string, projectDir: string): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (trimmed === "") return null;
+  if (trimmed.includes("\0")) return null;
+  if (trimmed.startsWith("//")) return null; // protocol-relative
+  // Any scheme OTHER than `file:` is someone else's problem (https:, mailto:,
+  // javascript:, data:…). Returning null is what keeps those out of the renderer.
+  if (SCHEME_RE.test(trimmed) && !/^file:/i.test(trimmed)) return null;
+
+  const isFile = /^file:/i.test(trimmed);
+  let base = trimmed;
+  if (isFile) {
+    base = base.replace(/^file:\/\//i, "").replace(/^file:/i, "");
+  }
+  // The fragment/query is split off BEFORE decoding, so `%23` in a filename is not
+  // mistaken for a fragment and `%3F` for a query.
+  base = stripHashAndQuery(base).base;
+  if (base === "") return null; // `#L3` or `?x=1` alone: there is no file.
+  if (isFile) {
+    base = base.replace(/^localhost(?=\/|$)/i, "");
+    if (base === "") return null;
+  }
+
+  const decoded = decodeSafely(base);
+  if (decoded.includes("\0")) return null;
+  if (!decoded.startsWith("/")) return null; // relative paths are never artifacts
+  if (decoded.split("/").includes("..")) return null; // traversal, checked after decoding
+  // Inside the bound project → a PROJECT link, not an artifact (disjoint by construction).
+  if (underDir(decoded, (projectDir ?? "").trim())) return null;
+
+  const ext = extOf(decoded);
+  return (ARTIFACT_LINK_EXTS as readonly string[]).includes(ext) ? decoded : null;
+}
+
+/**
+ * conversationArtifactUrl — the artifact endpoint URL for a conversation markdown file.
+ *
+ * Both the conversation id and the path are percent-encoded: the path carries slashes and
+ * possibly spaces, and the server re-checks containment
+ * (internal/askorchicon/artifact_http.go), exactly like projectMediaUrl does for project
+ * files. This is the `src` of the DesignerAsset the auto-open hook and the markdown
+ * artifact-link click produce.
+ */
+export function conversationArtifactUrl(conversationId: string, path: string): string {
+  return `/api/v1/ask/conversations/${encodeURIComponent(conversationId)}/artifact?path=${encodeURIComponent(path)}`;
 }

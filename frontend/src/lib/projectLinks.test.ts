@@ -4,13 +4,16 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  ARTIFACT_LINK_EXTS,
   DESIGNER_LINK_EXTS,
+  conversationArtifactUrl,
   isInlineImagePath,
   isSpaRoute,
   linkTarget,
   parseLineRange,
   projectMediaUrl,
   projectPathFromMediaUrl,
+  resolveArtifactLink,
   resolveProjectLink,
 } from "./projectLinks";
 
@@ -141,6 +144,95 @@ describe("linkTarget / isInlineImagePath", () => {
     expect(isInlineImagePath("a.html")).toBe(false);
     expect(isInlineImagePath("a.aseprite")).toBe(false);
     expect(isInlineImagePath("a.md")).toBe(false);
+  });
+});
+
+describe("resolveArtifactLink — conversation artifact markdown links (AC2)", () => {
+  const PROJ = "/home/p/proj";
+
+  it("resolves an absolute markdown path OUTSIDE the project to itself", () => {
+    expect(resolveArtifactLink("/tmp/orchicon-ask/C1/plan.md", PROJ)).toBe(
+      "/tmp/orchicon-ask/C1/plan.md",
+    );
+    // file:// URLs are unwrapped like resolveProjectLink unwraps them.
+    expect(resolveArtifactLink("file:///tmp/orchicon-ask/C1/plan.md", PROJ)).toBe(
+      "/tmp/orchicon-ask/C1/plan.md",
+    );
+    expect(resolveArtifactLink("file://localhost/tmp/orchicon-ask/C1/plan.md", PROJ)).toBe(
+      "/tmp/orchicon-ask/C1/plan.md",
+    );
+    // A fragment is split off; the artifact link carries the path, not the range.
+    expect(resolveArtifactLink("file:///tmp/orchicon-ask/C1/plan.md#L3", PROJ)).toBe(
+      "/tmp/orchicon-ask/C1/plan.md",
+    );
+    // .mdx qualifies too — the artifact endpoint serves both.
+    expect(resolveArtifactLink("/tmp/orchicon-ask/C1/guide.mdx", PROJ)).toBe(
+      "/tmp/orchicon-ask/C1/guide.mdx",
+    );
+    // Percent-encoded paths decode back to a real path.
+    expect(resolveArtifactLink("/tmp/orchicon-ask/C1/my%20plan.md", PROJ)).toBe(
+      "/tmp/orchicon-ask/C1/my plan.md",
+    );
+  });
+
+  it("refuses a path INSIDE the project — that is a project link, not an artifact", () => {
+    // The two predicates are disjoint by construction (underDir routes inside-project paths
+    // back to the project renderer), so one reply can carry both kinds safely.
+    expect(resolveArtifactLink(`${PROJ}/README.md`, PROJ)).toBeNull();
+    expect(resolveArtifactLink(`file://${PROJ}/docs/x.md`, PROJ)).toBeNull();
+    // A sibling whose name merely starts with the project's name is not inside it either —
+    // but it is still OUTSIDE, so it WOULD be an artifact… unless its ext is not markdown.
+    expect(resolveArtifactLink(`${PROJ}house/README.md`, PROJ)).toBe(`${PROJ}house/README.md`);
+  });
+
+  it("refuses non-markdown and extension-less paths — the endpoint is markdown-only", () => {
+    expect(resolveArtifactLink("/tmp/x/plan.txt", PROJ)).toBeNull();
+    expect(resolveArtifactLink("/tmp/x/data.csv", PROJ)).toBeNull();
+    expect(resolveArtifactLink("/tmp/x/Makefile", PROJ)).toBeNull();
+  });
+
+  it("refuses traversal, raw and percent-encoded", () => {
+    expect(resolveArtifactLink("/tmp/a/../b.md", PROJ)).toBeNull();
+    // %2e%2e decodes to ".." and the check runs AFTER decoding.
+    expect(resolveArtifactLink("/tmp/%2e%2e/b.md", PROJ)).toBeNull();
+    expect(resolveArtifactLink("/tmp/a/..%2Fb.md", PROJ)).toBeNull();
+  });
+
+  it("refuses relative paths, other schemes, SPA routes, NUL and empties", () => {
+    // An artifact is always referenced by its ABSOLUTE path; a bare "plan.md" is a
+    // project-relative mention and stays ordinary text.
+    expect(resolveArtifactLink("plan.md", PROJ)).toBeNull();
+    expect(resolveArtifactLink("./plan.md", PROJ)).toBeNull();
+    expect(resolveArtifactLink("https://x/y.md", PROJ)).toBeNull();
+    expect(resolveArtifactLink("mailto:dev@example.com", PROJ)).toBeNull();
+    expect(resolveArtifactLink("javascript:alert(1)", PROJ)).toBeNull();
+    expect(resolveArtifactLink("//evil.example/x.md", PROJ)).toBeNull();
+    // An in-app route is not a file; it has no markdown extension either.
+    expect(resolveArtifactLink("/work-items/1", PROJ)).toBeNull();
+    expect(resolveArtifactLink("a\0b.md", PROJ)).toBeNull();
+    expect(resolveArtifactLink("", PROJ)).toBeNull();
+    expect(resolveArtifactLink("   ", PROJ)).toBeNull();
+    expect(resolveArtifactLink("#L3", PROJ)).toBeNull();
+  });
+
+  it("claims exactly .md and .mdx", () => {
+    expect(ARTIFACT_LINK_EXTS).toEqual([".md", ".mdx"]);
+  });
+});
+
+describe("conversationArtifactUrl — the artifact endpoint URL builder", () => {
+  it("percent-encodes the conversation id and the path (slashes and spaces survive)", () => {
+    const url = conversationArtifactUrl("C 1", "/tmp/orchicon-ask/C 1/my plan.md");
+    expect(url).toBe(
+      "/api/v1/ask/conversations/C%201/artifact?path=%2Ftmp%2Forchicon-ask%2FC%201%2Fmy%20plan.md",
+    );
+  });
+
+  it("matches the server route shape the Go handler registers", () => {
+    // internal/askorchicon/artifact_http.go serves GET /api/v1/ask/conversations/{id}/artifact?path=...
+    const url = conversationArtifactUrl("conv-abc", "/tmp/orchicon-ask/conv-abc/plan.md");
+    expect(url.startsWith("/api/v1/ask/conversations/")).toBe(true);
+    expect(url).toContain("/artifact?path=");
   });
 });
 
