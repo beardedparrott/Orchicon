@@ -29,6 +29,7 @@ import {
   isSpaRoute,
   linkTarget,
   projectPathFromMediaUrl,
+  resolveArtifactLink,
   resolveProjectLink,
 } from "@/lib/projectLinks";
 import { remarkHardBreaks } from "@/lib/remarkHardBreaks";
@@ -196,6 +197,35 @@ export function MarkdownLink({ href, children, className, project, onClick, ...r
       >
         {children}
       </a>
+    );
+  }
+
+  // A CONVERSATION ARTIFACT markdown link opens the Designer, served through the conversation
+  // artifact endpoint — it is checked BEFORE the SPA-route branch below, because an absolute path
+  // like `/tmp/orchicon-ask/<conv>/plan.md` is OUTSIDE projectDir and would otherwise fall through
+  // to that branch and render as an in-app anchor. resolveArtifactLink refuses any path inside
+  // projectDir (that is a PROJECT link, handled below), any non-markdown extension, any `..`, and
+  // any relative path, so the two branches are disjoint by construction. Only when the page supplies
+  // onOpenArtifact does this branch exist; otherwise artifact links stay inert text as before.
+  const artifact = project.onOpenArtifact ? resolveArtifactLink(raw, project.projectDir) : null;
+  if (artifact) {
+    return (
+      <button
+        // Same wide-cast + re-set type/onClick pattern as the project-link button below: react-markdown
+        // hands an ANCHOR renderer its props, and a BUTTON with no type submits inside a form.
+        {...(rest as unknown as ButtonHTMLAttributes<HTMLButtonElement>)}
+        className={cn(LINK_CLASS, "cursor-pointer bg-transparent p-0 text-left", className)}
+        data-testid="markdown-artifact-link"
+        data-path={artifact}
+        title={`Open ${artifact} in Designer`}
+        type="button"
+        onClick={(e) => {
+          onClick?.(e as unknown as ReactMouseEvent<HTMLAnchorElement>);
+          project.onOpenArtifact!(artifact);
+        }}
+      >
+        {children}
+      </button>
     );
   }
 

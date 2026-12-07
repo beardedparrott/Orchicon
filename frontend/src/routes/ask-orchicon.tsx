@@ -184,10 +184,10 @@ import {
   type MarkdownProjectValue,
 } from "@/components/markdownProjectContext";
 import { useIsNarrow } from "@/lib/diff/useIsNarrow";
-import type { LineRange } from "@/lib/projectLinks";
+import { conversationArtifactUrl, type LineRange } from "@/lib/projectLinks";
 import { useDesignerAutoOpen } from "@/components/designer/useDesignerAutoOpen";
 import { assetKey, type DesignerAsset } from "@/lib/designer/asset";
-import { designerKindFor } from "@/lib/designer/assetKind";
+import { baseName, designerKindFor } from "@/lib/designer/assetKind";
 import {
   FILE_RAIL_ARIA_KEYSHORTCUTS,
   FILE_RAIL_CHORD_HINT,
@@ -2367,6 +2367,10 @@ function AskOrchiconPage() {
     turnInFlight,
     effectiveProjectId,
     effectiveProjectDir,
+    // The conversation whose artifact .md files a written-outside-the-project markdown path
+    // is served through (GET /api/v1/ask/conversations/{id}/artifact). Without it an artifact
+    // asset cannot be built and the Designer stays closed for that turn.
+    activeConvId ?? undefined,
   );
   const designerAsset = manualAsset ?? autoOpen.asset;
   activeDesignerPathRef.current =
@@ -2431,6 +2435,26 @@ function AskOrchiconPage() {
       workspaceDispatch(showPaneAction("designer", narrow));
     },
     [effectiveProjectId, narrow, workspaceDispatch],
+  );
+
+  /**
+   * "Open in Designer" for a CONVERSATION ARTIFACT markdown link in the transcript: the asset is
+   * a URL asset whose src is the conversation artifact endpoint (the file lives OUTSIDE projectDir,
+   * so the project media route cannot serve it). Same AC1 rule as openInDesignerAt — nothing else
+   * closes — and the same showPaneAction for the narrow layout.
+   */
+  const openArtifactInDesigner = useCallback(
+    (path: string) => {
+      if (!activeConvId) return;
+      setManualAsset({
+        source: "url",
+        src: conversationArtifactUrl(activeConvId, path),
+        name: baseName(path),
+        mimeType: "text/markdown",
+      });
+      workspaceDispatch(showPaneAction("designer", narrow));
+    },
+    [activeConvId, narrow, workspaceDispatch],
   );
 
   /**
@@ -2882,9 +2906,21 @@ function AskOrchiconPage() {
             projectDir: projectDirFor(effectiveProjectId, projects),
             onOpenFile: openInFileView,
             onOpenInDesigner: openInDesignerAt,
+            // Artifact .md links in the transcript open through the conversation artifact
+            // endpoint (see openArtifactInDesigner). Per the plan's DECISION (revisitable),
+            // the context stays null without a project, so artifact links are clickable only
+            // in project-bound conversations; AUTO-OPEN works in both (the hook does not
+            // depend on this context).
+            onOpenArtifact: openArtifactInDesigner,
           }
         : null,
-    [effectiveProjectId, projects, openInFileView, openInDesignerAt],
+    [
+      effectiveProjectId,
+      projects,
+      openInFileView,
+      openInDesignerAt,
+      openArtifactInDesigner,
+    ],
   );
 
   return (

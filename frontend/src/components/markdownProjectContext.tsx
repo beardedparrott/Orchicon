@@ -27,6 +27,15 @@ export interface MarkdownProjectValue {
   onOpenFile: (path: string, range: LineRange | null) => void;
   /** Open a project file in the Designer. */
   onOpenInDesigner: (path: string) => void;
+  /**
+   * Open a CONVERSATION ARTIFACT markdown file (`.md`/`.mdx` an Ask turn wrote OUTSIDE
+   * projectDir) in the Designer, served through GET /api/v1/ask/conversations/{id}/artifact.
+   *
+   * OPTIONAL: when a page has no artifact to serve (no conversation bound, or a page that never
+   * writes artifacts), it simply omits this and artifact links stay inert text, exactly as project
+   * links did before this feature. The renderer only branches on it when it is set.
+   */
+  onOpenArtifact?: (path: string) => void;
 }
 
 export const MarkdownProjectContext = createContext<MarkdownProjectValue | null>(null);
