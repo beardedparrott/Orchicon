@@ -15,10 +15,14 @@
 // Wiring (DesignerCanvas rendering this component for `kind === "markdown"`) lives
 // in a separate task; this file is the surface only.
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Markdown } from "@/components/markdown";
 import { cn } from "@/lib/utils";
+
+import { FindInFileBar } from "../files/FindInFileBar";
+import { findTextMatches, textareaScrollTopFor } from "../files/findInFile";
+import { useFindInFile } from "../files/useFindInFile";
 
 export type MarkdownLayout = "code" | "split" | "preview";
 
@@ -223,6 +227,30 @@ export function MarkdownDesigner({ source, onChange, className }: MarkdownDesign
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const pendingSelection = useRef<{ start: number; end: number } | null>(null);
 
+  // In-file search (AC3): match on the raw source, then select + scroll to the
+  // active match in the textarea. The bar keeps focus while cycling (Enter /
+  // Shift+Enter); closing it hands focus back to the textarea with the last match
+  // still selected.
+  const search = useCallback((q: string, cs: boolean) => findTextMatches(source, q, cs), [source]);
+  const find = useFindInFile(search);
+
+  useEffect(() => {
+    // Matches only make sense in the source pane: if only the preview is showing,
+    // open the split so the textarea (and its selection) is visible.
+    if (find.open && layout === "preview") setLayout("split");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [find.open]);
+
+  useEffect(() => {
+    if (!find.open) return;
+    const m = find.activeMatch;
+    const node = textareaRef.current;
+    if (!m || !node) return;
+    node.setSelectionRange(m.start, m.end);
+    const lineHeight = parseFloat(window.getComputedStyle(node).lineHeight) || 16;
+    node.scrollTop = textareaScrollTopFor(source, m.start, lineHeight, node.clientHeight);
+  }, [find.open, find.active, find.matches, find.activeMatch, source]);
+
   useLayoutEffect(() => {
     const pending = pendingSelection.current;
     const node = textareaRef.current;
@@ -243,7 +271,13 @@ export function MarkdownDesigner({ source, onChange, className }: MarkdownDesign
   };
 
   return (
-    <div data-testid="markdown-designer" className={cn("flex h-full min-h-0 flex-col", className)}>
+    <div
+      data-testid="markdown-designer"
+      className={cn("flex h-full min-h-0 flex-col", className)}
+      onKeyDown={(e) => {
+        find.onPaneKeyDown(e);
+      }}
+    >
       <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border/60 px-2 py-1">
         <div className="flex flex-wrap items-center gap-1" role="toolbar" aria-label="Markdown formatting">
           {MARKDOWN_FORMAT_ACTIONS.map(({ action, label }) => (
@@ -262,6 +296,7 @@ export function MarkdownDesigner({ source, onChange, className }: MarkdownDesign
             </button>
           ))}
         </div>
+        <FindInFileBar find={find} onClose={() => textareaRef.current?.focus()} />
         <div className="ml-auto flex items-center gap-1" role="group" aria-label="Layout">
           {(["code", "split", "preview"] as const).map((l) => (
             <button

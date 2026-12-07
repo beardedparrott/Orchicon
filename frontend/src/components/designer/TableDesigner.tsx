@@ -34,6 +34,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "@/lib/utils";
+import { FindInFileBar } from "../files/FindInFileBar";
+import { findCellMatches } from "../files/findInFile";
+import { useFindInFile } from "../files/useFindInFile";
 import {
   detectEol,
   hasTrailingNewline,
@@ -330,11 +333,39 @@ export function TableDesigner({
     () => viewRowIndices(rows, { hasHeader, query, sort }),
     [rows, hasHeader, query, sort],
   );
-  const displayed = view.slice(0, MAX_RENDERED_ROWS);
+  // Memoised: `view` is a fresh array each render, and the find controller memo
+  // keys on it — without this every render would rebuild the match list.
+  const displayed = useMemo(() => view.slice(0, MAX_RENDERED_ROWS), [view]);
   const bodyTotal = hasHeader && rows.length > 0 ? rows.length - 1 : rows.length;
   const bodyShown = displayed.filter((r) => !(hasHeader && r === 0)).length;
   const filtered = query.trim() !== "";
   const sheet = sheets[active];
+
+  // In-file search (AC3): the row filter above stays untouched; find cycles over
+  // the DISPLAYED (visible, display-order) rows and their cells.
+  const search = useCallback(
+    (q: string, cs: boolean) => findCellMatches(rows, displayed, cols, q, cs),
+    [rows, displayed, cols],
+  );
+  const find = useFindInFile(search);
+
+  // Active cell: select it and scroll it into view — but NEVER focus() it: focus
+  // must stay in the find input so Enter keeps cycling (D12).
+  useEffect(() => {
+    const m = find.activeMatch;
+    if (!m) return;
+    setSelected({ r: m.r, c: m.c });
+    cellRefs.current.get(key(m.r, m.c))?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [find.open, find.active, find.matches, find.activeMatch]);
+
+  // Membership lookups for the cell decoration, keyed the same way cellRefs is.
+  const matchSet = useMemo(
+    () => new Set(find.matches.map((m) => key(m.r, m.c))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [find.matches],
+  );
+  const activeKey = find.activeMatch ? key(find.activeMatch.r, find.activeMatch.c) : null;
 
   if (status === "loading") {
     return (
@@ -355,6 +386,12 @@ export function TableDesigner({
       data-testid="table-designer"
       data-format={format}
       className={cn("flex min-h-0 flex-1 flex-col gap-2 overflow-hidden", className)}
+      // Cmd/Ctrl+F opens the find bar when focus is inside the grid. Verified:
+      // onCellKeyDown already returns early for ctrl/meta/alt, so a cell's handler
+      // lets the chord bubble up to here untouched.
+      onKeyDown={(e) => {
+        find.onPaneKeyDown(e);
+      }}
     >
       {status === "error" && (
         <p role="alert" data-testid="table-error" className="text-xs text-destructive">
@@ -372,6 +409,7 @@ export function TableDesigner({
           placeholder="Filter rows"
           className="h-6 w-40 rounded border border-border bg-background px-2 text-[11px]"
         />
+        <FindInFileBar find={find} />
         <button
           type="button"
           data-testid="table-add-row"
@@ -528,9 +566,13 @@ export function TableDesigner({
                           onClick={() => setSelected({ r, c })}
                           onDoubleClick={() => startEdit(r, c)}
                           onKeyDown={(event) => onCellKeyDown(event, r, c)}
+                          data-find-match={matchSet.has(key(r, c)) ? "true" : undefined}
+                          data-find-active={activeKey === key(r, c) ? "true" : undefined}
                           className={cn(
                             "max-w-64 truncate border-b border-r border-border px-1 align-top",
                             selected?.r === r && selected.c === c && "bg-accent/40",
+                            matchSet.has(key(r, c)) && "bg-yellow-300/40",
+                            activeKey === key(r, c) && "ring-1 ring-inset ring-orange-500",
                           )}
                         >
                           {isEditing ? (

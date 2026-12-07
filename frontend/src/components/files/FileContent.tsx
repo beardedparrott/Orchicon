@@ -388,10 +388,11 @@ export function FileContent({ state, codeView, className, view = "auto" }: FileC
             the layout does not shift when the bar opens or when a pane has no bar
             (markdown preview). */}
         <div className="ml-auto flex shrink-0 items-center gap-1">
-          {/* view === "preview" already returned above, so this pane always has a
-              source view — and when a markdown pane shows its preview, showSource
-              is false and the bar hides with it (D10). */}
-          {showSource && <FindInFileBar find={find} />}
+          {/* view === "preview" already returned above. In markdown AUTO mode the
+              bar stays visible even while the preview is showing (D10): opening
+              find — by button or Ctrl+F — flips the pane to source, because a
+              match you cannot see is not a match. */}
+          {(showSource || view === "auto") && <FindInFileBar find={find} />}
           {showToggle && (
           <div className="flex shrink-0 items-center gap-1" role="group" aria-label="Markdown view">
             {(["preview", "source"] as const).map((v) => (
