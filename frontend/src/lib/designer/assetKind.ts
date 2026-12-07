@@ -20,8 +20,13 @@ export type DesignerKind = "html" | "svg" | "pixel" | "markdown" | "table";
  * image decoder — nothing about the pixel editor is PNG-specific. They are NOT written back as JPEG:
  *
  * `.md`/`.mdx` and `.csv`/`.tsv`/`.xlsx` are HERE — the Designer opens and saves them — but they are
- * open-on-REQUEST kinds (see AUTO_OPEN_KINDS): a turn that edited README.md must not hijack the rail
- * with a Markdown editor, and a tree click on `data.csv` must keep opening the File view.
+ * open-on-REQUEST kinds (see AUTO_OPEN_KINDS): a turn that merely MENTIONED README.md must not hijack
+ * the chat with a Markdown editor.
+ *
+ * "OPEN-ON-REQUEST" DOES NOT MEAN "A TREE CLICK KEEPS THE FILE VIEW". A GUI chat FileRail click on
+ * `data.csv` or `README.md` DOES open the Designer: the callback's presence is the request
+ * (FileRail.tsx `selectFile`, gated on `isDesignerPath`), and only `/files` and `/executions` —
+ * which pass no handler — keep the File view. See docs/tui-parity.md for the per-host rules.
  */
 export const DESIGNER_EXTS = [
   ".svg",
