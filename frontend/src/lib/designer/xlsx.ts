@@ -102,7 +102,7 @@ export function cellToString(value: unknown): string {
 function safeSheetName(name: string, index: number): string {
   const fallback = `Sheet${index + 1}`;
   // Excel's rules: 1–31 characters, none of [ ] : * ? / \, and never blank.
-  const cleaned = name.replace(/[\[\]:*?/\\]/g, "").slice(0, 31).trim();
+  const cleaned = name.replace(/[[\]:*?/\\]/g, "").slice(0, 31).trim();
   return cleaned === "" ? fallback : cleaned;
 }
 
