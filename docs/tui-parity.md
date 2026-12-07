@@ -471,12 +471,29 @@ and a live re-render loop. A terminal has a viewport and a keymap, not a grid. T
 a terminal is the preview it already has — a half-wired editor would be worse, which is the same
 call recorded for Manage Server and slash commands above.
 
-The **open-on-request** rule keeps the two clients consistent rather than diverging: the Designer
-never auto-opens on a `.md` or a `.csv` (see `AUTO_OPEN_KINDS` in `lib/designer/assetKind.ts`), so
-a terminal that shows text for those is not showing a *lesser* view of a surface the desktop would
-have popped up. The operator asks for the Designer explicitly, with the Files rail's
-**Open in Designer** button (`isDesignerPath`) — and that button is the only way in for `.xlsx`,
-whose bytes the File pane cannot render at all.
+**The open rules differ by host, and the TUI stays read-only — that divergence is deliberate, not a
+gap.** Three rules, and only the first two apply to the GUI:
+
+1. **A GUI chat FileRail tree click is an explicit request.** Clicking any Designer-capable file —
+   `.md`/`.mdx`, `.csv`/`.tsv`, `.xlsx`, `.svg`, `.html`, the pixel formats — opens the Designer
+   (`FileRail.tsx` `selectFile`, gated on `isDesignerPath`). It does not matter that
+   `AUTO_OPEN_KINDS` in `lib/designer/assetKind.ts` lists only `html`/`svg`/`pixel`: that constant
+   governs **unprompted** opens, and a tree click is not one. `/files` and `/executions` pass no
+   Designer handler, so there the same click keeps the File view.
+2. **A `.md` a turn WROTE auto-opens** (`isWrittenAutoOpenPath`), whether it landed inside
+   `project_dir` (a project asset) or outside it — a conversation **artifact**, served read-only by
+   `GET /api/v1/ask/conversations/{id}/artifact` (`internal/askorchicon/artifact_http.go`, which is
+   TUI-excluded by design and authorises through the conversation lookup). A `.md` merely *mentioned*
+   in prose or read by `read_file` does not open anything, and tables never auto-open.
+3. **The TUI has none of the above, and is not chasing them.** Its File view keeps the read-only
+   text/syntax preview, it does not auto-route a click into a Designer that does not exist, and it
+   never fetches a conversation artifact. So a terminal showing text for `README.md` is not showing a
+   *lesser* view of a surface the desktop would have popped up: the desktop only pops up because a
+   human asked, and the TUI's answer to that request is the honest "no Designer here".
+4. **In-file search is the one place both surfaces converged**: `FindInFileBar`
+   (`components/files/FindInFileBar.tsx`) gives the File view and every Designer surface the same
+   match counter and next/previous cycling. The TUI keeps its own read-only search; it is not wired
+   to this component.
 
 ## Recomputed child work items
 

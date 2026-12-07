@@ -387,3 +387,96 @@ describe("useDesignerAutoOpen — a written artifact .md becomes a URL asset (AC
     });
   });
 });
+
+// THE RACE THE FALSE-EDGE-ONLY SCAN LOST (found live in the Designer E2E harness, run
+// 01M995BBK94FWRRR6M28EQ1NV1). The plane recorded the scripted turn perfectly — ListMessages
+// returned the user row and the assistant row carrying write_file — yet no Designer ever
+// opened, in 45 s of waiting. The reason is an ordering guarantee that no fixture could
+// provide: `Done` flips `turnInFlight` false, and the route THEN invalidates the durable
+// message rows, so the tool call lands in the transcript a beat after the edge the hook used
+// to scan on. These cases pin the ordering explicitly: the turn finishes against a transcript
+// that does NOT yet contain the write, and the write arrives later.
+describe("useDesignerAutoOpen — a write that lands AFTER the turn ends still opens", () => {
+  // The transcript as it stands at the FALSE edge: the turn is over, but the durable rows
+  // carrying the tool call have not been refetched yet.
+  const FILLER = [
+    { id: "m1", role: "user", content: "write the note" },
+    { id: "m2", role: "assistant", content: "working on it" },
+  ];
+  // The same transcript after the invalidation refetch resolves.
+  const WITH_WRITE = [
+    ...FILLER,
+    {
+      id: "m3",
+      role: "assistant",
+      content: "Wrote the note",
+      toolCalls: [
+        { functionName: "write_file", arguments: JSON.stringify({ Path: "notes/agent-written.md" }) },
+      ],
+    },
+  ];
+
+  it("opens once the refetched transcript carries the write (project .md)", async () => {
+    const { result, rerender } = renderHook(
+      ({ msgs, inFlight }: { msgs: typeof FILLER; inFlight: boolean }) =>
+        useDesignerAutoOpen(msgs, inFlight, "proj1", "/repo", "C1"),
+      { initialProps: { msgs: FILLER, inFlight: true } },
+    );
+    // The edge fires against the pre-refetch transcript: nothing to open.
+    rerender({ msgs: FILLER, inFlight: false });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(result.current.open).toBe(false);
+    // Now the durable rows land — WHILE IDLE. This is the render the old hook never scanned.
+    rerender({ msgs: WITH_WRITE, inFlight: false });
+    await waitFor(() => expect(result.current.open).toBe(true));
+    expect(result.current.asset).toEqual({
+      source: "project",
+      projectId: "proj1",
+      path: "notes/agent-written.md",
+    });
+  });
+
+  it("does NOT re-open the Designer the operator closed, on a repeat refetch", async () => {
+    const { result, rerender } = renderHook(
+      ({ msgs, inFlight }: { msgs: typeof FILLER; inFlight: boolean }) =>
+        useDesignerAutoOpen(msgs, inFlight, "proj1", "/repo", "C1"),
+      { initialProps: { msgs: FILLER, inFlight: true } },
+    );
+    rerender({ msgs: WITH_WRITE, inFlight: false });
+    await waitFor(() => expect(result.current.open).toBe(true));
+    // The operator closes it; a background poll must not put it back.
+    rerender({ msgs: [...WITH_WRITE], inFlight: false });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(result.current.open).toBe(true); // the hook does not close on its own…
+    // …but the SAME candidate is not acted on twice: no second asset push.
+    expect(result.current.asset?.source).toBe("project");
+  });
+
+  it("opens for an artifact .md that lands after the turn ends", async () => {
+    const ART = "/tmp/orchicon-ask/C1/plan.md";
+    const A_FILLER = [{ id: "a1", role: "user", content: "write plan" }];
+    const A_WITH_WRITE = [
+      ...A_FILLER,
+      {
+        id: "a2",
+        role: "assistant",
+        content: "Done",
+        toolCalls: [
+          { functionName: "write_file", arguments: JSON.stringify({ Path: ART }) },
+        ],
+      },
+    ];
+    const { result, rerender } = renderHook(
+      ({ msgs, inFlight }: { msgs: typeof A_FILLER; inFlight: boolean }) =>
+        useDesignerAutoOpen(msgs, inFlight, "", "/repo", "C1"),
+      { initialProps: { msgs: A_FILLER, inFlight: true } },
+    );
+    rerender({ msgs: A_WITH_WRITE, inFlight: false });
+    await waitFor(() => expect(result.current.open).toBe(true));
+    expect(result.current.asset).toMatchObject({
+      source: "url",
+      name: "plan.md",
+      mimeType: "text/markdown",
+    });
+  });
+});

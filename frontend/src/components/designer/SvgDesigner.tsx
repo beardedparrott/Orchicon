@@ -924,7 +924,10 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
               tabIndex={0}
               data-testid="designer-svg-viewport"
               className={cn(
-                "designer-checkerboard min-h-0 min-w-0 flex-1 overflow-hidden outline-none",
+                // min-w-[200px] is the canvas's FLOOR: with both side panels open the row has
+                // previously driven this to 0px, which makes every handle and the Text tool
+                // unreachable. See the note in SvgLayers.tsx.
+                "designer-checkerboard min-h-0 min-w-[200px] flex-1 overflow-hidden outline-none",
                 TOOL_CURSOR[tool],
               )}
               onPointerDown={onPointerDown}
