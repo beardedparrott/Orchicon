@@ -47,14 +47,15 @@ func (e *GitError) Error() string {
 		b.WriteString(" in ")
 		b.WriteString(e.Dir)
 	}
-	if fatal := e.FatalLine(); fatal != "" {
+	fatal := strings.TrimSpace(e.FatalLine())
+	if fatal != "" {
 		b.WriteString(": ")
 		b.WriteString(fatal)
 	} else if e.Err != nil {
 		b.WriteString(": ")
 		b.WriteString(e.Err.Error())
 	}
-	if out := strings.TrimRight(e.Output, "\n"); out != "" && !strings.Contains(out, strings.TrimSpace(e.FatalLine())) {
+	if out := strings.TrimRight(e.Output, "\n"); out != "" && (fatal == "" || !strings.Contains(out, fatal)) {
 		// Only append the dump when the summary did not already quote the whole story — the common case
 		// is one fatal line, and repeating it wastes the reader's attention.
 		b.WriteString("\n")
