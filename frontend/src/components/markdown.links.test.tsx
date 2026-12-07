@@ -166,6 +166,71 @@ describe("Markdown links — what must never be a link", () => {
   });
 });
 
+describe("Markdown links — conversation artifact links open the Designer (AC2)", () => {
+  // An artifact is an absolute markdown path OUTSIDE projectDir — the conversation's Ask
+  // directory — served by GET /api/v1/ask/conversations/{id}/artifact. The branch is gated on
+  // the page supplying onOpenArtifact, and resolveArtifactLink refuses everything inside the
+  // project, so project links, SPA routes and non-markdown files are unaffected. It runs
+  // BEFORE the SPA-route branch, because an absolute path outside projectDir would otherwise
+  // be mistaken for an in-app route.
+  const ART = "/tmp/orchicon-ask/C1/plan.md";
+
+  it("renders an artifact link as a button that opens it in the Designer", () => {
+    const onOpenArtifact = vi.fn();
+    const project = makeProject({ onOpenArtifact });
+    renderWith(`[the plan](file://${ART})`, project);
+
+    const btn = screen.getByTestId("markdown-artifact-link");
+    expect(btn.getAttribute("data-path")).toBe(ART);
+    expect(btn.getAttribute("title")).toBe(`Open ${ART} in Designer`);
+    fireEvent.click(btn);
+    expect(onOpenArtifact).toHaveBeenCalledWith(ART);
+    expect(project.onOpenFile).not.toHaveBeenCalled();
+    expect(project.onOpenInDesigner).not.toHaveBeenCalled();
+  });
+
+  it("accepts the raw absolute path form too, and .mdx as well", () => {
+    for (const [md, path] of [
+      [`[p](${ART})`, ART],
+      [`[g](file:///tmp/orchicon-ask/C1/guide.mdx)`, "/tmp/orchicon-ask/C1/guide.mdx"],
+    ] as const) {
+      const onOpenArtifact = vi.fn();
+      const { unmount } = renderWith(md, makeProject({ onOpenArtifact }));
+      fireEvent.click(screen.getByTestId("markdown-artifact-link"));
+      expect(onOpenArtifact).toHaveBeenCalledWith(path);
+      unmount();
+    }
+  });
+
+  it("stays inert when the page provides no onOpenArtifact (every other page keeps today's behavior)", () => {
+    renderWith(`[the plan](file://${ART})`, makeProject());
+    expect(screen.queryByTestId("markdown-artifact-link")).toBeNull();
+    expect(screen.getByTestId("markdown-file-link-unavailable")).toBeTruthy();
+  });
+
+  it("never steals a project .md, a non-markdown file or a SPA route", () => {
+    const onOpenArtifact = vi.fn();
+    const project = makeProject({ onOpenArtifact });
+
+    // A .md inside (or relative to) projectDir is a PROJECT link, not an artifact.
+    renderWith(`[readme](README.md)`, project);
+    expect(screen.queryByTestId("markdown-artifact-link")).toBeNull();
+    expect(screen.getByTestId("markdown-file-link").getAttribute("data-path")).toBe("README.md");
+    cleanup();
+
+    // A non-markdown file outside the project is inert text, as before.
+    renderWith(`[notes](file:///tmp/orchicon-ask/C1/notes.txt)`, project);
+    expect(screen.queryByTestId("markdown-artifact-link")).toBeNull();
+    expect(screen.getByTestId("markdown-file-link-unavailable")).toBeTruthy();
+    cleanup();
+
+    // A SPA route is still the router's anchor — resolveArtifactLink refuses it (no .md ext).
+    renderWith(`[item](/work-items/123)`, project);
+    expect(screen.queryByTestId("markdown-artifact-link")).toBeNull();
+    expect(screen.getByRole("link").getAttribute("href")).toBe("/work-items/123");
+  });
+});
+
 describe("Markdown link props override the context", () => {
   it("uses the projectId prop's media route for an image when the context has none", () => {
     // A page that wraps itself in no provider can still resolve images by passing props.

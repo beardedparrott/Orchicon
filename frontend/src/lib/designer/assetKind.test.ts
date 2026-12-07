@@ -13,6 +13,7 @@ import {
   isAutoOpenKind,
   isAutoOpenPath,
   isDesignerPath,
+  isWrittenAutoOpenPath,
   kindForExt,
   tableFormatFor,
 } from "./assetKind";
@@ -165,6 +166,33 @@ describe("isAutoOpenPath — open-on-request kinds stay out of an auto-open", ()
     expect(isAutoOpenPath("blob:abc", "image/svg+xml")).toBe(true);
     expect(isAutoOpenPath("blob:abc", "text/csv")).toBe(false);
     expect(isAutoOpenPath("blob:abc", XLSX_MIME)).toBe(false);
+  });
+});
+
+describe("isWrittenAutoOpenPath — a WRITTEN markdown file opens, a mention does not", () => {
+  it("adds markdown to the auto-open kinds", () => {
+    // The written-in-turn gate (AC2): a `.md` a tool call created/edited this turn opens the
+    // Markdown surface; the standing auto-open kinds keep their behaviour.
+    expect(isWrittenAutoOpenPath("README.md")).toBe(true);
+    expect(isWrittenAutoOpenPath("docs/guide.mdx")).toBe(true);
+    expect(isWrittenAutoOpenPath("hero.svg")).toBe(true);
+    expect(isWrittenAutoOpenPath("page.html")).toBe(true);
+    expect(isWrittenAutoOpenPath("hero.png")).toBe(true);
+  });
+
+  it("still refuses tables and non-Designer files", () => {
+    // The AC asks for auto-open of `.md` ONLY: csv/tsv/xlsx stay open-on-request.
+    expect(isWrittenAutoOpenPath("data.csv")).toBe(false);
+    expect(isWrittenAutoOpenPath("data.tsv")).toBe(false);
+    expect(isWrittenAutoOpenPath("book.xlsx")).toBe(false);
+    expect(isWrittenAutoOpenPath("notes.txt")).toBe(false);
+    expect(isWrittenAutoOpenPath("")).toBe(false);
+  });
+
+  it("falls back to the mime type", () => {
+    expect(isWrittenAutoOpenPath("blob:abc", "text/markdown")).toBe(true);
+    expect(isWrittenAutoOpenPath("blob:abc", "text/csv")).toBe(false);
+    expect(isWrittenAutoOpenPath("blob:abc", "image/svg+xml")).toBe(true);
   });
 });
 

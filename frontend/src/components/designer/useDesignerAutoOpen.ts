@@ -12,8 +12,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { DesignerAsset } from "@/lib/designer/asset";
-import { isAutoOpenPath } from "@/lib/designer/assetKind";
+import {
+  baseName,
+  designerKindFor,
+  isAutoOpenPath,
+  isWrittenAutoOpenPath,
+} from "@/lib/designer/assetKind";
 import { OPEN_IN_DESIGNER_EVENT, type DesignerMedia } from "@/components/chat/media";
+import { conversationArtifactUrl } from "@/lib/projectLinks";
 import { autoOpenDecision, type ToolImage } from "@/lib/designer/autoOpen";
 
 /** Tool names that create or modify a file (never read/search/shell tools). */
@@ -105,11 +111,18 @@ function extractPathsFromArgs(argsText: string, projectDir?: string): string[] {
  * assistant/tool messages (everything after the last user message) for:
  *  1) a file-write tool call whose target is a Designer asset, or
  *  2) an image attachment / data:image URI produced by the assistant or its tools.
+ *
+ * A WRITTEN markdown file is split two ways: project-relative → `path` (a project
+ * asset, loaded through the project media route); absolute and outside `projectDir`
+ * (or any path when the conversation has no project) → `artifactPath` (a conversation
+ * artifact, served through GET /api/v1/ask/conversations/{id}/artifact). `read_file`
+ * and prose mentions are not write calls, so they reach neither branch.
  */
 export function extractTurnDesignerCandidate(
   messages: unknown[],
   projectDir?: string,
-): { path?: string; images: ToolImage[] } {
+  opts?: { hasProject?: boolean },
+): { path?: string; artifactPath?: string; images: ToolImage[] } {
   // Find the last user message so we never re-trigger on earlier turns or user uploads.
   let startIdx = 0;
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -121,7 +134,10 @@ export function extractTurnDesignerCandidate(
   }
 
   let writtenDesignerPath: string | undefined;
+  let writtenArtifactPath: string | undefined;
   const images: ToolImage[] = [];
+  // Default true: a caller that does not say otherwise has a project bound.
+  const hasProject = opts?.hasProject ?? true;
 
   for (let i = startIdx; i < messages.length; i++) {
     const msg = messages[i] as Record<string, unknown> | null | undefined;
@@ -135,9 +151,17 @@ export function extractTurnDesignerCandidate(
         if (!WRITE_TOOL_NAMES.has(normalizeToolName(fn))) continue;
         const args = String(tc?.arguments ?? "");
         for (const p of extractPathsFromArgs(args, projectDir)) {
-          // Only an AUTO-OPEN kind: a turn that wrote README.md or data.csv must not
-          // pop the Designer open, because those open on request from the Files rail.
-          if (isAutoOpenPath(p)) {
+          // Only a WRITTEN file the Designer can open: a `.md` mentioned in prose or
+          // read by read_file never reaches here (only WRITE_TOOL_NAMES are scanned),
+          // and tables (.csv/.tsv/.xlsx) are not auto-opened on write — the AC asks
+          // for `.md` only.
+          if (!isWrittenAutoOpenPath(p)) continue;
+          if (designerKindFor(p) === "markdown" && (p.startsWith("/") || !hasProject)) {
+            // `toProjectRelative` already stripped the project prefix, so a path still
+            // starting with "/" was never inside the project: it is a conversation
+            // artifact. So is any path when there is no project to load from.
+            writtenArtifactPath = p;
+          } else {
             writtenDesignerPath = p;
           }
         }
@@ -172,7 +196,7 @@ export function extractTurnDesignerCandidate(
     }
   }
 
-  return { path: writtenDesignerPath, images };
+  return { path: writtenDesignerPath, artifactPath: writtenArtifactPath, images };
 }
 
 /**
@@ -181,13 +205,17 @@ export function extractTurnDesignerCandidate(
  * `messages` is the transcript as the route holds it;
  * `turnInFlight` gates the scan so a half-written reply never triggers it;
  * `projectId` scopes a found path to a project asset;
- * `projectDir` normalizes absolute write_file paths to project-relative paths.
+ * `projectDir` normalizes absolute write_file paths to project-relative paths;
+ * `conversationId` is what a WRITTEN markdown artifact is served through
+ * (GET /api/v1/ask/conversations/{id}/artifact?path=...). Without it, an artifact
+ * path cannot become an asset and the Designer stays closed for that turn.
  */
 export function useDesignerAutoOpen(
   messages: unknown[] | undefined,
   turnInFlight: boolean,
   projectId: string,
   projectDir?: string,
+  conversationId?: string,
 ): AutoOpenResult {
   const [asset, setAsset] = useState<DesignerAsset | null>(null);
   const [open, setOpen] = useState(false);
@@ -200,28 +228,52 @@ export function useDesignerAutoOpen(
     wasInFlight.current = turnInFlight;
     if (!justFinished || !messages || messages.length === 0) return;
 
-    const candidate = extractTurnDesignerCandidate(messages, projectDir);
-    if (!candidate.path && candidate.images.length === 0) return;
+    const candidate = extractTurnDesignerCandidate(messages, projectDir, {
+      hasProject: !!projectId,
+    });
+    if (!candidate.path && !candidate.artifactPath && candidate.images.length === 0) return;
 
+    // Every `path` below comes from a WRITE tool call in this turn, so `written: true`
+    // is what lets a project-relative `.md` open the Markdown surface; a mention never
+    // reaches this point (the prose scan has no `.md`), and read_file is not scanned.
     const decision = autoOpenDecision({
       path: candidate.path,
+      written: true,
       images: candidate.images,
     });
-    if (!decision.open) return;
 
-    if (decision.path) {
+    // Precedence: a project auto-open path beats an artifact, and an artifact beats images.
+    if (decision.open && decision.path) {
       if (!projectId) return; // nowhere to load a project asset from
       setAsset({ source: "project", projectId, path: decision.path });
-    } else {
+      setOpen(true);
+      return;
+    }
+
+    // A markdown file the turn WROTE outside the project: serve it through the
+    // conversation artifact endpoint as a URL asset (useDesignerAsset already decodes
+    // URL text kinds, markdown included).
+    if (candidate.artifactPath && conversationId) {
+      setAsset({
+        source: "url",
+        src: conversationArtifactUrl(conversationId, candidate.artifactPath),
+        name: baseName(candidate.artifactPath),
+        mimeType: "text/markdown",
+      });
+      setOpen(true);
+      return;
+    }
+
+    if (decision.open) {
       setAsset({
         source: "url",
         src: decision.src,
         name: "attachment",
         mimeType: "image/png",
       });
+      setOpen(true);
     }
-    setOpen(true);
-  }, [messages, turnInFlight, projectId, projectDir]);
+  }, [messages, turnInFlight, projectId, projectDir, conversationId]);
 
   // "Open in Designer" from a chat bubble: the media module dispatches this on
   // window, and it must work even mid-turn (an operator looking at an image wants

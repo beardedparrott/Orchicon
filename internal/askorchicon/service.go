@@ -97,6 +97,9 @@ type Service struct {
 	// kek is the tenant-secrets key used to expand ${SECRET_NAME} references in a resolved MCP
 	// definition's env/headers before connect.
 	kek []byte
+	// artifactRoots returns the per-conversation Ask directories that may contain artifact
+	// markdown files (claude + antigravity ask roots). Injected by internal/api/api.go.
+	artifactRoots func() []string
 	// askMCP caches one LIVE MCP client per conversation (see ask_mcp.go).
 	askMCP   map[string]*askMCPEntry
 	askMCPMu sync.Mutex
