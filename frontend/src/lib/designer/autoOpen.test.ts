@@ -29,9 +29,25 @@ describe("autoOpenDecision — structured file events", () => {
 
   it("does NOT open on a file the Designer cannot render", () => {
     // The Files tab is the right place for a README.
-    expect(autoOpenDecision({ path: "README.md" }).open).toBe(false);
     expect(autoOpenDecision({ path: "notes.txt" }).open).toBe(false);
     expect(shouldAutoOpen({ path: "main.go" })).toBe(false);
+  });
+
+  it("does NOT open on a markdown or tabular file the Designer renders on REQUEST only", () => {
+    // AC1: the Designer claims `.md`/`.csv`/`.xlsx`, but a turn that edited them must not
+    // hijack the rail — the operator asks for those through the FileRail button.
+    const md = autoOpenDecision({ path: "README.md" });
+    expect(md.open).toBe(false);
+    expect(md.reason).toContain("on request");
+    expect(autoOpenDecision({ path: "docs/guide.mdx" }).open).toBe(false);
+    expect(autoOpenDecision({ path: "data.csv" }).open).toBe(false);
+    expect(autoOpenDecision({ path: "data.tsv" }).open).toBe(false);
+    expect(autoOpenDecision({ path: "book.xlsx" }).open).toBe(false);
+    // …and a csv-typed attachment is not an image block either.
+    expect(
+      autoOpenDecision({ images: [{ src: "blob:x", name: "sheet.csv" }] }).open,
+      "a csv attachment is not an image block",
+    ).toBe(false);
   });
 });
 

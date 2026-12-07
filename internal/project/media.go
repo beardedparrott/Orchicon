@@ -28,6 +28,10 @@ var mediaExtensions = map[string]string{
 	".gif":      "image/gif",
 	".svg":      "image/svg+xml",
 	".aseprite": "application/octet-stream",
+	// `.xlsx` is served so the Designer's table surface can load a workbook: it is a zip,
+	// so ReadProjectFile reports is_binary with an EMPTY body and the media endpoint is the
+	// only transport that returns its bytes. Not svg/html, so no CSP hardening is needed.
+	".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 }
 
 // maxMediaBytes caps one served media file (64 MiB). A sprite sheet or exported SVG can be large,

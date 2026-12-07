@@ -17,6 +17,7 @@
 // decides what to say.
 
 import type { SpriteDoc } from "@/lib/designer/sprite";
+import type { TableSheet } from "@/lib/designer/table";
 
 /** DRAFT_PREFIX is the whole key namespace for Designer drafts. */
 export const DRAFT_PREFIX = "orchicon:designer-draft:";
@@ -42,9 +43,21 @@ export interface SerializedSpriteDoc extends Omit<SpriteDoc, "cels"> {
   cels: Record<string, string>;
 }
 
+/**
+ * DRAFT_KINDS — every draft kind this version can read.
+ *
+ * Checked on load so an entry written by a FUTURE version (a kind this one has never
+ * heard of) is treated as corrupt and removed, rather than sitting in storage with a
+ * badge that can never be right.
+ */
+export const DRAFT_KINDS = ["text", "sprite", "table"] as const;
+
 export type DesignerDraft =
   | { v: 1; kind: "text"; text: string; savedAt: number }
-  | { v: 1; kind: "sprite"; doc: SerializedSpriteDoc; savedAt: number };
+  | { v: 1; kind: "sprite"; doc: SerializedSpriteDoc; savedAt: number }
+  /** A workbook edit, kept as the SHEET model rather than as base64 bytes: it is JSON-safe as it
+   *  stands, and restoring it re-encodes once instead of storing the whole zip twice. */
+  | { v: 1; kind: "table"; sheets: TableSheet[]; savedAt: number };
 
 /**
  * The draft as the caller holds it — version and timestamp are added on write.
@@ -55,7 +68,8 @@ export type DesignerDraft =
  */
 export type DraftInput =
   | { kind: "text"; text: string }
-  | { kind: "sprite"; doc: SerializedSpriteDoc };
+  | { kind: "sprite"; doc: SerializedSpriteDoc }
+  | { kind: "table"; sheets: TableSheet[] };
 
 /**
  * The narrowest storage seam available: `globalThis.localStorage`.
@@ -166,8 +180,12 @@ export function loadDraft(
   try {
     const parsed = JSON.parse(raw) as DesignerDraft;
     if (!parsed || parsed.v !== 1) throw new Error("unknown version");
+    // An UNKNOWN kind is corrupt: it was written by a version whose shape this one cannot read,
+    // and leaving it would make the badge lie forever.
+    if (!DRAFT_KINDS.includes(parsed.kind)) throw new Error("unknown draft kind");
     if (parsed.kind === "text" && typeof parsed.text !== "string") throw new Error("bad text draft");
     if (parsed.kind === "sprite" && !parsed.doc) throw new Error("bad sprite draft");
+    if (parsed.kind === "table" && !Array.isArray(parsed.sheets)) throw new Error("bad table draft");
     return parsed;
   } catch {
     try {

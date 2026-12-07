@@ -12,7 +12,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { DesignerAsset } from "@/lib/designer/asset";
-import { designerKindFor } from "@/lib/designer/assetKind";
+import { isAutoOpenPath } from "@/lib/designer/assetKind";
 import { OPEN_IN_DESIGNER_EVENT, type DesignerMedia } from "@/components/chat/media";
 import { autoOpenDecision, type ToolImage } from "@/lib/designer/autoOpen";
 
@@ -135,7 +135,9 @@ export function extractTurnDesignerCandidate(
         if (!WRITE_TOOL_NAMES.has(normalizeToolName(fn))) continue;
         const args = String(tc?.arguments ?? "");
         for (const p of extractPathsFromArgs(args, projectDir)) {
-          if (designerKindFor(p)) {
+          // Only an AUTO-OPEN kind: a turn that wrote README.md or data.csv must not
+          // pop the Designer open, because those open on request from the Files rail.
+          if (isAutoOpenPath(p)) {
             writtenDesignerPath = p;
           }
         }
@@ -150,7 +152,7 @@ export function extractTurnDesignerCandidate(
         const name = String(att?.name ?? "").trim();
         const mimeType = String(att?.mimeType ?? att?.mime_type ?? "").trim();
         const attType = String(att?.attachmentType ?? att?.attachment_type ?? "").trim();
-        if (url && (attType === "image" || designerKindFor(name, mimeType))) {
+        if (url && (attType === "image" || isAutoOpenPath(name, mimeType))) {
           images.push({ url, name: name || undefined, mimeType: mimeType || undefined });
         }
       }

@@ -32,6 +32,9 @@ func TestOpenProjectMediaAllowedExtensions(t *testing.T) {
 		{".gif", "image/gif"},
 		{".svg", "image/svg+xml"},
 		{".aseprite", "application/octet-stream"},
+		// `.xlsx` is served so the Designer's table surface can load a workbook: ReadProjectFile
+		// reports it binary with an EMPTY body, so the media endpoint is its only transport.
+		{".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
 		{".PNG", "image/png"}, // case-insensitive
 	}
 	for i, c := range cases {

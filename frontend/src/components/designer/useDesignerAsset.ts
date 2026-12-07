@@ -2,13 +2,13 @@
 //
 // WHY THE SOURCE DECIDES THE TRANSPORT, not the extension:
 //
-//  - a PROJECT TEXT asset (svg/html) comes from ReadProjectFile, which returns the
-//    body decoded and flags `isBinary` / `truncated`. A truncated body is NOT a
-//    usable document: editing it and saving would silently destroy the tail of the
-//    file, so it is an error here.
-//  - a PROJECT BINARY asset (png/gif/webp/aseprite) comes from the MEDIA endpoint.
-//    ReadProjectFile reports is_binary and returns an EMPTY body for those, so the
-//    media endpoint is the only way to get their bytes.
+//  - a PROJECT TEXT asset (svg/html/md/mdx/csv/tsv) comes from ReadProjectFile, which
+//    returns the body decoded and flags `isBinary` / `truncated`. A truncated body is
+//    NOT a usable document: editing it and saving would silently destroy the tail of
+//    the file, so it is an error here.
+//  - a PROJECT BINARY asset (png/gif/webp/aseprite, and an `.xlsx` workbook) comes from
+//    the MEDIA endpoint. ReadProjectFile reports is_binary and returns an EMPTY body
+//    for those, so the media endpoint is the only way to get their bytes.
 //  - a URL asset (a chat attachment, an MCP image block) has no project path; it is
 //    fetched from its src, which may be a data: URI, an API path or a blob URL. Its
 //    BYTES still have to be DECODED: an SVG or HTML page arrives here as text bytes
@@ -28,13 +28,10 @@ import {
   useReadProjectFile,
 } from "@/api/projectFiles";
 import { assetKey, type DesignerAsset } from "@/lib/designer/asset";
-import { designerKindFor, extOf, type DesignerKind } from "@/lib/designer/assetKind";
-
-/** The kinds of asset that must be read as bytes rather than decoded text. */
-const BINARY_KINDS: readonly DesignerKind[] = ["pixel"];
+import { designerKindFor, extOf, tableFormatFor, type DesignerKind } from "@/lib/designer/assetKind";
 
 /** The kinds whose payload is a document, so fetched bytes must be decoded to text. */
-const TEXT_KINDS: readonly DesignerKind[] = ["svg", "html"];
+const TEXT_KINDS: readonly DesignerKind[] = ["svg", "html", "markdown", "table"];
 
 /**
  * decodeText — the UTF-8 decode every text asset goes through.
@@ -63,13 +60,19 @@ export function designerAssetKey(asset: DesignerAsset): string {
   return assetKey(asset);
 }
 
-/** True when the asset's bytes must come from the media endpoint. */
+/**
+ * needsBinaryTransport — true when the asset's bytes must come from the media endpoint.
+ *
+ * A pixel document, and a WORKBOOK: `.xlsx` is a zip, so ReadProjectFile reports is_binary and
+ * returns an EMPTY body for it (which the text path below turns into an error). Every other kind —
+ * svg/html/markdown/table-as-csv-or-tsv — is text and goes through ReadProjectFile.
+ */
 export function needsBinaryTransport(asset: DesignerAsset): boolean {
-  const kind = designerKindFor(
-    asset.source === "project" ? asset.path : asset.name,
-    asset.source === "url" ? asset.mimeType : undefined,
-  );
-  return kind !== null && BINARY_KINDS.includes(kind);
+  const name = asset.source === "project" ? asset.path : asset.name;
+  const mime = asset.source === "url" ? asset.mimeType : undefined;
+  const kind = designerKindFor(name, mime);
+  if (kind === "pixel") return true;
+  return kind === "table" && tableFormatFor(name, mime) === "xlsx";
 }
 
 /**
@@ -139,7 +142,9 @@ export function useDesignerAsset(
         // Returning text: "" here is what made the Designer render an empty editor
         // and a broken preview for "Open in Designer" and MCP image attachments —
         // the bytes were in hand and never turned into a document.
-        const text = kind && TEXT_KINDS.includes(kind) ? decodeText(byteQuery.data) : "";
+        // …but a BINARY asset (a raster, a workbook) must not be UTF-8-decoded: the result is
+        // garbage, and for an xlsx it is also a lie about what the surface will show.
+        const text = kind && TEXT_KINDS.includes(kind) && !binary ? decodeText(byteQuery.data) : "";
         return { status: "ready", kind, text, bytes: byteQuery.data, error: null };
       }
       return { status: "loading", kind, text: "", bytes: null, error: null };
