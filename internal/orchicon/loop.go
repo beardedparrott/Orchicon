@@ -842,6 +842,7 @@ func (s *Session) drain(ctx context.Context, callbacks scheduler.ExecutionCallba
 			// Already-complete tool call event.
 			calls = append(calls, e)
 			s.countToolUse()
+			clk.Token(s.clockNow()) // a tool call issued is generated output
 		case StreamError:
 			return text.String(), reasoning.String(), finish, calls, usage, e.Err
 		case Finish:
@@ -851,8 +852,35 @@ func (s *Session) drain(ctx context.Context, callbacks scheduler.ExecutionCallba
 	}
 	// The stream ended: stamp the completion instant. When nothing was ever streamed FirstToken stays
 	// zero, so the clock records a completion time and NULL speed columns instead of a fabricated zero.
-	usage.Timing = clk.Done(s.clockNow())
+	usage.Timing = applyServerTiming(clk.Done(s.clockNow()), usage)
 	return text.String(), reasoning.String(), finish, calls, usage, nil
+}
+
+// applyServerTiming overlays provider-reported prefill/decode durations onto client-observed
+// marks when available, anchored at m.Start.
+func applyServerTiming(m speed.Marks, u Usage) speed.Marks {
+	if m.Start.IsZero() || (u.ServerPrefill <= 0 && u.ServerDecode <= 0) {
+		return m
+	}
+	if u.ServerPrefill > 0 {
+		m.FirstToken = m.Start.Add(u.ServerPrefill)
+	}
+	if u.ServerDecode > 0 {
+		m.Streaming = u.ServerDecode
+		if m.FirstToken.IsZero() {
+			// Server reported decode without prefill (e.g. full prompt cache hit): anchor
+			// FirstToken before LastToken so speed.Measure still computes DecodeMs.
+			if !m.LastToken.IsZero() && m.LastToken.Sub(m.Start) >= u.ServerDecode {
+				m.FirstToken = m.LastToken.Add(-u.ServerDecode)
+			} else {
+				m.FirstToken = m.Start
+			}
+		}
+		if m.LastToken.IsZero() || m.LastToken.Before(m.FirstToken.Add(u.ServerDecode)) {
+			m.LastToken = m.FirstToken.Add(u.ServerDecode)
+		}
+	}
+	return m
 }
 
 // hasToolNamed reports whether a tool definition list already carries a name (used to dedupe the

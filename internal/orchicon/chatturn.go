@@ -1154,7 +1154,7 @@ func (b *NativeBridge) drainOneRound(ctx context.Context, bus *chatBus, stream T
 			// The round's REAL provider usage rides the Finish event — and the round's timing rides with it,
 			// stamped at the instant the stream ended. A round that streamed nothing keeps a zero FirstToken,
 			// which the mapper stores as NULL rather than a fabricated zero.
-			e.Usage.Timing = clk.Done(b.clockNow())
+			e.Usage.Timing = applyServerTiming(clk.Done(b.clockNow()), e.Usage)
 			return true, calls, e.Usage, false
 		}
 	}

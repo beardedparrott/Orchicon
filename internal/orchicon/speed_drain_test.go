@@ -187,3 +187,46 @@ func TestOrchiconAskRoundCarriesTiming(t *testing.T) {
 		t.Errorf("DecodeMs = %v, want a positive decode window", d.DecodeMs)
 	}
 }
+
+// TestOrchiconWorkerDrainServerTimingOverlaysBufferedToolCall verifies that server-reported
+// prefill/decode durations (e.g. Ollama's prompt_eval_duration and eval_duration) prevent a
+// buffered ToolCall at the end of a turn from collapsing decode to a few milliseconds.
+func TestOrchiconWorkerDrainServerTimingOverlaysBufferedToolCall(t *testing.T) {
+	base := time.Date(2026, 7, 13, 14, 0, 0, 0, time.UTC)
+	atEnd := base.Add(20 * time.Second)
+	fin := atEnd.Add(5 * time.Millisecond)
+
+	s := speedDrainSession(t, []time.Time{atEnd, fin})
+	var clk speed.Clock
+	clk.Begin(base)
+
+	_, _, _, calls, usage, err := s.drain(context.Background(), &recordedCallback{}, &speedTurnStream{events: []Event{
+		ToolCall{Index: 0, ToolCallID: "call_1", Name: "bash", ArgsJSON: `{"cmd":"ls"}`},
+		Finish{
+			StopReason: StopToolUse,
+			Usage: Usage{
+				InputTokens:   80000,
+				OutputTokens:  1200,
+				ServerPrefill: 2 * time.Second,
+				ServerDecode:  18 * time.Second,
+			},
+		},
+	}}, &clk)
+	if err != nil {
+		t.Fatalf("drain: %v", err)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("got %d calls, want 1", len(calls))
+	}
+
+	d := speed.Measure(usage.Timing)
+	if d.TTFTMs == nil || *d.TTFTMs != 2000 {
+		t.Errorf("TTFTMs = %v, want 2000", d.TTFTMs)
+	}
+	if d.DecodeMs == nil || *d.DecodeMs != 18000 {
+		t.Errorf("DecodeMs = %v, want 18000", d.DecodeMs)
+	}
+	if d.DurationMs == nil || *d.DurationMs < 20000 {
+		t.Errorf("DurationMs = %v, want >= 20000", d.DurationMs)
+	}
+}

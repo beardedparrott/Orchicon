@@ -2,6 +2,7 @@ package orchicon
 
 import (
 	"context"
+	"time"
 
 	"github.com/beardedparrott/orchicon/internal/scheduler"
 	"github.com/beardedparrott/orchicon/internal/speed"
@@ -93,6 +94,11 @@ type Usage struct {
 	// stores with NULL speed columns and no record of whether the adapter measured or could not.
 	// The zero value means "not measured", and the usage mapper turns it into NULL, never zero.
 	Timing speed.Marks
+	// ServerPrefill and ServerDecode are optional server-reported prefill/decode durations (e.g.
+	// Ollama's prompt_eval_duration and eval_duration). When positive, applyServerTiming overlays
+	// them onto Timing so buffered tool-call or thinking streams do not collapse decode.
+	ServerPrefill time.Duration
+	ServerDecode  time.Duration
 }
 
 // TotalTokens is input + output (cache tokens are input sub-classes, and
