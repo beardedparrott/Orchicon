@@ -1,0 +1,248 @@
+// SvgInspector — the compact property editor for one selected element.
+//
+// WHY LOCAL STRING STATE PER FIELD: paint fields are text, and half of SVG's fill
+// vocabulary is not a colour (`url(#grad)`, `none`, `currentColor`). Committing on every
+// keystroke would re-parse the document and move the caret out from under the operator
+// mid-word, so a field holds a string and commits on Enter or blur.
+//
+// EMPTY MEANS ABSENT, not "transparent": clearing fill removes the attribute entirely
+// (setElementAttrs' `null`), so the element falls back to inheritance instead of gaining
+// an explicit `fill=""` the next reader has to interpret.
+//
+// Number fields commit only on a finite parse — `1e`, `-` and the empty string are all
+// valid mid-typing states, and writing NaN into an attribute would break the document.
+
+import { useEffect, useMemo, useState } from "react";
+
+import {
+  SvgDocError,
+  elementBox,
+  findElement,
+  parseSvg,
+  reorderElement,
+  setElementAttrs,
+  setElementBounds,
+  type SvgRef,
+} from "@/lib/designer/svgDoc";
+import { cn } from "@/lib/utils";
+
+export interface SvgInspectorProps {
+  source: string;
+  selectedRef: SvgRef;
+  /** True while the document does not parse: editing a broken tree would guess. */
+  disabled: boolean;
+  onEdit: (next: string, nextRef?: SvgRef) => void;
+  onDelete: () => void;
+  onError: (message: string) => void;
+}
+
+/** A `#rrggbb` value, the only form a colour input can round-trip. */
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+
+interface FieldProps {
+  id: string;
+  label: string;
+  value: string;
+  /** Paint fields accept keywords; number fields are `type="number"`. */
+  numeric?: boolean;
+  disabled?: boolean;
+  onCommit: (value: string) => void;
+}
+
+/**
+ * Field — one labelled input with draft state, committed on Enter or blur.
+ *
+ * The draft resets when `value` changes underneath it (a selection change, an undo, a
+ * drag) — otherwise the field would keep showing what the operator typed against an
+ * element that has since moved.
+ */
+function Field({ id, label, value, numeric, disabled, onCommit }: FieldProps) {
+  const [draft, setDraft] = useState(value);
+  const [dirty, setDirty] = useState(false);
+
+  useEffect(() => {
+    setDraft(value);
+    setDirty(false);
+  }, [value]);
+
+  const commit = (): void => {
+    if (!dirty) return;
+    setDirty(false);
+    if (numeric && draft.trim() !== "" && !Number.isFinite(Number(draft))) {
+      setDraft(value);
+      return;
+    }
+    onCommit(draft);
+  };
+
+  return (
+    <label className="flex items-center gap-1" htmlFor={id}>
+      <span className="w-14 shrink-0 text-[10px] text-muted-foreground">{label}</span>
+      <input
+        id={id}
+        data-testid={`designer-svg-insp-${id.replace(/^designer-svg-insp-/, "")}`}
+        type={numeric ? "number" : "text"}
+        value={draft}
+        disabled={disabled}
+        spellCheck={false}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          setDirty(true);
+        }}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+          if (e.key === "Escape") {
+            setDraft(value);
+            setDirty(false);
+          }
+        }}
+        className="min-w-0 flex-1 rounded border border-border/60 bg-background px-1 py-0.5 text-[10px] outline-none focus:border-ring"
+      />
+      {/* A swatch only when the value is a plain hex: for `none`/`url(#g)` it would lie
+          about what the element actually paints. */}
+      {!numeric && HEX_COLOR.test(draft) ? (
+        <input
+          type="color"
+          aria-label={`${label} colour picker`}
+          value={draft}
+          disabled={disabled}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setDirty(true);
+            onCommit(e.target.value);
+          }}
+          className="h-5 w-5 shrink-0 cursor-pointer rounded border border-border/60 bg-background p-0"
+        />
+      ) : null}
+    </label>
+  );
+}
+
+export function SvgInspector({ source, selectedRef, disabled, onEdit, onDelete, onError }: SvgInspectorProps) {
+  // Everything is derived from `source`, so the inspector shows the document the canvas
+  // is rendering rather than a copy of its own.
+  const info = useMemo(() => {
+    try {
+      const p = parseSvg(source);
+      const el = findElement(p, selectedRef);
+      return {
+        tag: el.localName,
+        get: (name: string): string => el.getAttribute(name) ?? "",
+        box: elementBox(source, selectedRef),
+      };
+    } catch {
+      // A stale ref (deleted element, undo past an insert): render nothing rather than
+      // an inspector for an element that is not there.
+      return null;
+    }
+  }, [source, selectedRef]);
+
+  if (!info) return null;
+
+  /** Run one document edit, reporting an SvgDocError instead of throwing into React. */
+  const edit = (fn: () => string, nextRef?: SvgRef): void => {
+    try {
+      onEdit(fn(), nextRef);
+    } catch (err) {
+      onError(err instanceof SvgDocError ? err.message : "the edit could not be applied");
+    }
+  };
+
+  const paint = (name: string, value: string): void =>
+    edit(() => setElementAttrs(source, selectedRef, { [name]: value === "" ? null : value }));
+
+  const geometry = (name: "x" | "y" | "width" | "height", value: string): void => {
+    const box = info.box;
+    if (!box) return;
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) return;
+    edit(() => setElementBounds(source, selectedRef, { ...box, [name]: parsed }));
+  };
+
+  const reorder = (op: "forward" | "backward"): void => {
+    try {
+      const result = reorderElement(source, selectedRef, op);
+      onEdit(result.source, result.ref);
+    } catch (err) {
+      onError(err instanceof SvgDocError ? err.message : "the reorder could not be applied");
+    }
+  };
+
+  const fields: Array<{ id: string; label: string; value: string; numeric?: boolean; commit: (v: string) => void }> = [
+    { id: "fill", label: "Fill", value: info.get("fill"), commit: (v) => paint("fill", v) },
+    { id: "stroke", label: "Stroke", value: info.get("stroke"), commit: (v) => paint("stroke", v) },
+    { id: "stroke-width", label: "Stroke W", value: info.get("stroke-width"), commit: (v) => paint("stroke-width", v) },
+    { id: "opacity", label: "Opacity", value: info.get("opacity"), numeric: true, commit: (v) => paint("opacity", v) },
+  ];
+  // Geometry is optional: a `<g>` or a `<path>` has no box to show, and the fields for it
+  // would be permanently disabled.
+  if (info.box) {
+    fields.push(
+      { id: "x", label: "X", value: fmt(info.box.x), numeric: true, commit: (v) => geometry("x", v) },
+      { id: "y", label: "Y", value: fmt(info.box.y), numeric: true, commit: (v) => geometry("y", v) },
+      { id: "width", label: "W", value: fmt(info.box.width), numeric: true, commit: (v) => geometry("width", v) },
+      { id: "height", label: "H", value: fmt(info.box.height), numeric: true, commit: (v) => geometry("height", v) },
+    );
+  }
+
+  return (
+    <div
+      data-testid="designer-svg-inspector"
+      data-tag={info.tag}
+      className={cn(
+        "flex w-44 shrink-0 flex-col gap-1.5 overflow-y-auto border-l border-border/60 p-2",
+        disabled && "pointer-events-none opacity-50",
+      )}
+    >
+      <div className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+        {info.tag}
+        {disabled ? " (read-only)" : ""}
+      </div>
+      {fields.map((f) => (
+        <Field
+          key={f.id}
+          id={`designer-svg-insp-${f.id}`}
+          label={f.label}
+          value={f.value}
+          numeric={f.numeric}
+          disabled={disabled}
+          onCommit={f.commit}
+        />
+      ))}
+      <div className="mt-1 flex flex-wrap gap-1">
+        <button
+          type="button"
+          data-testid="designer-svg-bring-forward"
+          onClick={() => reorder("forward")}
+          className="rounded border border-border/60 px-1.5 py-0.5 text-[10px] hover:bg-accent"
+        >
+          Bring Forward
+        </button>
+        <button
+          type="button"
+          data-testid="designer-svg-send-backward"
+          onClick={() => reorder("backward")}
+          className="rounded border border-border/60 px-1.5 py-0.5 text-[10px] hover:bg-accent"
+        >
+          Send Backward
+        </button>
+        <button
+          type="button"
+          data-testid="designer-svg-delete"
+          onClick={onDelete}
+          className="rounded border border-destructive/40 px-1.5 py-0.5 text-[10px] text-destructive hover:bg-destructive/10"
+        >
+          Delete
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function fmt(n: number): string {
+  const rounded = Math.round(n * 1e4) / 1e4;
+  return String(Object.is(rounded, -0) ? 0 : rounded);
+}
+
+export default SvgInspector;

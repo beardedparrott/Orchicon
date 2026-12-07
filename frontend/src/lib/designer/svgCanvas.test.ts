@@ -203,8 +203,10 @@ describe("composedTransform / hitRef", () => {
 
   it("collects ancestor transforms but not the root's (the overlay shares its viewBox)", () => {
     const p = parseSvg(GROUPED);
+    // Ancestors BELOW the root, plus the element itself, outermost first.
     expect(composedTransform(p, "0/0")).toBe("translate(10 10) rotate(30)");
-    expect(composedTransform(p, "0")).toBe("");
+    expect(composedTransform(p, "0")).toBe("translate(10 10) rotate(30)");
+    // The root is excluded — the overlay shares its coordinate system via viewBox.
     expect(composedTransform(p, "")).toBe("");
   });
 

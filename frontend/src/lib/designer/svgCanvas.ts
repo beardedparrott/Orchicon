@@ -328,12 +328,13 @@ export function sanitizeForCanvas(root: Element): Element {
  */
 export function composedTransform(p: ParsedSvg, ref: SvgRef): string {
   const parts: string[] = [];
-  // Walk the ref's own path segments upward, collecting each level's transform.
   const segments = ref === "" ? [] : ref.split("/");
-  // Ancestors only, nearest-first: the ancestors of "a/b/c" are "a/b" then "a". The loop
-  // starts at length-1 so the element's OWN ref is never included — it has its own
-  // `transform` attribute and the overlay applies it separately.
-  for (let i = segments.length - 1; i >= 1; i--) {
+  // Every level from the element itself up to the root's children, outermost first —
+  // ANCESTORS PLUS SELF. The overlay shares the root's viewBox coordinate system, so the
+  // root is already the overlay's origin and is excluded; including it would double-apply
+  // it. Self is included because the selection box is drawn around a rotated shape and
+  // must rotate with it.
+  for (let i = segments.length; i >= 1; i--) {
     const level = segments.slice(0, i).join("/");
     try {
       const value = findElement(p, level).getAttribute("transform");
