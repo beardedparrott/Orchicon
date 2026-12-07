@@ -22,8 +22,10 @@ import {
   reorderElement,
   setElementAttrs,
   setElementBounds,
+  setElementText,
   type SvgRef,
 } from "@/lib/designer/svgDoc";
+import { colorInputFor } from "@/lib/designer/svgColor";
 import { cn } from "@/lib/utils";
 
 export interface SvgInspectorProps {
@@ -36,15 +38,17 @@ export interface SvgInspectorProps {
   onError: (message: string) => void;
 }
 
-/** A `#rrggbb` value, the only form a colour input can round-trip. */
-const HEX_COLOR = /^#[0-9a-f]{6}$/i;
-
 interface FieldProps {
   id: string;
   label: string;
   value: string;
   /** Paint fields accept keywords; number fields are `type="number"`. */
   numeric?: boolean;
+  /**
+   * A fill/stroke field: ALWAYS renders a colour picker alongside the text input, even
+   * when the value is empty, `none`, or a named colour the picker cannot represent.
+   */
+  paint?: boolean;
   disabled?: boolean;
   onCommit: (value: string) => void;
 }
@@ -56,7 +60,7 @@ interface FieldProps {
  * drag) — otherwise the field would keep showing what the operator typed against an
  * element that has since moved.
  */
-function Field({ id, label, value, numeric, disabled, onCommit }: FieldProps) {
+function Field({ id, label, value, numeric, paint, disabled, onCommit }: FieldProps) {
   const [draft, setDraft] = useState(value);
   const [dirty, setDirty] = useState(false);
 
@@ -99,14 +103,18 @@ function Field({ id, label, value, numeric, disabled, onCommit }: FieldProps) {
         }}
         className="min-w-0 flex-1 rounded border border-border/60 bg-background px-1 py-0.5 text-[10px] outline-none focus:border-ring"
       />
-      {/* A swatch only when the value is a plain hex: for `none`/`url(#g)` it would lie
-          about what the element actually paints. */}
-      {!numeric && HEX_COLOR.test(draft) ? (
+      {/* A colour picker, ALWAYS mounted for a paint field — even when the value is
+          empty, `none`, or a named colour the picker cannot represent. colorInputFor
+          gives a valid #rrggbb stand-in and reports whether it is exact, so an
+          approximate swatch is labelled rather than silently lying about the paint. */}
+      {paint ? (
         <input
           type="color"
+          data-testid={`${id}-color`}
           aria-label={`${label} colour picker`}
-          value={draft}
+          value={colorInputFor(draft).value}
           disabled={disabled}
+          title={colorInputFor(draft).exact ? undefined : "Not a plain colour — the swatch is an approximation"}
           onChange={(e) => {
             setDraft(e.target.value);
             setDirty(true);
@@ -129,6 +137,7 @@ export function SvgInspector({ source, selectedRef, disabled, onEdit, onDelete, 
       return {
         tag: el.localName,
         get: (name: string): string => el.getAttribute(name) ?? "",
+        text: el.textContent ?? "",
         box: elementBox(source, selectedRef),
       };
     } catch {
@@ -149,7 +158,7 @@ export function SvgInspector({ source, selectedRef, disabled, onEdit, onDelete, 
     }
   };
 
-  const paint = (name: string, value: string): void =>
+  const setAttr = (name: string, value: string): void =>
     edit(() => setElementAttrs(source, selectedRef, { [name]: value === "" ? null : value }));
 
   const geometry = (name: "x" | "y" | "width" | "height", value: string): void => {
@@ -169,14 +178,55 @@ export function SvgInspector({ source, selectedRef, disabled, onEdit, onDelete, 
     }
   };
 
-  const fields: Array<{ id: string; label: string; value: string; numeric?: boolean; commit: (v: string) => void }> = [
-    { id: "fill", label: "Fill", value: info.get("fill"), commit: (v) => paint("fill", v) },
-    { id: "stroke", label: "Stroke", value: info.get("stroke"), commit: (v) => paint("stroke", v) },
-    { id: "stroke-width", label: "Stroke W", value: info.get("stroke-width"), commit: (v) => paint("stroke-width", v) },
-    { id: "opacity", label: "Opacity", value: info.get("opacity"), numeric: true, commit: (v) => paint("opacity", v) },
-  ];
-  // Geometry is optional: a `<g>` or a `<path>` has no box to show, and the fields for it
-  // would be permanently disabled.
+  const fields: Array<{
+    id: string;
+    label: string;
+    value: string;
+    numeric?: boolean;
+    paint?: boolean;
+    commit: (v: string) => void;
+  }> = [];
+  // A `<text>`'s content is edited here too: one run of text, committed on Enter/blur.
+  if (info.tag === "text") {
+    fields.push({
+      id: "content",
+      label: "Text",
+      value: info.text,
+      commit: (v) => edit(() => setElementText(source, selectedRef, v)),
+    });
+  }
+  fields.push(
+    { id: "fill", label: "Fill", value: info.get("fill"), paint: true, commit: (v) => setAttr("fill", v) },
+    { id: "stroke", label: "Stroke", value: info.get("stroke"), paint: true, commit: (v) => setAttr("stroke", v) },
+    { id: "stroke-width", label: "Stroke W", value: info.get("stroke-width"), commit: (v) => setAttr("stroke-width", v) },
+    { id: "opacity", label: "Opacity", value: info.get("opacity"), numeric: true, commit: (v) => setAttr("opacity", v) },
+  );
+  // rx/ry: an ellipse's radii, or a rect's corner radius.
+  if (info.tag === "ellipse" || info.tag === "rect") {
+    fields.push(
+      { id: "rx", label: "Rx", value: info.get("rx"), numeric: true, commit: (v) => setAttr("rx", v) },
+      { id: "ry", label: "Ry", value: info.get("ry"), numeric: true, commit: (v) => setAttr("ry", v) },
+    );
+  }
+  // stroke-dasharray is a LIST ("4 2"), not a number, so it stays a text field.
+  fields.push({
+    id: "stroke-dasharray",
+    label: "Dash",
+    value: info.get("stroke-dasharray"),
+    commit: (v) => setAttr("stroke-dasharray", v),
+  });
+  // font-size is the `<text>` size; it lives here so resizing and typing agree.
+  if (info.tag === "text") {
+    fields.push({
+      id: "font-size",
+      label: "Font",
+      value: info.get("font-size"),
+      numeric: true,
+      commit: (v) => setAttr("font-size", v),
+    });
+  }
+  // Geometry is optional: a `<g>` or a `<path>` with no readable box shows nothing, and
+  // the fields for it would be permanently disabled.
   if (info.box) {
     fields.push(
       { id: "x", label: "X", value: fmt(info.box.x), numeric: true, commit: (v) => geometry("x", v) },
@@ -206,10 +256,26 @@ export function SvgInspector({ source, selectedRef, disabled, onEdit, onDelete, 
           label={f.label}
           value={f.value}
           numeric={f.numeric}
+          paint={f.paint}
           disabled={disabled}
           onCommit={f.commit}
         />
       ))}
+      <label className="flex items-center gap-1" htmlFor="designer-svg-insp-stroke-linecap">
+        <span className="w-14 shrink-0 text-[10px] text-muted-foreground">Line Cap</span>
+        <select
+          id="designer-svg-insp-stroke-linecap"
+          data-testid="designer-svg-insp-stroke-linecap"
+          value={info.get("stroke-linecap") || "butt"}
+          disabled={disabled}
+          onChange={(e) => setAttr("stroke-linecap", e.target.value)}
+          className="min-w-0 flex-1 rounded border border-border/60 bg-background px-1 py-0.5 text-[10px] outline-none focus:border-ring"
+        >
+          <option value="butt">butt</option>
+          <option value="round">round</option>
+          <option value="square">square</option>
+        </select>
+      </label>
       <div className="mt-1 flex flex-wrap gap-1">
         <button
           type="button"

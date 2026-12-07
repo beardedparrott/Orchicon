@@ -29,6 +29,7 @@ import {
   commitSvg,
   createSvgHistory,
   deleteElement,
+  elementAt,
   findElement,
   insertShapeElement,
   parseSvg,
@@ -38,6 +39,7 @@ import {
   redoSvg,
   rotateElement,
   setElementBounds,
+  setElementText,
   undoSvg,
   type Bounds,
   type Point,
@@ -65,6 +67,7 @@ import {
 import { cn } from "@/lib/utils";
 
 import { SvgInspector } from "./SvgInspector";
+import { SvgLayers, type LayerEditBuild } from "./SvgLayers";
 
 /** Zoom bounds: 0.1x shows a whole sheet, 16x shows a single pixel edge. */
 export const MIN_ZOOM = 0.1;
@@ -165,6 +168,18 @@ function px(n: number): string {
   return String(Object.is(rounded, -0) ? 0 : rounded);
 }
 
+/**
+ * Two boxes, compared for equality.
+ *
+ * The live-bbox effect must not re-render when the measurement did not change: a fresh
+ * object every pass would loop, because setting state re-runs the effect that reads the
+ * layout the state change just caused.
+ */
+function sameBox(a: Bounds | null, b: Bounds | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
 /** Why an error is shown, and where from. */
 function message(err: unknown): string {
   return err instanceof SvgDocError ? err.message : "the edit could not be applied";
@@ -187,12 +202,20 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const [opError, setOpError] = useState<string | null>(null);
   const [history, setHistory] = useState(() => createSvgHistory(source));
+  // Inline text editing: WHICH element is being edited and the draft value. The ref, not
+  // just "the selection", so the editor stays tied to the element that opened it even if
+  // the selection moves underneath it.
+  const [editing, setEditing] = useState<{ ref: SvgRef; value: string } | null>(null);
+  const [layersOpen, setLayersOpen] = useState(true);
 
   const dragRef = useRef<Drag | null>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   // The last source that parsed, so a half-typed tag does not blank the canvas.
   const lastGoodRef = useRef("");
+  // The mirror `commitText` reads. Enter commits and then the input unmounts, whose blur
+  // would commit a SECOND time from the closure captured before the state cleared.
+  const editingRef = useRef<{ ref: SvgRef; value: string } | null>(null);
 
   const parseError = useMemo(() => svgParseError(source), [source]);
 
@@ -231,9 +254,13 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
     }
   }, [renderSource]);
 
-  // The element's box in ITS OWN user space. The overlay draws inside a group carrying
-  // the composed transform, so this box is placed by that group rather than by us.
-  const selBox = useMemo(() => {
+  // The element's box in ITS OWN user space, DERIVED FROM ATTRIBUTES. This is the
+  // FALLBACK: jsdom has no layout, and a browser has not laid the node out yet on the
+  // first pass. `selBox` below prefers the live measurement.
+  //
+  // The overlay draws inside a group carrying the composed transform, so this box is
+  // placed by that group rather than by us.
+  const attrBox = useMemo(() => {
     if (!parsed.p || selectedRef === null) return null;
     try {
       return localBounds(findElement(parsed.p, selectedRef));
@@ -319,6 +346,50 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
     measure();
   }, [renderSource]);
 
+  /**
+   * The element's MEASURED box, from the inline render's `getBBox()`.
+   *
+   * This is the box the handles hug. `localBounds` reads attributes, which for a `<path>`
+   * gives the control hull (an over-approximation), for a `<g>` the union of its children
+   * (ignoring non-translate transforms), and for a `<text>` a character-count estimate —
+   * all fine as a fallback, none of them what is on screen. `getBBox()` is exact.
+   *
+   * DUCK-TYPED, not `instanceof SVGGraphicsElement`: jsdom hands out a plain `SVGElement`
+   * for a `rect` and has no `getBBox` at all, and a test that stubs
+   * `SVGElement.prototype.getBBox` must be able to drive this path.
+   *
+   * The box `getBBox()` returns is in the element's OWN user space, EXCLUDING its own
+   * transform — the same space `localBounds` works in, and the overlay group already
+   * applies `composedTransform` (the element's own included), so no conversion is needed.
+   */
+  const [liveBox, setLiveBox] = useState<Bounds | null>(null);
+  useLayoutEffect(() => {
+    const root = hostRef.current?.firstElementChild ?? null;
+    let next: Bounds | null = null;
+    if (root && selectedRef !== null) {
+      try {
+        const el = elementAt(root, selectedRef) as Element & { getBBox?: () => DOMRect };
+        if (typeof el.getBBox === "function") {
+          const b = el.getBBox();
+          // A zero box means the node has no geometry worth drawing handles around (an
+          // empty `<g>`, a collapsed path); fall back to the attribute estimate rather
+          // than rendering eight handles on a point.
+          if ([b.x, b.y, b.width, b.height].every(Number.isFinite) && (b.width > 0 || b.height > 0)) {
+            next = { x: b.x, y: b.y, width: b.width, height: b.height };
+          }
+        }
+      } catch {
+        // A stale ref, or `getBBox()` on a node that is not rendered — Firefox throws on
+        // the latter. The attribute estimate is still a usable box.
+      }
+    }
+    setLiveBox((prev) => (sameBox(prev, next) ? prev : next));
+  }, [renderSource, selectedRef]);
+
+  // The box the overlay draws: the measured one when the browser gave us one, the
+  // attribute-derived estimate otherwise.
+  const selBox = liveBox ?? attrBox;
+
   // The canvas moves on screen when the window resizes or the zoom changes (the wrapper
   // carries `scale(zoom)`), and a stale anchor would offset every pointer by the delta.
   useEffect(() => {
@@ -373,6 +444,8 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
     const next = undoSvg(history);
     setHistory(next);
     setDraft(null);
+    // An open editor would keep its draft value across an undo that rewrote the text.
+    cancelEditing();
     onChange(next.present);
   };
 
@@ -381,12 +454,60 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
     const next = redoSvg(history);
     setHistory(next);
     setDraft(null);
+    cancelEditing();
     onChange(next.present);
   };
 
   const deleteSelection = (): void => {
     if (selectedRef === null || disabled) return;
     tryEdit(() => deleteElement(draft ?? source, selectedRef), null);
+  };
+
+  /**
+   * The inline text editor's lifecycle.
+   *
+   * `editingRef` is the mirror `commitText` reads. React batches state updates, so the
+   * Enter keypress and the blur that follows it (the input unmounting, or the operator
+   * clicking away) both see the SAME render's closure: without a ref, the second one would
+   * commit the pre-clear value a second time and push a duplicate history entry.
+   */
+  useEffect(() => {
+    editingRef.current = editing;
+  }, [editing]);
+
+  /** Close the editor without committing — Escape, or the selection moving away. */
+  const cancelEditing = (): void => {
+    editingRef.current = null;
+    setEditing(null);
+  };
+
+  /** Commit the open editor's draft into the document, once. */
+  const commitText = (): void => {
+    const open = editingRef.current;
+    if (open === null) return;
+    // Clear the mirror FIRST, so a re-entrant commit (blur after Enter) is a no-op.
+    editingRef.current = null;
+    setEditing(null);
+    tryEdit(() => setElementText(draft ?? source, open.ref, open.value), open.ref);
+  };
+
+  /**
+   * A Layers-panel edit.
+   *
+   * The builder runs against the WORKING document (`draft ?? source`), not the render the
+   * panel lists: those two differ exactly while the source pane holds something that does
+   * not parse yet, and an edit must never be built against a document the canvas is not
+   * showing.
+   */
+  const layerEdit = (build: LayerEditBuild): void => {
+    if (disabled) return;
+    try {
+      const out = build(draft ?? source);
+      if (typeof out === "string") applyEdit(out);
+      else applyEdit(out.source, out.ref);
+    } catch (err) {
+      setOpError(message(err));
+    }
   };
 
   /**
@@ -428,6 +549,29 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
     if (next) setTool(next);
   };
 
+  /**
+   * Open the inline text editor for the `<text>` under a double-click.
+   *
+   * Falls back to the SELECTION when the double-click lands on the overlay (the selection
+   * box sits on top of the shape), so double-clicking a selected text still edits it.
+   * A double-click on anything that is not a `<text>` does nothing: only text has text
+   * content to edit.
+   */
+  const onDoubleClick = (e: React.MouseEvent<HTMLDivElement>): void => {
+    if (disabled || tool !== "select" || !parsed.p) return;
+    const ref = refAt(e.target) ?? selectedRef;
+    if (ref === null) return;
+    let el: Element;
+    try {
+      el = findElement(parsed.p, ref);
+    } catch {
+      return;
+    }
+    if (el.localName !== "text") return;
+    setSelectedRef(ref);
+    setEditing({ ref, value: el.textContent ?? "" });
+  };
+
   const toUser = (e: { clientX: number; clientY: number }): Point =>
     clientToUser(e.clientX, e.clientY, anchor, vb, zoom);
 
@@ -466,10 +610,15 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
       case "move":
         return moveElementBy(d.startSource, d.ref, now.x - d.start.x, now.y - d.start.y);
       case "resize":
+        // `d.box` is what the pointer MEASURED the element at (a live `getBBox()` when the
+        // browser had one), and it is passed as `from` so the scale factor comes from the
+        // box on screen rather than from the attribute estimate. rect/ellipse/circle/line
+        // ignore it — their attributes ARE their geometry.
         return setElementBounds(
           d.startSource,
           d.ref,
           resizeBox(d.box, d.handle, now.x - d.start.x, now.y - d.start.y),
+          d.box,
         );
       case "rotate": {
         const delta = angleDeg(d.centre, now) - d.startAngle;
@@ -507,10 +656,18 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
     }
     if (tool === "text") {
       // Text is a click, not a drag: there is no box to sweep.
-      tryEdit(
-        () => insertShapeElement(draft ?? source, "text", textAttrs(p0), { text: "Text" }).source,
-        null,
-      );
+      //
+      // The new <text> is SELECTED — `insertShapeElement` returns the ref it inserted, and
+      // dropping it here (as this used to do) left the operator with an element they could
+      // not see the properties of, and no way to reach the inline editor without a second
+      // click. `tryEdit` cannot carry a ref that is only known after the build, so the
+      // insert and the commit are written out rather than wrapped.
+      try {
+        const placed = insertShapeElement(draft ?? source, "text", textAttrs(p0), { text: "Text" });
+        applyEdit(placed.source, placed.ref);
+      } catch (err) {
+        setOpError(message(err));
+      }
       setTool("select");
       return;
     }
@@ -720,6 +877,15 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
         )}
         {layout !== "code" && (
           <div className="flex min-h-0 min-w-0 flex-1">
+            <SvgLayers
+              source={renderSource}
+              selectedRef={selectedRef}
+              disabled={disabled}
+              open={layersOpen}
+              onToggle={() => setLayersOpen((v) => !v)}
+              onSelect={(ref) => setSelectedRef(ref)}
+              onEdit={layerEdit}
+            />
             <div
               ref={viewportRef}
               tabIndex={0}
@@ -731,6 +897,7 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
               onPointerDown={onPointerDown}
               onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}
+              onDoubleClick={onDoubleClick}
               // A link inside the canvas would navigate the SPA away from unsaved work.
               onClick={(e) => {
                 if ((e.target as Element | null)?.closest("a")) e.preventDefault();
@@ -820,6 +987,38 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
                           />
                         </g>
                       </svg>
+                    ) : null}
+                    {/* The inline text editor, positioned over the element being edited.
+                        It lives INSIDE the zoom/pan wrapper, so pan and zoom carry it with
+                        the canvas for free; the box maps 1:1 to user units offset by the
+                        viewBox origin. stopPropagation keeps a click on it from starting a
+                        canvas drag, and blur commits (Enter already has). */}
+                    {editing !== null && selBox !== null && !disabled ? (
+                      <input
+                        data-testid="designer-svg-text-editor"
+                        autoFocus
+                        value={editing.value}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onChange={(e) => setEditing({ ref: editing.ref, value: e.target.value })}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            commitText();
+                          } else if (e.key === "Escape") {
+                            e.preventDefault();
+                            cancelEditing();
+                          }
+                        }}
+                        onBlur={commitText}
+                        style={{
+                          position: "absolute",
+                          left: px(selBox.x - vb.x),
+                          top: px(selBox.y - vb.y),
+                          width: px(Math.max(selBox.width, 16)),
+                          height: px(Math.max(selBox.height, 12)),
+                        }}
+                        className="rounded border border-ring bg-background px-0.5 text-foreground outline-none"
+                      />
                     ) : null}
                   </div>
                 ) : (
