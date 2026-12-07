@@ -482,3 +482,62 @@ describe("the .xlsx dependency stays out of the main bundle", () => {
     expect(dynamicImports).toBe(1);
   });
 });
+
+
+// ---- in-file search (AC3) ---------------------------------------------------
+
+describe("TableDesigner — in-file search (AC3)", () => {
+  // PEOPLE = "name,score\nAda,30\nGrace,10\nZoe,9\n". A case-insensitive "a"
+  // matches three CELLS in the displayed grid: "name" (0,0), "Ada" (1,0),
+  // "Grace" (2,0). The row filter is untouched, so all four rows stay visible.
+  it("Ctrl+F on the grid opens the bar; typing counts matching cells", () => {
+    render(<Harness format="csv" initial={PEOPLE} />);
+    fireEvent.keyDown(screen.getByTestId("table-designer"), { key: "f", ctrlKey: true });
+    expect(screen.getByTestId("find-in-file-bar")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("find-in-file-input"), { target: { value: "a" } });
+    expect(screen.getByTestId("find-in-file-count").textContent).toBe("1 / 3");
+  });
+
+  it("marks matching cells, and Enter moves the active cell selection", () => {
+    render(<Harness format="csv" initial={PEOPLE} />);
+    fireEvent.click(screen.getByTestId("find-in-file-open"));
+    const input = screen.getByTestId("find-in-file-input");
+    fireEvent.change(input, { target: { value: "a" } });
+
+    const matched = (id: string): HTMLElement => screen.getByTestId(`table-cell-${id}`);
+    // The three matching cells are flagged; non-matching cells are not.
+    expect(matched("0-0").dataset.findMatch).toBe("true");
+    expect(matched("1-0").dataset.findMatch).toBe("true");
+    expect(matched("2-0").dataset.findMatch).toBe("true");
+    expect(matched("0-1").dataset.findMatch).toBeUndefined();
+    expect(matched("3-0").dataset.findMatch).toBeUndefined();
+
+    // First match active.
+    expect(matched("0-0").dataset.findActive).toBe("true");
+
+    // Enter -> next matching cell.
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(matched("0-0").dataset.findActive).toBeUndefined();
+    expect(matched("1-0").dataset.findActive).toBe("true");
+
+    // Wrap forward -> back to the first.
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(matched("0-0").dataset.findActive).toBe("true");
+  });
+
+  it("the case toggle narrows the cell match set", () => {
+    render(<Harness format="csv" initial={PEOPLE} />);
+    fireEvent.click(screen.getByTestId("find-in-file-open"));
+    fireEvent.change(screen.getByTestId("find-in-file-input"), { target: { value: "a" } });
+    expect(screen.getByTestId("find-in-file-count").textContent).toBe("1 / 3");
+    // Case-sensitive "a": only "Ada" and "name"... actually "name" and "Ada" both
+    // contain lowercase a; "Grace" also has lowercase a. Use "A" (uppercase) to
+    // isolate the single uppercase-A cell ("Ada").
+    fireEvent.change(screen.getByTestId("find-in-file-input"), { target: { value: "A" } });
+    expect(screen.getByTestId("find-in-file-count").textContent).toBe("1 / 3");
+    fireEvent.click(screen.getByTestId("find-in-file-case"));
+    // Case-sensitive "A": only "Ada" (1,0) has an uppercase A.
+    expect(screen.getByTestId("find-in-file-count").textContent).toBe("1 / 1");
+  });
+});

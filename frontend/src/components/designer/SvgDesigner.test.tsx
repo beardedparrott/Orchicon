@@ -707,3 +707,68 @@ describe("SvgDesigner — the inspector's paint and stroke controls", () => {
     expect(attr("1", "stroke-linecap")).toBe("round");
   });
 });
+
+// ---- in-file search (AC3) ---------------------------------------------------
+
+describe("SvgDesigner — in-file search (AC3)", () => {
+  const sourceTextarea = (): HTMLTextAreaElement =>
+    screen.getByTestId("designer-svg-source") as HTMLTextAreaElement;
+
+  it("Ctrl+F from INSIDE the source textarea opens the bar (D13)", () => {
+    render(<Harness initial={FIXTURE} />);
+    const ta = sourceTextarea();
+    // Dispatched ON the textarea: without the find check running FIRST (before the
+    // text-field bail-out), this chord would be swallowed and the bar never open.
+    fireEvent.keyDown(ta, { key: "f", ctrlKey: true });
+    expect(screen.getByTestId("find-in-file-bar")).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByTestId("find-in-file-input"));
+  });
+
+  it("typing counts matches and Enter selects the next one, wrapping", () => {
+    render(<Harness initial={FIXTURE} />);
+    fireEvent.click(screen.getByTestId("find-in-file-open"));
+    const input = screen.getByTestId("find-in-file-input");
+    // FIXTURE has exactly two `id=` occurrences: id="a" then id="b".
+    const first = FIXTURE.indexOf("id=");
+    const second = FIXTURE.lastIndexOf("id=");
+    expect(first).toBeGreaterThanOrEqual(0);
+    expect(second).toBeGreaterThan(first);
+
+    fireEvent.change(input, { target: { value: "id=" } });
+    expect(screen.getByTestId("find-in-file-count").textContent).toBe("1 / 2");
+
+    const ta = sourceTextarea();
+    // First match active: a real selection covering the query.
+    expect(ta.selectionStart).toBe(first);
+    expect(ta.selectionEnd).toBe(first + "id=".length);
+
+    // Next -> second match.
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(ta.selectionStart).toBe(second);
+    expect(ta.selectionEnd).toBe(second + "id=".length);
+
+    // Wrap forward -> back to the first.
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(ta.selectionStart).toBe(first);
+
+    // Shift+Enter from the first wraps backward to the last.
+    fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+    expect(ta.selectionStart).toBe(second);
+  });
+
+  it("opening find from the preview layout switches to split (textarea visible)", () => {
+    render(<Harness initial={FIXTURE} />);
+    fireEvent.click(screen.getByTestId("designer-svg-layout-preview"));
+    expect(screen.queryByTestId("designer-svg-source")).toBeNull();
+    fireEvent.click(screen.getByTestId("find-in-file-open"));
+    expect(sourceTextarea()).toBeTruthy();
+  });
+
+  it("Esc closes the bar and the Find button returns", () => {
+    render(<Harness initial={FIXTURE} />);
+    fireEvent.click(screen.getByTestId("find-in-file-open"));
+    fireEvent.keyDown(screen.getByTestId("find-in-file-input"), { key: "Escape" });
+    expect(screen.queryByTestId("find-in-file-bar")).toBeNull();
+    expect(screen.getByTestId("find-in-file-open")).toBeTruthy();
+  });
+});
