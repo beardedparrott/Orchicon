@@ -22,9 +22,11 @@ const measured: SpeedSummary = {
   model: "claude-x",
   samples: 5,
   durationSamples: 5,
+  ttftSamples: 5,
   decodeSamples: 5,
   prefillSamples: 5,
   avgDurationMs: 6100,
+  avgTtftMs: 850,
   avgDecodeTps: 42,
   avgPrefillTps: 1800,
 } as SpeedSummary;
@@ -38,10 +40,32 @@ const partial: SpeedSummary = {
   model: "claude-x",
   samples: 7,
   durationSamples: 7,
+  ttftSamples: 7,
   decodeSamples: 7,
   prefillSamples: 0,
   avgDurationMs: 9200,
+  avgTtftMs: 2100,
   avgDecodeTps: 87,
+} as SpeedSummary;
+
+/**
+ * The operator's report: an adapter that can observe a first token but has no honest prefill RATE
+ * (antigravity — internal/adapter/timing.go {TTFT:true, Decode:false, PerRequest:false}). It must show
+ * its TTFT rather than degrading to a bare completion time, and its two rates must stay em dashes.
+ */
+const latencyOnly: SpeedSummary = {
+  workerId: "wrk_3",
+  workerName: "Ask",
+  adapterKind: "antigravity",
+  provider: "google",
+  model: "gemini-x",
+  samples: 4,
+  durationSamples: 4,
+  ttftSamples: 4,
+  decodeSamples: 0,
+  prefillSamples: 0,
+  avgDurationMs: 10000,
+  avgTtftMs: 1300,
 } as SpeedSummary;
 
 /** An Ask row with nothing measured: the group exists, the timings do not. */
@@ -94,10 +118,18 @@ describe("speedRows — the cell rules", () => {
   });
 
   it("flags a thin row and explains the per-figure counts", () => {
-    const thin = { ...measured, samples: 1, durationSamples: 1, decodeSamples: 1, prefillSamples: 1 };
+    const thin = {
+      ...measured,
+      samples: 1,
+      durationSamples: 1,
+      ttftSamples: 1,
+      decodeSamples: 1,
+      prefillSamples: 1,
+    };
     const [r] = speedRows([thin as SpeedSummary]);
     expect(r.thin).toBe(true);
     expect(r.counts).toContain("completion 1, decode 1, prefill 1");
+    expect(r.counts).toContain("ttft 1");
   });
 });
 
@@ -108,6 +140,26 @@ describe("SpeedTable — the rendered states", () => {
     expect(out).toContain(">Samples<");
     expect(out).toContain(">5<");
     expect(out).toContain(">7<");
+  });
+
+  it("renders a TTFT column between Avg completion and Decode", () => {
+    const rows = speedRows([measured]);
+    expect(rows[0].ttft).toBe("850ms");
+    const out = render([measured]);
+    expect(out).toContain(">TTFT<");
+    expect(out).toContain('data-testid="speed-ttft"');
+    // Column order is part of the contract: the two latency figures read together, before the rates.
+    expect(out.indexOf(">Avg completion<")).toBeLessThan(out.indexOf(">TTFT<"));
+    expect(out.indexOf(">TTFT<")).toBeLessThan(out.indexOf(">Decode<"));
+  });
+
+  it("keeps a no-rate adapter's TTFT instead of collapsing to a bare completion time", () => {
+    const out = render([latencyOnly]);
+    expect(out).toContain("1.3s");
+    // Both rates stay unset — the figure that arrived is a latency, not an invented rate.
+    const rows = speedRows([latencyOnly]);
+    expect(rows[0].decode).toBe("—");
+    expect(rows[0].prefill).toBe("—");
   });
 
   it("renders the unmeasured group with em dashes and no zero", () => {

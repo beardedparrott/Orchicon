@@ -231,3 +231,89 @@ func TestOpsPulseStatusIsReported(t *testing.T) {
 
 // contains is a readable wrapper so the assertions above read as prose.
 func contains(s, sub string) bool { return strings.Contains(s, sub) }
+
+// ---- Speed on the pulse (child 3, AC6) --------------------------------
+
+// laneSpeedText returns every speed row a lane is painting right now, joined — the operator's view,
+// read from the ROWS rather than from the held snapshot.
+func laneSpeedText(t *testing.T, m *Model, runID string) string {
+	t.Helper()
+	_, joined := speedRowsOf(t, m, runID)
+	return joined
+}
+
+// TestOpsPulseSpeedUnsetThenSnapshotRefreshed is AC6's TUI half: a lane with NO tokens yet shows the
+// em dash, a pulse repaints the activity tail WITHOUT touching the figure, and the figure only changes
+// on a snapshot refetch — the cadence D9 fixed, because speed is an average over usage rows and a
+// pulse carries activity text, not tokens.
+func TestOpsPulseSpeedUnsetThenSnapshotRefreshed(t *testing.T) {
+	// A lane whose execution has produced no usage rows at all: cost and tokens are zero AND speed is
+	// unset. That is the state a freshly started worker is in for its first few seconds.
+	unset := fakeSnapshot()
+	unset.Lanes[0].Active[0].Speed = nil
+	unset.Lanes[0].Speed = nil
+
+	m, rec := opsModel(t, unset, 200)
+	m.reg = subs.NewRegistry()
+	m.ops.pokeFn = func(string) tea.Cmd { return func() tea.Msg { return nil } }
+	if cmd := m.Init(); cmd == nil {
+		t.Fatal("Init should arm the stream waiters")
+	}
+
+	// (1) NO TOKENS YET ⇒ the em dash, in BOTH scopes, and never a zero.
+	before := laneSpeedText(t, m, "run-1")
+	if !strings.Contains(before, "now "+FormatSpeed(nil)) {
+		t.Fatalf("a lane with no usage rows must show the unset figure for this execution, got %q", before)
+	}
+	if !strings.Contains(before, "run "+FormatSpeed(nil)) {
+		t.Fatalf("a lane with no usage rows must show the unset figure for the run, got %q", before)
+	}
+	if strings.Contains(before, "0 tok/s") || strings.Contains(before, "0ms") {
+		t.Fatalf("an unmeasured lane printed a zero: %q", before)
+	}
+	t.Logf("AC6 unset: %q", before)
+
+	// (2) A PULSE repaints the tail and leaves the FIGURE ALONE, and costs no snapshot RPC. A pulse
+	//     carries activity text; turning it into a speed change would need a usage read per pulse.
+	m.ingestOpsPulse(pulseBatch(&apiv1.OpsPulse{
+		ExecutionId: "exec-1", WorkflowRunId: "run-1", Status: "running",
+		Activity: "still writing the lane rows", At: timestamppb.New(fixedNow),
+	}))
+	mm, cmd := m.Update(subs.EventPokeMsg{Name: "ops-pulse"})
+	m = mm.(*Model)
+	if cmd != nil {
+		m = drive(t, m, cmd)
+	}
+	if got := len(rec.snapReqs) - 1; got != 0 {
+		t.Fatalf("a non-terminal pulse must cost no snapshot refetch, got %d", got)
+	}
+	if tail := laneTail(t, m, "run-1"); !contains(tail, "still writing the lane rows") {
+		t.Errorf("the pulse should have repainted the activity tail, got %q", tail)
+	}
+	if after := laneSpeedText(t, m, "run-1"); after != before {
+		t.Errorf("a pulse changed the speed figure %q → %q; speed refreshes on the SNAPSHOT, not the pulse",
+			before, after)
+	}
+
+	// (3) The figure changes when the snapshot does. Serve the same deck with a measured summary and
+	//     re-fetch through the real loader — this is the 5s refetch a terminal/completion pulse causes.
+	measured := fakeSnapshot()
+	measured.Lanes[0].Active[0].Speed = speedFixture()
+	measured.Lanes[0].Speed = speedFixture()
+	bindRecorder(m, measured)
+	m = drive(t, m, m.Base.Refresh(srcOpsDeck))
+
+	after := laneSpeedText(t, m, "run-1")
+	for _, want := range FormatSpeedSegments(speedFixture()) {
+		if !strings.Contains(after, want) {
+			t.Errorf("after a refetch the figure is still %q; missing %q", after, want)
+		}
+	}
+	if after == before {
+		t.Fatalf("the speed figure did not change across a snapshot refetch: %q", after)
+	}
+	if strings.Contains(after, "speed "+FormatSpeed(nil)+" · run") && !strings.Contains(after, "run "+FormatSpeed(speedFixture())) {
+		t.Errorf("the run scope was left unset after a refetch: %q", after)
+	}
+	t.Logf("AC6 refreshed: %q", after)
+}

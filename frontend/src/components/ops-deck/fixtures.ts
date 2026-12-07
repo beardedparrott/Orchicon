@@ -20,6 +20,7 @@ import {
   OpsStepBead,
   OpsVitals,
 } from "@/api/gen/orchicon/api/v1/workflow_service_pb";
+import type { SpeedSummary } from "@/api/gen/orchicon/api/v1/ai_gateway_service_pb";
 import {
   StepRunStatus,
   WorkflowRun,
@@ -65,6 +66,9 @@ export function activeExecution(
     status: string;
     lastActivity: string;
     startedAt: Timestamp | undefined;
+    /** Speed of THIS execution. Absent by default: the fixture must not carry a figure a test did not
+     *  ask for, or every "unset renders an em dash" assertion passes vacuously. */
+    speed?: SpeedSummary | undefined;
   }> = {},
 ) {
   return new OpsActiveExecution({
@@ -76,6 +80,7 @@ export function activeExecution(
     status: overrides.status ?? "running",
     startedAt: "startedAt" in overrides ? overrides.startedAt : minutesFromNow(-8),
     lastActivity: overrides.lastActivity ?? "editing frontend/src/components/ops-deck/RunLane.tsx",
+    ...(overrides.speed !== undefined ? { speed: overrides.speed } : {}),
   });
 }
 
@@ -94,6 +99,8 @@ export function laneFixture(
     blockageKind: string;
     blockageDetail: string;
     status: number;
+    /** The whole run's figure. Same reasoning as active.speed: absent unless a test asks. */
+    speed?: SpeedSummary | undefined;
   }> = {},
 ) {
   const statuses = overrides.stepStatuses ?? [4, 4, 3, 1];
@@ -123,6 +130,7 @@ export function laneFixture(
     totalTokens: overrides.totalTokens ?? BigInt(45_000),
     blockageKind: overrides.blockageKind ?? "",
     blockageDetail: overrides.blockageDetail ?? "",
+    ...(overrides.speed !== undefined ? { speed: overrides.speed } : {}),
   });
 }
 

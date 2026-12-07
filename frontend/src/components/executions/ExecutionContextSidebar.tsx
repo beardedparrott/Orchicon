@@ -26,6 +26,7 @@ import { TodoStatus } from "@/api/gen/orchicon/api/v1/execution_pb";
 import { TodoPriority } from "@/api/gen/orchicon/api/v1/execution_pb";
 import { useGetExecutionSession, useGetExecutionTodos } from "@/api/executions";
 import { useListOpenCodeModels } from "@/api/aigateway";
+import { ExecutionSpeedCard } from "@/components/executions/ExecutionSpeedCard";
 import { useProviderModels } from "@/api/providers";
 import { cn } from "@/lib/utils";
 
@@ -383,6 +384,14 @@ export function ExecutionContextSidebar({
 
   return (
     <aside className="space-y-3 lg:sticky lg:top-4">
+      {/* SPEED (child 3). Its own read, its own card: the figures come from
+          AIGatewayService.GetSpeedSummary through the shared helper, not from the usage rows this
+          sidebar already holds — the averages are computed server-side from the timing columns, and
+          re-deriving them here would be a second implementation of the same number. */}
+      <div className="rounded-2xl glass-panel p-4">
+        <ExecutionSpeedCard executionId={executionId} workerId={exec.workerId} />
+      </div>
+
       {/* Context usage card */}
       <div className="rounded-2xl glass-panel p-4">
         <div className="mb-2 flex items-center justify-between">

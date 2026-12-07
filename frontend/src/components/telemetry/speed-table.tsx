@@ -36,6 +36,12 @@ interface SpeedRow {
   adapter: string;
   model: string;
   avgCompletion: string;
+  /**
+   * Time to first token, averaged over EVERY adapter kind — unlike decode/prefill, which are only
+   * available for the per-request kinds. An adapter that can measure a first token but not a rate
+   * (antigravity) has this column and two em dashes.
+   */
+  ttft: string;
   decode: string;
   prefill: string;
   samples: number;
@@ -56,13 +62,14 @@ export function speedRows(groups: SpeedSummary[] | undefined): SpeedRow[] {
       adapter: fmtLabel(g.adapterKind),
       model: fmtLabel(model),
       avgCompletion: fmtAvgDuration(g.avgDurationMs ?? undefined),
+      ttft: fmtAvgDuration(g.avgTtftMs ?? undefined),
       decode: fmtRate(g.avgDecodeTps ?? undefined),
       prefill: fmtRate(g.avgPrefillTps ?? undefined),
       samples: samples,
       thin: samples > 0 && samples < LOW_SAMPLE_THRESHOLD,
       counts: `measured rows — completion ${fmtCount(g.durationSamples)}, decode ${fmtCount(
         g.decodeSamples,
-      )}, prefill ${fmtCount(g.prefillSamples)}`,
+      )}, prefill ${fmtCount(g.prefillSamples)}, ttft ${fmtCount(g.ttftSamples)}`,
     };
   });
 }
@@ -73,12 +80,21 @@ export function SpeedTable({ rows, truncated = false }: { rows: SpeedRow[]; trun
     <div className="min-w-0 overflow-x-auto">
       <table className="w-full text-left text-sm" data-testid="speed-table">
         <caption className="sr-only">
-          Average completion time and decode / prefill token rates per worker, adapter and model for
-          this window, with the number of measured turns behind each figure.
+          Average completion time, time to first token, and decode / prefill token rates per worker,
+          adapter and model for this window, with the number of measured turns behind each figure.
         </caption>
         <thead>
           <tr className="text-[11px] uppercase text-muted-foreground">
-            {["Worker", "Adapter", "Model", "Avg completion", "Decode", "Prefill", "Samples"].map(
+            {[
+              "Worker",
+              "Adapter",
+              "Model",
+              "Avg completion",
+              "TTFT",
+              "Decode",
+              "Prefill",
+              "Samples",
+            ].map(
               (h) => (
                 <th key={h} scope="col" className="py-1 pr-3 font-medium">
                   {h}
@@ -99,6 +115,9 @@ export function SpeedTable({ rows, truncated = false }: { rows: SpeedRow[]; trun
               <td className="py-1 pr-3 font-mono text-xs">{r.adapter}</td>
               <td className="py-1 pr-3 font-mono text-xs">{r.model}</td>
               <td className="py-1 pr-3 font-mono text-xs">{r.avgCompletion}</td>
+              <td className="py-1 pr-3 font-mono text-xs" data-testid="speed-ttft">
+                {r.ttft}
+              </td>
               <td className="py-1 pr-3 font-mono text-xs" data-testid="speed-decode">
                 {r.decode}
               </td>

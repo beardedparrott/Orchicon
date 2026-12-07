@@ -1,0 +1,40 @@
+  Ask Orchicon  Overview  Work  Executio
+────────────────────────────────────────
+
+Co┌─ Conversations · Speed Telemetry … ┐
+  │⚠ conversations unavailable         │
+  │/connect to re-auth                 │
+  │[ click to retry ]                  │
+  │                                    │
+  │                                    │
+  │                                    │
+  │                                    │
+  │                                    │
+  │                                    │
+  │                                    │
+ n│                                    │
+ a│                                    │
+ i│                                    │
+ d│                                    │
+ t│                                    │
+ b│                                    │
+ n│                                    │
+ a│                                    │
+ w│                                    │
+ r│                                    │
+ y│                                    │
+  │                                    │
+  │                                    │
+  │                                    │
+╭─│                                    │
+│ │                                    │
+│ │                                    │
+│ │                                    │
+│ │                                    │
+│ │                                    │
+│ │                                    │
+│ │                                    │
+│ │                                    │
+│ │                                    │
+╰─└────────────────────────────────────┘
+ ● connected · · remote · http://127.0.

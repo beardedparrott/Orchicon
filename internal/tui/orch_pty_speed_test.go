@@ -38,6 +38,14 @@ import (
 // without it the shell asks for "" and the fixture cannot tell which model the operator is on.
 func speedPlaneFixture(t *testing.T, gateway *speedGateway) *httptest.Server {
 	t.Helper()
+	return speedPlaneFixtureWith(t, gateway)
+}
+
+// speedPlaneFixtureWith is speedPlaneFixture plus extra service handlers a different gate needs
+// (the Ops Deck PTY gate mounts WorkflowService here). The launch probes, auth routes and gateway
+// stub are the same, because a fixture that drifts between two gates is how one of them goes stale.
+func speedPlaneFixtureWith(t *testing.T, gateway *speedGateway, extra ...func(mux *http.ServeMux)) *httptest.Server {
+	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/versionz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -61,6 +69,9 @@ func speedPlaneFixture(t *testing.T, gateway *speedGateway) *httptest.Server {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"access_token":"speed-tok","token_type":"Bearer","expires_in":900}`))
 	})
+	for _, h := range extra {
+		h(mux)
+	}
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv

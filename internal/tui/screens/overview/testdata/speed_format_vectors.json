@@ -8,22 +8,38 @@
       "prefillSamples": 5,
       "avgDurationMs": 6100,
       "avgDecodeTps": 42,
-      "avgPrefillTps": 1800
+      "avgPrefillTps": 1800,
+      "ttftSamples": 5,
+      "avgTtftMs": 850
     },
-    "want": "~42 tok/s · avg 6.1s · prefill 1.8k tok/s · n=5",
-    "thin": false
+    "want": "~42 tok/s · avg 6.1s · prefill 1.8k tok/s · ttft 850ms · n=5",
+    "thin": false,
+    "cells": {
+      "decode": "42",
+      "prefill": "1.8k",
+      "duration": "6.1s",
+      "ttft": "850ms"
+    }
   },
   {
-    "name": "partial: an adapter that cannot measure prefill (agy)",
+    "name": "partial: antigravity measures a first token but has no honest rate — the operator's `avg 10s n=4`, now carrying its TTFT instead of discarding it",
     "summary": {
       "samples": 4,
       "durationSamples": 4,
       "decodeSamples": 0,
       "prefillSamples": 0,
-      "avgDurationMs": 6100
+      "avgDurationMs": 6100,
+      "ttftSamples": 4,
+      "avgTtftMs": 1300
     },
-    "want": "avg 6.1s · n=4",
-    "thin": false
+    "want": "avg 6.1s · ttft 1.3s · n=4",
+    "thin": false,
+    "cells": {
+      "decode": "—",
+      "prefill": "—",
+      "duration": "6.1s",
+      "ttft": "1.3s"
+    }
   },
   {
     "name": "partial: claude — decode + completion time, no prefill",
@@ -33,10 +49,18 @@
       "decodeSamples": 7,
       "prefillSamples": 0,
       "avgDurationMs": 9200,
-      "avgDecodeTps": 87.4
+      "avgDecodeTps": 87.4,
+      "ttftSamples": 7,
+      "avgTtftMs": 2100
     },
-    "want": "~87 tok/s · avg 9.2s · n=7",
-    "thin": false
+    "want": "~87 tok/s · avg 9.2s · ttft 2.1s · n=7",
+    "thin": false,
+    "cells": {
+      "decode": "87",
+      "prefill": "—",
+      "duration": "9.2s",
+      "ttft": "2.1s"
+    }
   },
   {
     "name": "thin: one sample is not a speed",
@@ -47,10 +71,18 @@
       "prefillSamples": 1,
       "avgDurationMs": 2400,
       "avgDecodeTps": 41.5,
-      "avgPrefillTps": 999
+      "avgPrefillTps": 999,
+      "ttftSamples": 1,
+      "avgTtftMs": 320
     },
-    "want": "~42 tok/s · avg 2.4s · prefill 999 tok/s · n=1",
-    "thin": true
+    "want": "~42 tok/s · avg 2.4s · prefill 999 tok/s · ttft 320ms · n=1",
+    "thin": true,
+    "cells": {
+      "decode": "42",
+      "prefill": "999",
+      "duration": "2.4s",
+      "ttft": "320ms"
+    }
   },
   {
     "name": "two samples: still below the low-sample threshold",
@@ -60,10 +92,18 @@
       "decodeSamples": 2,
       "prefillSamples": 0,
       "avgDurationMs": 850,
-      "avgDecodeTps": 310.2
+      "avgDecodeTps": 310.2,
+      "ttftSamples": 2,
+      "avgTtftMs": 120
     },
-    "want": "~310 tok/s · avg 850ms · n=2",
-    "thin": true
+    "want": "~310 tok/s · avg 850ms · ttft 120ms · n=2",
+    "thin": true,
+    "cells": {
+      "decode": "310",
+      "prefill": "—",
+      "duration": "850ms",
+      "ttft": "120ms"
+    }
   },
   {
     "name": "exactly the threshold is not thin",
@@ -73,10 +113,18 @@
       "decodeSamples": 3,
       "prefillSamples": 0,
       "avgDurationMs": 12000,
-      "avgDecodeTps": 55
+      "avgDecodeTps": 55,
+      "ttftSamples": 3,
+      "avgTtftMs": 1500
     },
-    "want": "~55 tok/s · avg 12s · n=3",
-    "thin": false
+    "want": "~55 tok/s · avg 12s · ttft 1.5s · n=3",
+    "thin": false,
+    "cells": {
+      "decode": "55",
+      "prefill": "—",
+      "duration": "12s",
+      "ttft": "1.5s"
+    }
   },
   {
     "name": "duration under one second",
@@ -87,10 +135,18 @@
       "prefillSamples": 9,
       "avgDurationMs": 124,
       "avgDecodeTps": 999.6,
-      "avgPrefillTps": 1234
+      "avgPrefillTps": 1234,
+      "ttftSamples": 9,
+      "avgTtftMs": 95
     },
-    "want": "~1000 tok/s · avg 124ms · prefill 1.2k tok/s · n=9",
-    "thin": false
+    "want": "~1000 tok/s · avg 124ms · prefill 1.2k tok/s · ttft 95ms · n=9",
+    "thin": false,
+    "cells": {
+      "decode": "1000",
+      "prefill": "1.2k",
+      "duration": "124ms",
+      "ttft": "95ms"
+    }
   },
   {
     "name": "duration over a minute",
@@ -101,10 +157,18 @@
       "prefillSamples": 4,
       "avgDurationMs": 125000,
       "avgDecodeTps": 12345,
-      "avgPrefillTps": 2400
+      "avgPrefillTps": 2400,
+      "ttftSamples": 4,
+      "avgTtftMs": 1800
     },
-    "want": "~12.3k tok/s · avg 2m05s · prefill 2.4k tok/s · n=4",
-    "thin": false
+    "want": "~12.3k tok/s · avg 2m05s · prefill 2.4k tok/s · ttft 1.8s · n=4",
+    "thin": false,
+    "cells": {
+      "decode": "12.3k",
+      "prefill": "2.4k",
+      "duration": "2m05s",
+      "ttft": "1.8s"
+    }
   },
   {
     "name": "whole seconds under a minute",
@@ -114,10 +178,18 @@
       "decodeSamples": 6,
       "prefillSamples": 0,
       "avgDurationMs": 42000,
-      "avgDecodeTps": 23.4
+      "avgDecodeTps": 23.4,
+      "ttftSamples": 6,
+      "avgTtftMs": 2400
     },
-    "want": "~23 tok/s · avg 42s · n=6",
-    "thin": false
+    "want": "~23 tok/s · avg 42s · ttft 2.4s · n=6",
+    "thin": false,
+    "cells": {
+      "decode": "23",
+      "prefill": "—",
+      "duration": "42s",
+      "ttft": "2.4s"
+    }
   },
   {
     "name": "rounding: half-up, not banker's",
@@ -127,10 +199,18 @@
       "decodeSamples": 5,
       "prefillSamples": 0,
       "avgDurationMs": 43.5,
-      "avgDecodeTps": 43.5
+      "avgDecodeTps": 43.5,
+      "ttftSamples": 5,
+      "avgTtftMs": 43.5
     },
-    "want": "~44 tok/s · avg 44ms · n=5",
-    "thin": false
+    "want": "~44 tok/s · avg 44ms · ttft 44ms · n=5",
+    "thin": false,
+    "cells": {
+      "decode": "44",
+      "prefill": "—",
+      "duration": "44ms",
+      "ttft": "44ms"
+    }
   },
   {
     "name": "all-NULL group: unset, never 0",
@@ -138,16 +218,29 @@
       "samples": 0,
       "durationSamples": 0,
       "decodeSamples": 0,
-      "prefillSamples": 0
+      "prefillSamples": 0,
+      "ttftSamples": 0
     },
     "want": "speed —",
-    "thin": false
+    "thin": false,
+    "cells": {
+      "decode": "—",
+      "prefill": "—",
+      "duration": "—",
+      "ttft": "—"
+    }
   },
   {
     "name": "no summary at all (nothing recorded yet)",
     "summary": null,
     "want": "speed —",
-    "thin": false
+    "thin": false,
+    "cells": {
+      "decode": "—",
+      "prefill": "—",
+      "duration": "—",
+      "ttft": "—"
+    }
   },
   {
     "name": "completion time only, single sample, unset rates stay unset",
@@ -159,6 +252,31 @@
       "avgDurationMs": 6100
     },
     "want": "avg 6.1s · n=1",
-    "thin": true
+    "thin": true,
+    "cells": {
+      "decode": "—",
+      "prefill": "—",
+      "duration": "6.1s",
+      "ttft": "—"
+    }
+  },
+  {
+    "name": "TTFT alone: a row that observed a first token but no completion time",
+    "summary": {
+      "samples": 2,
+      "durationSamples": 0,
+      "ttftSamples": 2,
+      "decodeSamples": 0,
+      "prefillSamples": 0,
+      "avgTtftMs": 1800
+    },
+    "want": "ttft 1.8s · n=2",
+    "thin": true,
+    "cells": {
+      "decode": "—",
+      "prefill": "—",
+      "duration": "—",
+      "ttft": "1.8s"
+    }
   }
 ]

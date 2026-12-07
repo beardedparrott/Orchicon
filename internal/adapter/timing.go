@@ -83,6 +83,17 @@ func TimingSupportFor(kind string) (support TimingSupport, ok bool) {
 	return s, ok
 }
 
+// PerRequestTiming answers the ONE question every read-side speed figure needs: "may this adapter's
+// usage row be divided by its own first-request TTFT to produce a prefill rate?" It is a single
+// function so the write side (UsageInputFromRecord) and every read side (GetSpeedSummary, the Ops
+// snapshot) resolve the same rows the same way — an unknown kind and a nil resolver both answer false,
+// which WITHHOLDS the prefill figure rather than inventing it. Decode and completion time do not
+// depend on this, so a withheld answer never costs those two.
+func PerRequestTiming(kind string) bool {
+	support, ok := TimingSupportFor(kind)
+	return ok && support.PerRequest
+}
+
 // MustTimingSupportFor is TimingSupportFor with the miss turned into an error, for call sites that
 // would rather report than silently store NULLs.
 func MustTimingSupportFor(kind string) (TimingSupport, error) {

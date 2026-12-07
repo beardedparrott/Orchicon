@@ -16,6 +16,7 @@ syntax = "proto3";
 package orchicon.api.v1;
 
 import "google/protobuf/timestamp.proto";
+import "orchicon/api/v1/ai_gateway_service.proto";
 import "orchicon/api/v1/workflow.proto";
 import "orchicon/api/v1/category.proto";
 import "orchicon/api/v1/project.proto";
@@ -600,6 +601,13 @@ message OpsActiveExecution {
   // execution the run ever had, failed retries included — so on a long-lived run the lane's figure dwarfs the
   // vitals' "$ / last hour" and reads as a discrepancy unless the current execution's share is shown beside it.
   double cost_usd = 9; int64 total_tokens = 10;
+  // THIS execution's speed: one speed.Aggregate(rows, GroupAll) over its own
+  // usage records, the same call the execution page's headline uses. A message
+  // field, so unset means "no usage row with timings yet" — never 0 tok/s.
+  // Refreshed by the snapshot poll (the execution hub publishes no usage
+  // event, so the pulse deliberately carries none; OpsPulse.tokens_delta is
+  // always 0 for the same reason).
+  SpeedSummary speed = 11;
 }
 
 message OpsLane {
@@ -610,6 +618,13 @@ message OpsLane {
   repeated OpsActiveExecution active = 7; // 0..n (parallel steps)
   double cost_usd = 8; int64 total_tokens = 9;
   string blockage_kind = 10; string blockage_detail = 11; // from RunDiagnosis; "" when not blocked
+  // WHOLE RUN's speed: one speed.Aggregate(rows, GroupAll) over every usage
+  // record of every execution the run ever had, retries included — the same
+  // scope as cost_usd/total_tokens, so the two figures cannot disagree.
+  // Unset (never 0) when no row of the run has timings yet. Like the vitals
+  // and the pulse, this refreshes with the snapshot: no hub event carries
+  // usage, so the pulse never blanks or zeroes it.
+  SpeedSummary speed = 12;
 }
 
 message OpsIncoming {

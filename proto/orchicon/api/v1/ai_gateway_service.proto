@@ -243,6 +243,13 @@ enum SpeedGroupBy {
   SPEED_GROUP_BY_MODEL = 3;       // provider + model, across workers and adapters
   SPEED_GROUP_BY_ADAPTER = 4;     // adapter kind only
   SPEED_GROUP_BY_ADAPTER_MODEL = 5; // the Ask composer: this model on this adapter
+  // One group over every row in scope: the "fold everything" shape the
+  // execution page's headline figure and the Ops Deck's per-execution /
+  // per-run speed share, so all of them are the SAME call
+  // (speed.Aggregate(rows, GroupAll)). Key fields are echoed only when
+  // every row in the group agrees on them, so a mixed group leaves them
+  // empty instead of naming one arbitrary member.
+  SPEED_GROUP_BY_ALL = 6;
 }
 
 message GetSpeedSummaryRequest {
@@ -261,6 +268,12 @@ message GetSpeedSummaryRequest {
   // the server defaults to the last 7 days; otherwise unbounded.
   google.protobuf.Timestamp start = 8;
   google.protobuf.Timestamp end = 9;
+  // Optional: one worker's rows. The execution page uses this to ask for the
+  // worker/model average beside this execution's own figure. Matched on the
+  // same resolution as usage listings (workflow_execution.worker_id, falling
+  // back to the usage row's own worker_id), so a worker's steps count whether
+  // or not the run stamped them.
+  string worker_id = 10;
 }
 
 message SpeedSummary {
@@ -279,6 +292,16 @@ message SpeedSummary {
   optional double avg_duration_ms = 10;
   optional double avg_decode_tps = 11;
   optional double avg_prefill_tps = 12;
+  // avg_ttft_ms is the mean time to first token, with its own count.
+  //
+  // WHY IT IS A SEPARATE FIGURE AND NOT PART OF THE PREFILL RATE. Every adapter kind can observe a
+  // first token (internal/adapter/timing.go: TTFT is true for opencode, orchicon, claude AND
+  // antigravity), but only the two per-request kinds can turn it into a prefill RATE — claude and
+  // agy deliberately cannot. Without this field those kinds carry a measured first-token latency
+  // that no surface could show, so their summary degraded to a bare completion time (`avg 10s ·
+  // n=4`) and the one latency figure they DID have was thrown away.
+  int32 ttft_samples = 13;
+  optional double avg_ttft_ms = 14;
 }
 
 message GetSpeedSummaryResponse {

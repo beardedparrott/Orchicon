@@ -34,6 +34,7 @@ export const usageKeys = {
     executionId?: string;
     taskId?: string;
     modelRef?: string;
+  workerId?: string;
     groupBy?: number;
     start?: Date;
     end?: Date;
@@ -46,6 +47,7 @@ export const usageKeys = {
       opts?.executionId ?? "",
       opts?.taskId ?? "",
       opts?.modelRef ?? "",
+      opts?.workerId ?? "",
       opts?.groupBy ?? 0,
       opts?.start?.getTime() ?? 0,
       opts?.end?.getTime() ?? 0,
@@ -157,6 +159,10 @@ export function useSpeedSummary(
     executionId?: string;
     taskId?: string;
     modelRef?: string;
+    /** The worker whose executions to average — the execution page's second figure. Distinct scope
+     *  from executionId, so it is its own cache key: two reads that differ only in scope are two
+     *  different answers (see usageKeys.speed). */
+    workerId?: string;
     groupBy?: number;
     /** Window bounds as `Date`s; the hook converts them to the proto `Timestamp` (the house pattern is
      *  src/api/telemetry.ts's windowTs), because a bare ISO string is not a Timestamp on the wire. */
@@ -174,6 +180,7 @@ export function useSpeedSummary(
         executionId: opts?.executionId ?? "",
         taskId: opts?.taskId ?? "",
         modelRef: opts?.modelRef ?? "",
+        workerId: opts?.workerId ?? "",
         groupBy: opts?.groupBy ?? 0,
         start: opts?.start ? Timestamp.fromDate(opts.start) : undefined,
         end: opts?.end ? Timestamp.fromDate(opts.end) : undefined,

@@ -1736,4 +1736,8 @@ ci-dev: ci-go-base fe-lint fe-typecheck fe-test site-check site-version-stamp ve
 
 .PHONY: tui-pty-gate
 tui-pty-gate: ## Standing real-pty TUI verification gate (smoke + mouse + /connect)
-	ORCH_PTY_SMOKE=1 go test ./internal/tui/ -run 'TestPTY' -count=1 -timeout 420s -v
+# 900s, not 420s: the real-pty suite measures ~396s on a loaded host, so a 420s cap leaves ~6%
+# headroom and fails the GATE rather than any test (observed: `FAIL github.com/beardedparrott/orchicon/internal/tui
+# 420.022s` with every TestPTY* passing under a wider timeout). The cap must be above the suite's
+# cost by a factor that survives a slow machine, or it reports a red gate on a green branch.
+	ORCH_PTY_SMOKE=1 go test ./internal/tui/ -run 'TestPTY' -count=1 -timeout 900s -v

@@ -1,0 +1,40 @@
+{
+ "login": {
+  "url": "https://127.0.0.1:18091/login",
+  "inputs": [
+   {
+    "type": "text",
+    "ph": "you@example.com"
+   },
+   {
+    "type": "password",
+    "ph": ""
+   }
+  ],
+  "after": "https://127.0.0.1:18091/login",
+  "cookie_set": 0
+ },
+ "exec_url": "https://127.0.0.1:18091/executions/wx_st33_e1",
+ "exec_page": {
+  "exec": {
+   "text": "Speed\nthis execution\n~24 tok/s\n\u00b7\navg 46s\n\u00b7\nprefill 213.5k tok/s\n\u00b7\nttft 100ms\n\u00b7\nn=1\nworker avg\n~24 tok/s\n\u00b7\navg 46s\n\u00b7\nprefill 213.5k tok/s\n\u00b7\nttft 100ms\n\u00b7\nn=1",
+   "w": 286,
+   "h": 136,
+   "clipped": false,
+   "wrap": "nowrap",
+   "overflow": "visible"
+  },
+  "now": null,
+  "run": null
+ },
+ "ops_wide": {
+  "exec": null,
+  "now": null,
+  "run": null
+ },
+ "ops_narrow": {
+  "exec": null,
+  "now": null,
+  "run": null
+ }
+}

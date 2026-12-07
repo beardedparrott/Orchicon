@@ -276,7 +276,15 @@ func (m *Model) LoadOpsSnapshotForTest(snap *apiv1.OpsSnapshot) {
 // opsRowKey maps a rendered row id back to the entity it came from. A LIVE lane draws TWO rows
 // (`lane:<runID>` and `lane:<runID>#2`) because kit2 rows are single-line; either line selects the
 // same lane.
-func opsRowKey(id string) string { return strings.TrimSuffix(id, "#2") }
+// opsRowKey strips the row-SUFFIX marker from a row id, leaving the logical key. Lanes draw THREE or
+// more rows (breadcrumb, chain, then one per speed line), so this cuts at the first '#' rather than
+// knowing how many rows a lane drew: "#2" and "#7" both resolve back to the lane's run id.
+func opsRowKey(id string) string {
+	if i := strings.IndexByte(id, '#'); i >= 0 {
+		return id[:i]
+	}
+	return id
+}
 
 const (
 	opsVitalsRow = "ops:vitals"
@@ -319,6 +327,18 @@ func (m *Model) opsItems(w int) []kit2.Item {
 				kit2.Item{ID: lanePrefix + l.GetRun().GetId(), Title: l1, Depth: 1, Parent: folder},
 				kit2.Item{ID: lanePrefix + l.GetRun().GetId() + "#2", Title: l2, Depth: 1, Parent: folder},
 			)
+			// The speed row(s) follow the chain row, one item per wrapped line, so a narrow terminal
+			// shows the figure over 2-3 lines instead of clipping it. Row ids carry #3, #4, … which
+			// opsRowKey resolves back to the lane, so selecting a speed row still opens the lane.
+			laneID := lanePrefix + l.GetRun().GetId()
+			for i, ln := range laneSpeedLines(l, w-4) {
+				items = append(items, kit2.Item{
+					ID:     laneID + "#" + strconv.Itoa(3+i),
+					Title:  ln,
+					Depth:  1,
+					Parent: folder,
+				})
+			}
 		}
 	}
 
@@ -425,6 +445,58 @@ func attentionRow(a *apiv1.OpsAttention, w int) string {
 		suffix, budget = "", w-4-fitWidth(prefix)
 	}
 	return prefix + elideCrumbs(a.GetBreadcrumb(), budget) + suffix
+}
+
+// laneSpeedLines is a live lane's speed, in BOTH scopes the deck already names on the GUI lane row:
+// "now" (this execution) and "run" (the whole run). It returns one entry per WRAPPED line, so a narrow
+// terminal shows the figure across 2-3 rows rather than clipping it.
+//
+// The figures come from the ONE shared formatter (FormatSpeed), the same call the GUI's SpeedFigure
+// makes and the same one the execution page and Ask composer are checked against — so the number here
+// cannot drift from the number anywhere else. Width is the lane's content budget (w-4, as laneLines
+// computes): depth-1 indent plus the marker.
+//
+// The two scopes are separated by the formatter's own " · " separator rather than a bespoke one: the
+// "now"/"run" labels already name the scope, and reusing the separator means a wrapped figure breaks
+// exactly where the GUI's flex row would break.
+func laneSpeedLines(l *apiv1.OpsLane, cw int) []string {
+	var items []string
+	// addScope appends one scope's SEGMENTS, not its joined string. This granularity IS the fix for
+	// the mid-word split the real-terminal gate caught: WrapSegments treats every item as
+	// indivisible, so a scope-level item ("now ~42 tok/s · avg 6.1s · prefill 1.8k tok/s · n=5") is
+	// hard-wrapped rune by rune and breaks "prefill" into "pre"/"ll". Handing it the segments lets a
+	// wrap move a WHOLE segment to the next line, which is what "wrap, never clip" is supposed to mean.
+	addScope := func(label string, s *apiv1.SpeedSummary) {
+		segs := FormatSpeedSegments(s)
+		if len(segs) == 0 {
+			return
+		}
+		// The scope name rides the scope's FIRST segment, so the label can never end a line alone and
+		// a wrap cannot separate "now" from its figure.
+		items = append(items, label+" "+segs[0])
+		items = append(items, segs[1:]...)
+	}
+	// THIS execution, and only when there IS one: a run with no active worker has no "now" figure to
+	// show, and an empty scope would read as a broken label.
+	if act := l.GetActive(); len(act) > 0 {
+		addScope("now", act[0].GetSpeed())
+	}
+	// WHOLE run. An absent lane Speed formats as "speed —" (never "0 tok/s"), which is the correct
+	// answer for a run that has not produced a usage row yet.
+	addScope("run", l.GetSpeed())
+	if len(items) == 0 {
+		return nil
+	}
+	return WrapSegments("  ⏱ ", items, cw)
+}
+
+// laneSpeedCells is the explicit three-cell breakdown for one summary: decode · prefill · avg
+// completion. Each cell renders an em dash when that figure was not measured, which is how a partial
+// adapter (claude: no prefill; antigravity: no decode) states what it cannot say instead of saying 0.
+func laneSpeedCells(s *apiv1.SpeedSummary) string {
+	return FmtRateCell(speedDecodeTps(s)) + " · " +
+		FmtRateCell(speedPrefillTps(s)) + " · " +
+		FmtAvgDurationCell(speedAvgDurationMs(s))
 }
 
 // laneLines renders a LIVE lane's two rows (breadcrumb/elapsed, then bead chain/worker/activity).
@@ -677,6 +749,11 @@ func (m *Model) laneDetail(l *apiv1.OpsLane) (string, []kit2.Field, string, erro
 		{Key: "elapsed", Value: elapsed(run.GetStartedAt(), now)},
 		{Key: "cost", Value: fmtCost(l.GetCostUsd())},
 		{Key: "tokens", Value: fmtTokens(l.GetTotalTokens())},
+		// Speed, in the same two scopes the lane row names, through the ONE shared formatter. The cell
+		// row is the explicit breakdown: an adapter that cannot measure prefill shows "—" there rather
+		// than a zero, and a run with no usage rows shows "—" for all three.
+		{Key: "speed (whole run)", Value: FormatSpeed(l.GetSpeed())},
+		{Key: "decode / prefill / avg (run)", Value: laneSpeedCells(l.GetSpeed())},
 	}
 	if k := l.GetBlockageKind(); k != "" {
 		fields = append(fields, kit2.Field{Key: "blocked", Value: k + ": " + l.GetBlockageDetail()})
@@ -705,6 +782,9 @@ func (m *Model) laneDetail(l *apiv1.OpsLane) (string, []kit2.Field, string, erro
 				line += "  step " + sr
 			}
 			b.WriteString(line + "\n")
+			// THIS execution's speed, beside the activity line: the detail pane is where the operator
+			// reads the figure for the one worker, not the whole run.
+			b.WriteString("   ⏱ " + FormatSpeed(a.GetSpeed()) + "\n")
 			if la := a.GetLastActivity(); la != "" {
 				b.WriteString("   › " + la + "\n")
 			}
@@ -1229,4 +1309,26 @@ func sortedCountKeys(m map[string]int) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// The three nil-safe figure reads the detail pane's cell row needs. The generated getters collapse an
+// unmeasured figure to 0, and 0 must never reach a cell renderer (it would print "0" where the
+// operator needs to see "—"), so these read the OPTIONAL fields directly and hand nil through.
+func speedDecodeTps(s *apiv1.SpeedSummary) *float64 {
+	if s == nil {
+		return nil
+	}
+	return s.AvgDecodeTps
+}
+func speedPrefillTps(s *apiv1.SpeedSummary) *float64 {
+	if s == nil {
+		return nil
+	}
+	return s.AvgPrefillTps
+}
+func speedAvgDurationMs(s *apiv1.SpeedSummary) *float64 {
+	if s == nil {
+		return nil
+	}
+	return s.AvgDurationMs
 }

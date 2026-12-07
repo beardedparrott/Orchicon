@@ -59,6 +59,18 @@ export enum SpeedGroupBy {
    * @generated from enum value: SPEED_GROUP_BY_ADAPTER_MODEL = 5;
    */
   ADAPTER_MODEL = 5,
+
+  /**
+   * One group over every row in scope: the "fold everything" shape the
+   * execution page's headline figure and the Ops Deck's per-execution /
+   * per-run speed share, so all of them are the SAME call
+   * (speed.Aggregate(rows, GroupAll)). Key fields are echoed only when
+   * every row in the group agrees on them, so a mixed group leaves them
+   * empty instead of naming one arbitrary member.
+   *
+   * @generated from enum value: SPEED_GROUP_BY_ALL = 6;
+   */
+  ALL = 6,
 }
 // Retrieve enum metadata with: proto3.getEnumType(SpeedGroupBy)
 proto3.util.setEnumType(SpeedGroupBy, "orchicon.api.v1.SpeedGroupBy", [
@@ -68,6 +80,7 @@ proto3.util.setEnumType(SpeedGroupBy, "orchicon.api.v1.SpeedGroupBy", [
   { no: 3, name: "SPEED_GROUP_BY_MODEL" },
   { no: 4, name: "SPEED_GROUP_BY_ADAPTER" },
   { no: 5, name: "SPEED_GROUP_BY_ADAPTER_MODEL" },
+  { no: 6, name: "SPEED_GROUP_BY_ALL" },
 ]);
 
 /**
@@ -1286,6 +1299,17 @@ export class GetSpeedSummaryRequest extends Message<GetSpeedSummaryRequest> {
    */
   end?: Timestamp;
 
+  /**
+   * Optional: one worker's rows. The execution page uses this to ask for the
+   * worker/model average beside this execution's own figure. Matched on the
+   * same resolution as usage listings (workflow_execution.worker_id, falling
+   * back to the usage row's own worker_id), so a worker's steps count whether
+   * or not the run stamped them.
+   *
+   * @generated from field: string worker_id = 10;
+   */
+  workerId = "";
+
   constructor(data?: PartialMessage<GetSpeedSummaryRequest>) {
     super();
     proto3.util.initPartial(data, this);
@@ -1303,6 +1327,7 @@ export class GetSpeedSummaryRequest extends Message<GetSpeedSummaryRequest> {
     { no: 7, name: "group_by", kind: "enum", T: proto3.getEnumType(SpeedGroupBy) },
     { no: 8, name: "start", kind: "message", T: Timestamp },
     { no: 9, name: "end", kind: "message", T: Timestamp },
+    { no: 10, name: "worker_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): GetSpeedSummaryRequest {
@@ -1391,6 +1416,25 @@ export class SpeedSummary extends Message<SpeedSummary> {
    */
   avgPrefillTps?: number;
 
+  /**
+   * avg_ttft_ms is the mean time to first token, with its own count.
+   *
+   * WHY IT IS A SEPARATE FIGURE AND NOT PART OF THE PREFILL RATE. Every adapter kind can observe a
+   * first token (internal/adapter/timing.go: TTFT is true for opencode, orchicon, claude AND
+   * antigravity), but only the two per-request kinds can turn it into a prefill RATE — claude and
+   * agy deliberately cannot. Without this field those kinds carry a measured first-token latency
+   * that no surface could show, so their summary degraded to a bare completion time (`avg 10s ·
+   * n=4`) and the one latency figure they DID have was thrown away.
+   *
+   * @generated from field: int32 ttft_samples = 13;
+   */
+  ttftSamples = 0;
+
+  /**
+   * @generated from field: optional double avg_ttft_ms = 14;
+   */
+  avgTtftMs?: number;
+
   constructor(data?: PartialMessage<SpeedSummary>) {
     super();
     proto3.util.initPartial(data, this);
@@ -1411,6 +1455,8 @@ export class SpeedSummary extends Message<SpeedSummary> {
     { no: 10, name: "avg_duration_ms", kind: "scalar", T: 1 /* ScalarType.DOUBLE */, opt: true },
     { no: 11, name: "avg_decode_tps", kind: "scalar", T: 1 /* ScalarType.DOUBLE */, opt: true },
     { no: 12, name: "avg_prefill_tps", kind: "scalar", T: 1 /* ScalarType.DOUBLE */, opt: true },
+    { no: 13, name: "ttft_samples", kind: "scalar", T: 5 /* ScalarType.INT32 */ },
+    { no: 14, name: "avg_ttft_ms", kind: "scalar", T: 1 /* ScalarType.DOUBLE */, opt: true },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): SpeedSummary {

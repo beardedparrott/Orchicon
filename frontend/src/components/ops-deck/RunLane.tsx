@@ -28,7 +28,9 @@ import { ExecStatusBadge } from "@/components/workflow-runs/status";
 import { Button } from "@/components/ui/button";
 import { LiveDuration } from "@/components/ui/live-duration";
 import { cn } from "@/lib/utils";
+import { formatSpeed } from "@/lib/speed-format";
 import { OpsCrumbs } from "./OpsCrumbs";
+import { SpeedFigure } from "@/components/speed/SpeedFigure";
 import {
   beadGlyph,
   doingNow,
@@ -193,6 +195,33 @@ export function RunLane({
               </>
             ) : null}
             ${Number(lane.costUsd ?? 0).toFixed(2)} run total · {Number(lane.totalTokens ?? 0).toLocaleString()} tok
+          </span>
+
+          {/* SPEED, IN THE SAME TWO SCOPES AS THE COST LINE ABOVE. `active.speed` is THIS execution's
+              figure, `lane.speed` the whole run's — labelled "now" / "run" for the same reason the cost
+              tooltip names them. The container is flex-wrap with no overflow-hidden: at the narrowest
+              lane grid width the figure wraps to a second line rather than clipping, because a clipped
+              speed is a missing speed and the sample count is the segment that says whether the figure
+              means anything. UNSET RENDERS AN EM DASH VIA THE SHARED FORMATTER, never 0. */}
+          <span
+            className="flex min-w-0 flex-wrap items-center gap-x-2 font-mono text-[11px] text-muted-foreground"
+            data-testid="ops-lane-speed"
+            title={`This execution: ${formatSpeed(active?.speed ?? undefined)}\nWhole run (all executions, incl. retries): ${formatSpeed(lane.speed ?? undefined)}`}
+          >
+            {active ? (
+              <SpeedFigure
+                summary={active.speed ?? undefined}
+                label="now"
+                testId="ops-lane-speed-now"
+                className="text-[11px] text-muted-foreground"
+              />
+            ) : null}
+            <SpeedFigure
+              summary={lane.speed ?? undefined}
+              label="run"
+              testId="ops-lane-speed-run"
+              className="text-[11px] text-muted-foreground"
+            />
           </span>
 
           {lane.blockageKind !== "" ? (
