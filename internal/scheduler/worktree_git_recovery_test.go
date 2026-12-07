@@ -280,3 +280,18 @@ func TestSuccessfulProvisionIsUnchanged(t *testing.T) {
 		t.Errorf("branch %q was not created", branch)
 	}
 }
+
+// TestGitErrorIncludesOutputWithoutFatalLine guards against strings.Contains(out, "") == true
+// swallowing git's output when a command (such as a post-checkout hook) exits non-zero without a
+// `fatal:` or `error:` prefix.
+func TestGitErrorIncludesOutputWithoutFatalLine(t *testing.T) {
+	ge := gitError("/repo", []string{"worktree", "add", "/wt", "-b", "b", "develop"},
+		"Preparing worktree (new branch 'b')\nHEAD is now at abc1234 msg\n",
+		errors.New("exit status 1"))
+	got := ge.Error()
+	for _, want := range []string{"exit status 1", "Preparing worktree", "HEAD is now at abc1234"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("GitError.Error() missing %q in:\n%s", want, got)
+		}
+	}
+}
