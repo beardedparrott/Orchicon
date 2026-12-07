@@ -101,3 +101,52 @@ describe("autoOpenDecision — a path mentioned in prose", () => {
     expect(autoOpenDecision({ text: "all done" }).open).toBe(false);
   });
 });
+
+describe("autoOpenDecision — a markdown file the turn WROTE (written flag)", () => {
+  // THE SPLIT THAT MAKES AC2 SAFE: `written: true` means a tool call in THIS turn created or
+  // edited the file (the hook only sets it for WRITE_TOOL_NAMES targets). A `.md` that is merely
+  // mentioned in prose, or read by read_file, arrives WITHOUT the flag and must not open the
+  // Designer — which is exactly what the tests above pin.
+
+  it("opens a written .md on the markdown surface", () => {
+    const d = autoOpenDecision({ path: "README.md", written: true });
+    expect(d.open).toBe(true);
+    expect(d.kind).toBe("markdown");
+    expect(d.path).toBe("README.md");
+    expect(d.reason).toContain("README.md");
+  });
+
+  it("opens a written .mdx and a nested written .md too", () => {
+    expect(autoOpenDecision({ path: "docs/guide.mdx", written: true }).kind).toBe("markdown");
+    expect(autoOpenDecision({ path: "docs/deep/plan.md", written: true }).open).toBe(true);
+  });
+
+  it("still does NOT open a written table file — the AC asks for .md only", () => {
+    expect(autoOpenDecision({ path: "data.csv", written: true }).open).toBe(false);
+    expect(autoOpenDecision({ path: "book.xlsx", written: true }).open).toBe(false);
+  });
+
+  it("does NOT open a written non-Designer file", () => {
+    expect(autoOpenDecision({ path: "notes.txt", written: true }).open).toBe(false);
+    expect(autoOpenDecision({ path: "main.go", written: true }).open).toBe(false);
+  });
+
+  it("does NOT let written:true open svg/html/pixel that were already auto-open", () => {
+    // The flag adds markdown; it never removes the standing auto-open kinds.
+    expect(autoOpenDecision({ path: "hero.svg", written: true }).open).toBe(true);
+    expect(autoOpenDecision({ path: "page.html", written: true }).open).toBe(true);
+  });
+
+  it("does NOT open when written is false or absent", () => {
+    // Identical to the pre-flag behaviour: the flag is opt-in, so existing callers and the
+    // prose/read paths keep their exact semantics.
+    expect(autoOpenDecision({ path: "README.md", written: false }).open).toBe(false);
+    expect(autoOpenDecision({ path: "README.md" }).open).toBe(false);
+  });
+
+  it("does NOT open on a prose mention even when another file in the turn was written", () => {
+    // The prose scan never carries `written`: PATH_IN_TEXT has no .md, and the path branch is
+    // the only consumer of the flag. "see README.md" must stay inert.
+    expect(autoOpenDecision({ text: "see README.md for details" }).open).toBe(false);
+  });
+});

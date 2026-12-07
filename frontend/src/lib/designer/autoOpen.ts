@@ -27,6 +27,12 @@ export interface AutoOpenCandidate {
   path?: string;
   /** Its MIME type, when known. */
   mimeType?: string;
+  /**
+   * True when `path` was WRITTEN by a tool call in this turn — as opposed to merely
+   * mentioned in prose, or read. Only markdown consults it: a written `.md` opens the
+   * Designer, a mentioned one does not (see isWrittenAutoOpenPath).
+   */
+  written?: boolean;
   /** Tool-result images (an MCP image block, a screenshot). */
   images?: ToolImage[];
   /**
@@ -66,13 +72,18 @@ export function autoOpenDecision(cand: AutoOpenCandidate): AutoOpenDecision {
   const path = (cand.path ?? "").trim();
   if (path) {
     const kind = designerKindFor(path, cand.mimeType);
-    if (isAutoOpenKind(kind)) {
+    // svg/html/pixel always open (auto-open kinds). Markdown opens ONLY when the caller
+    // knows the file was WRITTEN by a tool call in this turn (`written`): a turn that
+    // wrote plan.md should open the Markdown surface, but a turn that merely MENTIONS
+    // plan.md (the prose scan below) or read it (read_file is not scanned) must not.
+    if (isAutoOpenKind(kind) || (cand.written === true && kind === "markdown")) {
       return { open: true, kind, path, src: "", reason: `file ${path}` };
     }
     // A path the Designer cannot render must NOT open it, even though the turn produced a file.
-    // The same is true of a kind it CAN render but only on request (a `.md`, a `.csv`): the Files
-    // tab is the right place for those, and the Designer is one button away if the operator wants
-    // it. Opening an editor pane for every agent's README edit is how a rail gets disabled.
+    // The same is true of a kind it CAN render but only on request (a `.csv`, a `.tsv`, a
+    // `.xlsx`, or a `.md` the turn did not write): the Files tab is the right place for those,
+    // and the Designer is one button away if the operator wants it. Opening an editor pane for
+    // every agent's README edit is how a rail gets disabled.
     return {
       ...NO,
       reason: kind

@@ -168,6 +168,22 @@ export function isAutoOpenPath(pathOrName: string, mimeType?: string): boolean {
 }
 
 /**
+ * isWrittenAutoOpenPath — the path/name view of "should this open the Designer
+ * because the turn WROTE it", as opposed to merely mentioning it.
+ *
+ * The union of the auto-open kinds (svg/html/pixel, always) and markdown: a `.md`
+ * opens ONLY when the caller has established the file was WRITTEN by a tool call in
+ * this turn (the `written` flag on AutoOpenCandidate, set by the hook's extract
+ * step). A `.md` merely mentioned in prose, or read by read_file, does NOT pass this
+ * gate — that is the whole reason it is split from isAutoOpenPath. Tables
+ * (.csv/.tsv/.xlsx) stay open-on-request: the AC asks for auto-open of `.md` only.
+ */
+export function isWrittenAutoOpenPath(pathOrName: string, mimeType?: string): boolean {
+  const kind = designerKindFor(pathOrName, mimeType);
+  return isAutoOpenKind(kind) || kind === "markdown";
+}
+
+/**
  * TableFormat — the three tabular formats the Designer's table surface handles.
  *
  * Structurally identical to xlsx.ts's own `TableFormat`; duplicated (rather than
