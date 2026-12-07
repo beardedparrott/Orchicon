@@ -73,7 +73,10 @@ function Harness({
  */
 function visibleColumn(col: number): (string | null)[] {
   const grid = screen.getByTestId("table-grid");
-  return Array.from(grid.querySelectorAll("tbody tr")).map((tr) => {
+  const rows: HTMLTableRowElement[] = Array.from(
+    grid.querySelectorAll<HTMLTableRowElement>("tbody tr"),
+  );
+  return rows.map((tr) => {
     const anyCell = tr.querySelector("[data-testid^='table-cell-']")!;
     const sourceRow = anyCell.getAttribute("data-testid")!.slice("table-cell-".length).split("-")[0];
     return within(tr).getByTestId(`table-cell-${sourceRow}-${col}`).textContent;
@@ -266,7 +269,9 @@ describe("sorting", () => {
   it("keeps the header row pinned at the top while sorted", () => {
     render(<Harness format="csv" initial={PEOPLE} />);
     fireEvent.click(screen.getByRole("button", { name: "Sort by column B" }));
-    const firstRow = screen.getByTestId("table-grid").querySelector("tbody tr")!;
+    const firstRow = screen
+      .getByTestId("table-grid")
+      .querySelector<HTMLTableRowElement>("tbody tr")!;
     expect(firstRow.dataset.header).toBe("true");
     expect(within(firstRow).getByTestId("table-cell-0-0").textContent).toBe("name");
   });
