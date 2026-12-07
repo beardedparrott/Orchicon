@@ -19,6 +19,8 @@ formatter (`internal/tui/screens/overview/speed_format.go` on the TUI,
 | `21_ops_deck_wide.png` | AC4 | Ops Deck run lane @1280 | `ops-lane-speed-now` = `3.0s · 571 tok/s · 16.0k tok/s`; `ops-lane-speed-run` = `3.0s · 571 tok/s · 16.0k tok/s`; tooltip names both scopes. |
 | `22_ops_deck_narrow.png` | AC4 | Ops Deck run lane @420px | Speed figure **wraps, not clipped**: container `flexWrap: wrap`, `overflow: visible`, `clientW == scrollW` (380). |
 | `30_ask_composer_speed.png` | AC8 | Ask composer | `ask-composer-speed` = `~23 tok/s · avg 6.6s · prefill 1.3k tok/s · n=1` — the SAME real turn's timings as the ledger below, via the shared formatter. |
+| `40_ask_composer_full.png`, `41_ask_composer_strip.png`, `42_ask_composer_with_context.png` | AC8 | Ask composer, composer IN FRAME | The composer is scrolled into view BEFORE capture, so the figure is inside the frame (asserted: `getBoundingClientRect()` top 775 / bottom 796 within a 900px viewport, `inViewport: true`) rather than cut off above it. |
+| `40_ask_composer_full_ttft.png`, `41_ask_composer_strip_ttft.png`, `42_ask_composer_with_context_ttft.png` | AC8 + the TTFT fix | Ask composer, same turn, after the fix | Same real turn now reads `~35 tok/s · avg 42s · prefill 223.9k tok/s · ttft 100ms · n=1`. The `ttft 100ms` is the figure the operator asked for and the one that previously existed in the database but was never shown. |
 
 ## AC8 — a REAL Ask turn stored timings, same figure on every surface
 
@@ -60,6 +62,33 @@ child-1 test `internal/askorchicon/speed_usage_test.go` `TestAskOrchiconUsageCar
   real-binary PTY gate. `go test ./internal/tui/...` green.
 - **AC6** pulse: `opsDeckPulse.test.tsx` + `opsdeck_pulse_test.go` — em dash for a lane
   with no tokens yet; figure refreshes on the snapshot pulse.
+
+## The operator's report, and what it turned out to be
+
+The operator saw `avg 10s n=4` in the Ask composer — no tok/s, no prefill — and asked whether
+it was an artifact of not being on this branch. **It is not a branch artifact:**
+`frontend/src/lib/speed-format.ts` and `frontend/src/components/AskSpeedStats.tsx` have
+IDENTICAL blob hashes on `develop` and here, and neither is among this branch's changed
+files. What they saw is the *documented* partial state, and the cause was a real defect.
+
+`avg <time> · n=<k>` with no tok/s and no prefill is what an adapter that **cannot produce a
+decode window or a per-request prefill** legitimately renders (antigravity:
+`{TTFT: true, Decode: false, PerRequest: false}` in `internal/adapter/timing.go`) — so the
+em-dash degradation is correct, and the rate really is unmeasurable.
+
+But the **time to first token was being thrown away**. It was collected, stored in
+`usage_records.ttft_ms`, and carried into the aggregate — `speed.Compute` spends it only as
+the *denominator* of the prefill rate and then withholds that rate, and the measurement went
+with it. `grep -rn "avg_ttft|AvgTtft|avgTtft|AvgTTFT|ttft_samples"` over every `.go/.ts/.tsx/
+.proto` returned **zero** hits: no surface anywhere could show a figure the database held.
+
+So TTFT is now a real, averaged figure end to end, emitted by BOTH shared formatters from the
+shared parity vectors as the last figure before the count. The same live turn that rendered
+`~35 tok/s · avg 42s · prefill 223.9k tok/s · n=1` now renders
+`~35 tok/s · avg 42s · prefill 223.9k tok/s · ttft 100ms · n=1`, and the wire contract
+carries it (`GetSpeedSummary` → `"ttftSamples": 1, "avgTtftMs": 100`). The Telemetry Speed
+table gained a matching **TTFT** column. The rates that cannot be measured still stay em
+dashes — the aggregate gained a latency, it did not invent a rate.
 
 ## AC11 — dev plane left clean, key never leaks
 
