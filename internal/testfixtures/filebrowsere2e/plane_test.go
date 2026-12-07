@@ -284,3 +284,105 @@ func runTurn(ctx context.Context, client apiv1connect.AskOrchiconServiceClient, 
 	}
 	return nil
 }
+
+// TestTurnStartedAnnouncesTheServedAssistantID pins the contract whose violation silently killed
+// the Designer auto-open leg (live diagnosis, run 01M995BBK94FWRRR6M28EQ1NV1).
+//
+// ChatStream announces a pending assistant message id in TurnStarted, and the SPA finalizes the
+// turn in an effect that waits for a durable transcript row with exactly that id
+// (frontend/src/routes/ask-orchicon.tsx: `messages.find((m) => m.id === pendingReplyId)`). When the
+// plane announced "m-echo" while ListMessages served "m-wr-1-a", that lookup never resolved: the
+// turn stayed "thinking" forever, was never observed idle, and useDesignerAutoOpen — which scans
+// only while idle — never ran. The plane recorded the tool call perfectly and the Designer still
+// never opened. Nothing about that failure is visible in the transcript bytes, which is why it
+// needs its own assertion: the two ids must be the same id.
+func TestTurnStartedAnnouncesTheServedAssistantID(t *testing.T) {
+	client, _ := askFixture(t, t.TempDir())
+	ctx := context.Background()
+
+	stream, err := client.ChatStream(ctx, connect.NewRequest(&v1.ChatStreamRequest{
+		ConversationId: ConvID,
+		Message:        WriteMDToken + " project",
+	}))
+	if err != nil {
+		t.Fatalf("ChatStream(scripted turn): %v", err)
+	}
+	defer stream.Close()
+
+	var announced string
+	for stream.Receive() {
+		if started := stream.Msg().GetTurnStarted(); started != nil {
+			announced = started.GetAssistantMessageId()
+		}
+	}
+	if err := stream.Err(); err != nil {
+		t.Fatalf("ChatStream(scripted turn) drain: %v", err)
+	}
+	if announced == "" {
+		t.Fatal("TurnStarted carried no AssistantMessageId — the client can never finalize the turn")
+	}
+
+	// The id announced on the stream MUST be served by ListMessages, or the turn never settles.
+	msgs, err := client.ListMessages(ctx, connect.NewRequest(&v1.ListMessagesRequest{ConversationId: ConvID}))
+	if err != nil {
+		t.Fatalf("ListMessages after a scripted turn: %v", err)
+	}
+	for _, m := range msgs.Msg.GetMessages() {
+		if m.GetId() != announced {
+			continue
+		}
+		if got := m.GetRole(); got != "assistant" {
+			t.Errorf("TurnStarted id %q resolves to a %q row, want assistant", announced, got)
+		}
+		if len(m.GetToolCalls()) == 0 {
+			t.Errorf("TurnStarted id %q resolves to the assistant row with NO tool call — "+
+				"the auto-open hook would find nothing to open", announced)
+		}
+		return
+	}
+	t.Errorf("TurnStarted announced id %q but ListMessages never serves it "+
+		"(served: %d rows, none with that id) — the SPA would wait forever to finalize the turn",
+		announced, len(msgs.Msg.GetMessages()))
+}
+
+// TestRecordReturnsTheAssistantRowItServes pins record() against ListMessages directly, so the
+// derivation cannot drift from the id ListMessages computes.
+func TestRecordReturnsTheAssistantRowItServes(t *testing.T) {
+	state := &AskState{}
+	first := state.record("project")
+	second := state.record("artifact")
+	if first == "" || second == "" {
+		t.Fatalf("record() returned empty ids (%q, %q)", first, second)
+	}
+	if first == second {
+		t.Fatalf("record() returned the same id twice (%q) — turns are not addressable", first)
+	}
+
+	srv := httptest.NewServer(askHandler(Ask{State: state}))
+	t.Cleanup(srv.Close)
+	client := apiv1connect.NewAskOrchiconServiceClient(srv.Client(), srv.URL)
+
+	resp, err := client.ListMessages(context.Background(), connect.NewRequest(
+		&v1.ListMessagesRequest{ConversationId: ConvID}))
+	if err != nil {
+		t.Fatalf("ListMessages: %v", err)
+	}
+	served := map[string]bool{}
+	for _, m := range resp.Msg.GetMessages() {
+		served[m.GetId()] = true
+	}
+	for _, want := range []string{first, second} {
+		if !served[want] {
+			t.Errorf("record() returned %q but ListMessages never serves that id", want)
+		}
+	}
+}
+
+// TestNilStateRecordIsHarmless keeps the zero-value Ask (the pre-token fixture) legal: a nil State
+// must not panic, and ChatStream must still fall back to an announce id.
+func TestNilStateRecordIsHarmless(t *testing.T) {
+	var state *AskState
+	if got := state.record("project"); got != "" {
+		t.Errorf("nil AskState.record() = %q, want \"\"", got)
+	}
+}

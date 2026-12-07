@@ -153,14 +153,25 @@ type AskState struct {
 	targets []string
 }
 
-// record appends one scripted turn's target.
-func (s *AskState) record(target string) {
+// record appends one scripted turn's target and returns the id of the ASSISTANT row ListMessages
+// will serve for it, so ChatStream can announce the SAME id in TurnStarted.
+//
+// WHY THE ID HAS TO MATCH. The client finalizes a streaming turn in an effect that waits for a
+// durable row whose id equals the pendingReplyId it got from TurnStarted
+// (frontend/src/routes/ask-orchicon.tsx, `messages.find((m) => m.id === pendingReplyId)`). If
+// TurnStarted announces "m-echo" while ListMessages serves "m-wr-1-a", that find never resolves,
+// isStreaming never clears, the turn is never observed idle, and useDesignerAutoOpen — which scans
+// only while idle — never runs. The Designer therefore never opens even though the plane recorded
+// the tool call perfectly. Announcing the served id is what lets the turn settle.
+func (s *AskState) record(target string) string {
 	if s == nil {
-		return
+		return ""
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.targets = append(s.targets, target)
-	s.mu.Unlock()
+	// The assistant row id is derived from the turn's position, exactly as ListMessages computes it.
+	return "m-wr-" + strconv.Itoa(len(s.targets)) + "-a"
 }
 
 // turns snapshots the recorded targets.
@@ -289,11 +300,18 @@ func (a Ask) ChatStream(
 ) error {
 	// A scripted write turn is recorded BEFORE the stream opens, so the transcript the client
 	// refetches when the turn ends already carries the tool call the auto-open hook scans.
+	assistantID := ""
 	if target, ok := writeTargetFor(req.Msg.GetMessage()); ok {
-		a.State.record(target)
+		assistantID = a.State.record(target)
+	}
+	if assistantID == "" {
+		// No scripted write: the fixture has nothing durable to mirror this reply, so the client
+		// is told a turn it can never finalize. That is the pre-existing behaviour and only the
+		// non-scripted turns reach it; a scripted turn ALWAYS announces an id ListMessages serves.
+		assistantID = "m-echo"
 	}
 	if err := st.Send(&v1.ChatStreamResponse{Event: &v1.ChatStreamResponse_TurnStarted{
-		TurnStarted: &v1.TurnStarted{AssistantMessageId: "m-echo"},
+		TurnStarted: &v1.TurnStarted{AssistantMessageId: assistantID},
 	}}); err != nil {
 		return err
 	}
