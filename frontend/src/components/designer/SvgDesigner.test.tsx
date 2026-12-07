@@ -69,6 +69,15 @@ const FIXTURE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><
 /** Ref in the fixture: #a is the root's first child, so it addresses "0". */
 const RECT = "0";
 
+/**
+ * A fixture covering every element the selection box must hug: a path, a group, a link
+ * container and a text element, plus the rect/ellipse the other tests use.
+ *
+ * Refs, in document order of element children: a=0, b=1, p=2, grp=3 (its rect 3/0),
+ * lk=4 (its rect 4/0), t=5.
+ */
+const SEL_FIXTURE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect id="a" x="10" y="10" width="20" height="20" fill="#ff0000"/><ellipse id="b" cx="70" cy="70" rx="10" ry="5" fill="none"/><path id="p" d="M10 10 L30 30" fill="none" stroke="red"/><g id="grp"><rect x="1" y="1" width="5" height="5"/></g><a id="lk"><rect x="60" y="1" width="5" height="5"/></a><text id="t" x="12" y="34" font-size="16">Text</text></svg>`;
+
 beforeAll(() => {
   (window as unknown as { PointerEvent: unknown }).PointerEvent = PointerEventPolyfill;
   (globalThis as unknown as { PointerEvent: unknown }).PointerEvent = PointerEventPolyfill;
@@ -443,5 +452,258 @@ describe("SvgDesigner — the interactive canvas", () => {
 
     // The operator's own source is untouched: only the render is sanitized.
     expect((screen.getByTestId("designer-svg-source") as HTMLTextAreaElement).value).toBe(hostile);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Selection handles for <path>/<g>/<a>/<text>, text editing/resizing, the Layers
+// panel and the always-on colour picker. The selectors below are the same ones the
+// operator sees; nothing reaches into component internals.
+// ---------------------------------------------------------------------------
+
+/** Click a shape by element id: a pointer-down on it and an up at the same point. */
+function selectAt(id: string, x: number, y: number): void {
+  const el = canvas().querySelector(`#${id}`);
+  expect(el, `the inline canvas should contain #${id}`).toBeTruthy();
+  fireEvent.pointerDown(el!, { clientX: x, clientY: y });
+  fireEvent.pointerUp(viewport(), { clientX: x, clientY: y });
+}
+
+describe("SvgDesigner — selection handles for path, g, a and text", () => {
+  it("renders the box, all 8 handles and the rotate handle around each of them", () => {
+    render(<Harness initial={SEL_FIXTURE} />);
+    // The coordinates only place the click; the hit test resolves the ref from the
+    // event TARGET, so what matters is which element receives the pointer-down.
+    const cases: Array<[string, number, number]> = [
+      ["p", 20, 20],
+      ["grp", 3, 3],
+      ["lk", 62, 3],
+      ["t", 14, 30],
+    ];
+    for (const [id, x, y] of cases) {
+      selectAt(id, x, y);
+      expect(screen.queryByTestId("designer-svg-selection-box"), `selection box for #${id}`).not.toBeNull();
+      for (const h of ["nw", "n", "ne", "e", "se", "s", "sw", "w"]) {
+        expect(screen.queryByTestId(`designer-svg-handle-${h}`), `handle ${h} for #${id}`).not.toBeNull();
+      }
+      expect(screen.queryByTestId("designer-svg-handle-rotate"), `rotate handle for #${id}`).not.toBeNull();
+      expect(screen.getByTestId("designer-svg-inspector")).toBeTruthy();
+    }
+  });
+
+  it("prefers the live getBBox() over the attribute estimate when the element is rendered", () => {
+    // jsdom has no getBBox; stubbing SVGElement.prototype stands in for a browser's
+    // layout engine. The stub returns a box that DISAGREES with the path's attributes on
+    // purpose, so the assertion proves which source the overlay actually used: a path's
+    // attribute box would be (10,10,20,20), the measured one is (5,5,40,40).
+    const proto = SVGElement.prototype as unknown as { getBBox?: () => DOMRect };
+    proto.getBBox = () => new DOMRect(5, 5, 40, 40);
+    try {
+      render(<Harness initial={SEL_FIXTURE} />);
+      selectAt("p", 20, 20);
+      const box = screen.getByTestId("designer-svg-selection-box");
+      expect(box.getAttribute("x")).toBe("5");
+      expect(box.getAttribute("y")).toBe("5");
+      expect(box.getAttribute("width")).toBe("40");
+      expect(box.getAttribute("height")).toBe("40");
+      // The handles hug the measured box too: the north handle sits at its top-middle.
+      const north = screen.getByTestId("designer-svg-handle-n");
+      expect(Number(north.getAttribute("x")) + Number(north.getAttribute("width")) / 2).toBe(25);
+      expect(Number(north.getAttribute("y")) + Number(north.getAttribute("height")) / 2).toBe(5);
+    } finally {
+      delete proto.getBBox;
+    }
+  });
+});
+
+describe("SvgDesigner — <text> insert, inline edit and resize", () => {
+  it("selects a freshly inserted <text> immediately, without a second click", () => {
+    render(<Harness initial={FIXTURE} />);
+    fireEvent.click(tool("text"));
+    fireEvent.pointerDown(viewport(), { clientX: 12, clientY: 34 });
+    fireEvent.pointerUp(viewport(), { clientX: 12, clientY: 34 });
+
+    // Appended after the fixture's two shapes, so it is ref 2 — and SELECTED.
+    expect(findElement(lastOut(), "2").localName).toBe("text");
+    expect(findElement(lastOut(), "2").textContent).toBe("Text");
+    expect(screen.queryByTestId("designer-svg-selection-box")).not.toBeNull();
+    expect(screen.getByTestId("designer-svg-inspector").getAttribute("data-tag")).toBe("text");
+  });
+
+  it("edits text content inline on a double-click, committing on Enter", () => {
+    render(<Harness initial={SEL_FIXTURE} />);
+    selectAt("t", 14, 30);
+
+    fireEvent.doubleClick(canvas().querySelector("#t")!);
+    const editor = screen.getByTestId("designer-svg-text-editor") as HTMLInputElement;
+    expect(editor.value).toBe("Text");
+
+    fireEvent.change(editor, { target: { value: "Hello" } });
+    fireEvent.keyDown(editor, { key: "Enter" });
+
+    expect(findElement(lastOut(), "5").textContent).toBe("Hello");
+    expect(canvas().querySelector("#t")!.textContent).toBe("Hello");
+    // The editor is gone once committed.
+    expect(screen.queryByTestId("designer-svg-text-editor")).toBeNull();
+  });
+
+  it("cancels the inline editor on Escape, leaving the document untouched", () => {
+    render(<Harness initial={SEL_FIXTURE} />);
+    selectAt("t", 14, 30);
+
+    fireEvent.doubleClick(canvas().querySelector("#t")!);
+    const editor = screen.getByTestId("designer-svg-text-editor") as HTMLInputElement;
+    fireEvent.change(editor, { target: { value: "Discarded" } });
+    const before = changes.mock.calls.length;
+    fireEvent.keyDown(editor, { key: "Escape" });
+
+    expect(screen.queryByTestId("designer-svg-text-editor")).toBeNull();
+    expect(findElement(lastOut(), "5").textContent).toBe("Text");
+    expect(changes).toHaveBeenCalledTimes(before);
+  });
+
+  it("ignores a double-click on a shape that is not text", () => {
+    render(<Harness initial={SEL_FIXTURE} />);
+    selectAt("a", 15, 15);
+    fireEvent.doubleClick(canvas().querySelector("#a")!);
+    expect(screen.queryByTestId("designer-svg-text-editor")).toBeNull();
+  });
+
+  it("edits text content and font-size in the inspector", () => {
+    render(<Harness initial={SEL_FIXTURE} />);
+    selectAt("t", 14, 30);
+
+    fireEvent.change(field("content"), { target: { value: "Renamed" } });
+    fireEvent.blur(field("content"));
+    expect(findElement(lastOut(), "5").textContent).toBe("Renamed");
+
+    fireEvent.change(field("font-size"), { target: { value: "24" } });
+    fireEvent.blur(field("font-size"));
+    expect(attr("5", "font-size")).toBe("24");
+  });
+
+  it("resizes <text> by its font size, anchored at the corner that did not move", () => {
+    render(<Harness initial={SEL_FIXTURE} />);
+    selectAt("t", 14, 30);
+
+    // The handle coordinates are read from the DOM rather than hard-coded: the text's
+    // attribute box is an estimate (38.4 x 16 for "Text" at font-size 16) and the exact
+    // floats are not the point — the point is that a +10/+10 se drag scales the font.
+    const se = screen.getByTestId("designer-svg-handle-se");
+    const cx = Number(se.getAttribute("x")) + Number(se.getAttribute("width")) / 2;
+    const cy = Number(se.getAttribute("y")) + Number(se.getAttribute("height")) / 2;
+    fireEvent.pointerDown(se, { clientX: cx, clientY: cy });
+    fireEvent.pointerMove(viewport(), { clientX: cx + 10, clientY: cy + 10 });
+    fireEvent.pointerUp(viewport(), { clientX: cx + 10, clientY: cy + 10 });
+
+    // Height 16 -> 26 is a factor of 26/16, so font-size 16 -> 26; the text's x is the
+    // box's left edge (it did not move), and y tracks the anchored baseline.
+    expect(attr("5", "font-size")).toBe("26");
+    expect(attr("5", "x")).toBe("12");
+    expect(attr("5", "y")).toBe("42");
+    // No transform: text is resized by writing its own attributes.
+    expect(findElement(lastOut(), "5").hasAttribute("transform")).toBe(false);
+  });
+});
+
+describe("SvgDesigner — the Layers panel", () => {
+  it("lists the selectable elements and selects from a row", () => {
+    render(<Harness initial={FIXTURE} />);
+    expect(screen.getByTestId("designer-svg-layers")).toBeTruthy();
+    expect(screen.getByTestId("designer-svg-layer-select-0")).toBeTruthy();
+    expect(screen.getByTestId("designer-svg-layer-select-1")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("designer-svg-layer-select-1"));
+    expect(screen.getByTestId("designer-svg-inspector").getAttribute("data-tag")).toBe("ellipse");
+    expect(field("rx").value).toBe("10");
+  });
+
+  it("reorders, hides, duplicates and deletes from the panel", () => {
+    render(<Harness initial={FIXTURE} />);
+    const order = (): string[] =>
+      Array.from(canvas().children[0].children).map((el) => el.getAttribute("id") ?? "");
+    expect(order()).toEqual(["a", "b"]);
+
+    // Forward: #a (ref 0) moves after #b, which becomes ref 1.
+    fireEvent.click(screen.getByTestId("designer-svg-layer-forward-0"));
+    expect(order()).toEqual(["b", "a"]);
+
+    // Hide #a, now ref 1: the attribute is written and the row reflects it.
+    fireEvent.click(screen.getByTestId("designer-svg-layer-visibility-1"));
+    expect(canvas().querySelector("#a")!.getAttribute("visibility")).toBe("hidden");
+    expect(screen.getByTestId("designer-svg-layer-1").getAttribute("data-hidden")).toBe("true");
+    // Showing it again removes the attribute entirely.
+    fireEvent.click(screen.getByTestId("designer-svg-layer-visibility-1"));
+    expect(canvas().querySelector("#a")!.hasAttribute("visibility")).toBe(false);
+
+    // Duplicate #a: the clone lands right after it (ref 2), carries no id, and is selected.
+    fireEvent.click(screen.getByTestId("designer-svg-layer-duplicate-1"));
+    expect(order().length).toBe(3);
+    expect(attr("2", "width")).toBe("20");
+    expect(findElement(lastOut(), "2").getAttribute("id")).toBeNull();
+    expect(screen.getByTestId("designer-svg-inspector")).toBeTruthy();
+
+    // Delete the clone: it leaves the canvas and the selection clears with it.
+    fireEvent.click(screen.getByTestId("designer-svg-layer-delete-2"));
+    expect(order().length).toBe(2);
+    expect(screen.queryByTestId("designer-svg-inspector")).toBeNull();
+  });
+
+  it("collapses to a rail and expands again", () => {
+    render(<Harness initial={FIXTURE} />);
+    fireEvent.click(screen.getByTestId("designer-svg-layers-toggle"));
+    expect(screen.getByTestId("designer-svg-layers").getAttribute("data-open")).toBe("false");
+    expect(screen.queryByTestId("designer-svg-layers-list")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("designer-svg-layers-toggle"));
+    expect(screen.getByTestId("designer-svg-layers").getAttribute("data-open")).toBe("true");
+    expect(screen.getByTestId("designer-svg-layers-list")).toBeTruthy();
+  });
+});
+
+describe("SvgDesigner — the inspector's paint and stroke controls", () => {
+  it("shows a usable colour picker for fill and stroke whatever the current value", () => {
+    render(<Harness initial={SEL_FIXTURE} />);
+    const fillPicker = (): HTMLInputElement =>
+      screen.getByTestId("designer-svg-insp-fill-color") as HTMLInputElement;
+
+    // A plain hex: the picker shows it exactly.
+    selectAt("a", 15, 15);
+    expect(fillPicker().value).toBe("#ff0000");
+    expect(fillPicker().getAttribute("type")).toBe("color");
+
+    // Clearing the fill removes the attribute — the picker is STILL there, on its
+    // fallback value. That is the point of the always-on picker.
+    fireEvent.change(field("fill"), { target: { value: "" } });
+    fireEvent.blur(field("fill"));
+    expect(findElement(lastOut(), "0").hasAttribute("fill")).toBe(false);
+    expect(fillPicker().value).toBe("#000000");
+
+    // "none" and a named colour also keep a usable picker: the path's fill is "none"
+    // (fallback swatch) and its stroke is the named colour "red" (#ff0000).
+    selectAt("p", 20, 20);
+    expect(fillPicker().value).toBe("#000000");
+    expect((screen.getByTestId("designer-svg-insp-stroke-color") as HTMLInputElement).value).toBe("#ff0000");
+
+    // Changing the picker writes a hex paint.
+    fireEvent.change(fillPicker(), { target: { value: "#00ff00" } });
+    expect(attr("2", "fill")).toBe("#00ff00");
+  });
+
+  it("offers rx, stroke-dasharray and stroke-linecap controls", () => {
+    render(<Harness initial={SEL_FIXTURE} />);
+    selectAt("b", 70, 70);
+
+    fireEvent.change(field("rx"), { target: { value: "15" } });
+    fireEvent.blur(field("rx"));
+    expect(attr("1", "rx")).toBe("15");
+
+    // A dasharray is a LIST, so it commits as written rather than as a number.
+    fireEvent.change(field("stroke-dasharray"), { target: { value: "4 2" } });
+    fireEvent.blur(field("stroke-dasharray"));
+    expect(attr("1", "stroke-dasharray")).toBe("4 2");
+
+    fireEvent.change(screen.getByTestId("designer-svg-insp-stroke-linecap"), { target: { value: "round" } });
+    expect(attr("1", "stroke-linecap")).toBe("round");
   });
 });

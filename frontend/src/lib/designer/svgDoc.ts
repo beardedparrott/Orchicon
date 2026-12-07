@@ -466,8 +466,10 @@ export function pathBounds(d: string): Bounds | null {
         break;
       }
       case "T": {
-        const qx = prev ? 2 * cx - prev[0] : cx;
-        const qy = prev ? 2 * cy - prev[1] : cy;
+        // Annotated: TS cannot infer these from the ternary over `prev` without a
+        // circularity error (TS7022), because the same block assigns them back to `prev`.
+        const qx: number = prev ? 2 * cx - prev[0] : cx;
+        const qy: number = prev ? 2 * cy - prev[1] : cy;
         cx = ox + next();
         cy = oy + next();
         if (!Number.isFinite(cx) || !Number.isFinite(cy)) return null;
