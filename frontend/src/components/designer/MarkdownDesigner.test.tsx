@@ -221,4 +221,16 @@ describe("MarkdownDesigner", () => {
     );
     expect(screen.queryByRole("paragraph")).toBeNull();
   });
+
+  it("shows the empty state in preview layout too, where the source pane is hidden", () => {
+    const { container } = render(<Harness initial="  " onChange={vi.fn()} />);
+    fireEvent.click(layoutButton(container, "preview"));
+
+    expect(screen.queryByTestId("designer-markdown-source")).toBeNull();
+    expect(
+      within(screen.getByTestId("designer-markdown-preview")).getByTestId(
+        "designer-markdown-empty",
+      ).textContent,
+    ).toContain("Empty Markdown file");
+  });
 });
