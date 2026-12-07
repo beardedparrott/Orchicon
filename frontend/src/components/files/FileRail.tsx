@@ -47,7 +47,7 @@ import { FolderTree, Palette, PanelRight, X } from "lucide-react";
 import { useListProjectDir, useReadProjectFile } from "@/api/projectFiles";
 import { useRailResize } from "@/lib/diff/useRailResize";
 import { RAIL_DEFAULT_WIDTH } from "@/lib/diff/railResize";
-import { isDesignerPath } from "@/lib/designer/assetKind";
+import { isAutoOpenPath, isDesignerPath } from "@/lib/designer/assetKind";
 import { cn } from "@/lib/utils";
 
 import { FileContent } from "./FileContent";
@@ -212,7 +212,11 @@ export function FileRail({
   const selectFile = useCallback(
     (path: string) => {
       onSelectPath(path);
-      if (onOpenInDesigner && isDesignerPath(path)) {
+      // A TREE CLICK routes only an auto-open kind: an SVG or a sprite deserves the
+      // Designer, but a click on README.md keeps the File view (rendered markdown)
+      // and a click on data.csv keeps it (text). The Designer for those is one button
+      // away — see showOpenInDesigner, which uses isDesignerPath.
+      if (onOpenInDesigner && isAutoOpenPath(path)) {
         onOpenInDesigner(path);
         return;
       }
@@ -262,9 +266,11 @@ export function FileRail({
     <FileContent key={selectedPath || "none"} state={fileState} />
   );
 
-  // The Designer action appears only on the FILE pane (it acts on the selected
-  // file) and only for a path the Designer can actually open — a `.md` must not
-  // offer it, or the button promises a tab that will not open.
+  // The Designer action appears only on the FILE pane (it acts on the selected file)
+  // and only for a path the Designer can actually open. That now includes `.md`/`.mdx`,
+  // `.csv`/`.tsv` and `.xlsx`: those are open-on-REQUEST surfaces, so the button IS how
+  // the operator asks for them. Note `.xlsx` is binary — the File pane shows its degraded
+  // state, which makes this button the only useful way in.
   const showOpenInDesigner =
     !!onOpenInDesigner && tab === "file" && !!selectedPath && isDesignerPath(selectedPath);
 

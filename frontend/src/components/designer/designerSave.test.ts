@@ -19,6 +19,31 @@ const url = (): DesignerAsset => ({
   mimeType: "image/png",
 });
 
+describe("modeForKind — markdown, delimited and workbook saves", () => {
+  it("saves markdown as text", () => {
+    // `.md`/`.mdx` carry the operator's document as UTF-8 text.
+    expect(modeForKind("markdown", "README.md")).toBe("text");
+    expect(modeForKind("markdown", "docs/guide.mdx")).toBe("text");
+  });
+
+  it("saves csv and tsv as text", () => {
+    expect(modeForKind("table", "data.csv")).toBe("text");
+    expect(modeForKind("table", "data.tsv")).toBe("text");
+  });
+
+  it("saves a workbook as xlsx bytes, never as text", () => {
+    // A `.xlsx` is a zip: writing text into it would leave the operator a corrupt file.
+    expect(modeForKind("table", "book.xlsx")).toBe("xlsx");
+    expect(modeForKind("table", "art/BOOK.XLSX")).toBe("xlsx");
+  });
+
+  it("keeps the extension's encoding even on a surface mismatch", () => {
+    // A surface mismatch must not silently write binary as text.
+    expect(modeForKind("markdown", "book.xlsx")).toBe("xlsx");
+    expect(modeForKind("table", "README.md")).toBe("text");
+  });
+});
+
 describe("planSave — project assets", () => {
   it("saves back to the asset's OWN path", () => {
     // Editing a sprite must not create `hero-1.png`.
@@ -31,6 +56,25 @@ describe("planSave — project assets", () => {
     expect(planSave({ asset: project("a.png"), kind: "pixel", projectId: "p" })).toMatchObject({ mode: "png" });
     expect(planSave({ asset: project("a.svg"), kind: "svg", projectId: "p" })).toMatchObject({ mode: "text" });
     expect(planSave({ asset: project("a.html"), kind: "html", projectId: "p" })).toMatchObject({ mode: "text" });
+  });
+
+  it("routes a markdown and tabular asset to its own path with the right mode", () => {
+    // AC2: a `.md`/`.csv`/`.tsv` save is text back to its own path; an `.xlsx` is bytes.
+    expect(planSave({ asset: project("README.md"), kind: "markdown", projectId: "p1" })).toEqual({
+      ok: true,
+      path: "README.md",
+      mode: "text",
+    });
+    expect(planSave({ asset: project("data.csv"), kind: "table", projectId: "p1" })).toEqual({
+      ok: true,
+      path: "data.csv",
+      mode: "text",
+    });
+    expect(planSave({ asset: project("book.xlsx"), kind: "table", projectId: "p1" })).toEqual({
+      ok: true,
+      path: "book.xlsx",
+      mode: "xlsx",
+    });
   });
 
   it("redirects a .jpg/.jpeg save to a sibling .png — the editor cannot encode JPEG", () => {

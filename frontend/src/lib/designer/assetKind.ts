@@ -10,7 +10,7 @@
 // `.aseprite` is a pixel document (its own binary format); `.ase` is the older
 // extension some exports still use.
 
-export type DesignerKind = "html" | "svg" | "pixel";
+export type DesignerKind = "html" | "svg" | "pixel" | "markdown" | "table";
 
 /**
  * Every extension the Designer can open, lower-case and dotted.
@@ -18,8 +18,10 @@ export type DesignerKind = "html" | "svg" | "pixel";
  * `.jpg`/`.jpeg` are HERE because the Designer's link policy sends them to this surface (see
  * lib/projectLinks.ts DESIGNER_LINK_EXTS) and `raster.ts` decodes them through the platform's own
  * image decoder — nothing about the pixel editor is PNG-specific. They are NOT written back as JPEG:
- * the editor holds RGBA and encodes PNG, so `designerSave.planSave` redirects a `.jpg` save to a
- * sibling `.png` rather than writing PNG bytes into a `.jpg`.
+ *
+ * `.md`/`.mdx` and `.csv`/`.tsv`/`.xlsx` are HERE — the Designer opens and saves them — but they are
+ * open-on-REQUEST kinds (see AUTO_OPEN_KINDS): a turn that edited README.md must not hijack the rail
+ * with a Markdown editor, and a tree click on `data.csv` must keep opening the File view.
  */
 export const DESIGNER_EXTS = [
   ".svg",
@@ -32,7 +34,21 @@ export const DESIGNER_EXTS = [
   ".webp",
   ".aseprite",
   ".ase",
+  ".md",
+  ".mdx",
+  ".csv",
+  ".tsv",
+  ".xlsx",
 ] as const;
+
+/**
+ * XLSX_MIME — the Office Open XML workbook content type.
+ *
+ * A const because the media endpoint (internal/project/media.go) and useDesignerAsset both need the
+ * SAME spelling to agree that a mime-typed attachment is a workbook.
+ */
+export const XLSX_MIME =
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
 const EXT_TO_KIND: Record<string, DesignerKind> = {
   ".svg": "svg",
@@ -45,6 +61,11 @@ const EXT_TO_KIND: Record<string, DesignerKind> = {
   ".webp": "pixel",
   ".aseprite": "pixel",
   ".ase": "pixel",
+  ".md": "markdown",
+  ".mdx": "markdown",
+  ".csv": "table",
+  ".tsv": "table",
+  ".xlsx": "table",
 };
 
 const MIME_TO_KIND: Record<string, DesignerKind> = {
@@ -55,6 +76,11 @@ const MIME_TO_KIND: Record<string, DesignerKind> = {
   "image/jpeg": "pixel",
   "image/gif": "pixel",
   "image/webp": "pixel",
+  "text/markdown": "markdown",
+  "text/x-markdown": "markdown",
+  "text/csv": "table",
+  "text/tab-separated-values": "table",
+  [XLSX_MIME]: "table",
 };
 
 /**
@@ -92,7 +118,10 @@ export function kindForExt(ext: string): DesignerKind | null {
 /**
  * designerKindFor — the kind for a path/name, falling back to its mime type.
  * Returns null when neither signal matches: the Designer must not claim files it
- * cannot render (a `.txt`, a `.md`, a PDF).
+ * cannot render (a `.txt`, a PDF).
+ *
+ * NOTE a claimed kind is not an auto-opened one — markdown/table only open on an
+ * explicit request (see AUTO_OPEN_KINDS / isAutoOpenPath).
  */
 export function designerKindFor(
   pathOrName: string,
@@ -109,4 +138,59 @@ export function designerKindFor(
 /** isDesignerPath — true when the path names a file the Designer can open. */
 export function isDesignerPath(pathOrName: string): boolean {
   return DESIGNER_EXTS.includes(extOf(pathOrName) as (typeof DESIGNER_EXTS)[number]);
+}
+
+/**
+ * AUTO_OPEN_KINDS — the kinds the Designer may open WITHOUT an explicit request
+ * (an auto-open after a turn, a FileRail tree click).
+ *
+ * WHY markdown/table ARE NOT IN HERE: `README.md` is edited constantly by agents, and
+ * a File view that renders it is a better answer than an editor pane for most turns.
+ * Claiming `.md` in EXT_TO_KIND would (a) auto-open the Designer on every README
+ * edit and (b) make a tree click on README.md leave the rendered view. So those
+ * kinds are open-on-REQUEST: the FileRail "Open in Designer" button (isDesignerPath)
+ * is how the operator asks for them.
+ */
+export const AUTO_OPEN_KINDS: readonly DesignerKind[] = ["html", "svg", "pixel"];
+
+/** isAutoOpenKind — true when a kind may open the Designer unprompted. */
+export function isAutoOpenKind(kind: DesignerKind | null): boolean {
+  return !!kind && AUTO_OPEN_KINDS.includes(kind);
+}
+
+/**
+ * isAutoOpenPath — the path/name view of isAutoOpenKind.
+ *
+ * For a caller that only has a filename: an SVG opens, a README.md does not.
+ */
+export function isAutoOpenPath(pathOrName: string, mimeType?: string): boolean {
+  return isAutoOpenKind(designerKindFor(pathOrName, mimeType));
+}
+
+/**
+ * TableFormat — the three tabular formats the Designer's table surface handles.
+ *
+ * Structurally identical to xlsx.ts's own `TableFormat`; duplicated (rather than
+ * imported) so this leaf module stays free of the exceljs type graph.
+ */
+export type TableFormat = "csv" | "tsv" | "xlsx";
+
+/**
+ * tableFormatFor — which tabular format a path/name implies, or null.
+ *
+ * The extension decides (a query is stripped), the bare mime type is the fallback for
+ * an attachment whose name carries no usable extension. Null means "not a table": a
+ * `.txt`, a `.md`, an image.
+ */
+export function tableFormatFor(pathOrName: string, mimeType?: string): TableFormat | null {
+  const ext = extOf(pathOrName);
+  if (ext === ".csv") return "csv";
+  if (ext === ".tsv" || ext === ".tab") return "tsv";
+  if (ext === ".xlsx") return "xlsx";
+  if (!mimeType) return null;
+  const bare = mimeType.split(";")[0]!.trim().toLowerCase();
+  if (bare === "text/csv") return "csv";
+  if (bare === "text/tab-separated-values") return "tsv";
+  if (bare === XLSX_MIME) return "xlsx";
+  return null;
 }

@@ -19,7 +19,7 @@
 import { extOf, type DesignerKind } from "@/lib/designer/assetKind";
 import type { DesignerAsset } from "@/lib/designer/asset";
 
-export type SaveMode = "text" | "png" | "gif" | "aseprite-sidecars";
+export type SaveMode = "text" | "png" | "gif" | "aseprite-sidecars" | "xlsx";
 
 export interface PlanSaveInput {
   asset: DesignerAsset;
@@ -67,7 +67,7 @@ export function planSave(input: PlanSaveInput): PlanSaveResult {
   if (!typed) {
     return {
       ok: false,
-      reason: "Choose a path to save this image to — it came from the chat, not the project.",
+      reason: "Choose a path to save this file to — it came from the chat, not the project.",
     };
   }
   // Normalise so a leading "/" or "./" cannot escape project_dir: the RPC is
@@ -97,9 +97,10 @@ export function jpegSaveTarget(path: string): string {
 /**
  * modeForKind — the encoding for a path.
  *
- * A `.gif` saves as GIF, a `.aseprite`/`.ase` as the PNG+JSON sidecar pair, and
- * everything else the Designer can render as text (svg/html) or PNG (a raster the
- * editor holds as pixels).
+ * A `.gif` saves as GIF, a `.aseprite`/`.ase` as the PNG+JSON sidecar pair, an `.xlsx`
+ * as workbook bytes, and everything else the Designer can render as text — svg, html,
+ * markdown (`.md`/`.mdx`) and csv/tsv all save as UTF-8 of the working text — or PNG
+ * (a raster the editor holds as pixels).
  */
 export function modeForKind(kind: DesignerKind, path: string): SaveMode {
   // THE EXTENSION DECIDES, not the surface: an asset saved as `.png` is a PNG even
@@ -108,6 +109,8 @@ export function modeForKind(kind: DesignerKind, path: string): SaveMode {
   const ext = extOf(path);
   if (ext === ".gif") return "gif";
   if (ext === ".aseprite" || ext === ".ase") return "aseprite-sidecars";
+  // A workbook is never text: the caller encodes it through encodeTable("xlsx", sheets).
+  if (ext === ".xlsx") return "xlsx";
   if (ext === ".png" || ext === ".webp" || kind === "pixel") return "png";
   return "text";
 }

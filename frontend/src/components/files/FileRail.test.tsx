@@ -242,3 +242,48 @@ describe("FileRail — data flow", () => {
     expect(SRC).toContain("classifyFileState(");
   });
 });
+
+describe("FileRail — Open in Designer for markdown and tabular files", () => {
+  const designerProps = {
+    tab: "file" as const,
+    selectedPath: "README.md",
+    onOpenInDesigner: () => {},
+  };
+
+  it("offers the Designer button for .md, .csv, .tsv and .xlsx", () => {
+    // AC2: these four are open-on-REQUEST surfaces, so the button IS the only way in.
+    for (const selectedPath of ["README.md", "docs/guide.mdx", "data.csv", "data.tsv", "book.xlsx"]) {
+      const html = render({ ...designerProps, selectedPath });
+      expect(html).toContain('data-testid="file-rail-open-in-designer"');
+      expect(html).toContain(`Open ${selectedPath} in Designer`);
+    }
+  });
+
+  it("still offers it for the auto-open kinds and refuses a file it cannot render", () => {
+    const svg = render({ ...designerProps, selectedPath: "art/hero.svg" });
+    expect(svg).toContain('data-testid="file-rail-open-in-designer"');
+    const png = render({ ...designerProps, selectedPath: "art/hero.png" });
+    expect(png).toContain('data-testid="file-rail-open-in-designer"');
+    // A `.txt` is not a Designer asset: no button, rather than a tab that will not open.
+    const txt = render({ ...designerProps, selectedPath: "notes.txt" });
+    expect(txt).not.toContain('data-testid="file-rail-open-in-designer"');
+  });
+
+  it("does NOT offer it on the Tree tab or without a selection", () => {
+    expect(render({ ...designerProps, tab: "tree" })).not.toContain(
+      'data-testid="file-rail-open-in-designer"',
+    );
+    expect(render({ ...designerProps, selectedPath: "" })).not.toContain(
+      'data-testid="file-rail-open-in-designer"',
+    );
+  });
+
+  it("routes a TREE CLICK to the Designer only for an auto-open kind", () => {
+    // THE WIRING RULE: a click on README.md or data.csv must keep the File view — the
+    // Designer claims them, but the operator asks for them with the button above.
+    expect(SRC).toContain("if (onOpenInDesigner && isAutoOpenPath(path)) {");
+    expect(CODE).not.toContain("isAutoOpenKind(designerKindFor(path)");
+    // The button, by contrast, uses the permissive predicate.
+    expect(SRC).toContain("isDesignerPath(selectedPath)");
+  });
+});

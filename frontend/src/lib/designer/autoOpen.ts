@@ -9,7 +9,7 @@
 // the part worth pinning. "Does a turn mentioning a README.md open the Designer?"
 // has one right answer and it is easy to get wrong in an effect.
 
-import { designerKindFor, type DesignerKind } from "./assetKind";
+import { designerKindFor, isAutoOpenKind, type DesignerKind } from "./assetKind";
 
 /**
  * A tool result's image attachment, as the chat's tool blocks carry them.
@@ -66,19 +66,32 @@ export function autoOpenDecision(cand: AutoOpenCandidate): AutoOpenDecision {
   const path = (cand.path ?? "").trim();
   if (path) {
     const kind = designerKindFor(path, cand.mimeType);
-    if (kind) {
+    if (isAutoOpenKind(kind)) {
       return { open: true, kind, path, src: "", reason: `file ${path}` };
     }
-    // A path the Designer cannot render must NOT open it, even though the turn
-    // produced a file: the Files tab is the right place for a `.md`.
-    return { ...NO, reason: `${path} is not a Designer asset` };
+    // A path the Designer cannot render must NOT open it, even though the turn produced a file.
+    // The same is true of a kind it CAN render but only on request (a `.md`, a `.csv`): the Files
+    // tab is the right place for those, and the Designer is one button away if the operator wants
+    // it. Opening an editor pane for every agent's README edit is how a rail gets disabled.
+    return {
+      ...NO,
+      reason: kind
+        ? `${path} opens in the Designer on request only`
+        : `${path} is not a Designer asset`,
+    };
   }
 
   // 2. A tool/MCP image attachment.
   for (const img of cand.images ?? []) {
     const src = (img.src ?? img.url ?? "").trim();
     if (!src) continue;
-    const kind = designerKindFor(img.name ?? "", img.mimeType) ?? "pixel";
+    // An attachment named after a kind the Designer only renders on REQUEST (a `sheet.csv`, a
+    // `notes.md`) is not an image block, so it is SKIPPED rather than opened as a pixel document —
+    // opening a raster editor over a csv would show garbage. An attachment with no usable name
+    // still opens as the pixel surface, which is what an MCP image block is.
+    const named = designerKindFor(img.name ?? "", img.mimeType);
+    if (named && !isAutoOpenKind(named)) continue;
+    const kind = named ?? "pixel";
     return {
       open: true,
       kind,
@@ -95,7 +108,7 @@ export function autoOpenDecision(cand: AutoOpenCandidate): AutoOpenDecision {
     const found = m?.[1];
     if (found) {
       const kind = designerKindFor(found);
-      if (kind) {
+      if (isAutoOpenKind(kind)) {
         return { open: true, kind, path: found, src: "", reason: `mentioned ${found}` };
       }
     }

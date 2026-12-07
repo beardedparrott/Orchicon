@@ -1,4 +1,4 @@
-// DesignerCanvas — the Designer tab: one asset, three surfaces, save and note.
+// DesignerCanvas — the Designer tab: one asset, five surfaces, save and note.
 //
 // It owns the SEAM between the pure Designer logic and the host route:
 //  - it loads the asset (useDesignerAsset) and picks a surface from its kind;
@@ -27,11 +27,17 @@ import { encodeGif } from "@/lib/designer/gif";
 import { composeSheet } from "@/lib/designer/sheet";
 import { rgbaToPngBytes } from "@/lib/designer/png";
 import { buildNoteText } from "@/lib/designer/note";
+import { tableFormatFor } from "@/lib/designer/assetKind";
+import { encodeTable, readXlsx, type TableFormat } from "@/lib/designer/xlsx";
+import { parseDelimited, type Delimiter } from "@/lib/designer/csv";
+import type { TableSheet } from "@/lib/designer/table";
 
 import { HtmlDesigner } from "./HtmlDesigner";
+import { MarkdownDesigner } from "./MarkdownDesigner";
 import { NotePopover } from "./NotePopover";
 import { PixelEditor } from "./PixelEditor";
 import { SvgDesigner } from "./SvgDesigner";
+import { TableDesigner } from "./TableDesigner";
 import { useDesignerAsset } from "./useDesignerAsset";
 import { planSave, sidecarPaths } from "./designerSave";
 import {
@@ -40,6 +46,7 @@ import {
   loadDraft,
   saveDraft,
   serializeDoc,
+  type DraftInput,
 } from "./designerDraft";
 
 /**
@@ -50,6 +57,41 @@ import {
  * closes the tab immediately after typing still keeps the edit.
  */
 const DRAFT_DEBOUNCE_MS = 500;
+
+/**
+ * tableSaveBytes — the bytes a table save writes.
+ *
+ * THE TARGET FORMAT COMES FROM THE SAVE PATH, not from the surface that is open: a `.csv` saved
+ * to `out.xlsx` (a Save-as) becomes a workbook, and an `.xlsx` saved to `out.csv` becomes text.
+ * A project asset always saves to its own path, so there the target is the format it opened as.
+ *
+ * WHY AN UNEDITED WORKBOOK WRITES ITS LOADED BYTES BACK: `sheets` is present only once the operator
+ * has edited the grid. Without it, re-encoding would be a silent rewrite of a file nobody touched,
+ * and the encoder cannot preserve the styles the reader drops. `text` covers the csv/tsv side, which
+ * saves VERBATIM in the same family so an untouched file keeps its own quoting, EOL and trailing
+ * newline.
+ */
+async function tableSaveBytes(input: {
+  target: TableFormat;
+  current: TableFormat | null;
+  sheets: TableSheet[] | null;
+  bytes: Uint8Array | null;
+  text: string;
+}): Promise<Uint8Array> {
+  const { target, current, sheets, bytes, text } = input;
+  const delimiter: Delimiter = current === "tsv" ? "\t" : ",";
+  if (target === "xlsx") {
+    if (sheets) return encodeTable("xlsx", sheets);
+    if (current === "xlsx") return bytes ?? new Uint8Array(0);
+    return encodeTable("xlsx", [{ name: "Sheet1", rows: parseDelimited(text, delimiter) }]);
+  }
+  if (current === "xlsx") {
+    // A workbook saved as csv/tsv (a Save-as): the edited grid, else the file as it loaded.
+    return encodeTable(target, sheets ?? (bytes ? await readXlsx(bytes) : []));
+  }
+  if (target === current) return new TextEncoder().encode(text);
+  return encodeTable(target, [{ name: "", rows: parseDelimited(text, delimiter) }]);
+}
 
 export interface DesignerCanvasProps {
   asset: DesignerAsset | null;
@@ -79,6 +121,21 @@ export function DesignerCanvas({
 
   const [textDraft, setTextDraft] = useState<string | null>(null);
   const [doc, setDoc] = useState<SpriteDoc | null>(null);
+  /**
+   * tableSheets — the working copy of an `.xlsx` workbook: the SHEET model, not the bytes.
+   * `null` means "nothing edited yet", which is what lets an unedited save write the loaded bytes
+   * back untouched. csv/tsv never uses this — its edits are text, through `textDraft`.
+   */
+  const [tableSheets, setTableSheets] = useState<TableSheet[] | null>(null);
+  /**
+   * tableBytes — a workbook's bytes FROZEN at load, once per asset key.
+   *
+   * WHY FROZEN: TableDesigner re-seeds whenever its `bytes` PROP REFERENCE changes (its effect deps
+   * are `[format, bytes]`). Handing it `state.bytes` straight through would re-seed — and drop the
+   * operator's unsaved grid — on any refetch of the same file. This is the same reason `parsedKey`
+   * exists for the pixel document.
+   */
+  const [tableBytes, setTableBytes] = useState<Uint8Array | null>(null);
   const [docError, setDocError] = useState<string | null>(null);
   const [savePathInput, setSavePathInput] = useState("");
   const [noteOpen, setNoteOpen] = useState(false);
@@ -111,7 +168,18 @@ export function DesignerCanvas({
     kind: string | null;
     text: string;
     doc: SpriteDoc | null;
-  }>({ key: null, projectId: "", path: "", kind: null, text: "", doc: null });
+    tableFormat: TableFormat | null;
+    sheets: TableSheet[] | null;
+  }>({
+    key: null,
+    projectId: "",
+    path: "",
+    kind: null,
+    text: "",
+    doc: null,
+    tableFormat: null,
+    sheets: null,
+  });
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** Keys already told about a full draft store — the notice fires once per asset, not per keystroke. */
   const quotaNotifiedRef = useRef<Set<string>>(new Set());
@@ -131,8 +199,25 @@ export function DesignerCanvas({
 
   const key = asset ? assetKey(asset) : null;
   const kind = state.kind;
-  // Text assets are edited as text; pixel assets as a document.
-  const isText = kind === "svg" || kind === "html";
+  /** The asset's own path (or attachment name) — what its extension and mime type describe. */
+  const assetName = asset ? (asset.source === "project" ? asset.path : asset.name) : "";
+  /**
+   * tableFormat — which tabular format this asset is, or null when it is not a table.
+   *
+   * "csv" is the fallback only for a table-kind asset with no decodable signal (a bare
+   * `application/octet-stream` attachment): the grid can still edit and save it.
+   */
+  const tableFormat: TableFormat | null =
+    kind === "table"
+      ? (tableFormatFor(assetName, asset?.source === "url" ? asset.mimeType : undefined) ?? "csv")
+      : null;
+  // Text assets are edited as text (markdown and csv/tsv included); a pixel asset as a
+  // document; an xlsx as a sheet model, which is not text and has no `currentText`.
+  const isText =
+    kind === "svg" ||
+    kind === "html" ||
+    kind === "markdown" ||
+    (kind === "table" && tableFormat !== "xlsx");
   const currentText = textDraft ?? (isText ? state.text : "");
 
   /**
@@ -150,10 +235,19 @@ export function DesignerCanvas({
     }
     const l = latestRef.current;
     if (!dirtyRef.current || !l.key || !l.projectId || !l.path) return;
-    const draft =
-      l.kind === "pixel" && l.doc
-        ? ({ kind: "sprite", doc: serializeDoc(l.doc) } as const)
-        : ({ kind: "text", text: l.text } as const);
+    // A workbook's working copy is its sheet model; csv/tsv edits are text (the branch below);
+    // a pixel document is a sprite.
+    let draft: DraftInput;
+    if (l.kind === "pixel" && l.doc) {
+      draft = { kind: "sprite", doc: serializeDoc(l.doc) };
+    } else if (l.tableFormat === "xlsx") {
+      // Nothing edited means nothing to keep: an empty table draft would restore over the file
+      // with a blank grid, which is worse than no draft.
+      if (!l.sheets) return;
+      draft = { kind: "table", sheets: l.sheets };
+    } else {
+      draft = { kind: "text", text: l.text };
+    }
     const result = saveDraft(l.projectId, l.path, draft);
     if (result === "quota" && !quotaNotifiedRef.current.has(l.key)) {
       quotaNotifiedRef.current.add(l.key);
@@ -188,6 +282,8 @@ export function DesignerCanvas({
       setSaveAsOpen(false);
       setDoc(null);
       setDocError(null);
+      setTableSheets(null);
+      setTableBytes(null);
 
       // Restore THIS file's draft, if one exists. Project assets only: a chat attachment has no
       // projectId:path identity to file it under, and its edits are never persisted.
@@ -204,9 +300,31 @@ export function DesignerCanvas({
         parsedKey.current = key;
         dirtyRef.current = true;
         setDraftActive(true);
+      } else if (draft?.kind === "table") {
+        // A `table` draft is only ever WRITTEN for an xlsx, so restoring one is correct even
+        // while `kind` is still unknown (the asset may not have loaded yet). The sheets are
+        // re-encoded into the bytes the surface reads, and `parsedKey` is set so the
+        // bytes-arrived branch below does not overwrite the draft with the on-disk workbook.
+        setTableSheets(draft.sheets);
+        parsedKey.current = key;
+        void encodeTable("xlsx", draft.sheets)
+          .then(setTableBytes)
+          .catch((err: unknown) =>
+            setDocError(err instanceof Error ? err.message : String(err)),
+          );
+        dirtyRef.current = true;
+        setDraftActive(true);
       } else {
         setDraftActive(false);
       }
+    }
+    // A workbook FREEZES its bytes once per asset key — see the `tableBytes` note above for why
+    // an unfrozen reference would drop an unsaved grid edit on any refetch.
+    if (kind === "table" && tableFormat === "xlsx") {
+      if (!state.bytes || parsedKey.current === key) return;
+      parsedKey.current = key;
+      setTableBytes(state.bytes);
+      return;
     }
     // Only a pixel asset is parsed. A text asset's document IS its text, which
     // `useDesignerAsset` hands back decoded; feeding SVG source to `loadDoc` would
@@ -233,7 +351,7 @@ export function DesignerCanvas({
         setDocError(err instanceof Error ? err.message : String(err));
         setDoc(null);
       });
-  }, [asset, key, kind, state.bytes, projectId, flushDraft, reloadNonce]);
+  }, [asset, key, kind, tableFormat, state.bytes, projectId, flushDraft, reloadNonce]);
 
   // Refresh the working-copy snapshot AFTER the seed effect above so switching assets
   // flushes the PREVIOUS asset's edits under its own path before `latestRef` points at
@@ -246,6 +364,8 @@ export function DesignerCanvas({
       kind,
       text: currentText,
       doc,
+      tableFormat,
+      sheets: tableSheets,
     };
   });
 
@@ -278,6 +398,26 @@ export function DesignerCanvas({
   );
 
   /**
+   * handleSheets — a workbook grid edit.
+   *
+   * csv/tsv deliberately do NOT come through here: their working copy is text, which TableDesigner
+   * re-serializes for us and reports through `onChange`. Only xlsx has a non-text working copy.
+   */
+  const handleSheets = useCallback(
+    (next: TableSheet[]) => {
+      if (tableFormat !== "xlsx") return;
+      setTableSheets(next);
+      latestRef.current.sheets = next;
+      if (asset?.source === "project" && projectId) {
+        dirtyRef.current = true;
+        setDraftActive(true);
+        scheduleDraft();
+      }
+    },
+    [asset, projectId, scheduleDraft, tableFormat],
+  );
+
+  /**
    * discardDraft — throw the draft away and show the file as it is on disk.
    *
    * Bumping `reloadNonce` re-runs the seed effect, and clearing `parsedKey` lets the pixel bytes be
@@ -293,6 +433,9 @@ export function DesignerCanvas({
     dirtyRef.current = false;
     setTextDraft(null);
     setDoc(null);
+    // `parsedKey` is cleared below, so the seed effect re-freezes the workbook's ON-DISK bytes.
+    setTableSheets(null);
+    setTableBytes(null);
     parsedKey.current = null;
     setDraftActive(false);
     setReloadNonce((n) => n + 1);
@@ -372,7 +515,24 @@ export function DesignerCanvas({
     }
 
     try {
-      if (plan.mode === "text") {
+      if (kind === "table") {
+        // The target format comes from the SAVE PATH, so a Save-as can change the format
+        // (csv -> xlsx, xlsx -> csv). Markdown needs no branch: it is `mode === "text"`.
+        const target = tableFormatFor(plan.path) ?? tableFormat ?? "csv";
+        const content = await tableSaveBytes({
+          target,
+          current: tableFormat,
+          sheets: tableSheets,
+          bytes: tableBytes ?? state.bytes,
+          text: currentText,
+        });
+        await write.mutateAsync({
+          id: projectId,
+          path: plan.path,
+          content: new Uint8Array(content),
+          createParents: true,
+        });
+      } else if (plan.mode === "text") {
         const bytes = new TextEncoder().encode(currentText);
         // `new Uint8Array(buf)` copies into an ArrayBuffer-backed view, which is
         // what WriteProjectFile's generated signature requires.
@@ -434,6 +594,10 @@ export function DesignerCanvas({
     projectId,
     savePathInput,
     currentText,
+    tableFormat,
+    tableSheets,
+    tableBytes,
+    state.bytes,
     docForExport,
     exportGifBytes,
     exportPngBytes,
@@ -624,7 +788,22 @@ export function DesignerCanvas({
       <div className="flex min-h-0 flex-1 flex-col">
         {kind === "html" && <HtmlDesigner source={currentText} onChange={handleText} />}
         {kind === "svg" && <SvgDesigner source={currentText} onChange={handleText} />}
-        {kind === "pixel" && docError && (
+        {kind === "markdown" && <MarkdownDesigner source={currentText} onChange={handleText} />}
+        {/*
+          No `onExport`: the header's Save owns writing to project_dir, and a second export
+          button would promise a download the operator did not ask for. `bytes` is the FROZEN
+          workbook (see `tableBytes`); csv/tsv is `source` text.
+        */}
+        {kind === "table" && tableFormat && !docError && (
+          <TableDesigner
+            format={tableFormat}
+            source={tableFormat === "xlsx" ? undefined : currentText}
+            bytes={tableFormat === "xlsx" ? tableBytes : undefined}
+            onChange={handleText}
+            onSheetsChange={handleSheets}
+          />
+        )}
+        {(kind === "pixel" || kind === "table") && docError && (
           <div
             role="alert"
             data-testid="designer-doc-error"
