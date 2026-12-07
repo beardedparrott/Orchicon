@@ -1,0 +1,733 @@
+// svgDoc — the SVG DOM scene graph behind the vector designer.
+//
+// WHAT "LOSSLESS" MEANS HERE (decisions 3-4). A browser/jsdom DOMParser + XMLSerializer
+// pair is NOT byte-preserving: it drops the `<?xml ?>` declaration and the whitespace
+// around it, rewrites `<rect></rect>` as `<rect/>`, and turns `'` quotes into `"`. So
+// the module keeps the parts the parser destroys OUT of the parser's hands: the source
+// is split into `prolog + rootSpan + epilog`, only the root span is parsed, and the
+// prolog and epilog are spliced back VERBATIM. Inside the root, every element,
+// attribute, comment, `<defs>`, gradient, `viewBox`, `xlink:href` and unknown
+// namespaced attribute survives the parse/serialize cycle untouched. A fixture written
+// in canonical form therefore round-trips BYTE-IDENTICALLY, and any input is stable
+// after one pass (idempotent).
+//
+// THE ONE NORMALIZATION: a root without `xmlns` is given one before parsing. Without it
+// the root lands in the null namespace and every `createElementNS(SVG_NS)` child then
+// serializes with a stray `xmlns="http://www.w3.org/2000/svg"` of its own (and does not
+// render). This mirrors `SvgDesigner.svgDataUrl`, which injects the same attribute for
+// the same reason.
+//
+// THE STATE IS THE SOURCE STRING. Every operation here is a pure `string -> string`
+// function (decision 1), matching SvgDesigner's `source`/`onChange` contract, so undo/
+// redo is a `History<string>` and `push`'s identity check becomes value equality — a
+// no-op edit adds no undo step for free.
+//
+// FAILURES THROW `SvgDocError` (decision 5). An operation cannot return a meaningful
+// document for a bad ref or bad markup, so the caller catches, keeps the last good
+// source and shows the banner, exactly as SvgDesigner already does for parse errors.
+//
+// CLIENTS: frontend library code, no field/RPC/setting. The desktop app inherits it
+// through the SPA. The TUI is deliberately excluded — it has no graphical SVG canvas,
+// so designer editing is web/desktop only.
+
+import { canRedo, canUndo, createHistory, push, redo, undo, type History } from "./history";
+
+export const SVG_NS = "http://www.w3.org/2000/svg";
+export const XLINK_NS = "http://www.w3.org/1999/xlink";
+const XML_NS = "http://www.w3.org/XML/1998/namespace";
+
+/**
+ * SvgRef — an element's address in the document: the element-child indices from the
+ * root `<svg>` joined with `/`. `""` is the root, `"1/0"` is the first element child of
+ * the second element child of the root.
+ *
+ * Indices count ELEMENT children only (`el.children`): every element, including `defs`
+ * and foreign-namespace ones, and never text or comment nodes. Nothing is written into
+ * the document to address it, which is what keeps the round trip lossless, and the
+ * path is deterministic, so a hit-test on an inline render of the same source computes
+ * the same ref.
+ */
+export type SvgRef = string;
+
+export type ShapeKind = "rect" | "ellipse" | "line" | "path" | "text";
+export type ZOrderOp = "forward" | "backward" | "front" | "back";
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export interface Bounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface SelectableElement {
+  /** Address of the element (see SvgRef). */
+  ref: SvgRef;
+  /** Lower-cased local name, e.g. `rect`. */
+  tag: string;
+  id: string | null;
+  /** 0 for root children, 1 for grandchildren, ... */
+  depth: number;
+  /** `rect#a`, `text: Label`, ... for the layer list. */
+  label: string;
+}
+
+/** Every failure this module can raise: bad markup, a bad ref, a forbidden write. */
+export class SvgDocError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SvgDocError";
+  }
+}
+
+export interface ParsedSvg {
+  doc: XMLDocument;
+  /** Everything before the root start tag, verbatim (XML declaration, comments, ...). */
+  prolog: string;
+  /** Everything after the root end tag, verbatim. */
+  epilog: string;
+}
+
+/** Tags the editor may offer for selection (decision 6). */
+const SELECTABLE_TAGS: ReadonlySet<string> = new Set([
+  "g",
+  "a",
+  "rect",
+  "circle",
+  "ellipse",
+  "line",
+  "polyline",
+  "polygon",
+  "path",
+  "text",
+  "image",
+  "use",
+  "foreignObject",
+]);
+
+/** Tags the traversal descends INTO. `switch` is traversed but not itself selectable. */
+const CONTAINER_TAGS: ReadonlySet<string> = new Set(["g", "a", "switch"]);
+
+/** Tags a shape may be inserted into besides the root (decision 10). */
+const INSERT_PARENT_TAGS: ReadonlySet<string> = new Set(["g", "a"]);
+
+/** A number as SVG writes it: integer, decimal, or exponent, with an optional sign. */
+const NUM = "[-+]?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[-+]?\\d+)?";
+/** The separator between transform arguments: optional space and/or comma. */
+const SEP = "\\s*,?\\s*";
+
+/**
+ * TOKEN — one XML-ish construct, so the root span can be found without a full parse.
+ *
+ * Comments, CDATA, processing instructions and the DOCTYPE are matched FIRST so that a
+ * `>` or a stray `</svg>` inside them cannot end the document, and quoted attribute
+ * values keep their `>` and `/` out of the tag structure.
+ */
+const TOKEN =
+  /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[^>[]*(?:\[[\s\S]*?\])?\s*>|<(\/)?([A-Za-z_][\w.-]*)((?:[^>"']|"[^"]*"|'[^']*')*)(\/)?>/g;
+
+/** Root-start-tag injection for a source that forgot its namespace (decision 4). */
+const MISSING_XMLNS = /<svg\b(?![^>]*\bxmlns=)/i;
+
+/**
+ * rootSpan — the [start, end) offsets of the root element in `source`, or null when the
+ * source has no root element.
+ *
+ * A depth-tracking token scan, NOT a `<svg ...>` regex: the prolog is everything before
+ * the root start tag and the epilog everything after its end tag, and finding the end
+ * tag is what makes the split possible. Nested elements with the root's name (an
+ * `<svg>` inside a `<foreignObject>`, or a `<use>` referencing one) are counted, and a
+ * self-closing root leaves end === start + tag length.
+ */
+function rootSpan(source: string): { start: number; end: number } | null {
+  let depth = 0;
+  let name: string | null = null;
+  let start = -1;
+  let end = -1;
+  TOKEN.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = TOKEN.exec(source))) {
+    if (m[2] === undefined) continue; // comment, CDATA, PI or DOCTYPE
+    if (m[1] === undefined && m[4] === undefined) {
+      // A start tag.
+      if (depth === 0) {
+        name = m[2].toLowerCase();
+        start = m.index;
+        depth = 1;
+        continue;
+      }
+      if (m[2].toLowerCase() === name) depth++;
+      continue;
+    }
+    if (depth === 0) continue;
+    // A self-closing tag at depth 1 closes the root immediately; `</name>` closes it
+    // when the depth drops back to zero.
+    if (m[4] !== undefined && depth === 1) {
+      end = TOKEN.lastIndex;
+      break;
+    }
+    if (m[1] !== undefined && m[2] !== undefined && m[2].toLowerCase() === name) {
+      depth--;
+      if (depth === 0) {
+        end = TOKEN.lastIndex;
+        break;
+      }
+    }
+  }
+  return start < 0 || end < 0 ? null : { start, end };
+}
+
+/** The text a jsdom `parsererror` carries, or null when the document parsed cleanly. */
+function parserErrorText(doc: Document): string | null {
+  const all = doc.getElementsByTagNameNS("*", "*");
+  for (let i = 0; i < all.length; i++) {
+    const el = all[i];
+    if (el.localName === "parsererror") {
+      const text = (el.textContent || "").trim();
+      return text ? text.slice(0, 200) : "the SVG could not be parsed";
+    }
+  }
+  return null;
+}
+
+/**
+ * parseSvg — split, normalize and parse.
+ *
+ * Throws `SvgDocError` on markup the XML parser rejects (it does not throw: it hands
+ * back a document whose root is `<parsererror>`, so the check is explicit) and on a
+ * source with no root element.
+ */
+export function parseSvg(source: string): ParsedSvg {
+  const normalized = MISSING_XMLNS.test(source)
+    ? source.replace(/<svg\b/i, `<svg xmlns="${SVG_NS}"`)
+    : source;
+  const span = rootSpan(normalized);
+  if (!span) throw new SvgDocError("the SVG source has no <svg> root element");
+  const body = normalized.slice(span.start, span.end);
+
+  let doc: XMLDocument;
+  try {
+    doc = new DOMParser().parseFromString(body, "image/svg+xml") as XMLDocument;
+  } catch {
+    throw new SvgDocError("the SVG could not be parsed");
+  }
+  const failure = parserErrorText(doc);
+  if (failure) throw new SvgDocError(`the SVG could not be parsed: ${failure}`);
+  if (doc.documentElement.localName !== "svg") {
+    throw new SvgDocError(`expected an <svg> root element, found <${doc.documentElement.localName}>`);
+  }
+  return { doc, prolog: normalized.slice(0, span.start), epilog: normalized.slice(span.end) };
+}
+
+/** serializeSvg — prolog + the serialized root + epilog, so the parser's own damage is undone. */
+export function serializeSvg(p: ParsedSvg): string {
+  const root = new XMLSerializer().serializeToString(p.doc.documentElement);
+  return `${p.prolog}${root}${p.epilog}`;
+}
+
+/** roundTrip — parse and serialize again; the lossless-normal-form operation. */
+export function roundTrip(source: string): string {
+  return serializeSvg(parseSvg(source));
+}
+
+/**
+ * findElement — the element an SvgRef addresses.
+ *
+ * Throws on a malformed ref (a non-integer or negative segment) and on an index that is
+ * out of range, which is what happens when the document changed under a stale ref. The
+ * caller's last good source is the recovery.
+ */
+export function findElement(p: ParsedSvg, ref: SvgRef): Element {
+  const root = p.doc.documentElement;
+  if (ref === "") return root;
+  const parts = ref.split("/");
+  let el: Element = root;
+  for (const part of parts) {
+    if (!/^\d+$/.test(part)) throw new SvgDocError(`malformed element ref ${JSON.stringify(ref)}`);
+    const index = Number(part);
+    if (index >= el.children.length) {
+      throw new SvgDocError(`element ref ${JSON.stringify(ref)} is out of range`);
+    }
+    el = el.children[index];
+  }
+  return el;
+}
+
+/**
+ * refOf — the inverse of findElement, for hit-testing an inline render: the element-child
+ * path from the root to `el`.
+ */
+export function refOf(root: Element, el: Element): SvgRef {
+  const parts: number[] = [];
+  let node: Element | null = el;
+  while (node && node !== root) {
+    const parent: Element | null = node.parentElement;
+    if (!parent) throw new SvgDocError("the element is not a descendant of the given root");
+    parts.unshift(Array.prototype.indexOf.call(parent.children, node));
+    node = parent;
+  }
+  return parts.join("/");
+}
+
+/** fmt — a number as SVG writes it: 4 decimal places, no trailing zeros, no `-0`. */
+function fmt(n: number): string {
+  const rounded = Math.round(n * 1e4) / 1e4;
+  const value = Object.is(rounded, -0) ? 0 : rounded;
+  return String(value);
+}
+
+/** A numeric attribute, 0 when absent or unparseable (decision 8). */
+function num(el: Element, name: string, fallback = 0): number {
+  const raw = el.getAttribute(name);
+  if (raw === null) return fallback;
+  const value = Number.parseFloat(raw);
+  return Number.isFinite(value) ? value : fallback;
+}
+
+/**
+ * localBounds — the element's box in its own user space, from attributes alone.
+ *
+ * jsdom has no `getBBox()` and a browser's depends on the render tree, so geometry comes
+ * from the shape attributes. Returns null for `path` and `g` (their geometry is not
+ * readable without a layout engine) — callers then fall back to the origin.
+ */
+export function localBounds(el: Element): Bounds | null {
+  const tag = el.localName;
+  if (tag === "rect" || tag === "image" || tag === "use" || tag === "foreignObject") {
+    const x = num(el, "x");
+    const y = num(el, "y");
+    return { x, y, width: num(el, "width"), height: num(el, "height") };
+  }
+  if (tag === "circle") {
+    const r = num(el, "r");
+    const cx = num(el, "cx");
+    const cy = num(el, "cy");
+    return { x: cx - r, y: cy - r, width: 2 * r, height: 2 * r };
+  }
+  if (tag === "ellipse") {
+    const rx = num(el, "rx");
+    const ry = num(el, "ry");
+    const cx = num(el, "cx");
+    const cy = num(el, "cy");
+    return { x: cx - rx, y: cy - ry, width: 2 * rx, height: 2 * ry };
+  }
+  if (tag === "line") {
+    const x1 = num(el, "x1");
+    const y1 = num(el, "y1");
+    const x2 = num(el, "x2");
+    const y2 = num(el, "y2");
+    return {
+      x: Math.min(x1, x2),
+      y: Math.min(y1, y2),
+      width: Math.abs(x2 - x1),
+      height: Math.abs(y2 - y1),
+    };
+  }
+  if (tag === "polyline" || tag === "polygon") {
+    const pairs = (el.getAttribute("points") || "").trim().split(/[\s,]+/).map(Number);
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (let i = 0; i + 1 < pairs.length; i += 2) {
+      if (Number.isFinite(pairs[i]) && Number.isFinite(pairs[i + 1])) {
+        xs.push(pairs[i]);
+        ys.push(pairs[i + 1]);
+      }
+    }
+    if (xs.length === 0) return null;
+    const minX = Math.min(...xs);
+    const minY = Math.min(...ys);
+    return {
+      x: minX,
+      y: minY,
+      width: Math.max(...xs) - minX,
+      height: Math.max(...ys) - minY,
+    };
+  }
+  if (tag === "text") return { x: num(el, "x"), y: num(el, "y"), width: 0, height: 0 };
+  return null;
+}
+
+/** The centre of an element's local bounds, or the origin when it has none. */
+function localCenter(el: Element): Point {
+  const box = localBounds(el);
+  if (!box) return { x: 0, y: 0 };
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+/**
+ * setAttr — one validated attribute write, shared by setElementAttrs and
+ * insertShapeElement.
+ *
+ * A prefixed name resolves its namespace (`xlink:` and `xml:` are fixed, anything else
+ * comes from the document's own declarations); `null` removes. Two names are refused:
+ * `on*` handlers and `javascript:` hrefs, because the caller renders this markup in the
+ * live DOM, where `onload=` executes.
+ */
+function setAttr(el: Element, name: string, value: string | null): void {
+  if (typeof name !== "string" || name.trim() === "") {
+    throw new SvgDocError("an attribute name is required");
+  }
+  if (/^on/i.test(name)) {
+    throw new SvgDocError(`refusing to set the event handler attribute ${name}`);
+  }
+  const local = name.slice(name.indexOf(":") + 1);
+  if (value !== null && /href$/i.test(local) && /^\s*javascript:/i.test(value)) {
+    throw new SvgDocError(`refusing the javascript: value for ${name}`);
+  }
+  if (value === null) {
+    el.removeAttribute(name);
+    return;
+  }
+  const colon = name.indexOf(":");
+  if (colon < 0) {
+    el.setAttribute(name, value);
+    return;
+  }
+  const prefix = name.slice(0, colon);
+  const ns =
+    prefix === "xlink" ? XLINK_NS : prefix === "xml" ? XML_NS : el.lookupNamespaceURI(prefix);
+  if (!ns) throw new SvgDocError(`unknown namespace prefix ${prefix} on ${name}`);
+  el.setAttributeNS(ns, name, value);
+}
+
+/**
+ * mutate — parse, resolve `ref`, apply `fn`, serialize.
+ *
+ * Every single-element operation is one line over this, so the parse/serialize split and
+ * the error contract cannot drift between them.
+ */
+function mutate(source: string, ref: SvgRef, fn: (p: ParsedSvg, el: Element) => void): string {
+  const p = parseSvg(source);
+  fn(p, findElement(p, ref));
+  return serializeSvg(p);
+}
+
+/** The label a layer list shows for an element (decision 6). */
+function labelOf(el: Element): string {
+  const id = el.getAttribute("id");
+  const tag = el.localName;
+  const base = id ? `${tag}#${id}` : tag;
+  if (tag !== "text") return base;
+  const content = (el.textContent || "").trim();
+  return content ? `${base}: ${content.slice(0, 24)}` : base;
+}
+
+function isSelectable(el: Element): boolean {
+  return el.namespaceURI === SVG_NS && SELECTABLE_TAGS.has(el.localName);
+}
+
+/**
+ * listSelectableElements — every editable element in document order.
+ *
+ * The walk descends only into CONTAINER_TAGS, so `defs`, `symbol`, `clipPath`,
+ * `mask`, `marker`, `pattern`, the gradients, `filter`, `style`, `script`, `title`,
+ * `desc` and `metadata` are preserved by the round trip but never offered for
+ * selection: they are resources, not scene objects. `text` is a leaf, so its `tspan`s
+ * are not separately selectable.
+ */
+export function listSelectableElements(source: string): SelectableElement[] {
+  const p = parseSvg(source);
+  const root = p.doc.documentElement;
+  const out: SelectableElement[] = [];
+  const walk = (parent: Element, prefix: SvgRef, depth: number): void => {
+    for (let i = 0; i < parent.children.length; i++) {
+      const el = parent.children[i];
+      const ref = prefix ? `${prefix}/${i}` : String(i);
+      if (isSelectable(el)) {
+        out.push({ ref, tag: el.localName, id: el.getAttribute("id"), depth, label: labelOf(el) });
+      }
+      if (el.namespaceURI === SVG_NS && CONTAINER_TAGS.has(el.localName)) walk(el, ref, depth + 1);
+    }
+  };
+  walk(root, "", 0);
+  return out;
+}
+
+/** The parent's element children that the z-order operations may move past. */
+function selectableSiblings(el: Element): Element[] {
+  const parent = el.parentElement;
+  if (!parent) return [];
+  return Array.prototype.filter.call(parent.children, (child: Element) => isSelectable(child));
+}
+
+/** A leading `translate(a[,b])` in a transform list, if any. */
+const LEADING_TRANSLATE = new RegExp(`^\\s*translate\\(\\s*(${NUM})(?:${SEP}(${NUM}))?\\s*\\)`);
+/** A trailing `rotate(a cx cy)`, if any. */
+const TRAILING_ROTATE = new RegExp(`rotate\\(\\s*(${NUM})${SEP}(${NUM})${SEP}(${NUM})\\)\\s*$`);
+
+/** A transform list split on whitespace, keeping each `name(...)` group intact. */
+function transformParts(value: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let current = "";
+  for (const ch of value) {
+    if (ch === "(") depth++;
+    else if (ch === ")") depth--;
+    if (/\s/.test(ch) && depth === 0) {
+      if (current) parts.push(current);
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  if (current) parts.push(current);
+  return parts;
+}
+
+/**
+ * moveElementBy — translate an element by (dx, dy) in its PARENT's user space.
+ *
+ * Prepending, not appending: a pointer drag is measured in the parent space, and
+ * prepending is what makes the drag follow the cursor rather than sliding along an
+ * already-rotated axis. A leading `translate` is folded so a long drag stays one
+ * transform instead of accumulating one `translate` per pointer move, and a translate
+ * back to the origin removes the attribute entirely.
+ */
+export function moveElementBy(source: string, ref: SvgRef, dx: number, dy: number): string {
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) {
+    throw new SvgDocError("moveElementBy needs finite numbers");
+  }
+  return mutate(source, ref, (_p, el) => {
+    const existing = el.getAttribute("transform");
+    const head = existing === null ? null : LEADING_TRANSLATE.exec(existing);
+    let parts: string[];
+    let tx = dx;
+    let ty = dy;
+    if (head) {
+      const ax = Number.parseFloat(head[1]);
+      const ay = head[2] === undefined ? 0 : Number.parseFloat(head[2]);
+      tx = ax + dx;
+      ty = ay + dy;
+      parts = transformParts((existing ?? "").slice(head[0].length));
+    } else {
+      parts = existing === null ? [] : transformParts(existing);
+    }
+    if (tx === 0 && ty === 0 && parts.length === 0) {
+      el.removeAttribute("transform");
+      return;
+    }
+    if (tx !== 0 || ty !== 0 || !head) {
+      parts.unshift(`translate(${fmt(tx)} ${fmt(ty)})`);
+    }
+    el.setAttribute("transform", parts.join(" "));
+  });
+}
+
+/**
+ * rotateElement — rotate an element by `deg` about `origin` in its LOCAL space.
+ *
+ * Appending, because local space is the space the element's own geometry lives in, so
+ * the origin is correct whatever transforms are already applied. A trailing rotate about
+ * the same centre folds into it; a different centre does not.
+ */
+export function rotateElement(source: string, ref: SvgRef, deg: number, origin?: Point): string {
+  if (!Number.isFinite(deg)) throw new SvgDocError("rotateElement needs a finite angle");
+  return mutate(source, ref, (_p, el) => {
+    const centre = origin ?? localCenter(el);
+    const cx = fmt(centre.x);
+    const cy = fmt(centre.y);
+    const existing = el.getAttribute("transform");
+    const tail = existing === null ? null : TRAILING_ROTATE.exec(existing);
+    if (tail && tail[2] === cx && tail[3] === cy) {
+      const total = Number.parseFloat(tail[1]) + deg;
+      el.setAttribute(
+        "transform",
+        `${existing!.slice(0, tail.index)}rotate(${fmt(total)} ${cx} ${cy})`,
+      );
+      return;
+    }
+    const next = existing === null ? `rotate(${fmt(deg)} ${cx} ${cy})` : `${existing} rotate(${fmt(deg)} ${cx} ${cy})`;
+    el.setAttribute("transform", next);
+  });
+}
+
+/**
+ * scaleElement — scale an element about `origin` in its LOCAL space.
+ *
+ * The `translate(c) scale(s) translate(-c)` wrapper is what makes the origin stay put:
+ * a bare `scale(sx sy)` would also multiply the element's position. Not folded — a
+ * chain of scale wrappers composes correctly and folding would need matrix arithmetic.
+ */
+export function scaleElement(
+  source: string,
+  ref: SvgRef,
+  sx: number,
+  sy: number = sx,
+  origin?: Point,
+): string {
+  if (!Number.isFinite(sx) || !Number.isFinite(sy) || sx === 0 || sy === 0) {
+    throw new SvgDocError("scaleElement needs finite, non-zero factors");
+  }
+  return mutate(source, ref, (_p, el) => {
+    const centre = origin ?? localCenter(el);
+    const cx = fmt(centre.x);
+    const cy = fmt(centre.y);
+    const group = `translate(${cx} ${cy}) scale(${fmt(sx)} ${fmt(sy)}) translate(${fmt(-centre.x)} ${fmt(-centre.y)})`;
+    const existing = el.getAttribute("transform");
+    el.setAttribute("transform", existing === null ? group : `${existing} ${group}`);
+  });
+}
+
+/**
+ * setElementAttrs — set or remove attributes on one element.
+ *
+ * `null` removes. Prefixed names resolve their namespace (decision 9), `on*` handlers and
+ * `javascript:` hrefs are refused, and an unresolvable prefix throws rather than writing a
+ * silently unprefixed attribute.
+ */
+export function setElementAttrs(
+  source: string,
+  ref: SvgRef,
+  attrs: Record<string, string | null>,
+): string {
+  return mutate(source, ref, (_p, el) => {
+    for (const [name, value] of Object.entries(attrs)) setAttr(el, name, value);
+  });
+}
+
+/** The attributes a freshly inserted shape carries, before the caller's overrides. */
+function shapeDefaults(kind: ShapeKind): Record<string, string> {
+  switch (kind) {
+    case "rect":
+      return { x: "0", y: "0", width: "10", height: "10", fill: "#000000" };
+    case "ellipse":
+      return { cx: "5", cy: "5", rx: "5", ry: "5", fill: "#000000" };
+    case "line":
+      // A stroke, because a strokeless line is invisible and would look like a failed insert.
+      return { x1: "0", y1: "0", x2: "10", y2: "10", stroke: "#000000" };
+    case "path":
+      return { d: "M0 0 L10 10", fill: "none", stroke: "#000000" };
+    case "text":
+      return { x: "0", y: "10", fill: "#000000" };
+  }
+}
+
+export interface InsertOptions {
+  /** Parent ref: the root (`""`, the default) or a `g`/`a` ref. */
+  parent?: SvgRef;
+  /** Element-child index to insert at; the default appends, which puts the shape on top. */
+  index?: number;
+  /** Text content for `text` shapes. */
+  text?: string;
+}
+
+/**
+ * insertShapeElement — add a shape and report where it landed.
+ *
+ * Returns the new ref because the caller needs it for the next operation (and for the
+ * selection that follows an insert). `createElementNS` is used rather than string
+ * surgery, so the inserted element is a real SVG-namespace element and the rest of the
+ * document is untouched.
+ */
+export function insertShapeElement(
+  source: string,
+  kind: ShapeKind,
+  attrs: Record<string, string> = {},
+  opts: InsertOptions = {},
+): { source: string; ref: SvgRef } {
+  const p = parseSvg(source);
+  const root = p.doc.documentElement;
+  const parentRef = opts.parent ?? "";
+  const parent = findElement(p, parentRef);
+  if (parentRef !== "" && !INSERT_PARENT_TAGS.has(parent.localName)) {
+    throw new SvgDocError(`cannot insert into <${parent.localName}>; use the root or a <g>/<a>`);
+  }
+  const el = p.doc.createElementNS(SVG_NS, kind);
+  const defaults = shapeDefaults(kind);
+  for (const [name, value] of Object.entries({ ...defaults, ...attrs })) setAttr(el, name, value);
+  if (kind === "text") el.textContent = opts.text ?? "Text";
+
+  const index = opts.index;
+  if (index === undefined) {
+    parent.appendChild(el);
+  } else {
+    if (!Number.isInteger(index) || index < 0 || index > parent.children.length) {
+      throw new SvgDocError(`insert index ${index} is out of range`);
+    }
+    const reference = parent.children[index] ?? null;
+    parent.insertBefore(el, reference);
+  }
+  return { source: serializeSvg(p), ref: refOf(root, el) };
+}
+
+/**
+ * deleteElement — remove an element.
+ *
+ * A whitespace-only text node before it goes too, so repeated deletes do not leave the
+ * source full of blank lines. The root cannot be deleted; there is no document without one.
+ */
+export function deleteElement(source: string, ref: SvgRef): string {
+  if (ref === "") throw new SvgDocError("the <svg> root cannot be deleted");
+  return mutate(source, ref, (_p, el) => {
+    const parent = el.parentElement;
+    if (!parent) throw new SvgDocError("the element has no parent to delete it from");
+    const previous = el.previousSibling;
+    parent.removeChild(el);
+    if (previous && previous.nodeType === 3 && (previous.nodeValue || "").trim() === "") {
+      parent.removeChild(previous);
+    }
+  });
+}
+
+/**
+ * reorderElement — change z-order among SELECTABLE siblings only.
+ *
+ * Interleaved text, comments and non-selectable elements such as `<defs>` are never moved
+ * past: `<defs>` is not paint order, and dragging a shape in front of it would put the
+ * shape where a resource belongs. `front`/`back` therefore mean front/back of the layer
+ * list, and an element already at its limit returns the source unchanged.
+ */
+export function reorderElement(
+  source: string,
+  ref: SvgRef,
+  op: ZOrderOp,
+): { source: string; ref: SvgRef } {
+  const p = parseSvg(source);
+  const root = p.doc.documentElement;
+  const el = findElement(p, ref);
+  const siblings = selectableSiblings(el);
+  const position = siblings.indexOf(el);
+  if (position < 0) throw new SvgDocError("the element is not selectable");
+
+  let target: Element | null;
+  switch (op) {
+    case "forward":
+      target = position < siblings.length - 1 ? siblings[position + 1] : null;
+      break;
+    case "backward":
+      target = position > 0 ? siblings[position - 1] : null;
+      break;
+    case "front":
+      target = position < siblings.length - 1 ? siblings[siblings.length - 1] : null;
+      break;
+    case "back":
+      target = position > 0 ? siblings[0] : null;
+      break;
+  }
+  if (!target) return { source, ref };
+
+  // insertBefore(target, target.nextSibling) lands the element AFTER target; for
+  // `backward`/`back` it lands it immediately BEFORE target.
+  const anchor = op === "forward" || op === "front" ? target.nextSibling : target;
+  el.parentElement!.insertBefore(el, anchor);
+  return { source: serializeSvg(p), ref: refOf(root, el) };
+}
+
+// ---------------------------------------------------------------------------
+// Undo/redo (decision 13): thin wrappers over the generic History<T>, so there is one
+// stack implementation in the codebase. The drag discipline from history.ts applies: a
+// pointer drag commits ONCE, on pointer-up.
+// ---------------------------------------------------------------------------
+
+export type SvgHistory = History<string>;
+
+export const createSvgHistory = (source: string): SvgHistory => createHistory(source);
+export const commitSvg = (h: SvgHistory, next: string): SvgHistory => push(h, next);
+export const undoSvg = (h: SvgHistory): SvgHistory => undo(h);
+export const redoSvg = (h: SvgHistory): SvgHistory => redo(h);
+export const canUndoSvg = (h: SvgHistory): boolean => canUndo(h);
+export const canRedoSvg = (h: SvgHistory): boolean => canRedo(h);
