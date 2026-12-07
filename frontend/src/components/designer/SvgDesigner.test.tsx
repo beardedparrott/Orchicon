@@ -60,9 +60,8 @@ function Harness({ initial }: { initial: string }) {
 
 const FIXTURE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect id="a" x="10" y="10" width="20" height="20" fill="#ff0000"/><ellipse id="b" cx="70" cy="70" rx="10" ry="5"/></svg>`;
 
-/** Refs in the fixture: #a is the root's first child, #b its second. */
+/** Ref in the fixture: #a is the root's first child, so it addresses "0". */
 const RECT = "0";
-const ELLIPSE = "1";
 
 beforeAll(() => {
   (window as unknown as { PointerEvent: unknown }).PointerEvent = PointerEventPolyfill;
