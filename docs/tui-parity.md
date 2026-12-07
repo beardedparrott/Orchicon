@@ -446,6 +446,38 @@ instance.
 **Do not re-file the web app's absence as a parity gap.** It is the one row in this document where
 the GUI will never catch up, and the reason is a browser's capabilities, not unbuilt work.
 
+## Designer document surfaces are desktop-only (deliberate difference)
+
+The Designer tab (`frontend/src/components/designer/`) EDITS documents — SVG/HTML source, pixel
+documents, Markdown, and tabular files. It lives in the web SPA, and `cmd/orchicon-desktop` wraps
+that same SPA, so both inherit it unchanged. **The TUI has no Designer and deliberately does not
+get one**; what it keeps instead is a read-only preview.
+
+| Asset | Desktop / web Designer | TUI |
+|---|---|---|
+| `.md`, `.mdx` | `MarkdownDesigner` — source + live rendered preview, saves back as UTF-8 | **read-only text/syntax preview** (the File view) |
+| `.csv`, `.tsv` | `TableDesigner` — editable grid, saves csv/tsv text | **read-only text/syntax preview** |
+| `.xlsx` | `TableDesigner` — workbook grid, saves workbook **bytes** | no preview — binary; the File pane says so |
+| `.svg`, `.html` | source editor + live preview | read-only source preview |
+| `.png`/`.gif`/`.webp`/`.aseprite` | pixel editor | not rendered |
+
+So for these formats the parity note is: **the TUI keeps a text/syntax preview, read-only.** Nothing
+is lost in the sense that matters for the files: a Designer edit is written back into `project_dir`
+through `WriteProjectFile`, so the TUI shows the operator's saved file on its next read. What the
+TUI cannot do is make the edit in the first place.
+
+**WHY NOT.** A spreadsheet grid and a Markdown surface need cursor state, selection, undo history
+and a live re-render loop. A terminal has a viewport and a keymap, not a grid. The honest answer for
+a terminal is the preview it already has — a half-wired editor would be worse, which is the same
+call recorded for Manage Server and slash commands above.
+
+The **open-on-request** rule keeps the two clients consistent rather than diverging: the Designer
+never auto-opens on a `.md` or a `.csv` (see `AUTO_OPEN_KINDS` in `lib/designer/assetKind.ts`), so
+a terminal that shows text for those is not showing a *lesser* view of a surface the desktop would
+have popped up. The operator asks for the Designer explicitly, with the Files rail's
+**Open in Designer** button (`isDesignerPath`) — and that button is the only way in for `.xlsx`,
+whose bytes the File pane cannot render at all.
+
 ## Recomputed child work items
 
 Every `missing` row above is a child work item under the **Terminal UI & File Diff Views** epic.

@@ -142,3 +142,57 @@ describe("saveDraft / loadDraft / clearDraft", () => {
     expect(() => clearDraft("p1", "a.svg")).not.toThrow();
   });
 });
+describe("table drafts — the workbook working copy", () => {
+  const sheets = [
+    { name: "Sheet1", rows: [["name", "qty"], ["widget", "42"]] },
+    { name: "Notes", rows: [["a"], ["b"]] },
+  ];
+
+  it("round-trips the sheet model exactly", () => {
+    expect(saveDraft("p1", "art/book.xlsx", { kind: "table", sheets })).toBe("ok");
+    const d = loadDraft("p1", "art/book.xlsx");
+    expect(d).not.toBeNull();
+    expect(d!.kind).toBe("table");
+    // The SHEET model survives — not base64 bytes, so a reload re-encodes rather than
+    // storing the whole zip twice.
+    expect(JSON.parse(JSON.stringify(d))).toEqual({ ...d, kind: "table" });
+    if (d!.kind === "table") {
+      expect(d!.sheets).toEqual(sheets);
+    }
+  });
+
+  it("survives the JSON round trip a real store makes", () => {
+    saveDraft("p1", "a.xlsx", { kind: "table", sheets });
+    const wire = localStorage.getItem(draftKey("p1", "a.xlsx"));
+    expect(wire).not.toBeNull();
+    const parsed = JSON.parse(wire!) as { kind: string; sheets: typeof sheets };
+    expect(parsed.kind).toBe("table");
+    expect(parsed.sheets).toEqual(sheets);
+  });
+
+  it("removes a table draft whose sheets are missing — a blank grid would replace the file", () => {
+    localStorage.setItem(
+      draftKey("p1", "bad.xlsx"),
+      JSON.stringify({ v: 1, kind: "table", savedAt: 1 }),
+    );
+    expect(loadDraft("p1", "bad.xlsx")).toBeNull();
+    expect(localStorage.getItem(draftKey("p1", "bad.xlsx"))).toBeNull();
+  });
+
+  it("removes a draft written by a version with a kind this one cannot read", () => {
+    // A FUTURE kind (a video surface, say) must not sit in storage with a badge that can
+    // never be right — the unknown-kind guard drops it instead.
+    localStorage.setItem(
+      draftKey("p1", "future.mp4"),
+      JSON.stringify({ v: 1, kind: "video", savedAt: 1 }),
+    );
+    expect(loadDraft("p1", "future.mp4")).toBeNull();
+    expect(localStorage.getItem(draftKey("p1", "future.mp4"))).toBeNull();
+  });
+
+  it("clearDraft drops a table draft", () => {
+    saveDraft("p1", "gone.xlsx", { kind: "table", sheets });
+    clearDraft("p1", "gone.xlsx");
+    expect(loadDraft("p1", "gone.xlsx")).toBeNull();
+  });
+});
