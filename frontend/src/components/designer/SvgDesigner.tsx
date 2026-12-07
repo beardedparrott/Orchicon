@@ -20,7 +20,7 @@
 // DESKTOP ONLY. There is no graphical SVG canvas in the TUI, so this component has no
 // terminal counterpart; `internal/tui` is deliberately untouched.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   SvgDocError,
@@ -66,6 +66,9 @@ import {
 } from "@/lib/designer/svgCanvas";
 import { cn } from "@/lib/utils";
 
+import { FindInFileBar } from "../files/FindInFileBar";
+import { findTextMatches, textareaScrollTopFor } from "../files/findInFile";
+import { useFindInFile } from "../files/useFindInFile";
 import { SvgInspector } from "./SvgInspector";
 import { SvgLayers, type LayerEditBuild } from "./SvgLayers";
 
@@ -213,6 +216,30 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   // The last source that parsed, so a half-typed tag does not blank the canvas.
   const lastGoodRef = useRef("");
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // In-file search (AC3): match on the raw source, then select + scroll to the
+  // active match in the source textarea. The bar's input stops key propagation, so
+  // typing tool shortcuts (v/r/…) in the find box never reaches onKeyDown.
+  const search = useCallback((q: string, cs: boolean) => findTextMatches(source, q, cs), [source]);
+  const find = useFindInFile(search);
+
+  useEffect(() => {
+    // Matches only make sense in the source pane: if only the preview is showing,
+    // open the split so the textarea (and its selection) is visible.
+    if (find.open && layout === "preview") setLayout("split");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [find.open]);
+
+  useEffect(() => {
+    if (!find.open) return;
+    const m = find.activeMatch;
+    const node = textareaRef.current;
+    if (!m || !node) return;
+    node.setSelectionRange(m.start, m.end);
+    const lineHeight = parseFloat(window.getComputedStyle(node).lineHeight) || 16;
+    node.scrollTop = textareaScrollTopFor(source, m.start, lineHeight, node.clientHeight);
+  }, [find.open, find.active, find.matches, find.activeMatch, source]);
   // The mirror `commitText` reads. Enter commits and then the input unmounts, whose blur
   // would commit a SECOND time from the closure captured before the state cleared.
   const editingRef = useRef<{ ref: SvgRef; value: string } | null>(null);
@@ -517,6 +544,9 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
    * character, not the selected shape, and the browser's own undo must keep its own stack.
    */
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+    // Ctrl/Cmd+F FIRST (D13), before the text-field bail-out: it must work from
+    // inside the source textarea, where the find bar's own input lives.
+    if (find.onPaneKeyDown(e)) return;
     const el = e.target as HTMLElement | null;
     if (el) {
       const tag = el.tagName;
@@ -819,6 +849,8 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
           </button>
         </div>
 
+        <FindInFileBar find={find} onClose={() => textareaRef.current?.focus()} />
+
         <div className="ml-auto flex items-center gap-1" role="group" aria-label="Layout">
           {(["code", "split", "preview"] as const).map((l) => (
             <button
@@ -866,6 +898,7 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
             )}
           >
             <textarea
+              ref={textareaRef}
               value={source}
               onChange={(e) => applyEdit(e.target.value)}
               spellCheck={false}

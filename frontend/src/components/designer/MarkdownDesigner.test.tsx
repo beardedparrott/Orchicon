@@ -234,3 +234,66 @@ describe("MarkdownDesigner", () => {
     ).toContain("Empty Markdown file");
   });
 });
+
+// ---- in-file search (AC3) ---------------------------------------------------
+
+const FIND_SOURCE = "# Title\n\nfoo bar foo\n\nfoo end\n";
+// Offsets of the three "foo" occurrences: 9, 17, 22.
+
+describe("MarkdownDesigner — in-file search (AC3)", () => {
+  it("Ctrl+F on the pane opens the bar; typing counts matches", () => {
+    render(<Harness initial={FIND_SOURCE} onChange={vi.fn()} />);
+    fireEvent.keyDown(screen.getByTestId("markdown-designer"), { key: "f", ctrlKey: true });
+    expect(screen.getByTestId("find-in-file-bar")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("find-in-file-input"), { target: { value: "foo" } });
+    expect(screen.getByTestId("find-in-file-count").textContent).toBe("1 / 3");
+  });
+
+  it("Enter selects the next match in the textarea; Shift+Enter wraps backward", () => {
+    render(<Harness initial={FIND_SOURCE} onChange={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("find-in-file-open"));
+    fireEvent.change(screen.getByTestId("find-in-file-input"), { target: { value: "foo" } });
+    const ta = sourceTextarea();
+    // First match (index 0) is active on query landing: "foo" at [9,12).
+    expect(ta.selectionStart).toBe(9);
+    expect(ta.selectionEnd).toBe(12);
+    const input = screen.getByTestId("find-in-file-input");
+    // Next -> second match at [17,20), then the third at [22,25).
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(ta.selectionStart).toBe(17);
+    expect(ta.selectionEnd).toBe(20);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(ta.selectionStart).toBe(22);
+    expect(ta.selectionEnd).toBe(25);
+    // Wrap forward: Next from the LAST lands on the FIRST.
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(ta.selectionStart).toBe(9);
+    expect(ta.selectionEnd).toBe(12);
+    // Wrap backward: Shift+Enter from the FIRST lands on the LAST.
+    fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+    expect(ta.selectionStart).toBe(22);
+    // Backward one step at a time: last -> middle -> first.
+    fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+    expect(ta.selectionStart).toBe(17);
+    fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+    expect(ta.selectionStart).toBe(9);
+  });
+
+  it("opening find from the preview layout switches to split (textarea visible)", () => {
+    render(<Harness initial={FIND_SOURCE} onChange={vi.fn()} />);
+    // Switch to preview-only first.
+    fireEvent.click(layoutButton(screen.getByTestId("markdown-designer"), "preview"));
+    expect(screen.queryByTestId("designer-markdown-source")).toBeNull();
+    fireEvent.click(screen.getByTestId("find-in-file-open"));
+    // The pane flipped to split, so the textarea (and its selection) exists.
+    expect(sourceTextarea()).toBeTruthy();
+  });
+
+  it("Esc closes the bar and the Find button returns", () => {
+    render(<Harness initial={FIND_SOURCE} onChange={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("find-in-file-open"));
+    fireEvent.keyDown(screen.getByTestId("find-in-file-input"), { key: "Escape" });
+    expect(screen.queryByTestId("find-in-file-bar")).toBeNull();
+    expect(screen.getByTestId("find-in-file-open")).toBeTruthy();
+  });
+});

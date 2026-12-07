@@ -132,7 +132,7 @@ describe("extractTurnDesignerCandidate", () => {
 });
 
 describe("extractTurnDesignerCandidate — written markdown: project path vs artifact (AC2)", () => {
-  const PROJ = "/home/p/proj";
+  const PROJ = "/home/ops/proj";
 
   it("returns a project-relative written .md as a PROJECT path", () => {
     const res = extractTurnDesignerCandidate(
@@ -326,7 +326,7 @@ describe("useDesignerAutoOpen — a written artifact .md becomes a URL asset (AC
     // The scan runs on the in-flight → idle edge, so render in-flight first, then finish.
     const { result, rerender } = renderHook(
       ({ inFlight }: { inFlight: boolean }) =>
-        useDesignerAutoOpen(MESSAGES, inFlight, "proj1", "/home/p/proj", "C1"),
+        useDesignerAutoOpen(MESSAGES, inFlight, "proj1", "/home/ops/proj", "C1"),
       { initialProps: { inFlight: true } },
     );
     rerender({ inFlight: false });
@@ -342,7 +342,7 @@ describe("useDesignerAutoOpen — a written artifact .md becomes a URL asset (AC
   it("stays closed for an artifact when there is no conversation id to serve it through", async () => {
     const { result, rerender } = renderHook(
       ({ inFlight }: { inFlight: boolean }) =>
-        useDesignerAutoOpen(MESSAGES, inFlight, "proj1", "/home/p/proj"),
+        useDesignerAutoOpen(MESSAGES, inFlight, "proj1", "/home/ops/proj"),
       { initialProps: { inFlight: true } },
     );
     rerender({ inFlight: false });

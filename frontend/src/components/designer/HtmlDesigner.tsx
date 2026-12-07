@@ -11,9 +11,13 @@
 // so typing does not re-create the iframe on every keystroke (which would restart
 // any script and lose scroll/state mid-word).
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "@/lib/utils";
+
+import { FindInFileBar } from "../files/FindInFileBar";
+import { findTextMatches, textareaScrollTopFor } from "../files/findInFile";
+import { useFindInFile } from "../files/useFindInFile";
 
 export type HtmlViewport = "desktop" | "tablet" | "mobile";
 export type HtmlLayout = "code" | "split" | "preview";
@@ -66,6 +70,29 @@ export function HtmlDesigner({ source, onChange, onPreviewSource, className }: H
   const [layout, setLayout] = useState<HtmlLayout>("split");
   const [paneSize, setPaneSize] = useState({ width: 0, height: 0 });
   const paneRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // In-file search (AC3): match on the raw source, then select + scroll to the
+  // active match in the textarea (same contract as MarkdownDesigner).
+  const search = useCallback((q: string, cs: boolean) => findTextMatches(source, q, cs), [source]);
+  const find = useFindInFile(search);
+
+  useEffect(() => {
+    // Matches only make sense in the source pane: if only the preview is showing,
+    // open the split so the textarea (and its selection) is visible.
+    if (find.open && layout === "preview") setLayout("split");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [find.open]);
+
+  useEffect(() => {
+    if (!find.open) return;
+    const m = find.activeMatch;
+    const node = textareaRef.current;
+    if (!m || !node) return;
+    node.setSelectionRange(m.start, m.end);
+    const lineHeight = parseFloat(window.getComputedStyle(node).lineHeight) || 16;
+    node.scrollTop = textareaScrollTopFor(source, m.start, lineHeight, node.clientHeight);
+  }, [find.open, find.active, find.matches, find.activeMatch, source]);
 
   const debounced = useDebounced(source, PREVIEW_DEBOUNCE_MS);
 
@@ -92,7 +119,13 @@ export function HtmlDesigner({ source, onChange, onPreviewSource, className }: H
   const scale = useMemo(() => previewScale(paneSize.width, target), [paneSize.width, target]);
 
   return (
-    <div data-testid="html-designer" className={cn("flex h-full min-h-0 flex-col", className)}>
+    <div
+      data-testid="html-designer"
+      className={cn("flex h-full min-h-0 flex-col", className)}
+      onKeyDown={(e) => {
+        find.onPaneKeyDown(e);
+      }}
+    >
       <div className="flex shrink-0 items-center gap-1 border-b border-border/60 px-2 py-1">
         <div className="flex items-center gap-1" role="group" aria-label="Viewport preset">
           {(["desktop", "tablet", "mobile"] as const).map((v) => (
@@ -114,6 +147,7 @@ export function HtmlDesigner({ source, onChange, onPreviewSource, className }: H
             </button>
           ))}
         </div>
+        <FindInFileBar find={find} onClose={() => textareaRef.current?.focus()} />
         <div className="ml-auto flex items-center gap-1" role="group" aria-label="Layout">
           {(["code", "split", "preview"] as const).map((l) => (
             <button
@@ -139,6 +173,7 @@ export function HtmlDesigner({ source, onChange, onPreviewSource, className }: H
         {layout !== "preview" && (
           <div className={cn("flex min-h-0 min-w-0 flex-col", layout === "split" ? "w-1/2 border-r border-border/60" : "w-full")}>
             <textarea
+              ref={textareaRef}
               value={source}
               onChange={(e) => onChange(e.target.value)}
               spellCheck={false}

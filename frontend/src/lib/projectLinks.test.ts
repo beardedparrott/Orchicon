@@ -148,7 +148,7 @@ describe("linkTarget / isInlineImagePath", () => {
 });
 
 describe("resolveArtifactLink — conversation artifact markdown links (AC2)", () => {
-  const PROJ = "/home/p/proj";
+  const PROJ = "/home/ops/proj";
 
   it("resolves an absolute markdown path OUTSIDE the project to itself", () => {
     expect(resolveArtifactLink("/tmp/orchicon-ask/C1/plan.md", PROJ)).toBe(
