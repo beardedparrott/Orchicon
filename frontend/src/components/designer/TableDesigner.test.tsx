@@ -17,6 +17,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
+import { readFileSync, readdirSync } from "node:fs";
+import { relative, resolve, sep } from "node:path";
 
 import { TableDesigner, tableFormatForPath } from "./TableDesigner";
 import { readXlsx, writeXlsx, type TableFormat } from "@/lib/designer/xlsx";
@@ -317,5 +319,161 @@ describe("TSV", () => {
     fireEvent.change(input, { target: { value: "Smith, Ada" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onChange).toHaveBeenLastCalledWith("first\tlast\nAda\tSmith, Ada\n");
+  });
+});
+describe("multi-sheet .xlsx", SLOW, () => {
+  /** A real two-sheet workbook, built with the library the surface itself uses. */
+  async function workbook(): Promise<Uint8Array> {
+    return writeXlsx([
+      { name: "People", rows: [["name", "score"], ["Ada", "30"], ["Zoe", "9"]] },
+      { name: "Cities", rows: [["city"], ["London"], ["New York"]] },
+    ]);
+  }
+
+  it("renders one tab per worksheet and shows the active sheet's cells", async () => {
+    render(<Harness format="xlsx" bytes={await workbook()} />);
+    // The workbook is read from bytes asynchronously, so the first paint is the
+    // loading state; every assertion waits for the grid.
+    await screen.findByTestId("table-cell-1-0");
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.map((t) => t.textContent)).toEqual(["People", "Cities"]);
+    expect(tabs[0]!.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByTestId("table-cell-1-0").textContent).toBe("Ada");
+    // The surface says what it will not keep, rather than letting the user find out.
+    expect(screen.getByTestId("table-xlsx-notice").textContent).toMatch(/Values only/);
+  });
+
+  it("switches sheets on a tab click, showing that sheet's own grid", async () => {
+    render(<Harness format="xlsx" bytes={await workbook()} />);
+    await screen.findByRole("tab", { name: "Cities" });
+    fireEvent.click(screen.getByRole("tab", { name: "Cities" }));
+    expect(screen.getByRole("tab", { name: "Cities" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByTestId("table-cell-0-0").textContent).toBe("city");
+    expect(screen.getByTestId("table-cell-1-0").textContent).toBe("London");
+    expect(screen.queryByTestId("table-cell-1-0")!.textContent).not.toBe("Ada");
+    expect(screen.getByTestId("table-row-count").textContent).toBe("2 rows");
+  });
+
+  it("edits the active sheet and reports every sheet out", async () => {
+    const onSheetsChange = vi.fn();
+    render(
+      <TableDesigner
+        format="xlsx"
+        bytes={await workbook()}
+        onSheetsChange={onSheetsChange}
+      />,
+    );
+    await screen.findByTestId("table-cell-2-1");
+    fireEvent.doubleClick(screen.getByTestId("table-cell-2-1"));
+    const input = screen.getByTestId("table-cell-input");
+    fireEvent.change(input, { target: { value: "12" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(onSheetsChange).toHaveBeenCalledTimes(1);
+    const sheets = onSheetsChange.mock.calls[0]![0] as TableSheet[];
+    expect(sheets.map((s) => s.name)).toEqual(["People", "Cities"]);
+    expect(sheets[0]!.rows[2]).toEqual(["Zoe", "12"]);
+    // The untouched sheet is passed through unchanged.
+    expect(sheets[1]!.rows).toEqual([["city"], ["London"], ["New York"]]);
+  });
+
+  it("exports workbook bytes that read back as the edited workbook", async () => {
+    const onExport = vi.fn();
+    render(
+      <TableDesigner
+        format="xlsx"
+        bytes={await workbook()}
+        onExport={onExport}
+      />,
+    );
+    await screen.findByTestId("table-export");
+    fireEvent.click(screen.getByTestId("table-export"));
+    // The button is async, so let the microtasks (exceljs writeBuffer) drain.
+    await vi.waitFor(() => expect(onExport).toHaveBeenCalledTimes(1));
+
+    const [bytes, format] = onExport.mock.calls[0]!;
+    expect(format).toBe("xlsx");
+    const back = await readXlsx(bytes as Uint8Array);
+    expect(back.map((s) => s.name)).toEqual(["People", "Cities"]);
+    // Row 0 is the header, row 1 Ada's record: both sheets came out whole.
+    expect(back[0]!.rows[0]).toEqual(["name", "score"]);
+    expect(back[0]!.rows[1]).toEqual(["Ada", "30"]);
+    expect(back[1]!.rows).toEqual([["city"], ["London"], ["New York"]]);
+  });
+
+  it("surfaces a message a user can act on for bytes that are not a workbook", async () => {
+    render(
+      <Harness
+        format="xlsx"
+        bytes={new TextEncoder().encode("name,score\nAda,30\n")}
+      />,
+    );
+    // The read is async, so the error lands a tick after the first paint.
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/not a readable \.xlsx workbook/);
+  });
+});
+
+describe("csv export", () => {
+  it("encodes the current grid as csv bytes the caller can save", async () => {
+    const onExport = vi.fn();
+    render(
+      <Harness format="csv" initial={PEOPLE} onExport={onExport} />,
+    );
+    fireEvent.click(screen.getByTestId("table-export"));
+    await vi.waitFor(() => expect(onExport).toHaveBeenCalledTimes(1));
+
+    const [bytes, format] = onExport.mock.calls[0]!;
+    expect(format).toBe("csv");
+    // The file's own LF endings are what comes back out, not a forced CRLF.
+    expect(new TextDecoder().decode(bytes as Uint8Array)).toBe(PEOPLE);
+  });
+});
+
+describe("the .xlsx dependency stays out of the main bundle", () => {
+  // WHY A SOURCE-LEVEL GUARD AND NOT A BUNDLER ASSERTION. The rule "exceljs is
+  // reached only through a dynamic import in lib/designer/xlsx.ts" is what keeps a
+  // ~900 kB library out of the first-paint bundle. A dist-size check can only fail at
+  // build time and on an artifact a unit test cannot read; this one runs in `npm test`
+  // and names the offending file, so the regression is caught before a build.
+  //
+  // It walks `src/` looking for any import of exceljs and requires exactly one, in
+  // the bridge, in the `await import(...)` form. `import type` is allowed anywhere:
+  // the compiler erases types, so it costs nothing at runtime.
+  it("has exactly one dynamic import of exceljs, in lib/designer/xlsx.ts", () => {
+    const srcDir = resolve(process.cwd(), "src");
+    const walk = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+        const full = resolve(dir, entry.name);
+        if (entry.isDirectory()) return walk(full);
+        return /\.(ts|tsx)$/.test(entry.name) ? [full] : [];
+      });
+
+    const offenders: string[] = [];
+    let dynamicImports = 0;
+    for (const file of walk(srcDir)) {
+      const isBridge = file.endsWith(`${sep}designer${sep}xlsx.ts`);
+      for (const raw of readFileSync(file, "utf8").split("\n")) {
+        // Strip comments first: this test file and the bridge both EXPLAIN the rule
+        // in prose that quotes `import("exceljs")`, and scanning prose would make the
+        // guard fail on its own documentation.
+        const line = raw.replace(/\/\/.*$/, "");
+        if (line.trim() === "" || /^\s*[*/]/.test(raw)) continue;
+        if (!/["']exceljs["']/.test(line)) continue;
+        // DYNAMIC call syntax `import("exceljs")` — the only form Vite splits into
+        // its own chunk. A static `import ... from "exceljs"` never matches here and
+        // lands in `offenders`, whichever file it is in.
+        if (isBridge && /\bimport\(\s*["']exceljs["']\s*\)/.test(line)) {
+          dynamicImports += 1;
+          continue;
+        }
+        // `import type` is erased by the compiler and costs nothing at runtime, so it
+        // is allowed anywhere — the bridge uses it to type the namespace.
+        if (/import\s+type\b/.test(line)) continue;
+        offenders.push(`${relative(process.cwd(), file)}: ${line.trim()}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+    expect(dynamicImports).toBe(1);
   });
 });
