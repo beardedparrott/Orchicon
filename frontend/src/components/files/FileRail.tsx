@@ -47,7 +47,7 @@ import { FolderTree, Palette, PanelRight, X } from "lucide-react";
 import { useListProjectDir, useReadProjectFile } from "@/api/projectFiles";
 import { useRailResize } from "@/lib/diff/useRailResize";
 import { RAIL_DEFAULT_WIDTH } from "@/lib/diff/railResize";
-import { isAutoOpenPath, isDesignerPath } from "@/lib/designer/assetKind";
+import { isDesignerPath } from "@/lib/designer/assetKind";
 import { cn } from "@/lib/utils";
 
 import { FileContent } from "./FileContent";
