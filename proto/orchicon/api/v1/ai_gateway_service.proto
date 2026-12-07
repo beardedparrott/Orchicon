@@ -292,6 +292,16 @@ message SpeedSummary {
   optional double avg_duration_ms = 10;
   optional double avg_decode_tps = 11;
   optional double avg_prefill_tps = 12;
+  // avg_ttft_ms is the mean time to first token, with its own count.
+  //
+  // WHY IT IS A SEPARATE FIGURE AND NOT PART OF THE PREFILL RATE. Every adapter kind can observe a
+  // first token (internal/adapter/timing.go: TTFT is true for opencode, orchicon, claude AND
+  // antigravity), but only the two per-request kinds can turn it into a prefill RATE — claude and
+  // agy deliberately cannot. Without this field those kinds carry a measured first-token latency
+  // that no surface could show, so their summary degraded to a bare completion time (`avg 10s ·
+  // n=4`) and the one latency figure they DID have was thrown away.
+  int32 ttft_samples = 13;
+  optional double avg_ttft_ms = 14;
 }
 
 message GetSpeedSummaryResponse {

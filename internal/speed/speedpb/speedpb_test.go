@@ -54,6 +54,15 @@ func TestFoldMeasuredRows(t *testing.T) {
 	if got.AvgDurationMs == nil || *got.AvgDurationMs != 3000 {
 		t.Errorf("AvgDurationMs = %v, want 3000", got.AvgDurationMs)
 	}
+	// TTFT is averaged for EVERY kind, so it is present here even though this adapter can produce
+	// rates: (500+1500)/2. Fold returns the wire type, so asserting these pins the speed.Summary ->
+	// apiv1.SpeedSummary mapping for both new fields in one step.
+	if got.TtftSamples != 2 {
+		t.Errorf("TtftSamples = %d, want 2", got.TtftSamples)
+	}
+	if got.AvgTtftMs == nil || *got.AvgTtftMs != 1000 {
+		t.Errorf("AvgTtftMs = %v, want 1000", got.AvgTtftMs)
+	}
 	// The uniform key survives the fold, so a client can name the scope it folded.
 	if got.AdapterKind != "opencode" || got.Provider != "anthropic" || got.Model != "m1" {
 		t.Errorf("uniform key lost: %+v", got)
@@ -71,11 +80,13 @@ func TestFoldUnmeasuredRowsStillReport(t *testing.T) {
 	if got == nil {
 		t.Fatal("Fold returned nil for rows with no timings; want a present-but-unmeasured summary")
 	}
-	if got.AvgDurationMs != nil || got.AvgDecodeTps != nil || got.AvgPrefillTps != nil {
+	if got.AvgTtftMs != nil || got.AvgDurationMs != nil || got.AvgDecodeTps != nil || got.AvgPrefillTps != nil {
 		t.Errorf("averages must be unset, never 0: %v %v %v", got.AvgDurationMs, got.AvgDecodeTps, got.AvgPrefillTps)
 	}
-	if got.Samples != 0 || got.DurationSamples != 0 || got.DecodeSamples != 0 || got.PrefillSamples != 0 {
-		t.Errorf("counts = %d/%d/%d/%d, want all 0", got.Samples, got.DurationSamples, got.DecodeSamples, got.PrefillSamples)
+	if got.Samples != 0 || got.DurationSamples != 0 || got.TtftSamples != 0 ||
+		got.DecodeSamples != 0 || got.PrefillSamples != 0 {
+		t.Errorf("counts = %d/%d/%d/%d/%d, want all 0", got.Samples, got.DurationSamples,
+			got.TtftSamples, got.DecodeSamples, got.PrefillSamples)
 	}
 }
 

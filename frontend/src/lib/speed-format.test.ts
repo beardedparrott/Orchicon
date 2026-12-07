@@ -23,14 +23,16 @@ import type { SpeedSummary } from "../api/gen/orchicon/api/v1/ai_gateway_service
 type VecSummary = {
   samples: number;
   durationSamples?: number;
+  ttftSamples?: number;
   decodeSamples?: number;
   prefillSamples?: number;
   avgDurationMs?: number;
+  avgTtftMs?: number;
   avgDecodeTps?: number;
   avgPrefillTps?: number;
 };
 /** The per-figure cell rendering of a summary — what a table column or detail pane prints. */
-type VecCells = { decode: string; prefill: string; duration: string };
+type VecCells = { decode: string; prefill: string; duration: string; ttft: string };
 type Vec = { name: string; summary: VecSummary | null; want: string; thin: boolean; cells: VecCells };
 
 // The Go testdata directory sits outside frontend/, so the path is relative to this module.
@@ -63,6 +65,7 @@ describe("the per-figure cells match the shared vectors", () => {
     decode: fmtRate(s?.avgDecodeTps),
     prefill: fmtRate(s?.avgPrefillTps),
     duration: fmtAvgDuration(s?.avgDurationMs),
+    ttft: fmtAvgDuration(s?.avgTtftMs),
   });
 
   for (const v of vectors) {

@@ -25,9 +25,11 @@ import (
 type vecSummary struct {
 	Samples         int32    `json:"samples"`
 	DurationSamples int32    `json:"durationSamples"`
+	TtftSamples     int32    `json:"ttftSamples"`
 	DecodeSamples   int32    `json:"decodeSamples"`
 	PrefillSamples  int32    `json:"prefillSamples"`
 	AvgDurationMs   *float64 `json:"avgDurationMs"`
+	AvgTtftMs       *float64 `json:"avgTtftMs"`
 	AvgDecodeTps    *float64 `json:"avgDecodeTps"`
 	AvgPrefillTps   *float64 `json:"avgPrefillTps"`
 }
@@ -46,6 +48,7 @@ type vecCells struct {
 	Decode   string `json:"decode"`
 	Prefill  string `json:"prefill"`
 	Duration string `json:"duration"`
+	Ttft     string `json:"ttft"`
 }
 
 // build turns a raw vector into the message the formatter consumes (nil for the "no summary" vector).
@@ -55,9 +58,10 @@ func (v vec) build() *apiv1.SpeedSummary {
 	}
 	s := v.Summary
 	return &apiv1.SpeedSummary{
-		Samples: s.Samples, DurationSamples: s.DurationSamples,
+		Samples: s.Samples, DurationSamples: s.DurationSamples, TtftSamples: s.TtftSamples,
 		DecodeSamples: s.DecodeSamples, PrefillSamples: s.PrefillSamples,
-		AvgDurationMs: s.AvgDurationMs, AvgDecodeTps: s.AvgDecodeTps, AvgPrefillTps: s.AvgPrefillTps,
+		AvgDurationMs: s.AvgDurationMs, AvgTtftMs: s.AvgTtftMs,
+		AvgDecodeTps: s.AvgDecodeTps, AvgPrefillTps: s.AvgPrefillTps,
 	}
 }
 
@@ -103,10 +107,10 @@ func TestSpeedCellsMatchSharedVectors(t *testing.T) {
 		// whole distinction these cell renderers exist to preserve. v.build() returns nil for the
 		// "no summary at all" vector, which the cell renderers must treat as all-dash.
 		var (
-			decode, prefill, duration *float64
+			decode, prefill, duration, ttft *float64
 		)
 		if s := v.build(); s != nil {
-			decode, prefill, duration = s.AvgDecodeTps, s.AvgPrefillTps, s.AvgDurationMs
+			decode, prefill, duration, ttft = s.AvgDecodeTps, s.AvgPrefillTps, s.AvgDurationMs, s.AvgTtftMs
 		}
 		if got := FmtRateCell(decode); got != v.Cells.Decode {
 			t.Errorf("%s: decode cell = %q, want %q", v.Name, got, v.Cells.Decode)
@@ -116,6 +120,9 @@ func TestSpeedCellsMatchSharedVectors(t *testing.T) {
 		}
 		if got := FmtAvgDurationCell(duration); got != v.Cells.Duration {
 			t.Errorf("%s: duration cell = %q, want %q", v.Name, got, v.Cells.Duration)
+		}
+		if got := FmtAvgDurationCell(ttft); got != v.Cells.Ttft {
+			t.Errorf("%s: ttft cell = %q, want %q", v.Name, got, v.Cells.Ttft)
 		}
 	}
 }

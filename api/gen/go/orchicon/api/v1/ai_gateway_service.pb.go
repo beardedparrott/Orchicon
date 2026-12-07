@@ -1579,6 +1579,16 @@ type SpeedSummary struct {
 	AvgDurationMs *float64 `protobuf:"fixed64,10,opt,name=avg_duration_ms,json=avgDurationMs,proto3,oneof" json:"avg_duration_ms,omitempty"`
 	AvgDecodeTps  *float64 `protobuf:"fixed64,11,opt,name=avg_decode_tps,json=avgDecodeTps,proto3,oneof" json:"avg_decode_tps,omitempty"`
 	AvgPrefillTps *float64 `protobuf:"fixed64,12,opt,name=avg_prefill_tps,json=avgPrefillTps,proto3,oneof" json:"avg_prefill_tps,omitempty"`
+	// avg_ttft_ms is the mean time to first token, with its own count.
+	//
+	// WHY IT IS A SEPARATE FIGURE AND NOT PART OF THE PREFILL RATE. Every adapter kind can observe a
+	// first token (internal/adapter/timing.go: TTFT is true for opencode, orchicon, claude AND
+	// antigravity), but only the two per-request kinds can turn it into a prefill RATE — claude and
+	// agy deliberately cannot. Without this field those kinds carry a measured first-token latency
+	// that no surface could show, so their summary degraded to a bare completion time (`avg 10s ·
+	// n=4`) and the one latency figure they DID have was thrown away.
+	TtftSamples   int32    `protobuf:"varint,13,opt,name=ttft_samples,json=ttftSamples,proto3" json:"ttft_samples,omitempty"`
+	AvgTtftMs     *float64 `protobuf:"fixed64,14,opt,name=avg_ttft_ms,json=avgTtftMs,proto3,oneof" json:"avg_ttft_ms,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1693,6 +1703,20 @@ func (x *SpeedSummary) GetAvgDecodeTps() float64 {
 func (x *SpeedSummary) GetAvgPrefillTps() float64 {
 	if x != nil && x.AvgPrefillTps != nil {
 		return *x.AvgPrefillTps
+	}
+	return 0
+}
+
+func (x *SpeedSummary) GetTtftSamples() int32 {
+	if x != nil {
+		return x.TtftSamples
+	}
+	return 0
+}
+
+func (x *SpeedSummary) GetAvgTtftMs() float64 {
+	if x != nil && x.AvgTtftMs != nil {
+		return *x.AvgTtftMs
 	}
 	return 0
 }
@@ -1902,7 +1926,7 @@ const file_orchicon_api_v1_ai_gateway_service_proto_rawDesc = "" +
 	"\x05start\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\x05start\x12,\n" +
 	"\x03end\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\x03end\x12\x1b\n" +
 	"\tworker_id\x18\n" +
-	" \x01(\tR\bworkerId\"\xf6\x03\n" +
+	" \x01(\tR\bworkerId\"\xce\x04\n" +
 	"\fSpeedSummary\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1f\n" +
 	"\vworker_name\x18\x02 \x01(\tR\n" +
@@ -1917,10 +1941,13 @@ const file_orchicon_api_v1_ai_gateway_service_proto_rawDesc = "" +
 	"\x0favg_duration_ms\x18\n" +
 	" \x01(\x01H\x00R\ravgDurationMs\x88\x01\x01\x12)\n" +
 	"\x0eavg_decode_tps\x18\v \x01(\x01H\x01R\favgDecodeTps\x88\x01\x01\x12+\n" +
-	"\x0favg_prefill_tps\x18\f \x01(\x01H\x02R\ravgPrefillTps\x88\x01\x01B\x12\n" +
+	"\x0favg_prefill_tps\x18\f \x01(\x01H\x02R\ravgPrefillTps\x88\x01\x01\x12!\n" +
+	"\fttft_samples\x18\r \x01(\x05R\vttftSamples\x12#\n" +
+	"\vavg_ttft_ms\x18\x0e \x01(\x01H\x03R\tavgTtftMs\x88\x01\x01B\x12\n" +
 	"\x10_avg_duration_msB\x11\n" +
 	"\x0f_avg_decode_tpsB\x12\n" +
-	"\x10_avg_prefill_tps\"\xe8\x01\n" +
+	"\x10_avg_prefill_tpsB\x0e\n" +
+	"\f_avg_ttft_ms\"\xe8\x01\n" +
 	"\x17GetSpeedSummaryResponse\x125\n" +
 	"\x06groups\x18\x01 \x03(\v2\x1d.orchicon.api.v1.SpeedSummaryR\x06groups\x12=\n" +
 	"\fwindow_start\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\vwindowStart\x129\n" +

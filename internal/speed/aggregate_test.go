@@ -209,6 +209,51 @@ func TestAggregateDurationOnlyGroupHasNilRates(t *testing.T) {
 	}
 }
 
+// TestAggregateKeepsTTFTWhenBothRatesAreWithheld is the operator's report, pinned.
+//
+// An adapter kind that can observe a first token but has no honest prefill RATE (antigravity:
+// {TTFT: true, Decode: false, PerRequest: false} in internal/adapter/timing.go) used to aggregate
+// down to a bare completion time — `avg 10s · n=4` — because speed.Compute spends TTFT only as the
+// prefill denominator and then drops that rate, and the measurement went with it. The average LATENCY
+// is now carried separately, so the same rows render `avg 10s · ttft 1.3s · n=4`.
+//
+// The rendering itself is pinned by the SHARED vector file both clients read
+// (internal/tui/screens/overview/testdata/speed_format_vectors.json, whose second vector is this
+// exact case); this test pins the MATH, which the formatter package cannot assert without inverting
+// the speed <- overview import edge.
+func TestAggregateKeepsTTFTWhenBothRatesAreWithheld(t *testing.T) {
+	got := Aggregate([]Sample{
+		{
+			Key:   Key{AdapterKind: "agy", Provider: "google", Model: "gemini-3"},
+			Input: Input{Durations: Durations{DurationMs: i64(9800), TTFTMs: i64(1100)}},
+		},
+		{
+			Key:   Key{AdapterKind: "agy", Provider: "google", Model: "gemini-3"},
+			Input: Input{Durations: Durations{DurationMs: i64(10200), TTFTMs: i64(1500)}},
+		},
+	}, GroupAdapterModel)
+	if len(got) != 1 {
+		t.Fatalf("got %d groups, want 1", len(got))
+	}
+	g := got[0]
+	if g.TTFTSamples != 2 {
+		t.Errorf("TTFT count = %d, want 2", g.TTFTSamples)
+	}
+	if g.AvgTTFTMs == nil || !near(*g.AvgTTFTMs, 1300) {
+		t.Errorf("avg TTFT = %v, want 1300", g.AvgTTFTMs)
+	}
+	if g.AvgDurationMs == nil || !near(*g.AvgDurationMs, 10000) {
+		t.Errorf("avg duration = %v, want 10000", g.AvgDurationMs)
+	}
+	// The rates this adapter cannot honestly produce must STAY unset — the aggregate gained a
+	// latency, it did not invent a rate.
+	if g.AvgDecodeTPS != nil || g.AvgPrefillTPS != nil {
+		t.Errorf("rates must be unset, got %v/%v", g.AvgDecodeTPS, g.AvgPrefillTPS)
+	}
+	// The Summary -> wire mapping for these two fields is pinned in speedpb's own test: importing
+	// speedpb from here would be an import cycle (speedpb imports internal/speed).
+}
+
 // TestAggregateGroupAllFoldsEverythingIs the "this execution" / "whole run" shape: three rows across
 // two models and two workers land in ONE summary, and the figures are the mean over all measured rows.
 func TestAggregateGroupAllFoldsEverything(t *testing.T) {

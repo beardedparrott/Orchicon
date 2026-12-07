@@ -1416,6 +1416,25 @@ export class SpeedSummary extends Message<SpeedSummary> {
    */
   avgPrefillTps?: number;
 
+  /**
+   * avg_ttft_ms is the mean time to first token, with its own count.
+   *
+   * WHY IT IS A SEPARATE FIGURE AND NOT PART OF THE PREFILL RATE. Every adapter kind can observe a
+   * first token (internal/adapter/timing.go: TTFT is true for opencode, orchicon, claude AND
+   * antigravity), but only the two per-request kinds can turn it into a prefill RATE — claude and
+   * agy deliberately cannot. Without this field those kinds carry a measured first-token latency
+   * that no surface could show, so their summary degraded to a bare completion time (`avg 10s ·
+   * n=4`) and the one latency figure they DID have was thrown away.
+   *
+   * @generated from field: int32 ttft_samples = 13;
+   */
+  ttftSamples = 0;
+
+  /**
+   * @generated from field: optional double avg_ttft_ms = 14;
+   */
+  avgTtftMs?: number;
+
   constructor(data?: PartialMessage<SpeedSummary>) {
     super();
     proto3.util.initPartial(data, this);
@@ -1436,6 +1455,8 @@ export class SpeedSummary extends Message<SpeedSummary> {
     { no: 10, name: "avg_duration_ms", kind: "scalar", T: 1 /* ScalarType.DOUBLE */, opt: true },
     { no: 11, name: "avg_decode_tps", kind: "scalar", T: 1 /* ScalarType.DOUBLE */, opt: true },
     { no: 12, name: "avg_prefill_tps", kind: "scalar", T: 1 /* ScalarType.DOUBLE */, opt: true },
+    { no: 13, name: "ttft_samples", kind: "scalar", T: 5 /* ScalarType.INT32 */ },
+    { no: 14, name: "avg_ttft_ms", kind: "scalar", T: 1 /* ScalarType.DOUBLE */, opt: true },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): SpeedSummary {

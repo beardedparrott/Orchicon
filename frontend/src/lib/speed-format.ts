@@ -64,6 +64,10 @@ export function formatSpeedSegments(s?: SpeedSummary | null): string[] {
   if (measured(s.avgDecodeTps)) segs.push(`~${formatRate(s.avgDecodeTps)} tok/s`);
   if (measured(s.avgDurationMs)) segs.push(`avg ${formatAvgDuration(s.avgDurationMs)}`);
   if (measured(s.avgPrefillTps)) segs.push(`prefill ${formatRate(s.avgPrefillTps)} tok/s`);
+  // TTFT last of the figures, just before the count — mirrored exactly from speed_format.go.
+  // Unlike the two rates it is averaged for EVERY adapter kind, so this is what keeps an adapter
+  // that can only measure a first token (antigravity) from degrading to a bare completion time.
+  if (measured(s.avgTtftMs)) segs.push(`ttft ${formatAvgDuration(s.avgTtftMs)}`);
   if (!segs.length) return [SPEED_UNSET];
   segs.push(`n=${s.samples}`);
   return segs;

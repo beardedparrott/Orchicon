@@ -34,9 +34,11 @@ func ToProto(s *speed.Summary) *apiv1.SpeedSummary {
 		Model:           s.Model,
 		Samples:         int32(s.Samples),
 		DurationSamples: int32(s.DurationSamples),
+		TtftSamples:     int32(s.TTFTSamples),
 		DecodeSamples:   int32(s.DecodeSamples),
 		PrefillSamples:  int32(s.PrefillSamples),
 		AvgDurationMs:   s.AvgDurationMs,
+		AvgTtftMs:       s.AvgTTFTMs,
 		AvgDecodeTps:    s.AvgDecodeTPS,
 		AvgPrefillTps:   s.AvgPrefillTPS,
 	}

@@ -66,6 +66,13 @@ func FormatSpeedSegments(s *apiv1.SpeedSummary) []string {
 	if measured(s.AvgPrefillTps) {
 		segs = append(segs, "prefill "+FormatRate(*s.AvgPrefillTps)+" tok/s")
 	}
+	// TTFT LAST OF THE FIGURES, just before the count. Unlike the two rates it is averaged for
+	// EVERY adapter kind, so this is the segment that stops an adapter which cannot produce a
+	// decode or prefill RATE from degrading to a bare completion time: antigravity measures a
+	// first token and has no honest rate, and `avg 10s · n=4` alone discarded that measurement.
+	if measured(s.AvgTtftMs) {
+		segs = append(segs, "ttft "+FormatAvgDuration(*s.AvgTtftMs))
+	}
 	if len(segs) == 0 {
 		// A group that exists but measured nothing (all timing columns NULL): unset, never 0.
 		return []string{speedUnset}
