@@ -57,6 +57,42 @@ const FIXTURE = `<?xml version="1.0" encoding="UTF-8"?>
 <!-- trailing comment -->
 `;
 
+/**
+ * Shapes `insertShapeElement` cannot make (its ShapeKind is the five it knows) but the
+ * bounds writer still has to handle, because an operator's document can contain any of
+ * them: refs are the root's direct children, 0=circle, 1=polygon, 2=path.
+ */
+const WITH_OTHER_TAGS = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <circle cx="0" cy="0" r="10"/>
+  <polygon points="0,0 10,0 10,10"/>
+  <path d="M0 0 L10 10"/>
+</svg>
+`;
+
+/** A polygon collapsed onto one axis: no span to scale from. */
+const FLAT_POLYGON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <polygon points="0,0 10,0"/>
+</svg>
+`;
+
+/** A diagonal line: the proportional endpoint mapping needs a span on both axes. */
+const LINES = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <line x1="0" y1="0" x2="20" y2="10"/>
+</svg>
+`;
+
+/** A vertical line: zero width, so proportional mapping has nothing to scale. */
+const VERTICAL_LINE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <line x1="5" y1="0" x2="5" y2="10"/>
+</svg>
+`;
+
+/** Text: x/y position, no width/height, so its box is a point. */
+const TEXT = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <text x="0" y="10">Hi</text>
+</svg>
+`;
+
 /** A source with no XML declaration, single quotes, and an open-close `rect`. */
 const NON_CANONICAL = `<?xml version='1.0'?>
 <svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><rect></rect></svg>
@@ -474,70 +510,57 @@ describe("setElementBounds", () => {
   });
 
   it("keeps a circle a circle, taking the smaller axis", () => {
-    const inserted = insertShapeElement(FIXTURE, "rect", { id: "c" });
-    const circle = insertShapeElement(inserted.source, "circle", { id: "cc", cx: "0", cy: "0", r: "10" });
-    const ref = circle.ref;
-    const out = setElementBounds(circle.source, ref, { x: 0, y: 0, width: 30, height: 6 });
-    expect(attr(out, ref, "r")).toBe("3");
-    expect(attr(out, ref, "cx")).toBe("15");
-    expect(attr(out, ref, "cy")).toBe("3");
+    const out = setElementBounds(WITH_OTHER_TAGS, "0", { x: 0, y: 0, width: 30, height: 6 });
+    expect(attr(out, "0", "r")).toBe("3");
+    expect(attr(out, "0", "cx")).toBe("15");
+    expect(attr(out, "0", "cy")).toBe("3");
   });
 
   it("remaps a line's endpoints proportionally", () => {
-    const line = insertShapeElement(FIXTURE, "line", { id: "l", x1: "0", y1: "0", x2: "20", y2: "10" });
-    const ref = line.ref;
     // Box (0,0)-(20,10) scaled to (0,0)-(40,20): both endpoints double.
-    const out = setElementBounds(line.source, ref, { x: 0, y: 0, width: 40, height: 20 });
-    expect(attr(out, ref, "x1")).toBe("0");
-    expect(attr(out, ref, "y1")).toBe("0");
-    expect(attr(out, ref, "x2")).toBe("40");
-    expect(attr(out, ref, "y2")).toBe("20");
+    const out = setElementBounds(LINES, "0", { x: 0, y: 0, width: 40, height: 20 });
+    expect(attr(out, "0", "x1")).toBe("0");
+    expect(attr(out, "0", "y1")).toBe("0");
+    expect(attr(out, "0", "x2")).toBe("40");
+    expect(attr(out, "0", "y2")).toBe("20");
   });
 
   it("shifts a degenerate line instead of collapsing it", () => {
     // A vertical line has zero width: proportional mapping would collapse x, so the
     // delta is added.
-    const line = insertShapeElement(FIXTURE, "line", { id: "vl", x1: "5", y1: "0", x2: "5", y2: "10" });
-    const ref = line.ref;
-    const out = setElementBounds(line.source, ref, { x: 15, y: 0, width: 0, height: 10 });
-    expect(attr(out, ref, "x1")).toBe("15");
-    expect(attr(out, ref, "x2")).toBe("15");
-    expect(attr(out, ref, "y1")).toBe("0");
-    expect(attr(out, ref, "y2")).toBe("10");
+    const out = setElementBounds(VERTICAL_LINE, "0", { x: 15, y: 0, width: 0, height: 10 });
+    expect(attr(out, "0", "x1")).toBe("15");
+    expect(attr(out, "0", "x2")).toBe("15");
+    expect(attr(out, "0", "y1")).toBe("0");
+    expect(attr(out, "0", "y2")).toBe("10");
   });
 
-  it("scales a text element's position when its box moves, and repositions a point box", () => {
-    // A fresh text is x=0 y=10 with a zero-sized box: dragging it rewrites x/y.
-    const text = insertShapeElement(FIXTURE, "text", { id: "t" }, { text: "Hi" });
-    const ref = text.ref;
-    const moved = setElementBounds(text.source, ref, { x: 7, y: 9, width: 0, height: 0 });
-    expect(attr(moved, ref, "x")).toBe("7");
-    expect(attr(moved, ref, "y")).toBe("9");
+  it("repositions a text whose box is a point", () => {
+    // Text carries x/y but no width/height, so its box is a zero-sized point and
+    // dragging it rewrites x/y rather than scaling anything.
+    const moved = setElementBounds(TEXT, "0", { x: 7, y: 9, width: 0, height: 0 });
+    expect(attr(moved, "0", "x")).toBe("7");
+    expect(attr(moved, "0", "y")).toBe("9");
+    expect(attr(moved, "0", "transform")).toBeNull();
   });
 
-  it("scales an unreadable-geometry element about the opposite edge", () => {
-    // A polyline has readable bounds, so it takes the scale path: the nw edge stays put
-    // when se is dragged, which is what a corner handle means.
-    const poly = insertShapeElement(
-      FIXTURE,
-      "path",
-      { id: "pp", d: "M0 0 L10 0 L10 10 Z" },
-    );
-    const ref = poly.ref;
-    // path has NO readable bounds at all -> throws.
+  it("scales a polygon about the edge that did not move", () => {
+    // A polygon has readable bounds but no width/height attributes, so it takes the
+    // scale path: dragging `se` pins the `nw` corner, which is what a corner handle means.
+    const scaled = setElementBounds(WITH_OTHER_TAGS, "1", { x: 0, y: 0, width: 20, height: 20 });
+    expect(attr(scaled, "1", "transform")).toContain("scale(2 2)");
+    // The scale is fixed at `nw` (0,0) — the corner that did not move.
+    expect(attr(scaled, "1", "transform")).toContain("translate(0 0) scale(2 2) translate(0 0)");
+    // Dragging the `nw` corner instead pins the opposite (bottom-right) corner: the
+    // left edge MOVED, so the anchor is the far one.
+    const other = setElementBounds(WITH_OTHER_TAGS, "1", { x: 5, y: 5, width: 15, height: 15 });
+    expect(attr(other, "1", "transform")).toContain("translate(10 10) scale(1.5 1.5) translate(-10 -10)");
+  });
+
+  it("throws for geometry it cannot read from attributes", () => {
+    // path has no x/y/width/height and no points: there is nothing to anchor a scale on.
+    expect(() => setElementBounds(WITH_OTHER_TAGS, "2", { x: 0, y: 0, width: 1, height: 1 })).toThrow(SvgDocError);
     expect(() => setElementBounds(FIXTURE, "1/0/0", { x: 0, y: 0, width: 1, height: 1 })).toThrow(SvgDocError);
-    expect(() => setElementBounds(poly.source, ref, { x: 0, y: 0, width: 1, height: 1 })).toThrow(SvgDocError);
-    const group = insertShapeElement(FIXTURE, "g", { id: "gg" });
-    const withPoly = insertShapeElement(
-      group.source,
-      "polygon",
-      { id: "pl", points: "0,0 10,0 10,10" },
-      { parent: group.ref },
-    );
-    const polyRef = withPoly.ref;
-    const scaled = setElementBounds(withPoly.source, polyRef, { x: 0, y: 0, width: 20, height: 20 });
-    expect(attr(scaled, polyRef, "transform")).toContain("scale(2 2)");
-    expect(attr(scaled, polyRef, "transform")).toContain("translate(10 10) scale(2 2) translate(-10 -10)");
   });
 
   it("rejects a non-finite or negative box", () => {
@@ -550,10 +573,7 @@ describe("setElementBounds", () => {
     const out = setElementBounds(FIXTURE, "2/0", { x: 0, y: 0, width: 10, height: 0 });
     expect(attr(out, "2/0", "ry")).toBe("0");
     // A degenerate polygon has no span to scale FROM, so there is nothing to anchor on.
-    const flat = insertShapeElement(FIXTURE, "polygon", { id: "flat", points: "0,0 10,0" });
-    expect(() => setElementBounds(flat.source, flat.ref, { x: 0, y: 0, width: 20, height: 20 })).toThrow(
-      SvgDocError,
-    );
+    expect(() => setElementBounds(FLAT_POLYGON, "0", { x: 0, y: 0, width: 20, height: 20 })).toThrow(SvgDocError);
   });
 });
 

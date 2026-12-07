@@ -672,10 +672,13 @@ export function setElementBounds(source: string, ref: SvgRef, box: Bounds): stri
       el.setAttribute("transform", existing === null ? shift : `${shift} ${existing}`);
       return;
     }
-    // The anchor is the edge that did NOT move: an unchanged left edge anchors on the
-    // right one, and otherwise on the left. Dragging `se` therefore pins `nw`.
-    const ax = box.x === before.x ? before.x + before.width : before.x;
-    const ay = box.y === before.y ? before.y + before.height : before.y;
+    // The anchor is the corner that did NOT move: a left edge still at `before.x` means
+    // the right edge moved, so `before.x` stays; an unchanged right edge means `nw` moved
+    // and `before.x + width` stays. Dragging `se` therefore pins `nw` — and the caller
+    // (svgCanvas.resizeBox) clamps a dragged handle so it never crosses to the other side,
+    // which would otherwise make both edges "moved" and pick an edge that is moving.
+    const ax = box.x === before.x ? before.x : before.x + before.width;
+    const ay = box.y === before.y ? before.y : before.y + before.height;
     const cx = fmt(ax);
     const cy = fmt(ay);
     const group = `translate(${cx} ${cy}) scale(${fmt(sx)} ${fmt(sy)}) translate(${fmt(-ax)} ${fmt(-ay)})`;
