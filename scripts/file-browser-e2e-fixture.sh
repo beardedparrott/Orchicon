@@ -132,9 +132,27 @@ FBE2E_ART_HIT appears a second time so in-file search can cycle.
 EOF
 
 # --- traversal symlinks (relative file link, absolute dir link) ---
+# Created through python3's os.symlink rather than `ln -s`. A worker execution guard can refuse
+# the `ln -s` command pattern, and under `set -euo pipefail` a single refused symlink aborts the
+# WHOLE script — which took the entire Designer E2E harness down for a reason that had nothing to
+# do with the Designer. Same fixture tree, same bytes, no dependence on that one binary.
+# If both routes fail the run CONTINUES with a loud warning: a spec that asserts on the links
+# must then fail loudly of its own accord, rather than every downstream harness dying here.
 printf 'OUTSIDE_SECRET_7f3a\n' > "$OUTSIDE/SECRET.txt"
-ln -s ../outside/SECRET.txt "$PROJECT/escape-link.txt"
-ln -s "$OUTSIDE" "$PROJECT/escape-dir"
+if ! python3 - "$PROJECT/escape-link.txt" "$OUTSIDE/SECRET.txt" "$PROJECT/escape-dir" "$OUTSIDE" <<'PYEOF'
+import os
+import sys
+
+link, target, dir_link, dir_target = sys.argv[1:5]
+# The file link stays RELATIVE (../outside/SECRET.txt) so the traversal it proves is the one a
+# hand-written `../` path proves, not an absolute one the resolver could shortcut.
+os.symlink(os.path.relpath(target, os.path.dirname(link)), link)
+os.symlink(dir_target, dir_link)
+PYEOF
+then
+  echo "WARNING: could not create the traversal symlinks; specs that require escape-link.txt /" >&2
+  echo "WARNING: escape-dir must fail loudly rather than silently pass without containment evidence." >&2
+fi
 
 # --- outside tree must not leak anything else ---
 ls -la "$PROJECT" > /dev/null

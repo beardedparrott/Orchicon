@@ -97,8 +97,17 @@ export function SvgLayers({ source, selectedRef, disabled, open, onToggle, onSel
       data-testid="designer-svg-layers"
       data-open={open}
       className={cn(
-        "flex shrink-0 flex-col border-r border-border/60",
-        open ? "w-44" : "w-8",
+        "flex flex-col border-r border-border/60",
+        // THE PANELS YIELD, NEVER THE CANVAS. Both side panels used to be `shrink-0`, so in a
+        // narrow workbench pane (a 480px Designer pane, or the 239px half `split` gives the SVG
+        // surface) Layers + Inspector alone exceeded the row and squeezed the canvas to ZERO
+        // width. A 0px canvas still RENDERS its selection handles, but they sit outside the
+        // clipped viewport: every pointer lands on the inspector instead, so dragging a handle
+        // silently does nothing and the Text tool can never insert. Collapsing the canvas to
+        // nothing because an auxiliary panel opened is never the right trade.
+        // The open panel shrinks (its own overflow-y-auto keeps it scrollable); the CLOSED rail
+        // stays `shrink-0` because 32px is already its floor.
+        open ? "w-44 shrink min-w-0" : "w-8 shrink-0",
         disabled && "pointer-events-none opacity-50",
       )}
     >

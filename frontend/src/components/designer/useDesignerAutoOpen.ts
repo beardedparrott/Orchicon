@@ -219,19 +219,47 @@ export function useDesignerAutoOpen(
 ): AutoOpenResult {
   const [asset, setAsset] = useState<DesignerAsset | null>(null);
   const [open, setOpen] = useState(false);
-  // The last turn state we scanned, so the scan runs on the FALSE edge only.
-  const wasInFlight = useRef(false);
+  // Has a turn been in flight yet? Set once, never cleared, so a page that mounts on an
+  // ALREADY-finished conversation does not pop the Designer open (that behaviour is unchanged).
+  const sawTurn = useRef(false);
+  // The candidate the last scan acted on. A refetch that re-finds the SAME candidate must not
+  // re-open a Designer the operator has since closed; a NEW write is a different key.
+  const actedOn = useRef("");
 
   useEffect(() => {
-    // Scan on the transition from in-flight to idle: the moment a turn finishes.
-    const justFinished = wasInFlight.current && !turnInFlight;
-    wasInFlight.current = turnInFlight;
-    if (!justFinished || !messages || messages.length === 0) return;
+    if (turnInFlight) {
+      sawTurn.current = true;
+      return; // never scan a half-written reply
+    }
+    // WHY NOT THE FALSE EDGE ALONE — this is the bug the two `if`s above replace.
+    // The stream's `Done` flips `turnInFlight` to false and the route then invalidates the
+    // durable message rows, so the transcript carrying the turn's `write_file` tool call
+    // ARRIVES AFTER the edge. Scanning only at the edge therefore always scanned a transcript
+    // that predated the tool call, found no candidate, and returned — the Designer never opened
+    // for an agent-written `.md`, however correctly the plane recorded the turn. So: scan on the
+    // edge AND on every later transcript change while idle. Both are still gated by `sawTurn`
+    // (no scan before a turn) and by `extractTurnDesignerCandidate`, which only ever reads
+    // WRITE tool calls after the last user message — a prose mention or a read_file still finds
+    // nothing, which is what the FALSE-edge gate was originally protecting.
+    if (!sawTurn.current || !messages || messages.length === 0) return;
 
     const candidate = extractTurnDesignerCandidate(messages, projectDir, {
       hasProject: !!projectId,
     });
-    if (!candidate.path && !candidate.artifactPath && candidate.images.length === 0) return;
+    // Idempotence: same candidate as the last scan (a background refetch, or a re-render of an
+    // unchanged transcript) is a no-op, so the Designer the operator closed stays closed.
+    const lastMsg = messages[messages.length - 1] as Record<string, unknown> | null | undefined;
+    const signature = [
+      candidate.path ?? "",
+      candidate.artifactPath ?? "",
+      candidate.images.length,
+      typeof lastMsg?.id === "string" ? lastMsg.id : "",
+    ].join("\u0000");
+    const nothingToOpen =
+      !candidate.path && !candidate.artifactPath && candidate.images.length === 0;
+    if (nothingToOpen) return;
+    if (signature === actedOn.current) return;
+    actedOn.current = signature;
 
     // Every `path` below comes from a WRITE tool call in this turn, so `written: true`
     // is what lets a project-relative `.md` open the Markdown surface; a mention never
