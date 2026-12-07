@@ -278,12 +278,15 @@ describe("FileRail — Open in Designer for markdown and tabular files", () => {
     );
   });
 
-  it("routes a TREE CLICK to the Designer only for an auto-open kind", () => {
-    // THE WIRING RULE: a click on README.md or data.csv must keep the File view — the
-    // Designer claims them, but the operator asks for them with the button above.
-    expect(SRC).toContain("if (onOpenInDesigner && isAutoOpenPath(path)) {");
-    expect(CODE).not.toContain("isAutoOpenKind(designerKindFor(path)");
-    // The button, by contrast, uses the permissive predicate.
+  it("routes a TREE CLICK to the Designer for ANY Designer-capable file when the handler is supplied", () => {
+    // AC1: the callback's presence IS the request. GUI chat is the only host that passes
+    // onOpenInDesigner, so a click on README.md / data.csv / book.xlsx opens the Designer
+    // instead of the File view. The predicate is the permissive isDesignerPath, not the
+    // restrictive isAutoOpenPath — and isAutoOpenPath is no longer imported at all.
+    expect(SRC).toContain("if (onOpenInDesigner && isDesignerPath(path)) {");
+    expect(CODE).not.toContain("isAutoOpenPath(path)");
+    expect(CODE).not.toContain("isAutoOpenPath");
+    // The button uses the same permissive predicate.
     expect(SRC).toContain("isDesignerPath(selectedPath)");
   });
 });

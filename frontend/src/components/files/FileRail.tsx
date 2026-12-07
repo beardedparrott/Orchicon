@@ -144,8 +144,10 @@ export interface FileRailProps {
   projects?: Array<{ id: string; title: string }>;
   onProjectChange?: (projectId: string) => void;
   /**
-   * "Open in Designer" for the selected file. When supplied, clicking a Designer-capable file in
-   * the tree opens it directly in Designer Mode.
+   * "Open in Designer" for the selected file. GUI chat is the ONLY host that supplies it; when it
+   * is present, clicking ANY Designer-capable file in the tree (`.md`/`.mdx`, `.csv`/`.tsv`/`.xlsx`,
+   * images, SVG, HTML) opens it straight in Designer Mode instead of the File view. Hosts that omit
+   * it (`/files`, `/executions`, the TUI) keep the File view for every file, unchanged.
    */
   onOpenInDesigner?: (path: string) => void;
 }
@@ -212,11 +214,14 @@ export function FileRail({
   const selectFile = useCallback(
     (path: string) => {
       onSelectPath(path);
-      // A TREE CLICK routes only an auto-open kind: an SVG or a sprite deserves the
-      // Designer, but a click on README.md keeps the File view (rendered markdown)
-      // and a click on data.csv keeps it (text). The Designer for those is one button
-      // away — see showOpenInDesigner, which uses isDesignerPath.
-      if (onOpenInDesigner && isAutoOpenPath(path)) {
+      // A TREE CLICK routes ANY Designer-capable file to the Designer, because the
+      // callback's presence IS the request: GUI chat is the only host that passes
+      // onOpenInDesigner (ask-orchicon.tsx), so there a click on README.md opens the
+      // markdown surface and data.csv the table surface instead of the File view.
+      // /files and /executions pass no handler and therefore keep the File view for
+      // every file, exactly as before. The TUI has no Designer surface at all
+      // (docs/tui-parity.md) and is deliberately excluded from this routing.
+      if (onOpenInDesigner && isDesignerPath(path)) {
         onOpenInDesigner(path);
         return;
       }
