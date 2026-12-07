@@ -15,6 +15,7 @@ import {
   commitSvg,
   createSvgHistory,
   deleteElement,
+  elementBox,
   findElement,
   insertShapeElement,
   listSelectableElements,
@@ -28,6 +29,7 @@ import {
   scaleElement,
   serializeSvg,
   setElementAttrs,
+  setElementBounds,
   undoSvg,
   redoSvg,
 } from "./svgDoc";
@@ -444,5 +446,124 @@ describe("refOf / findElement", () => {
     const p = parseSvg(FIXTURE);
     expect(() => findElement(p, "x")).toThrow(SvgDocError);
     expect(() => findElement(p, "-1")).toThrow(SvgDocError);
+  });
+});
+
+describe("setElementBounds", () => {
+  /** Attribute read out of the element at `ref` in the returned source. */
+  const attr = (source: string, ref: string, name: string): string | null =>
+    findElement(parseSvg(source), ref).getAttribute(name);
+
+  it("writes x/y/width/height directly on a rect", () => {
+    const out = setElementBounds(FIXTURE, "1", { x: 20, y: 30, width: 40, height: 50 });
+    expect(attr(out, "1", "x")).toBe("20");
+    expect(attr(out, "1", "y")).toBe("30");
+    expect(attr(out, "1", "width")).toBe("40");
+    expect(attr(out, "1", "height")).toBe("50");
+    expect(attr(out, "1", "transform")).toBeNull();
+  });
+
+  it("re-centres an ellipse onto the box", () => {
+    // ref 2/0 is ellipse#e inside g#grp: cx 5 cy 5 rx 5 ry 5.
+    const out = setElementBounds(FIXTURE, "2/0", { x: 0, y: 0, width: 20, height: 10 });
+    expect(attr(out, "2/0", "cx")).toBe("10");
+    expect(attr(out, "2/0", "cy")).toBe("5");
+    expect(attr(out, "2/0", "rx")).toBe("10");
+    expect(attr(out, "2/0", "ry")).toBe("5");
+    expect(elementBox(out, "2/0")).toEqual({ x: 0, y: 0, width: 20, height: 10 });
+  });
+
+  it("keeps a circle a circle, taking the smaller axis", () => {
+    const inserted = insertShapeElement(FIXTURE, "rect", { id: "c" });
+    const circle = insertShapeElement(inserted.source, "circle", { id: "cc", cx: "0", cy: "0", r: "10" });
+    const ref = circle.ref;
+    const out = setElementBounds(circle.source, ref, { x: 0, y: 0, width: 30, height: 6 });
+    expect(attr(out, ref, "r")).toBe("3");
+    expect(attr(out, ref, "cx")).toBe("15");
+    expect(attr(out, ref, "cy")).toBe("3");
+  });
+
+  it("remaps a line's endpoints proportionally", () => {
+    const line = insertShapeElement(FIXTURE, "line", { id: "l", x1: "0", y1: "0", x2: "20", y2: "10" });
+    const ref = line.ref;
+    // Box (0,0)-(20,10) scaled to (0,0)-(40,20): both endpoints double.
+    const out = setElementBounds(line.source, ref, { x: 0, y: 0, width: 40, height: 20 });
+    expect(attr(out, ref, "x1")).toBe("0");
+    expect(attr(out, ref, "y1")).toBe("0");
+    expect(attr(out, ref, "x2")).toBe("40");
+    expect(attr(out, ref, "y2")).toBe("20");
+  });
+
+  it("shifts a degenerate line instead of collapsing it", () => {
+    // A vertical line has zero width: proportional mapping would collapse x, so the
+    // delta is added.
+    const line = insertShapeElement(FIXTURE, "line", { id: "vl", x1: "5", y1: "0", x2: "5", y2: "10" });
+    const ref = line.ref;
+    const out = setElementBounds(line.source, ref, { x: 15, y: 0, width: 0, height: 10 });
+    expect(attr(out, ref, "x1")).toBe("15");
+    expect(attr(out, ref, "x2")).toBe("15");
+    expect(attr(out, ref, "y1")).toBe("0");
+    expect(attr(out, ref, "y2")).toBe("10");
+  });
+
+  it("scales a text element's position when its box moves, and repositions a point box", () => {
+    // A fresh text is x=0 y=10 with a zero-sized box: dragging it rewrites x/y.
+    const text = insertShapeElement(FIXTURE, "text", { id: "t" }, { text: "Hi" });
+    const ref = text.ref;
+    const moved = setElementBounds(text.source, ref, { x: 7, y: 9, width: 0, height: 0 });
+    expect(attr(moved, ref, "x")).toBe("7");
+    expect(attr(moved, ref, "y")).toBe("9");
+  });
+
+  it("scales an unreadable-geometry element about the opposite edge", () => {
+    // A polyline has readable bounds, so it takes the scale path: the nw edge stays put
+    // when se is dragged, which is what a corner handle means.
+    const poly = insertShapeElement(
+      FIXTURE,
+      "path",
+      { id: "pp", d: "M0 0 L10 0 L10 10 Z" },
+    );
+    const ref = poly.ref;
+    // path has NO readable bounds at all -> throws.
+    expect(() => setElementBounds(FIXTURE, "1/0/0", { x: 0, y: 0, width: 1, height: 1 })).toThrow(SvgDocError);
+    expect(() => setElementBounds(poly.source, ref, { x: 0, y: 0, width: 1, height: 1 })).toThrow(SvgDocError);
+    const group = insertShapeElement(FIXTURE, "g", { id: "gg" });
+    const withPoly = insertShapeElement(
+      group.source,
+      "polygon",
+      { id: "pl", points: "0,0 10,0 10,10" },
+      { parent: group.ref },
+    );
+    const polyRef = withPoly.ref;
+    const scaled = setElementBounds(withPoly.source, polyRef, { x: 0, y: 0, width: 20, height: 20 });
+    expect(attr(scaled, polyRef, "transform")).toContain("scale(2 2)");
+    expect(attr(scaled, polyRef, "transform")).toContain("translate(10 10) scale(2 2) translate(-10 -10)");
+  });
+
+  it("rejects a non-finite or negative box", () => {
+    expect(() => setElementBounds(FIXTURE, "1", { x: 0, y: 0, width: -5, height: 5 })).toThrow(SvgDocError);
+    expect(() => setElementBounds(FIXTURE, "1", { x: 0, y: 0, width: Number.NaN, height: 5 })).toThrow(SvgDocError);
+  });
+
+  it("allows a zero axis on an ellipse but not on a flat polygon", () => {
+    // An ellipse maps the box straight onto rx/ry, so a flat box is just flat.
+    const out = setElementBounds(FIXTURE, "2/0", { x: 0, y: 0, width: 10, height: 0 });
+    expect(attr(out, "2/0", "ry")).toBe("0");
+    // A degenerate polygon has no span to scale FROM, so there is nothing to anchor on.
+    const flat = insertShapeElement(FIXTURE, "polygon", { id: "flat", points: "0,0 10,0" });
+    expect(() => setElementBounds(flat.source, flat.ref, { x: 0, y: 0, width: 20, height: 20 })).toThrow(
+      SvgDocError,
+    );
+  });
+});
+
+describe("elementBox", () => {
+  it("reads a rect's box from the source alone", () => {
+    expect(elementBox(FIXTURE, "1")).toEqual({ x: 10, y: 10, width: 20, height: 20 });
+  });
+
+  it("returns null for geometry it cannot read and throws for a bad ref", () => {
+    expect(elementBox(FIXTURE, "2/1")).toBeNull(); // path#p
+    expect(() => elementBox(FIXTURE, "9")).toThrow(SvgDocError);
   });
 });
