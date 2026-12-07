@@ -1,0 +1,40 @@
+          F1·Ask Orchicon   F2·Overview   F3·Work   F4·Execution   F5·Automation   F6·Enforcement   F7·Control
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+┌─ Detail ───────────────────────────────────────────────────────────────────────┐┌─ Conversations · Speed Telemetry … ┐
+│Conversation: Write exactly 900 words of plain prose describing the history of l││ Write exactly 900 words of… 2 ms…  │
+│  id 01M96YBCTHE1Z667A29X44FCD5                                                 ││1-1/1                               │
+│  title Write exactly 900 words of plain prose describing the history of lightho││                                    │
+│  model opencode/deepseek-v4.1-flash-free                                       ││                                    │
+│  messages 2                                                                    ││                                    │
+│  mode conversation_mode_brainstorm                                             ││                                    │
+│  created 2026-12-06 18:27 CST                                                  ││                                    │
+│  updated 2026-12-06 18:27 CST                                                  ││                                    │
+│  grants none — /grants                                                         ││                                    │
+│  scroll 109-119/119 · ▼ following                                              ││                                    │
+│                                                                                ││                                    │
+│ and unglamorous, but it made a light trustworthy: a sailor could               ││                                    │
+│ believe the chart because someone had checked the tower.                       ││                                    │
+│                                                                                ││                                    │
+│ What the lighthouse finally teaches is that a navigational aid is              ││                                    │
+│ never only a light. It is a promise repeated every night, a fixed              ││                                    │
+│ point in a moving world, a reminder that the sea does not forgive              ││                                    │
+│ carelessness. The towers that remain are quieter than they were,               ││                                    │
+│ their beams thinner, their keepers gone. On a clear night, far                 ││                                    │
+│ offshore, a white flash still answers the question the ancients                ││                                    │
+│ asked: where is the land? The answer arrives as rhythm, and the                ││                                    │
+│ rhythm says, keep sailing, you are not alone.                                  ││                                    │
+│                                                                                ││                                    │
+└────────────────────────────────────────────────────────────────────────────────┘│                                    │
+╭────────────────────────────────────────────────────────────────────────────────╮│                                    │
+│  ❯                                                                             ││                                    │
+│                                                                                ││                                    │
+│                                                                                ││                                    │
+│  ✓ conversations                                                               ││                                    │
+│  ctrl+g text · ctrl+d diff · space: mark · ctrl+s: search                      ││                                    │
+│  · ctrl+l: select all (1) · ctrl+n: rename · ctrl+t: categorize                ││                                    │
+│  · ctrl+f: find · home/end: top·bottom · click your message to copy …          ││                                    │
+│                 ~24 tok/s · avg 46s · prefill 213.5k tok/s · ttft 100ms · n=1  ││                                    │
+│  opencode/deepse…  ctx 27K · 28K tok · cache 22% (6K) · $0.0000  [brainstorm]  ││                                    │
+╰────────────────────────────────────────────────────────────────────────────────╯└────────────────────────────────────┘
+ ● connected · · plane remote · http://127.0.0.1:18091 · server dev · identity: admin · — esc/ctrl+g content · Mouse En

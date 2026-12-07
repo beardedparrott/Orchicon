@@ -1,0 +1,40 @@
+   Ask Orchicon  Overview  Work  Execution  Automation  Enforcement  Control
+────────────────────────────────────────────────────────────────────────────────
+
+┌─ Detail ───────────────────────────────┐┌─ Conversations · Speed Telemetry … ┐
+│Conversation: Write exactly 900 words of││ Write exactly 900 words of… 2 ms…  │
+│  id 01M96YBCTHE1Z667A29X44FCD5         ││1-1/1                               │
+│  title Write exactly 900 words of plain││                                    │
+│  model opencode/deepseek-v4.1-flash-fre││                                    │
+│  messages 2                            ││                                    │
+│  mode conversation_mode_brainstorm     ││                                    │
+│  created 2026-12-06 18:27 CST          ││                                    │
+│  updated 2026-12-06 18:27 CST          ││                                    │
+│  grants none — /grants                 ││                                    │
+│  scroll 266-274/274 · ▼ following      ││                                    │
+│                                        ││                                    │
+│ clear night, far                       ││                                    │
+│ offshore, a white flash                ││                                    │
+│ still answers the                      ││                                    │
+│ question the ancients                  ││                                    │
+│ asked: where is the land?              ││                                    │
+│ The answer arrives as                  ││                                    │
+│ rhythm, and the rhythm                 ││                                    │
+│ says, keep sailing, you                ││                                    │
+│ are not alone.                         ││                                    │
+│                                        ││                                    │
+└────────────────────────────────────────┘│                                    │
+╭────────────────────────────────────────╮│                                    │
+│  ❯                                     ││                                    │
+│                                        ││                                    │
+│                                        ││                                    │
+│  ✓ conversations                       ││                                    │
+│  ctrl+g text · ctrl+d diff             ││                                    │
+│  · space: mark · ctrl+s: search        ││                                    │
+│  · ctrl+l: select all (1) …            ││                                    │
+│                   ~24 tok/s · avg 46s  ││                                    │
+│     prefill 213.5k tok/s · ttft 100ms  ││                                    │
+│                                   n=1  ││                                    │
+│  ctx 27K · 28K tok · c…  [brainstorm]  ││                                    │
+╰────────────────────────────────────────╯└────────────────────────────────────┘
+ ● connected · · remote · http://127.0.0.1:18091 · server dev · identity: admin

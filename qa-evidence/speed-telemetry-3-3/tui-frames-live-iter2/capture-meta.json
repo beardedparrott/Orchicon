@@ -1,0 +1,55 @@
+{
+ "plane": "http://127.0.0.1:18091",
+ "conversation_id": "01M96YBCTHE1Z667A29X44FCD5",
+ "captures": [
+  {
+   "cols": 120,
+   "rows": 40,
+   "connected": true,
+   "composer": true,
+   "rail": true,
+   "opened": true,
+   "strip_needle": "tok/s",
+   "speed_rows": [
+    "~24 tok/s \u00b7 avg 46s \u00b7 prefill 213.5k tok/s \u00b7 ttft 100ms \u00b7 n=1"
+   ],
+   "frame": "/tmp/orchicon/st33/frames/composer-120.txt"
+  },
+  {
+   "cols": 80,
+   "rows": 40,
+   "connected": true,
+   "composer": true,
+   "rail": true,
+   "opened": true,
+   "strip_needle": "tok/s",
+   "speed_rows": [
+    "~24 tok/s \u00b7 avg 46s",
+    "prefill 213.5k tok/s \u00b7 ttft 100ms"
+   ],
+   "frame": "/tmp/orchicon/st33/frames/composer-80.txt"
+  },
+  {
+   "cols": 60,
+   "rows": 40,
+   "connected": true,
+   "composer": true,
+   "rail": true,
+   "opened": true,
+   "strip_needle": null,
+   "speed_rows": [],
+   "frame": "/tmp/orchicon/st33/frames/composer-60.txt"
+  },
+  {
+   "cols": 40,
+   "rows": 40,
+   "connected": true,
+   "composer": true,
+   "rail": true,
+   "opened": true,
+   "strip_needle": null,
+   "speed_rows": [],
+   "frame": "/tmp/orchicon/st33/frames/composer-40.txt"
+  }
+ ]
+}

@@ -1,0 +1,40 @@
+  Ask Orchicon  Overview  Work  Execution  Automation  Enfor
+────────────────────────────────────────────────────────────
+
+┌─ Detail ───────────┐┌─ Conversations · Speed Telemetry … ┐
+│Conversation: Write ││ Write exactly 900 words of… 2 ms…  │
+│  id 01M96YBCTHE1Z66││1-1/1                               │
+│  title Write exactl││                                    │
+│  model opencode/dee││                                    │
+│  messages 2        ││                                    │
+│  mode conversation_││                                    │
+│  created 2026-12-06││                                    │
+│  updated 2026-12-06││                                    │
+│  grants none — /gra││                                    │
+│  scroll 881-891/891││                                    │
+│                    ││                                    │
+│ arrives            ││                                    │
+│ as                 ││                                    │
+│ rhythm,            ││                                    │
+│ and the            ││                                    │
+│ rhythm             ││                                    │
+│ says,              ││                                    │
+│ keep               ││                                    │
+│ sailing,           ││                                    │
+│ you are            ││                                    │
+│ not                ││                                    │
+│ alone.             ││                                    │
+│                    ││                                    │
+└────────────────────┘│                                    │
+╭─────────────────────│                                    │
+│  ❯                  │                                    │
+│                     │                                    │
+│                     │                                    │
+│  ✓ conversations    │                                    │
+│  ctrl+g text · ctrl+│                                    │
+│  · ctrl+l: select al│                                    │
+│  · ctrl+f: find · ho│                                    │
+│               ~24 to│                                    │
+│  opencode/deep…  ctx│                                    │
+╰─────────────────────└────────────────────────────────────┘
+ ● connected · · remote · http://127.0.0.1:18091 · server d
