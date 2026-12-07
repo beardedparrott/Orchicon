@@ -74,6 +74,8 @@ export interface SelectableElement {
   depth: number;
   /** `rect#a`, `text: Label`, ... for the layer list. */
   label: string;
+  /** True when `visibility="hidden"` or `display="none"` takes the element off the canvas. */
+  hidden: boolean;
 }
 
 /** Every failure this module can raise: bad markup, a bad ref, a forbidden write. */
@@ -119,6 +121,11 @@ const INSERT_PARENT_TAGS: ReadonlySet<string> = new Set(["g", "a"]);
 const NUM = "[-+]?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[-+]?\\d+)?";
 /** The separator between transform arguments: optional space and/or comma. */
 const SEP = "\\s*,?\\s*";
+
+/** A leading `translate(a[,b])` in a transform list, if any. */
+const LEADING_TRANSLATE = new RegExp(`^\\s*translate\\(\\s*(${NUM})(?:${SEP}(${NUM}))?\\s*\\)`);
+/** A trailing `rotate(a cx cy)`, if any. */
+const TRAILING_ROTATE = new RegExp(`rotate\\(\\s*(${NUM})${SEP}(${NUM})${SEP}(${NUM})\\)\\s*$`);
 
 /**
  * TOKEN — one XML-ish construct, so the root span can be found without a full parse.
@@ -235,14 +242,24 @@ export function roundTrip(source: string): string {
 }
 
 /**
- * findElement — the element an SvgRef addresses.
+ * findElement — the element an SvgRef addresses in a parsed document.
  *
  * Throws on a malformed ref (a non-integer or negative segment) and on an index that is
  * out of range, which is what happens when the document changed under a stale ref. The
  * caller's last good source is the recovery.
  */
 export function findElement(p: ParsedSvg, ref: SvgRef): Element {
-  const root = p.doc.documentElement;
+  return elementAt(p.doc.documentElement, ref);
+}
+
+/**
+ * elementAt — the element an SvgRef addresses under `root`.
+ *
+ * The same walk as findElement, but over ANY root: the inline render SvgDesigner mounts
+ * is a live DOM tree that was never run through parseSvg, and reading a live `getBBox()`
+ * off it needs the element itself rather than a re-parsed copy.
+ */
+export function elementAt(root: Element, ref: SvgRef): Element {
   if (ref === "") return root;
   const parts = ref.split("/");
   let el: Element = root;
@@ -288,12 +305,272 @@ function num(el: Element, name: string, fallback = 0): number {
   return Number.isFinite(value) ? value : fallback;
 }
 
+/** The default font size a `<text>` inherits when it does not say (SVG's own default). */
+const DEFAULT_FONT_SIZE = 16;
+/** Baseline → top of the box, in em. An estimate: a browser measures the real glyphs. */
+const TEXT_ASCENT = 0.8;
+/** Average advance per character, in em. An estimate, for the same reason. */
+const TEXT_CHAR_WIDTH = 0.6;
+
+/** A `<text>`'s font size in user units, or the SVG default when absent or unusable. */
+function fontSizeOf(el: Element): number {
+  const size = num(el, "font-size", DEFAULT_FONT_SIZE);
+  return size > 0 && Number.isFinite(size) ? size : DEFAULT_FONT_SIZE;
+}
+
+/**
+ * textBounds — the box an estimate puts `<text>` at.
+ *
+ * jsdom has no font metrics, so the width is a character count times an average advance
+ * and the height the font size itself: an ESTIMATE, good enough to give the element a box
+ * to grab. SvgDesigner prefers the live `getBBox()` whenever the render tree exists.
+ */
+function textBounds(el: Element): Bounds {
+  const fs = fontSizeOf(el);
+  const chars = Math.max(1, (el.textContent ?? "").length);
+  const width = chars * fs * TEXT_CHAR_WIDTH;
+  const height = fs;
+  const anchor = el.getAttribute("text-anchor") ?? "start";
+  const shift = anchor === "middle" ? width / 2 : anchor === "end" ? width : 0;
+  return { x: num(el, "x") - shift, y: num(el, "y") - fs * TEXT_ASCENT, width, height };
+}
+
+/**
+ * pathBounds — the box a `d` attribute covers, from its control hull.
+ *
+ * Every endpoint AND every control point of a curve is collected, so the box over-
+ * approximates the painted curve. That is deliberate: it is the FALLBACK box for a DOM
+ * without a render tree (jsdom, or a browser before layout), where "some box that exists
+ * and is deterministic" beats "the right box". `localBounds` uses it for `<path>`.
+ *
+ * Returns null for a `d` that yields no point at all, or for one carrying a coordinate
+ * the parser cannot read — a caller that cannot place the shape should not invent one.
+ */
+export function pathBounds(d: string): Bounds | null {
+  const rx = new RegExp(`[MmLlHhVvCcSsQqTtAaZz]|${NUM}`, "g");
+  const tokens: string[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = rx.exec(d))) tokens.push(m[0]);
+  if (tokens.length === 0) return null;
+
+  const xs: number[] = [];
+  const ys: number[] = [];
+  const add = (x: number, y: number): void => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    xs.push(x);
+    ys.push(y);
+  };
+  /** The next numeric token, or NaN when the path ran out mid-command. */
+  let at = 0;
+  const next = (): number => {
+    const token = tokens[at++];
+    return token === undefined ? NaN : Number.parseFloat(token);
+  };
+
+  let cmd = "";
+  let cx = 0;
+  let cy = 0;
+  let sx = 0;
+  let sy = 0;
+  /** Whether a subpath was ever started: a lone `Z` has no start point to close to. */
+  let opened = false;
+  /** The previous curve's second control point, which S and T reflect. */
+  let prev: [number, number] | null = null;
+
+  while (at < tokens.length) {
+    const token = tokens[at];
+    if (/^[A-Za-z]$/.test(token)) {
+      cmd = token;
+      at++;
+    } else if (cmd === "") {
+      // A number before any command: malformed, and there is no current point to use.
+      at++;
+      continue;
+    }
+    const rel = cmd === cmd.toLowerCase();
+    const ox = rel ? cx : 0;
+    const oy = rel ? cy : 0;
+    switch (cmd.toUpperCase()) {
+      case "M": {
+        cx = ox + next();
+        cy = oy + next();
+        if (!Number.isFinite(cx) || !Number.isFinite(cy)) return null;
+        sx = cx;
+        sy = cy;
+        opened = true;
+        add(cx, cy);
+        prev = null;
+        // Extra pairs after M are implicit LINETO (moveto after the first pair).
+        cmd = rel ? "l" : "L";
+        break;
+      }
+      case "L": {
+        cx = ox + next();
+        cy = oy + next();
+        if (!Number.isFinite(cx) || !Number.isFinite(cy)) return null;
+        add(cx, cy);
+        prev = null;
+        break;
+      }
+      case "H": {
+        cx = ox + next();
+        if (!Number.isFinite(cx)) return null;
+        add(cx, cy);
+        prev = null;
+        break;
+      }
+      case "V": {
+        cy = oy + next();
+        if (!Number.isFinite(cy)) return null;
+        add(cx, cy);
+        prev = null;
+        break;
+      }
+      case "C": {
+        const c1x = ox + next();
+        const c1y = oy + next();
+        const c2x = ox + next();
+        const c2y = oy + next();
+        cx = ox + next();
+        cy = oy + next();
+        if (!Number.isFinite(cx) || !Number.isFinite(cy)) return null;
+        add(c1x, c1y);
+        add(c2x, c2y);
+        add(cx, cy);
+        prev = [c2x, c2y];
+        break;
+      }
+      case "S": {
+        const c1x = prev ? 2 * cx - prev[0] : cx;
+        const c1y = prev ? 2 * cy - prev[1] : cy;
+        const c2x = ox + next();
+        const c2y = oy + next();
+        cx = ox + next();
+        cy = oy + next();
+        if (!Number.isFinite(cx) || !Number.isFinite(cy)) return null;
+        add(c1x, c1y);
+        add(c2x, c2y);
+        add(cx, cy);
+        prev = [c2x, c2y];
+        break;
+      }
+      case "Q": {
+        const qx = ox + next();
+        const qy = oy + next();
+        cx = ox + next();
+        cy = oy + next();
+        if (!Number.isFinite(cx) || !Number.isFinite(cy)) return null;
+        add(qx, qy);
+        add(cx, cy);
+        prev = [qx, qy];
+        break;
+      }
+      case "T": {
+        const qx = prev ? 2 * cx - prev[0] : cx;
+        const qy = prev ? 2 * cy - prev[1] : cy;
+        cx = ox + next();
+        cy = oy + next();
+        if (!Number.isFinite(cx) || !Number.isFinite(cy)) return null;
+        add(qx, qy);
+        add(cx, cy);
+        prev = [qx, qy];
+        break;
+      }
+      case "A": {
+        // rx ry x-axis-rotation large-arc-flag sweep-flag — the endpoint is all that
+        // bounds the box needs; the arc's own geometry needs a centre parametrization.
+        next();
+        next();
+        next();
+        next();
+        next();
+        cx = ox + next();
+        cy = oy + next();
+        if (!Number.isFinite(cx) || !Number.isFinite(cy)) return null;
+        add(cx, cy);
+        prev = null;
+        break;
+      }
+      case "Z": {
+        // A `Z` with no preceding M has no start point to close to, so it adds nothing:
+        // `d="Z"` is not a shape.
+        if (opened) add(sx, sy);
+        cx = sx;
+        cy = sy;
+        prev = null;
+        cmd = "";
+        break;
+      }
+      default: {
+        // Unreachable: the token regex only emits the commands handled above.
+        at++;
+        break;
+      }
+    }
+  }
+
+  if (xs.length === 0) return null;
+  const minX = Math.min(...xs);
+  const minY = Math.min(...ys);
+  return { x: minX, y: minY, width: Math.max(...xs) - minX, height: Math.max(...ys) - minY };
+}
+
+/** The union of two boxes, in the parent's user space. */
+function unionBounds(a: Bounds, b: Bounds): Bounds {
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  return {
+    x,
+    y,
+    width: Math.max(a.x + a.width, b.x + b.width) - x,
+    height: Math.max(a.y + a.height, b.y + b.height) - y,
+  };
+}
+
+/**
+ * childBoundsInParent — a child's box as seen from its parent's user space.
+ *
+ * Only a single leading `translate(...)` is folded in. Anything else (a scale, a rotate,
+ * a matrix) is ignored and the child's untransformed box is used, because composing an
+ * arbitrary matrix is not worth it for a fallback: the live `getBBox()` in a browser is
+ * exact, and this only has to place the handles close enough to grab.
+ */
+function childBoundsInParent(child: Element): Bounds | null {
+  const box = localBounds(child);
+  if (!box) return null;
+  const transform = child.getAttribute("transform");
+  if (!transform) return box;
+  const head = LEADING_TRANSLATE.exec(transform);
+  if (!head || transform.slice(head[0].length).trim() !== "") return box;
+  const tx = Number.parseFloat(head[1]);
+  const ty = head[2] === undefined ? 0 : Number.parseFloat(head[2]);
+  if (!Number.isFinite(tx) || !Number.isFinite(ty)) return box;
+  return { ...box, x: box.x + tx, y: box.y + ty };
+}
+
+/** A container's box: the union of its children's, or null when none of them has one. */
+function groupBounds(el: Element): Bounds | null {
+  let box: Bounds | null = null;
+  for (let i = 0; i < el.children.length; i++) {
+    const child = el.children[i];
+    if (child.namespaceURI !== SVG_NS) continue;
+    const b = childBoundsInParent(child);
+    if (!b) continue;
+    box = box ? unionBounds(box, b) : { ...b };
+  }
+  return box;
+}
+
 /**
  * localBounds — the element's box in its own user space, from attributes alone.
  *
  * jsdom has no `getBBox()` and a browser's depends on the render tree, so geometry comes
- * from the shape attributes. Returns null for `path` and `g` (their geometry is not
- * readable without a layout engine) — callers then fall back to the origin.
+ * from the shape attributes: the path's control hull for `path`, a character-count
+ * estimate for `text`, and the union of the children for a `g`/`a`/`switch`. These are
+ * ESTIMATES — SvgDesigner prefers the live `getBBox()` whenever the element is rendered.
+ * Returns null for a container with no child that has a box, and for the tags whose
+ * geometry genuinely is not readable (`symbol`, `clipPath`, ...) — callers then fall back
+ * to the origin.
  */
 export function localBounds(el: Element): Bounds | null {
   const tag = el.localName;
@@ -347,7 +624,9 @@ export function localBounds(el: Element): Bounds | null {
       height: Math.max(...ys) - minY,
     };
   }
-  if (tag === "text") return { x: num(el, "x"), y: num(el, "y"), width: 0, height: 0 };
+  if (tag === "text") return textBounds(el);
+  if (tag === "path") return pathBounds(el.getAttribute("d") ?? "");
+  if (CONTAINER_TAGS.has(tag)) return groupBounds(el);
   return null;
 }
 
@@ -438,7 +717,14 @@ export function listSelectableElements(source: string): SelectableElement[] {
       const el = parent.children[i];
       const ref = prefix ? `${prefix}/${i}` : String(i);
       if (isSelectable(el)) {
-        out.push({ ref, tag: el.localName, id: el.getAttribute("id"), depth, label: labelOf(el) });
+        out.push({
+          ref,
+          tag: el.localName,
+          id: el.getAttribute("id"),
+          depth,
+          label: labelOf(el),
+          hidden: el.getAttribute("visibility") === "hidden" || el.getAttribute("display") === "none",
+        });
       }
       if (el.namespaceURI === SVG_NS && CONTAINER_TAGS.has(el.localName)) walk(el, ref, depth + 1);
     }
@@ -453,11 +739,6 @@ function selectableSiblings(el: Element): Element[] {
   if (!parent) return [];
   return Array.prototype.filter.call(parent.children, (child: Element) => isSelectable(child));
 }
-
-/** A leading `translate(a[,b])` in a transform list, if any. */
-const LEADING_TRANSLATE = new RegExp(`^\\s*translate\\(\\s*(${NUM})(?:${SEP}(${NUM}))?\\s*\\)`);
-/** A trailing `rotate(a cx cy)`, if any. */
-const TRAILING_ROTATE = new RegExp(`rotate\\(\\s*(${NUM})${SEP}(${NUM})${SEP}(${NUM})\\)\\s*$`);
 
 /** A transform list split on whitespace, keeping each `name(...)` group intact. */
 function transformParts(value: string): string[] {
@@ -572,34 +853,49 @@ export function scaleElement(
   });
 }
 
+/** A box a resize may be measured against: finite, non-negative. */
+function validBox(box: Bounds): boolean {
+  return (
+    Number.isFinite(box.x) &&
+    Number.isFinite(box.y) &&
+    Number.isFinite(box.width) &&
+    Number.isFinite(box.height) &&
+    box.width >= 0 &&
+    box.height >= 0
+  );
+}
+
 /**
  * setElementBounds — make an element occupy `box` in its own user space.
  *
  * The mapping is per-tag, because "the box" means different attributes to different
  * shapes: the four x/y/width/height tags are written directly, ellipse and circle are
  * re-centred, a line's endpoints are remapped PROPORTIONALLY (so dragging the corner of
- * a diagonal moves both ends rather than translating the line), and anything whose
- * geometry cannot be read from attributes — text, path, g, polygon, polyline — is
- * scaled about the box's opposite edge, the same wrapper `scaleElement` uses.
+ * a diagonal moves both ends rather than translating the line), a `<text>` is rescaled by
+ * its font size, and anything else whose geometry cannot be read from attributes — path,
+ * g, polygon, polyline — is scaled about the box's opposite edge, the same wrapper
+ * `scaleElement` uses.
  *
  * The anchor is DERIVED, not passed: an edge that did not move stays put, an edge that
  * did anchors on the opposite one. That is what lets a caller resize from a handle
  * without telling us which handle it was.
  *
+ * `from` is the box the CALLER measured the element at — a live `getBBox()` off the inline
+ * render, which is exact for a path or a `<g>` where the attributes only give an estimate.
+ * It is what makes a drag consistent for those tags: the element is scaled from the box on
+ * screen, not from an approximation. Ignored for the attribute-geometry tags (rect,
+ * ellipse, circle, line), whose attributes ARE the geometry.
+ *
  * Inlined rather than delegating to the exported `scaleElement`/`moveElementBy`: those
  * parse the source themselves, and a resize must be ONE parse so the rest of the
  * document is not rewritten twice.
  */
-export function setElementBounds(source: string, ref: SvgRef, box: Bounds): string {
-  if (
-    !Number.isFinite(box.x) ||
-    !Number.isFinite(box.y) ||
-    !Number.isFinite(box.width) ||
-    !Number.isFinite(box.height) ||
-    box.width < 0 ||
-    box.height < 0
-  ) {
+export function setElementBounds(source: string, ref: SvgRef, box: Bounds, from?: Bounds): string {
+  if (!validBox(box)) {
     throw new SvgDocError("setElementBounds needs a finite, non-negative box");
+  }
+  if (from !== undefined && !validBox(from)) {
+    throw new SvgDocError("setElementBounds needs a finite, non-negative 'from' box");
   }
   return mutate(source, ref, (_p, el) => {
     const tag = el.localName;
@@ -629,7 +925,7 @@ export function setElementBounds(source: string, ref: SvgRef, box: Bounds): stri
       return;
     }
     if (tag === "line") {
-      const before = localBounds(el);
+      const before = from ?? localBounds(el);
       if (!before) throw new SvgDocError("<line> has no readable bounds to resize");
       // A degenerate axis (a vertical or horizontal line) has no span to scale, so
       // the delta is added instead of multiplied — otherwise the line would collapse.
@@ -647,15 +943,39 @@ export function setElementBounds(source: string, ref: SvgRef, box: Bounds): stri
       set("y2", mapY(num(el, "y2")));
       return;
     }
-    const before = localBounds(el);
-    if (!before) throw new SvgDocError(`<${tag}> has no readable bounds to resize`);
-    // text carries x/y but no width/height, so its box is a zero-sized point: moving it
-    // is exact, and scaling it has nothing to scale FROM.
-    if (tag === "text" && box.width === 0 && box.height === 0) {
-      set("x", box.x);
-      set("y", box.y);
+    // A `<text>` is resized by its FONT SIZE, not by a transform: text has no independent
+    // width (it is one line of glyphs), so a box change is a uniform scale of the glyph
+    // run, and the attributes that express that are x, y and font-size. The anchor point
+    // keeps its relative position in the box, which is what makes a corner drag feel
+    // anchored for any `text-anchor`.
+    //
+    // LIMITATION: multi-value x/y lists (`x="1 2 3"`) collapse to one value and a child
+    // `<tspan>` keeps its own geometry — one `<text>` per line is the supported shape.
+    if (tag === "text") {
+      // A zero box is the legacy point move (an editor placing text, not resizing it).
+      if (box.width === 0 && box.height === 0) {
+        set("x", box.x);
+        set("y", box.y);
+        return;
+      }
+      const before = from ?? localBounds(el);
+      if (!before) throw new SvgDocError("<text> has no readable bounds to resize");
+      const k =
+        box.height !== before.height && before.height > 0
+          ? box.height / before.height
+          : before.width > 0
+            ? box.width / before.width
+            : 1;
+      if (!Number.isFinite(k) || k <= 0) {
+        throw new SvgDocError(`<text> cannot be resized by the factor ${k}`);
+      }
+      set("font-size", Math.max(1, fontSizeOf(el) * k));
+      set("x", box.x + (num(el, "x") - before.x) * k);
+      set("y", box.y + (num(el, "y") - before.y) * k);
       return;
     }
+    const before = from ?? localBounds(el);
+    if (!before) throw new SvgDocError(`<${tag}> has no readable bounds to resize`);
     if (before.width <= 0 || before.height <= 0) {
       throw new SvgDocError(`<${tag}> cannot be resized: one of its dimensions is zero`);
     }
@@ -685,6 +1005,48 @@ export function setElementBounds(source: string, ref: SvgRef, box: Bounds): stri
     const existing = el.getAttribute("transform");
     el.setAttribute("transform", existing === null ? group : `${existing} ${group}`);
   });
+}
+
+/**
+ * setElementText — replace a `<text>`'s content.
+ *
+ * `textContent` replaces the element's children, so any `<tspan>` a document carried goes
+ * with them: the editor writes ONE run of text, and preserving a tspan structure would
+ * need the caret to address inside it. Only `<text>` has text content in this scene graph,
+ * so anything else throws rather than silently writing an attribute no renderer reads.
+ */
+export function setElementText(source: string, ref: SvgRef, text: string): string {
+  return mutate(source, ref, (_p, el) => {
+    if (el.localName !== "text") {
+      throw new SvgDocError(`cannot set text on a <${el.localName}>`);
+    }
+    el.textContent = text;
+  });
+}
+
+/**
+ * duplicateElement — clone an element and insert it right after the original.
+ *
+ * The clone's `id` (and every descendant's) is REMOVED: an SvgRef is an index, so a
+ * duplicate id would not break addressing, but `url(#id)` references, `<use>` and the
+ * document's own uniqueness would all be wrong, and a copy is not what the operator
+ * meant to keep. The clone's ref is returned because that is what the caller selects next.
+ */
+export function duplicateElement(
+  source: string,
+  ref: SvgRef,
+): { source: string; ref: SvgRef } {
+  const p = parseSvg(source);
+  const root = p.doc.documentElement;
+  const el = findElement(p, ref);
+  if (!isSelectable(el)) throw new SvgDocError("the element is not selectable");
+  const clone = el.cloneNode(true) as Element;
+  clone.removeAttribute("id");
+  for (const descendant of Array.from(clone.querySelectorAll("[id]"))) {
+    descendant.removeAttribute("id");
+  }
+  el.parentElement!.insertBefore(clone, el.nextSibling);
+  return { source: serializeSvg(p), ref: refOf(root, clone) };
 }
 
 /**

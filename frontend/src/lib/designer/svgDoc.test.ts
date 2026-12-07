@@ -15,6 +15,8 @@ import {
   commitSvg,
   createSvgHistory,
   deleteElement,
+  duplicateElement,
+  elementAt,
   elementBox,
   findElement,
   insertShapeElement,
@@ -22,6 +24,7 @@ import {
   localBounds,
   moveElementBy,
   parseSvg,
+  pathBounds,
   refOf,
   reorderElement,
   roundTrip,
@@ -30,8 +33,10 @@ import {
   serializeSvg,
   setElementAttrs,
   setElementBounds,
+  setElementText,
   undoSvg,
   redoSvg,
+  type Bounds,
 } from "./svgDoc";
 
 /**
@@ -87,9 +92,15 @@ const VERTICAL_LINE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 
 </svg>
 `;
 
-/** Text: x/y position, no width/height, so its box is a point. */
+/** Text: x/y position, and a box estimated from its content. */
 const TEXT = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
   <text x="0" y="10">Hi</text>
+</svg>
+`;
+
+/** A path collapsed to one point: a box exists, but there is no span to scale from. */
+const DEGENERATE_PATH = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <path d="M0 0"/>
 </svg>
 `;
 
@@ -266,8 +277,11 @@ describe("rotateElement", () => {
     expect(twice.match(/rotate\(/g)).toHaveLength(2);
   });
 
-  it("rotates a path about the origin, which has no readable bounds", () => {
-    expect(localBounds(parseSvg(SRC).doc.getElementById("pp")!)).toBeNull();
+  it("rotates a degenerate path about its own point", () => {
+    // `M0 0` is one point: the path HAS a box now, and it is a zero-sized one at the
+    // origin — so the rotation is about (0,0), which is both the path's point and its
+    // centre.
+    expect(localBounds(parseSvg(SRC).doc.getElementById("pp")!)).toEqual({ x: 0, y: 0, width: 0, height: 0 });
     const out = rotateElement(SRC, "1", 30);
     expect(out).toContain('transform="rotate(30 0 0)"');
   });
@@ -557,10 +571,20 @@ describe("setElementBounds", () => {
     expect(attr(other, "1", "transform")).toContain("translate(10 10) scale(1.5 1.5) translate(-10 -10)");
   });
 
+  it("scales a path, which has a box but no width/height attributes", () => {
+    // `M0 0 L10 10` is a 10x10 box from its control hull, so dragging to 20x20 scales it
+    // about the edge that did not move — the same wrapper a polygon gets.
+    const out = setElementBounds(WITH_OTHER_TAGS, "2", { x: 0, y: 0, width: 20, height: 20 });
+    expect(attr(out, "2", "transform")).toContain("scale(2 2)");
+    expect(attr(out, "2", "transform")).toContain("translate(0 0) scale(2 2) translate(0 0)");
+  });
+
   it("throws for geometry it cannot read from attributes", () => {
-    // path has no x/y/width/height and no points: there is nothing to anchor a scale on.
-    expect(() => setElementBounds(WITH_OTHER_TAGS, "2", { x: 0, y: 0, width: 1, height: 1 })).toThrow(SvgDocError);
+    // An out-of-range ref is the case that has no geometry to read at all: the document
+    // changed under a stale address, and there is nothing to anchor a scale on.
     expect(() => setElementBounds(FIXTURE, "1/0/0", { x: 0, y: 0, width: 1, height: 1 })).toThrow(SvgDocError);
+    // Neither is a zero-sized path: `M0 0` has no span to scale FROM.
+    expect(() => setElementBounds(DEGENERATE_PATH, "0", { x: 0, y: 0, width: 1, height: 1 })).toThrow(SvgDocError);
   });
 
   it("rejects a non-finite or negative box", () => {
@@ -582,8 +606,211 @@ describe("elementBox", () => {
     expect(elementBox(FIXTURE, "1")).toEqual({ x: 10, y: 10, width: 20, height: 20 });
   });
 
-  it("returns null for geometry it cannot read and throws for a bad ref", () => {
-    expect(elementBox(FIXTURE, "2/1")).toBeNull(); // path#p
+  it("reads a path's box from its control hull and throws for a bad ref", () => {
+    // path#p is `M0 0 L1 1`: a unit box, where it used to be null.
+    expect(elementBox(FIXTURE, "2/1")).toEqual({ x: 0, y: 0, width: 1, height: 1 });
+    // A <g> is the union of its children: the ellipse (0,0)-(10,10) and the path
+    // (0,0)-(1,1), so the union is (0,0)-(10,10).
+    expect(elementBox(FIXTURE, "2")).toEqual({ x: 0, y: 0, width: 10, height: 10 });
     expect(() => elementBox(FIXTURE, "9")).toThrow(SvgDocError);
+  });
+});
+
+describe("pathBounds", () => {
+  it("reads absolute and relative commands", () => {
+    expect(pathBounds("M10 20 L30 40")).toEqual({ x: 10, y: 20, width: 20, height: 20 });
+    expect(pathBounds("m10 10 l5 0 l0 5")).toEqual({ x: 10, y: 10, width: 5, height: 5 });
+  });
+
+  it("reads H and V", () => {
+    // The y of H stays wherever the current point already is: (0,0) to start with.
+    expect(pathBounds("M0 0 H10 V5")).toEqual({ x: 0, y: 0, width: 10, height: 5 });
+  });
+
+  it("treats extra pairs after M as implicit lineto", () => {
+    expect(pathBounds("M0 0 10 10")).toEqual({ x: 0, y: 0, width: 10, height: 10 });
+  });
+
+  it("includes curve control points, which over-approximate the curve", () => {
+    // The endpoints are (0,0)-(10,0); the control points reach y=-10, so the box is the
+    // CONTROL HULL. That is the fallback's job: the browser's getBBox() is exact.
+    expect(pathBounds("M0 0 C0 -10 10 -10 10 0")).toEqual({ x: 0, y: -10, width: 10, height: 10 });
+  });
+
+  it("returns to the subpath start on Z", () => {
+    expect(pathBounds("M0 0 L10 0 L10 10 Z")).toEqual({ x: 0, y: 0, width: 10, height: 10 });
+  });
+
+  it("reads an arc's endpoint only", () => {
+    expect(pathBounds("M0 0 A5 5 0 0 1 10 10")).toEqual({ x: 0, y: 0, width: 10, height: 10 });
+  });
+
+  it("returns null when there is no point at all", () => {
+    expect(pathBounds("")).toBeNull();
+    expect(pathBounds("M")).toBeNull();
+    // A `Z` with no preceding M closes to nothing, so there is no point to report.
+    expect(pathBounds("Z")).toBeNull();
+  });
+});
+
+describe("localBounds — path, text and containers", () => {
+  const box = (markup: string, ref = "0"): Bounds | null =>
+    localBounds(findElement(parseSvg(markup), ref));
+
+  it("gives a path the box of its control hull", () => {
+    expect(box(`<svg xmlns="${SVG_NS}"><path d="M5 5 L15 25"/></svg>`)).toEqual({
+      x: 5,
+      y: 5,
+      width: 10,
+      height: 20,
+    });
+  });
+
+  it("gives text a non-zero box from its content and font size", () => {
+    // 2 chars x 10 x 0.6 = 12 wide, 10 tall, and the box sits ABOVE the baseline.
+    expect(box(`<svg xmlns="${SVG_NS}"><text x="10" y="20" font-size="10">Hi</text></svg>`)).toEqual({
+      x: 10,
+      y: 12,
+      width: 12,
+      height: 10,
+    });
+  });
+
+  it("shifts a text box by its text-anchor", () => {
+    const markup = `<svg xmlns="${SVG_NS}"><text id="t" x="10" y="20" font-size="10" text-anchor="middle">Hi</text></svg>`;
+    // w=12, so a middle anchor moves the box half of it to the left of x.
+    expect(box(markup)).toEqual({ x: 4, y: 12, width: 12, height: 10 });
+  });
+
+  it("falls back to the default font size, and never to a zero box", () => {
+    const plain = box(`<svg xmlns="${SVG_NS}"><text x="0" y="0">Hi</text></svg>`)!;
+    expect(plain.height).toBe(16);
+    expect(plain.width).toBeGreaterThan(0);
+    // An empty text still has a box: one character's worth, which is what makes it
+    // selectable and grabbable rather than a point.
+    const empty = box(`<svg xmlns="${SVG_NS}"><text x="0" y="0"></text></svg>`)!;
+    expect(empty.width).toBeGreaterThan(0);
+  });
+
+  it("unions a group's children, folding a leading translate", () => {
+    const grp = `<svg xmlns="${SVG_NS}"><g><rect x="0" y="0" width="10" height="10"/><rect x="50" y="50" width="10" height="10"/></g></svg>`;
+    expect(box(grp)).toEqual({ x: 0, y: 0, width: 60, height: 60 });
+
+    const moved = `<svg xmlns="${SVG_NS}"><g><rect x="0" y="0" width="10" height="10" transform="translate(5 5)"/></g></svg>`;
+    expect(box(moved)).toEqual({ x: 5, y: 5, width: 10, height: 10 });
+  });
+
+  it("ignores a non-translate child transform, and returns null for an empty group", () => {
+    const scaled = `<svg xmlns="${SVG_NS}"><g><rect x="0" y="0" width="10" height="10" transform="scale(2)"/></g></svg>`;
+    expect(box(scaled)).toEqual({ x: 0, y: 0, width: 10, height: 10 });
+    expect(box(`<svg xmlns="${SVG_NS}"><g/></svg>`)).toBeNull();
+  });
+});
+
+describe("setElementBounds — text and a measured box", () => {
+  const MARKUP = `<svg xmlns="${SVG_NS}"><text x="10" y="20" font-size="10">Hi</text></svg>`;
+  const attr = (source: string, ref: string, name: string): string | null =>
+    findElement(parseSvg(source), ref).getAttribute(name);
+
+  it("resizes text by its font size, keeping the anchor's relative spot", () => {
+    // Box {10,12,12,10} → {10,12,24,20} is k=2: the font size doubles and the anchor
+    // point keeps the same relative position in the box.
+    const out = setElementBounds(MARKUP, "0", { x: 10, y: 12, width: 24, height: 20 });
+    expect(attr(out, "0", "font-size")).toBe("20");
+    expect(attr(out, "0", "x")).toBe("10");
+    // No transform: text is resized by writing its own attributes.
+    expect(attr(out, "0", "transform")).toBeNull();
+  });
+
+  it("scales from the box the caller measured when `from` is given", () => {
+    // The attributes say 10x10; the live getBBox() says 10x10 too, so the scale factor is
+    // 2 either way — what `from` buys is a drag that tracks the RENDERED box for a path.
+    const out = setElementBounds(
+      `<svg xmlns="${SVG_NS}"><path d="M0 0 L10 10"/></svg>`,
+      "0",
+      { x: 0, y: 0, width: 20, height: 20 },
+      { x: 0, y: 0, width: 10, height: 10 },
+    );
+    expect(attr(out, "0", "transform")).toContain("scale(2 2)");
+  });
+
+  it("rejects a measured box that is not a box", () => {
+    expect(() =>
+      setElementBounds(MARKUP, "0", { x: 0, y: 0, width: 10, height: 10 }, {
+        x: 0,
+        y: 0,
+        width: -1,
+        height: 10,
+      }),
+    ).toThrow(SvgDocError);
+  });
+});
+
+describe("setElementText", () => {
+  it("replaces the content and round-trips through the document", () => {
+    const out = setElementText(TEXT, "0", "Hello & bye");
+    expect(findElement(parseSvg(out), "0").textContent).toBe("Hello & bye");
+    // Idempotent: a second pass changes nothing, which is what keeps a no-op edit out of
+    // the undo stack.
+    expect(setElementText(out, "0", "Hello & bye")).toBe(out);
+  });
+
+  it("throws on an element that is not a <text>", () => {
+    expect(() => setElementText(WITH_OTHER_TAGS, "0", "nope")).toThrow(SvgDocError);
+  });
+});
+
+describe("duplicateElement", () => {
+  it("inserts the clone after the original, without a duplicate id", () => {
+    const out = duplicateElement(FIXTURE, "1");
+    expect(out.ref).toBe("2");
+    const p = parseSvg(out.source);
+    expect(findElement(p, "2").getAttribute("id")).toBeNull();
+    expect(findElement(p, "1").getAttribute("id")).toBe("a");
+    // The original is still the first element child of <g#grp>'s sibling, so the clone is
+    // right after it: root children are defs, rect#a, clone, g#grp, use.
+    expect(p.doc.documentElement.children[3].getAttribute("id")).toBe("grp");
+  });
+
+  it("strips ids from the clone's descendants too", () => {
+    const nested = `<svg xmlns="${SVG_NS}"><g id="outer"><rect id="inner" x="0" y="0" width="5" height="5"/></g></svg>`;
+    const out = duplicateElement(nested, "0");
+    expect(out.ref).toBe("1");
+    const clone = findElement(parseSvg(out.source), "1");
+    expect(clone.getAttribute("id")).toBeNull();
+    expect(clone.firstElementChild!.getAttribute("id")).toBeNull();
+    // The ORIGINAL keeps its own ids: the copy loses them, the source does not.
+    expect(findElement(parseSvg(out.source), "0").getAttribute("id")).toBe("outer");
+    expect(findElement(parseSvg(out.source), "0/0").getAttribute("id")).toBe("inner");
+  });
+
+  it("throws on the root and on an out-of-range ref", () => {
+    expect(() => duplicateElement(FIXTURE, "")).toThrow(SvgDocError);
+    expect(() => duplicateElement(FIXTURE, "9")).toThrow(SvgDocError);
+  });
+});
+
+describe("listSelectableElements — hidden", () => {
+  const hiddenOf = (markup: string): boolean[] =>
+    listSelectableElements(markup).map((e) => e.hidden);
+
+  it("reports visibility=hidden and display=none as hidden", () => {
+    const markup = `<svg xmlns="${SVG_NS}"><rect id="a"/><rect id="b" visibility="hidden"/><rect id="c" display="none"/></svg>`;
+    expect(hiddenOf(markup)).toEqual([false, true, true]);
+  });
+
+  it("keeps an opaque element visible", () => {
+    expect(hiddenOf(`<svg xmlns="${SVG_NS}"><rect visibility="visible" opacity="0"/></svg>`)).toEqual([false]);
+  });
+});
+
+describe("elementAt", () => {
+  it("addresses the same element as findElement on the parsed root", () => {
+    const p = parseSvg(FIXTURE);
+    const root = p.doc.documentElement;
+    for (const ref of ["", "0", "1", "2", "2/0", "2/1", "3"]) {
+      expect(elementAt(root, ref)).toBe(findElement(p, ref));
+    }
+    expect(() => elementAt(root, "1/0")).toThrow(SvgDocError);
   });
 });
