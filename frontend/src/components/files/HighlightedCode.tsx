@@ -42,6 +42,8 @@ import yaml from "highlight.js/lib/languages/yaml";
 import { useThemeStore } from "@/lib/theme-store";
 
 import { highlightToHtml } from "./highlight";
+import { markMatchesInHtml } from "./findInFile";
+import type { TextMatch } from "./findInFile";
 import "./highlight.css";
 
 // Registered once, at module scope: registration is idempotent and this module
@@ -70,15 +72,26 @@ export interface HighlightedCodeProps {
   code: string;
   language: string | null;
   className?: string;
+  /** In-file search (AC2): matched offsets into `code`, and the active index (-1 when none). */
+  matches?: TextMatch[];
+  activeMatch?: number;
 }
 
-export function HighlightedCode({ code, language, className }: HighlightedCodeProps) {
+export function HighlightedCode({ code, language, className, matches, activeMatch }: HighlightedCodeProps) {
   const mode = useThemeStore((s) => s.mode);
   const { html, highlighted } = useMemo(() => highlightToHtml(code, language), [code, language]);
+  // In-file search: wrap matches in <mark> inside the ALREADY-ESCAPED hljs HTML.
+  // markMatchesInHtml only adds fixed <mark> tags with numeric attributes and
+  // constant class strings, so this stays safe to inject (D8).
+  const marked = useMemo(
+    () => (matches && matches.length > 0 ? markMatchesInHtml(html, matches, activeMatch ?? -1) : html),
+    [html, matches, activeMatch],
+  );
   return (
     <pre
       data-hl-mode={mode}
       data-highlight={highlighted && language ? language : "plain"}
+      data-find-count={matches?.length ?? 0}
       className={[
         "file-code m-0 overflow-auto p-3 font-mono text-xs leading-relaxed",
         className,
@@ -88,7 +101,7 @@ export function HighlightedCode({ code, language, className }: HighlightedCodePr
     >
       <code
         className={highlighted && language ? `hljs language-${language}` : undefined}
-        dangerouslySetInnerHTML={{ __html: html }}
+        dangerouslySetInnerHTML={{ __html: marked }}
       />
     </pre>
   );
