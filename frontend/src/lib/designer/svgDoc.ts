@@ -128,7 +128,7 @@ const SEP = "\\s*,?\\s*";
  * values keep their `>` and `/` out of the tag structure.
  */
 const TOKEN =
-  /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[^>\[]*(?:\[[\s\S]*?\])?\s*>|<(\/)?([A-Za-z_][\w.-]*)((?:[^>"']|"[^"]*"|'[^']*')*)(\/)?>/g;
+  /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[^>[]*(?:\[[\s\S]*?\])?\s*>|<(\/)?([A-Za-z_][\w.-]*)((?:[^>"']|"[^"]*"|'[^']*')*)(\/)?>/g;
 
 /** Root-start-tag injection for a source that forgot its namespace (decision 4). */
 const MISSING_XMLNS = /<svg\b(?![^>]*\bxmlns=)/i;
