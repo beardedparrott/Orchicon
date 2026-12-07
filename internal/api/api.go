@@ -13,11 +13,13 @@ import (
 	apiv1connect "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1/apiv1connect"
 	"github.com/beardedparrott/orchicon/internal/adapter"
 	"github.com/beardedparrott/orchicon/internal/aigateway"
+	"github.com/beardedparrott/orchicon/internal/antigravity"
 	"github.com/beardedparrott/orchicon/internal/approval"
 	"github.com/beardedparrott/orchicon/internal/askorchicon"
 	"github.com/beardedparrott/orchicon/internal/auth"
 	"github.com/beardedparrott/orchicon/internal/blobstore"
 	"github.com/beardedparrott/orchicon/internal/category"
+	"github.com/beardedparrott/orchicon/internal/claude"
 	"github.com/beardedparrott/orchicon/internal/config"
 	"github.com/beardedparrott/orchicon/internal/containerengine"
 	"github.com/beardedparrott/orchicon/internal/db"
@@ -160,6 +162,13 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 	// method-qualified mount here would be a route the shell can never proxy.
 	mux.Handle("/api/v1/projects/{id}/media", projSvc.MediaHandler())
 	mux.Handle("/api/v1/blobs/{ref...}", newBlobHandler(deps.BlobStore, deps.Log))
+	// Conversation artifact markdown (this run): GET /api/v1/ask/conversations/{id}/artifact?path=...
+	// serves the per-conversation .md/.mdx files an Ask turn writes OUTSIDE project_dir (into the
+	// conversation's Ask directory), which the project media endpoint cannot reach. The handler is
+	// mounted next to askSvc below (it lives on askorchicon.Service) and authorized by the
+	// tenant-scoped conversation lookup inside it — Ask has no RBAC resource, so the tenant check IS
+	// the authorization. Same TUI exclusion as media/blobs: a terminal cannot render a document.
+	// Mounted WITHOUT a method qualifier for the same proxy-guard reason as the routes above.
 
 	// CategoryService (first-class categories).
 	catSvc := category.New(deps.Pool, deps.Log)
@@ -380,6 +389,15 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 	askSvc := askorchicon.New(deps.Pool, deps.Log, deps.BlobStore, deps.ModelDiscoverer, deps.SecretsKEK)
 	askSvc.SetAdapterKinds(deps.AdapterKinds)
 	askSvc.SetChatKinds(deps.AdapterChatKinds)
+	// The artifact endpoint searches the per-conversation Ask directories of BOTH no-project
+	// adapters (claude + antigravity are siblings by design, see DefaultAntigravityAskRoot), so an
+	// artifact .md is found whichever adapter wrote the turn.
+	askSvc.SetArtifactRoots(func() []string {
+		return []string{claude.DefaultAskRoot(), antigravity.DefaultAntigravityAskRoot()}
+	})
+	// Ask artifact markdown (this run): see the mount note above. askSvc exists here, so the
+	// handler and the roots it serves are wired together.
+	mux.Handle("/api/v1/ask/conversations/{id}/artifact", askSvc.ArtifactHandler())
 	askSvc.SetDispatcher(deps.Dispatcher)
 	// The Ask update_settings tool write path shares the same CLI-aware model ref registry as the
 	// settings validator/picker.
