@@ -45,34 +45,51 @@ resolve_ok() {
   [ -d "$nm" ] && [ -n "$(readlink -f "$nm" 2>/dev/null)" ]
 }
 
+# lock_stale reports whether package-lock.json is newer than node_modules/.package-lock.json.
+# When a PR adds a dependency (e.g. exceljs), node_modules still resolves as a directory,
+# so without this check `make rebuild-dev` skips `npm ci` and `tsc -b` fails on the missing module.
+lock_stale() {
+  [ -f "$frontend/package-lock.json" ] && {
+    [ ! -f "$nm/.package-lock.json" ] || [ "$frontend/package-lock.json" -nt "$nm/.package-lock.json" ]
+  }
+}
+
 if resolve_ok; then
   if [ -L "$nm" ]; then
     echo "==> $nm -> $(readlink -f "$nm") (linked; usable)"
+    exit 0
   fi
-  exit 0
-fi
-
-# --- broken: diagnose before doing anything -----------------------------------
-if [ -e "$nm" ] || [ -L "$nm" ]; then
-  target="$(readlink "$nm" 2>/dev/null || echo '(not a symlink)')"
-  echo "==> $nm is BROKEN"
-  echo "    target: $target"
-  case "$target" in
-    "$(readlink -f "$frontend" 2>/dev/null)/node_modules"|"$(cd "$frontend" && pwd -P)/node_modules")
-      echo "    it points at ITSELF, so every path under it fails with \"Too many levels of symbolic links\"."
-      echo "    This is what turns 'make rebuild-dev' into a bare \"Error 216\"." ;;
-  esac
+  if ! lock_stale; then
+    exit 0
+  fi
+  echo "==> $nm is stale ($frontend/package-lock.json is newer than $nm/.package-lock.json)"
   if [ "$check_only" = "1" ]; then
-    echo "    fix: rm -f $nm && (cd $frontend && npm ci)" >&2
+    echo "    fix: (cd $frontend && npm ci)" >&2
     exit 1
   fi
-  echo "==> removing the broken link and reinstalling"
-  rm -f "$nm"
-fi
+else
+  # --- broken or missing: diagnose before doing anything ----------------------
+  if [ -e "$nm" ] || [ -L "$nm" ]; then
+    target="$(readlink "$nm" 2>/dev/null || echo '(not a symlink)')"
+    echo "==> $nm is BROKEN"
+    echo "    target: $target"
+    case "$target" in
+      "$(readlink -f "$frontend" 2>/dev/null)/node_modules"|"$(cd "$frontend" && pwd -P)/node_modules")
+        echo "    it points at ITSELF, so every path under it fails with \"Too many levels of symbolic links\"."
+        echo "    This is what turns 'make rebuild-dev' into a bare \"Error 216\"." ;;
+    esac
+    if [ "$check_only" = "1" ]; then
+      echo "    fix: rm -f $nm && (cd $frontend && npm ci)" >&2
+      exit 1
+    fi
+    echo "==> removing the broken link and reinstalling"
+    rm -f "$nm"
+  fi
 
-if [ "$check_only" = "1" ]; then
-  echo "    fix: (cd $frontend && npm ci)" >&2
-  exit 1
+  if [ "$check_only" = "1" ]; then
+    echo "    fix: (cd $frontend && npm ci)" >&2
+    exit 1
+  fi
 fi
 
 # --- install ------------------------------------------------------------------
