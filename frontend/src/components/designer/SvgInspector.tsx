@@ -110,7 +110,7 @@ function Field({ id, label, value, numeric, paint, disabled, onCommit }: FieldPr
       {paint ? (
         <input
           type="color"
-          data-testid={`${id}-picker`}
+          data-testid={`${id}-color`}
           aria-label={`${label} colour picker`}
           value={colorInputFor(draft).value}
           disabled={disabled}
