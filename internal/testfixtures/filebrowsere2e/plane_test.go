@@ -69,9 +69,29 @@ func TestScriptedWriteTurnAppearsInTranscript(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListMessages after a scripted turn: %v", err)
 	}
-	msgs := after.Msg.GetMessages()
-	if got, want := len(msgs), MsgRows+2; got != want {
+	wire := after.Msg.GetMessages()
+	if got, want := len(wire), MsgRows+2; got != want {
 		t.Fatalf("transcript length after one scripted turn = %d, want %d", got, want)
+	}
+
+	// THE WIRE IS NEWEST-FIRST, EXACTLY AS THE REAL SERVER SERVES IT
+	// (internal/db.ListMessages: `ORDER BY created_at DESC`), so this test reads the transcript the
+	// same way the SPA does: useListMessages `.reverse()`s the page
+	// (frontend/src/api/askOrchicon.ts:386) before any consumer sees it.
+	//
+	// An earlier revision of this fixture served chronological rows and this test asserted on them
+	// directly, which pinned the WRONG contract. The SPA's own reversal then handed extractTurnDesignerCandidate
+	// a backwards transcript, the backward scan for "the last user message" ran off the end, and the
+	// scripted tool call — present and correct on the wire — never opened the Designer.
+	msgs := make([]*v1.ChatMessage, len(wire))
+	for i, m := range wire {
+		msgs[len(wire)-1-i] = m
+	}
+	// The newest row on the wire must be the scripted assistant row: that is what makes the turn
+	// current for the client.
+	if got := wire[0].GetId(); got != "m-wr-1-a" {
+		t.Errorf("newest wire row = %q, want %q — the fixture must serve newest-first like the real server",
+			got, "m-wr-1-a")
 	}
 
 	// extractTurnDesignerCandidate scans only what follows the LAST user message, so the scripted

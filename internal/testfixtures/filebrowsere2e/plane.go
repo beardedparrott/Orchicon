@@ -247,6 +247,22 @@ func (a Ask) ListMessages(_ context.Context, req *connect.Request[v1.ListMessage
 			},
 		)
 	}
+	// THE WIRE ORDER IS NEWEST-FIRST, AND THE FIXTURE HAS TO AGREE WITH THE REAL SERVER.
+	//
+	// internal/db.ListMessages serves `ORDER BY created_at DESC` (internal/db/ask_orchicon.go:474),
+	// and the SPA's useListMessages then `.reverse()`s the page into chronological order
+	// (frontend/src/api/askOrchicon.ts:386). Serving chronological rows from a fixture therefore
+	// made the client hold the transcript BACKWARDS — the array ended on the OLDEST row (measured
+	// live: 62 rows, lastId "m001", the first filler row). extractTurnDesignerCandidate scans
+	// BACKWARD from the end for the last user message to decide where the current turn starts, so
+	// it started at that oldest row, ran straight off the end of the array, and scanned nothing:
+	// the tool call was on the wire, correctly recorded, and still never opened the Designer.
+	//
+	// Reversing here puts the scripted pair at the FRONT of the wire list, which is where the
+	// newest rows are, and restores the chronological order every transcript consumer expects.
+	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
+		msgs[i], msgs[j] = msgs[j], msgs[i]
+	}
 	return connect.NewResponse(&v1.ListMessagesResponse{Messages: msgs}), nil
 }
 
