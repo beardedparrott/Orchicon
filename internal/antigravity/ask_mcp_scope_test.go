@@ -136,7 +136,8 @@ func mcpServersFromSessionNew(t *testing.T, fp *fakeACP) []string {
 	}
 	var body struct {
 		MCPServers []struct {
-			Name string `json:"name"`
+			Name string          `json:"name"`
+			Env  json.RawMessage `json:"env"`
 		} `json:"mcpServers"`
 	}
 	if err := json.Unmarshal(params[0], &body); err != nil {
@@ -145,6 +146,7 @@ func mcpServersFromSessionNew(t *testing.T, fp *fakeACP) []string {
 	names := make([]string, 0, len(body.MCPServers))
 	for _, s := range body.MCPServers {
 		names = append(names, strings.TrimSpace(s.Name))
+		names = append(names, gatewayMembers(s.Name, s.Env)...)
 	}
 	return names
 }

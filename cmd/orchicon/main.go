@@ -59,6 +59,8 @@ func main() {
 			os.Exit(runMCP(context.Background(), os.Args[2:], log))
 		case "mcp-proxy":
 			os.Exit(runMCPProxy(context.Background(), os.Args[2:]))
+		case "mcp-gateway":
+			os.Exit(runMCPGateway(context.Background()))
 		case "db":
 			os.Exit(runDB(os.Args[2:], log))
 		case "backfill-pr":
@@ -398,6 +400,7 @@ func printHelp() {
 		{section: "Integration helpers (invoked by the runtime, not usually by hand):"},
 		{cmd: bin + " mcp", desc: []string{"Run the MCP stdio server (for opencode tool integration)"}},
 		{cmd: bin + " mcp-proxy", desc: []string{"Proxy a stdio MCP server and deduplicate duplicate tool names in tools/list"}},
+		{cmd: bin + " mcp-gateway", desc: []string{"Serve many MCP servers (from " + mcpclient.GatewayEnv + ") behind four lazy tools, for agy's eager-tool cap"}},
 		{cmd: bin + " claude-hook", desc: []string{"Run the PreToolUse permission hook for a claude worker session"}},
 
 		// INTERNAL COMMANDS ARE LISTED TOO.
@@ -463,6 +466,22 @@ func runMCPProxy(ctx context.Context, args []string) int {
 	defer cancel()
 	if err := mcpclient.RunStdioDedupeProxy(sigCtx, args, os.Stdin, os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintf(os.Stderr, "mcp-proxy: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func runMCPGateway(ctx context.Context) int {
+	log := mcpStderrLogger()
+	specs, err := mcpclient.DecodeGatewayServers(os.Getenv(mcpclient.GatewayEnv))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "mcp-gateway: %v\n", err)
+		return 2
+	}
+	sigCtx, cancel := signal.NotifyContext(ctx, os.Interrupt)
+	defer cancel()
+	if err := mcpclient.RunGateway(sigCtx, specs, log); err != nil {
+		fmt.Fprintf(os.Stderr, "mcp-gateway: %v\n", err)
 		return 1
 	}
 	return 0

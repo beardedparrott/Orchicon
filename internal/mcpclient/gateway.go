@@ -291,7 +291,11 @@ func (g *Gateway) Server() *mcp.Server {
 		if !ok {
 			return errResult(fmt.Errorf("server %q has no tool %q — use search_tools", e.ns, a.Tool)), nil
 		}
-		return textResult(fmt.Sprintf("%s/%s\n\n%s\n\nInput schema:\n%s", e.ns, d.UpstreamName, d.Description, d.ParamsJSON)), nil
+		schema := d.ParamsJSON
+		if schema == "" {
+			schema = `{"type":"object","properties":{}}`
+		}
+		return textResult(fmt.Sprintf("%s/%s\n\n%s\n\nInput schema:\n%s", e.ns, d.UpstreamName, d.Description, schema)), nil
 	})
 
 	srv.AddTool(&mcp.Tool{
