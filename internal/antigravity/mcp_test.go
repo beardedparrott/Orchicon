@@ -341,3 +341,12 @@ func TestBridge_MCPSecretResolutionFailureKeepsTheBuiltin(t *testing.T) {
 			"its orchicon_* tools", wire.MCPServers)
 	}
 }
+
+func TestACPServerNameIsSanitizedNamespaceNotUUID(t *testing.T) {
+	sp := mcpclient.ServerSpec{ID: "42ffa861-9f5b-455c-8365-c73a6f2bc638", Name: "pixellab", Command: []string{"/bin/px"}}
+	names := mcpclient.ServerNamespaces([]mcpclient.ServerSpec{sp})
+	s, ok := acpMCPServerFromSpec(sp, names[0], "")
+	if !ok || s.Name != "pixellab" {
+		t.Fatalf("got %+v ok=%v, want Name=pixellab", s, ok)
+	}
+}

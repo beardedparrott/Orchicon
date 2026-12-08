@@ -37,6 +37,20 @@ func ToolName(server, tool string) string {
 	return wireToolName(seg, server, tool, nil)
 }
 
+// ServerNamespaces returns, index-aligned with specs, the unique sanitized server
+// segment each spec gets — the SAME allocation the native bridge uses. Adapters
+// that hand a server name to an external CLI (agy, claude) must use this rather
+// than ServerSpec.ID: a 36-char UUID eats most of the 64-char tool-name budget
+// and the CLI rejects every tool whose prefixed name overflows it.
+func ServerNamespaces(specs []ServerSpec) []string {
+	used := map[string]bool{reservedOrchiconServer: true}
+	out := make([]string, len(specs))
+	for i, sp := range specs {
+		out[i] = allocateServerNamespace(sp, used)
+	}
+	return out
+}
+
 // allocateServerNamespace derives a unique, sanitized, length-bounded server
 // segment for spec within one Manager.Start session.
 //
