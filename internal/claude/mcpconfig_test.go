@@ -328,3 +328,12 @@ func TestMCPServersFromSpecs(t *testing.T) {
 		t.Errorf("a spec with both url and command must render as http, got %+v", got[2])
 	}
 }
+
+func TestMCPServersFromSpecsUsesNamespaceNotUUID(t *testing.T) {
+	got := MCPServersFromSpecs([]mcpclient.ServerSpec{
+		{ID: "42ffa861-9f5b-455c-8365-c73a6f2bc638", Name: "pixellab", Command: []string{"/bin/px"}},
+	})
+	if len(got) != 1 || got[0].Name != "pixellab" {
+		t.Fatalf("got %+v, want Name=pixellab", got)
+	}
+}

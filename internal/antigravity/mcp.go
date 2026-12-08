@@ -153,8 +153,9 @@ func (b *Bridge) renderMCP(ctx context.Context, tenantID string, res mcpclient.R
 	}
 	out := make([]acp.MCPServer, 0, len(specs)+1)
 	out = append(out, builtin)
-	for _, sp := range specs {
-		if s, ok := acpMCPServerFromSpec(sp, proxyBin); ok {
+	names := mcpclient.ServerNamespaces(specs)
+	for i, sp := range specs {
+		if s, ok := acpMCPServerFromSpec(sp, names[i], proxyBin); ok {
 			out = append(out, s)
 		}
 	}
@@ -198,10 +199,11 @@ func acpMCPServer(s claude.MCPServer) acp.MCPServer {
 	return out
 }
 
-// acpMCPServerFromSpec renders one neutral spec directly, reporting false for an entry with no transport.
+// acpMCPServerFromSpec renders one neutral spec under the sanitized namespace `name` (NOT sp.ID: agy
+// prefixes tools mcp_<name>_ and rejects any that overflow 64 chars), reporting false for an entry with no transport.
 // Third-party stdio servers are wrapped via `orchicon mcp-proxy -- <cmd> ...` when proxyBin is non-empty
 // so duplicate tool names in tools/list are deduplicated before agy constructs its executor.
-func acpMCPServerFromSpec(sp mcpclient.ServerSpec, proxyBin string) (acp.MCPServer, bool) {
+func acpMCPServerFromSpec(sp mcpclient.ServerSpec, name, proxyBin string) (acp.MCPServer, bool) {
 	id := strings.TrimSpace(sp.ID)
 	if id == "" {
 		return acp.MCPServer{}, false
@@ -211,7 +213,7 @@ func acpMCPServerFromSpec(sp mcpclient.ServerSpec, proxyBin string) (acp.MCPServ
 		// exercised a stdio server), so it is flagged rather than silently claimed to work.
 		slog.Default().Warn("antigravity: registering a REMOTE MCP server — agy 1.5.13's support for a remote "+
 			"server was not recorded, so the tool list may not appear", "server", id, "url", u)
-		return acp.MCPServer{Name: id, URL: u, Type: "http", Headers: acp.EnvList(sp.Headers)}, true
+		return acp.MCPServer{Name: name, URL: u, Type: "http", Headers: acp.EnvList(sp.Headers)}, true
 	}
 	if len(sp.Command) == 0 {
 		return acp.MCPServer{}, false
@@ -221,14 +223,14 @@ func acpMCPServerFromSpec(sp mcpclient.ServerSpec, proxyBin string) (acp.MCPServ
 		args = append(args, "mcp-proxy", "--")
 		args = append(args, sp.Command...)
 		return acp.MCPServer{
-			Name:    id,
+			Name:    name,
 			Command: proxyBin,
 			Args:    args,
 			Env:     acp.EnvList(sp.Env),
 		}, true
 	}
 	return acp.MCPServer{
-		Name:    id,
+		Name:    name,
 		Command: sp.Command[0],
 		Args:    append([]string(nil), sp.Command[1:]...),
 		Env:     acp.EnvList(sp.Env),
