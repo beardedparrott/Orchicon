@@ -21,6 +21,9 @@ type ToolDef struct {
 	// ServerID is the owning ServerSpec.ID (for provenance/counting when Name
 	// uses a sanitized ServerSpec.Name or a hash-capped prefix).
 	ServerID string
+	// UpstreamName is the tool's own name on its server (Name is the wire name, which may be
+	// namespaced, capped or hashed). The MCP gateway presents this one to the model.
+	UpstreamName string
 }
 
 // Media is ONE image an MCP tool produced, separated from the text of its result.
@@ -150,7 +153,7 @@ func (m *Manager) Start(ctx context.Context, specs []ServerSpec) ([]ToolDef, err
 			wire := wireToolName(serverSeg, spec.ID, t.Name, usedTools)
 			conn.toolName[wire] = t.Name
 			m.toolToConn[wire] = conn
-			def := ToolDef{Name: wire, Description: t.Description, ServerID: spec.ID}
+			def := ToolDef{Name: wire, Description: t.Description, ServerID: spec.ID, UpstreamName: t.Name}
 			if t.InputSchema != nil {
 				if schema, serr := json.Marshal(t.InputSchema); serr == nil {
 					def.ParamsJSON = string(schema)

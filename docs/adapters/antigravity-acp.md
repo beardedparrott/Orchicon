@@ -882,3 +882,19 @@ autonomy comes from the worker's permission profile, never from the CLI's mode.
 for the adapter, antigravity, claude, opencode, runtime, workerrestrict and procwin packages;
 `cross-compile` vets every `_test.go` for every GOOS×GOARCH. `internal/tui` is excluded from
 the *test* matrix because its tests need a pty, but it is still vetted for every platform.
+
+## 13. The MCP gateway (agy's eager-tool cap)
+
+`agy` mounts ~128 MCP tools eagerly across ALL servers (measured: orchicon 71 + pixellab 55 = 126 in one
+session) and defers the rest behind `call_mcp_tool`, which `agy acp` does not expose — so a large server such
+as PixelLab (~142 tools) was partly unreachable.
+
+The adapter therefore registers only TWO kinds of server with `session/new`: the platform's own sidecars
+(`orchicon`, `orchicon-todos`, direct) and ONE `mcp-gateway` (`orchicon mcp-gateway`, `internal/mcpclient/gateway.go`).
+Every other resolved server (project ∪ conversation ∪ worker, minus disabled — the platform's one resolution
+stack) is serialised into the gateway's `ORCHICON_MCP_GATEWAY_SERVERS` env (wire only, never disk) and connected
+lazily on first use. The model drives it with `list_servers` / `search_tools` / `describe_tool` / `call_tool`.
+
+Scope is unchanged because the gateway serves exactly the resolved set; toggling a server in any scope changes
+the env, and the per-turn staleness check restarts the child as it did for direct servers. With no proxy
+binary (tests) the servers are still registered directly.
