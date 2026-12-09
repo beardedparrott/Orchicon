@@ -50,11 +50,10 @@ export interface BitmapSurfaceProps {
   /** The asset name, for the MIME hint and the layer name. */
   name: string;
   mimeType?: string;
-  /**
-   * Switch this file to the pixel editor. Only offered when it is POSSIBLE: above
-   * the 512 px ceiling it is lossy, so the parent decides how to warn.
-   */
-  onSwitchToPixel?: () => void;
+  // NOTE: there is deliberately NO onSwitchToPixel prop. The bitmap/pixel toggle is
+  // rendered by DesignerCanvas, above this surface, because a control that moves you
+  // OUT of a state must not be owned by that state — when this component unmounted on
+  // a failed pixel parse, the only way back unmounted with it.
   /** Save the flattened document back to bytes. */
   onExportRequest?: (bytes: Uint8Array, mimeType: string) => Promise<void> | void;
   className?: string;
@@ -72,7 +71,6 @@ export function BitmapSurface({
   bytes,
   name,
   mimeType,
-  onSwitchToPixel,
   onExportRequest,
   className,
 }: BitmapSurfaceProps) {
@@ -187,17 +185,6 @@ export function BitmapSurface({
     <div data-testid="bitmap-surface" className={cn("flex h-full min-h-0 flex-col", className)}>
       {/* Toolbar: the mode toggle and the save action. */}
       <div className="flex shrink-0 items-center gap-1 border-b border-border/60 px-2 py-1">
-        {onSwitchToPixel && (
-          <button
-            type="button"
-            onClick={onSwitchToPixel}
-            data-testid="bitmap-switch-to-pixel"
-            title="Edit this image with the pixel-art tools (512 px limit)"
-            className="rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            Pixel editor
-          </button>
-        )}
         <span className="text-[10px] text-muted-foreground">
           {doc.layers.length} layer{doc.layers.length === 1 ? "" : "s"} · {layerMb} each
         </span>

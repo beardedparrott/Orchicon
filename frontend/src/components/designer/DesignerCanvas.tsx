@@ -410,6 +410,21 @@ export function DesignerCanvas({
       .catch((err) => {
         setDocError(err instanceof Error ? err.message : String(err));
         setDoc(null);
+        // A FAILED PIXEL PARSE MUST NOT STAY PERSISTED. The choice is remembered per
+        // file (deliberately - a sprite should reopen as a sprite), but an image the
+        // pixel model cannot represent will fail IDENTICALLY every time. Persisting it
+        // would reopen the file straight into the error, with the operator stranded on
+        // a surface that can never work. Dropping it means the file comes back on the
+        // bitmap surface, which is the one that can open it.
+        if (asset?.source === "project") {
+          try {
+            localStorage.removeItem(
+              `orchicon:designer-surface:${asset.projectId}:${asset.path}`,
+            );
+          } catch {
+            /* storage disabled: nothing persisted to clear */
+          }
+        }
       });
   }, [asset, key, kind, tableFormat, state.bytes, projectId, flushDraft, reloadNonce, rasterSurface]);
 
@@ -863,31 +878,92 @@ export function DesignerCanvas({
             onSheetsChange={handleSheets}
           />
         )}
-        {(kind === "pixel" || kind === "table") && docError && (
+        {/*
+          THE RASTER SURFACE TOGGLE LIVES HERE, NOT INSIDE THE SURFACE.
+
+          WHY IT MOVED: the toggle was rendered by BitmapSurface, so choosing "Pixel
+          editor" unmounted the only control that could take you back. On a large image
+          the pixel parse then failed, the error card replaced the surface, and the
+          operator was STUCK — the reported bug. A control that can move you between two
+          states must not live inside one of them.
+
+          It is rendered for every pixel-kind asset and every outcome, including the
+          error state, so there is always a way back.
+        */}
+        {kind === "pixel" && (
+          <div
+            data-testid="raster-surface-toggle"
+            role="group"
+            aria-label="Raster surface"
+            className="flex shrink-0 items-center gap-1 border-b border-border/60 px-2 py-1"
+          >
+            {(["bitmap", "pixel"] as const).map((surface) => (
+              <button
+                key={surface}
+                type="button"
+                onClick={() => chooseRasterSurface(surface)}
+                aria-pressed={rasterSurface === surface}
+                data-testid={`raster-surface-${surface}`}
+                className={cn(
+                  "rounded px-2 py-0.5 text-[10px] capitalize transition",
+                  rasterSurface === surface
+                    ? "bg-accent text-accent-foreground"
+                    : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                )}
+              >
+                {surface === "bitmap" ? "Bitmap" : "Pixel editor"}
+              </button>
+            ))}
+            <span className="ml-auto text-[10px] text-muted-foreground">
+              {rasterSurface === "bitmap"
+                ? "Full-resolution editing"
+                : "Pixel art · 512 px limit"}
+            </span>
+          </div>
+        )}
+
+        {/*
+          THE ERROR IS A NOTICE, NOT A SCREEN. It used to REPLACE the surface area, which
+          meant a failure took the toolbar with it and left no route back. Now it is a
+          banner above whatever surface is selected, and the toggle stays live above it.
+
+          It carries its own "Back to bitmap" action as well: the banner is where the
+          operator's attention already is, so the fix should be reachable from it.
+        */}
+        {kind === "pixel" && docError && (
           <div
             role="alert"
             data-testid="designer-doc-error"
-            className="m-2 rounded border border-destructive/40 bg-destructive/10 p-2 text-[11px] text-destructive"
+            className="m-2 flex items-start gap-2 rounded border border-destructive/40 bg-destructive/10 p-2 text-[11px] text-destructive"
           >
-            {docError}
+            <span className="min-w-0 flex-1">{docError}</span>
+            <button
+              type="button"
+              onClick={() => chooseRasterSurface("bitmap")}
+              data-testid="designer-doc-error-recover"
+              className="shrink-0 rounded border border-destructive/40 px-1.5 py-0.5 font-medium hover:bg-destructive/15"
+            >
+              Back to bitmap
+            </button>
           </div>
         )}
         {/*
           A PIXEL-KIND ASSET OPENS IN THE BITMAP SURFACE BY DEFAULT.
-          The pixel editor is unchanged and still available — but it is now an
-          explicit choice, because its 512 px ceiling is what corrupted a 2208x1800
-          image. The old path (parse every raster into a SpriteDoc) is gone from the
-          default route; `rasterSurface` remembers what the operator picked per file.
+          The pixel editor is unchanged and still available — an explicit choice,
+          because its 512 px ceiling is what corrupted a 2208x1800 image. `rasterSurface`
+          remembers the operator's pick per file.
         */}
-        {kind === "pixel" && !docError && rasterSurface === "bitmap" && state.bytes && (
+        {kind === "pixel" && rasterSurface === "bitmap" && state.bytes && (
           <BitmapSurface
             bytes={state.bytes}
             name={asset.source === "project" ? asset.path : asset.name}
             mimeType={asset.source === "url" ? asset.mimeType : undefined}
-            onSwitchToPixel={() => chooseRasterSurface("pixel")}
           />
         )}
-        {kind === "pixel" && !docError && rasterSurface === "pixel" && (
+        {/* The pixel editor renders only with a document; without one the notice above
+            already explains why, and this would show a blank canvas pretending the file
+            opened. */}
+        {kind === "pixel" && rasterSurface === "pixel" && !docError && (
           <PixelEditor doc={doc ?? blankDoc()} onDocChange={handleDoc} />
         )}
         {kind === null && (
