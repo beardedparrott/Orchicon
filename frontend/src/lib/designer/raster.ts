@@ -17,6 +17,7 @@
 // which is exactly why the logic lives in the pure function.
 
 import {
+  MAX_DIMENSION,
   addFrame,
   celKey,
   createDoc,
@@ -25,6 +26,44 @@ import {
   type SpriteDoc,
 } from "./sprite";
 import { decodeGif, looksLikeGif } from "./gif";
+
+/**
+ * oversizePixelMessage — why an image outside the pixel editor's ceiling is REFUSED
+ * rather than shrunk, phrased for the operator.
+ *
+ * THE BUG THIS EXISTS TO KILL: `createDoc` clamps every dimension to MAX_DIMENSION
+ * (sprite.ts clampDim), so loading a 2191x1800 PNG used to build a 512x512 document
+ * while still holding the full-resolution RGBA buffer. The copy that followed
+ * (`cel.set(rgba.subarray(...))`) walks the SOURCE linearly with no stride remap --
+ * source stride 8764 bytes/row against a destination stride of 2048 -- so every row
+ * was sheared relative to the one above it. The operator saw coloured static, and
+ * pressing Save wrote that 512x512 static over their original file.
+ *
+ * THE CLAMP IS NOT THE FAULT and is not being removed: 512 is the pixel-art
+ * contract (a 512x512x4 cel is already 1 MiB, undo holds whole documents, drafts go
+ * to localStorage). The fault is that the IMPORT silently accepted an image it could
+ * not represent. Refusing is the only honest answer -- a downscale would round-trip
+ * into a destroyed original.
+ */
+export function oversizePixelMessage(what: string, width: number, height: number): string {
+  return (
+    `${what} is ${width}\u00d7${height}, larger than the pixel editor's ` +
+    `${MAX_DIMENSION}\u00d7${MAX_DIMENSION} limit. It is refused rather than shrunk: ` +
+    `a shrunk document would be saved back over your full-resolution file.`
+  );
+}
+
+/**
+ * assertFitsPixelDoc -- throw when an image cannot be represented by a SpriteDoc.
+ *
+ * Exported so every importer (raster, GIF, and any future one) applies the SAME
+ * ceiling with the same words, instead of each trusting `createDoc`'s silent clamp.
+ */
+export function assertFitsPixelDoc(what: string, width: number, height: number): void {
+  if (width > MAX_DIMENSION || height > MAX_DIMENSION) {
+    throw new Error(oversizePixelMessage(what, width, height));
+  }
+}
 
 export interface Pixels {
   /** `width * height * 4` RGBA bytes. */
@@ -42,9 +81,17 @@ export interface Pixels {
 export function pixelsToDoc(pixels: Pixels, docName?: string): SpriteDoc {
   const width = Math.max(1, pixels.width);
   const height = Math.max(1, pixels.height);
+  // REFUSE BEFORE createDoc CAN CLAMP. Checking after would leave us holding a
+  // full-resolution buffer and a smaller document, which is exactly the shape that
+  // made the copy below shear every row.
+  assertFitsPixelDoc("this image", width, height);
   let doc = createDoc(width, height, { layerName: docName ?? "Layer 1" });
   const key = celKey(doc.layers[0]!.id, doc.frames[0]!.id);
   const cel = new Uint8ClampedArray(emptyCel(doc).length);
+  // The sizes AGREE by construction now (the guard proved width/height fit, so
+  // createDoc could not have clamped), which is what makes this a plain copy rather
+  // than a strided blit. The min() stays as a bound on a malformed short buffer: it
+  // can no longer mask a size mismatch, because there is none to mask.
   cel.set(pixels.rgba.subarray(0, Math.min(pixels.rgba.length, cel.length)));
   doc = { ...doc, cels: { ...doc.cels, [key]: cel } };
   return doc;
@@ -59,6 +106,10 @@ export function pixelsToDoc(pixels: Pixels, docName?: string): SpriteDoc {
  */
 export function gifToDoc(bytes: Uint8Array): SpriteDoc {
   const gif = decodeGif(bytes);
+  // The same ceiling, refused up front. Without this the failure was a bare
+  // `RangeError: offset is out of bounds` from the cel.set below -- a message that
+  // names no file, no size and no cause.
+  assertFitsPixelDoc("this GIF", gif.width, gif.height);
   let doc = createDoc(gif.width, gif.height, { layerName: "Layer 1" });
   for (let i = 0; i < gif.frames.length; i += 1) {
     if (i > 0) doc = addFrame(doc);
