@@ -78,8 +78,14 @@ export interface BitmapSurfaceProps {
   // rendered by DesignerCanvas, above this surface, because a control that moves you
   // OUT of a state must not be owned by that state — when this component unmounted on
   // a failed pixel parse, the only way back unmounted with it.
-  /** Save the flattened document back to bytes. */
-  onExportRequest?: (bytes: Uint8Array, mimeType: string) => Promise<void> | void;
+  /**
+   * Save the flattened document.
+   *
+   * `draft` is passed THROUGH rather than resolved here: the canvas owns where a save
+   * lands (the asset's own project, the original path vs a sibling draft), and having a
+   * second component decide it is how the two paths drift apart.
+   */
+  onExportRequest?: (bytes: Uint8Array, mimeType: string, options: { draft?: boolean }) => Promise<void> | void;
   className?: string;
 }
 
@@ -516,13 +522,13 @@ export function BitmapSurface({
     });
   }, [budget]);
 
-  const exportNow = useCallback(async () => {
+  const exportNow = useCallback(async (draft: boolean) => {
     if (!doc || !onExportRequest) return;
     const mime = saveMime(name);
     const { exportBytes } = await import("@/lib/designer/bitmap/doc");
     // PNG is lossless; the lossy formats take a quality.
     const quality = mime === "image/png" ? undefined : 0.92;
-    await onExportRequest(await exportBytes(doc, mime, quality), mime);
+    await onExportRequest(await exportBytes(doc, mime, quality), mime, { draft });
   }, [doc, name, onExportRequest]);
 
   if (loading) {
@@ -574,14 +580,26 @@ export function BitmapSurface({
         <span className="text-[10px] text-muted-foreground">
           {doc.layers.length} layer{doc.layers.length === 1 ? "" : "s"} · {layerMb} each
         </span>
-        <button
-          type="button"
-          onClick={() => void exportNow()}
-          data-testid="bitmap-export"
-          className="ml-auto rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-accent hover:text-foreground"
-        >
-          Save as {saveMime(name) === "image/jpeg" ? "JPEG" : saveMime(name).replace("image/", "").toUpperCase()}
-        </button>
+        <div className="ml-auto flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => void exportNow(true)}
+            data-testid="bitmap-save-draft"
+            title="Write a sibling .draft file; your original is untouched"
+            className="rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            Save draft
+          </button>
+          <button
+            type="button"
+            onClick={() => void exportNow(false)}
+            data-testid="bitmap-save-final"
+            title="Overwrite the original at full resolution"
+            className="rounded bg-primary px-1.5 py-0.5 text-[10px] font-medium text-primary-foreground"
+          >
+            Save final
+          </button>
+        </div>
       </div>
 
       <div className="flex min-h-0 flex-1">

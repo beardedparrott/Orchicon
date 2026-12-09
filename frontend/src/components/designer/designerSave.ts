@@ -53,6 +53,21 @@ export function planSave(input: PlanSaveInput): PlanSaveResult {
     return { ok: false, reason: "No project bound — open a project to save edits." };
   }
 
+  // THE ASSET'S PROJECT WINS, AND A MISMATCH IS REFUSED.
+  //
+  // A project asset's path is RELATIVE TO ITS OWN project root. Writing it against a
+  // different project id resolves inside the wrong root, and the server refuses with
+  // "path is outside the project directory" — which is what an operator saw after
+  // opening a file from the file rail's project while the conversation sat on another.
+  // Saying which two projects disagree is far more useful than a containment error.
+  if (asset.source === "project" && asset.projectId !== projectId) {
+    return {
+      ok: false,
+      reason:
+        "This file belongs to a different project than the one being saved to — reopen it from its own project.",
+    };
+  }
+
   // A project asset always saves back to its own path — EXCEPT a JPEG, which cannot be
   // encoded at all (see jpegSaveTarget), so it redirects to a sibling PNG.
   if (asset.source === "project") {

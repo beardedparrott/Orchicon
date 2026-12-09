@@ -201,6 +201,20 @@ export function DesignerCanvas({
   const key = asset ? assetKey(asset) : null;
   const kind = state.kind;
   /**
+   * writeProjectId — the project a SAVE must target, which is the ASSET's own project.
+   *
+   * THE BUG THIS FIXES: the canvas was handed `effectiveProjectId` (the conversation's
+   * current project) but writes went to whatever project the operator had picked in the
+   * file rail. Open `Assets/.../landscape_preview.png` from project A while the
+   * conversation sits on project B, and the save was sent to B's root with A's relative
+   * path — the server correctly refused with "path is outside the project directory".
+   *
+   * A project asset carries its own projectId (see DesignerAsset), and that is the only
+   * authority for where its bytes belong: the file IS in that project. The prop remains
+   * the fallback for a URL asset, which has no project until the operator types a path.
+   */
+  const writeProjectId = asset?.source === "project" ? asset.projectId : projectId;
+  /**
    * rasterSurface — BITMAP or PIXEL for an image asset.
    *
    * BITMAP IS THE DEFAULT, as agreed: pushing a large raster through SpriteDoc is
@@ -336,7 +350,10 @@ export function DesignerCanvas({
       // Restore THIS file's draft, if one exists. Project assets only: a chat attachment has no
       // projectId:path identity to file it under, and its edits are never persisted.
       const path = asset.source === "project" ? asset.path : "";
-      const draft = asset.source === "project" && projectId && path ? loadDraft(projectId, path) : null;
+      const draft =
+        asset.source === "project" && path
+          ? loadDraft(asset.projectId, path)
+          : null;
       if (draft?.kind === "text") {
         setTextDraft(draft.text);
         dirtyRef.current = true;
@@ -503,7 +520,7 @@ export function DesignerCanvas({
       clearTimeout(debounceRef.current);
       debounceRef.current = null;
     }
-    if (asset?.source === "project" && asset.path && projectId) clearDraft(projectId, asset.path);
+    if (asset?.source === "project" && asset.path) clearDraft(asset.projectId, asset.path);
     quotaNotifiedRef.current.delete(asset ? assetKey(asset) : "");
     dirtyRef.current = false;
     setTextDraft(null);
@@ -574,12 +591,53 @@ export function DesignerCanvas({
     [docForExport],
   );
 
+  /**
+   * saveBitmapBytes — write the flattened bitmap, honouring draft-vs-final and the
+   * asset's own project.
+   *
+   * Extracted because the bitmap surface used to write directly to the original path
+   * from its own callback: that skipped the draft/final split AND the project guard, so
+   * "Save draft" overwrote and a cross-project save was refused by the server with a
+   * containment error instead of being caught before the call.
+   */
+  const saveBitmapBytes = useCallback(
+    async (bytes: Uint8Array, options: { draft?: boolean } = {}) => {
+      if (!asset || asset.source !== "project") return;
+      const path = options.draft ? draftSiblingPath(asset.path) : asset.path;
+      try {
+        await write.mutateAsync({
+          id: asset.projectId,
+          path,
+          content: new Uint8Array(bytes),
+          createParents: true,
+        });
+        if (!options.draft) {
+          clearDraft(asset.projectId, asset.path);
+          dirtyRef.current = false;
+          setDraftActive(false);
+        }
+        onNotice?.(
+          options.draft
+            ? `Saved draft ${path} — your original is untouched`
+            : `Saved ${path}`,
+          "success",
+        );
+      } catch (err) {
+        onNotice?.(err instanceof Error ? err.message : "The edit could not be saved.", "error");
+      }
+    },
+    [asset, write, onNotice],
+  );
+
   const doSave = useCallback(async (options: { draft?: boolean } = {}) => {
     if (!asset) return;
     const plan = planSave({
       asset,
       kind: kind ?? "pixel",
-      projectId,
+      // THE ASSET'S PROJECT, NOT THE PROP. Passing the conversation's project made the
+      // mismatch guard fire on every save from a file opened via the file rail — which
+      // is the bug being fixed, and would have been reintroduced here.
+      projectId: writeProjectId,
       savePathInput,
     });
     if (!plan.ok) {
@@ -597,6 +655,12 @@ export function DesignerCanvas({
     // readable by an agent, and honest in git status — rather than hidden in browser
     // storage where nothing else can see it.
     const targetPath = options.draft ? draftSiblingPath(plan.path) : plan.path;
+    // planSave already refused a mismatch; this asserts the invariant at the write site
+    // so a future caller cannot route a save around it.
+    if (asset.source === "project" && asset.projectId !== writeProjectId) {
+      onNotice?.("This file belongs to a different project than the one being saved to.", "error");
+      return;
+    }
     try {
       if (kind === "table") {
         // The target format comes from the SAVE PATH, so a Save-as can change the format
@@ -610,7 +674,7 @@ export function DesignerCanvas({
           text: currentText,
         });
         await write.mutateAsync({
-          id: projectId,
+          id: writeProjectId,
           path: targetPath,
           content: new Uint8Array(content),
           createParents: true,
@@ -620,7 +684,7 @@ export function DesignerCanvas({
         // `new Uint8Array(buf)` copies into an ArrayBuffer-backed view, which is
         // what WriteProjectFile's generated signature requires.
         await write.mutateAsync({
-          id: projectId,
+          id: writeProjectId,
           path: targetPath,
           content: new Uint8Array(bytes),
           createParents: true,
@@ -647,7 +711,7 @@ export function DesignerCanvas({
       } else if (plan.mode === "gif") {
         const gif = await exportGifBytes();
         await write.mutateAsync({
-          id: projectId,
+          id: writeProjectId,
           path: targetPath,
           content: new Uint8Array(gif),
           createParents: true,
@@ -656,7 +720,7 @@ export function DesignerCanvas({
         const what = docForExport.frames.length > 1 ? "png-sheet" : "png-frame";
         const png = await exportPngBytes(what);
         await write.mutateAsync({
-          id: projectId,
+          id: writeProjectId,
           path: targetPath,
           content: new Uint8Array(png),
           createParents: true,
@@ -666,7 +730,7 @@ export function DesignerCanvas({
       // it and clear the badge. Leaving it would restore over the file they just wrote.
       // Only a FINAL save resolves the unsaved-edit state; a draft is a checkpoint.
       if (!options.draft) {
-        clearDraft(projectId, plan.path);
+        clearDraft(writeProjectId, plan.path);
         dirtyRef.current = false;
         setDraftActive(false);
       }
@@ -678,6 +742,7 @@ export function DesignerCanvas({
     asset,
     kind,
     projectId,
+    writeProjectId,
     savePathInput,
     currentText,
     tableFormat,
@@ -979,21 +1044,14 @@ export function DesignerCanvas({
             bytes={state.bytes}
             name={asset.source === "project" ? asset.path : asset.name}
             mimeType={asset.source === "url" ? asset.mimeType : undefined}
-            onExportRequest={async (bytes) => {
-              // SAVE FINAL OVERWRITES THE ORIGINAL — that is the operator's decision and
-              // the point of the feature. What it must never do is write a DIFFERENT
-              // document than the one on screen, which is what the old 512px clamp did.
+            onExportRequest={async (bytes, _mime, options) => {
+              // THE BITMAP SURFACE ROUTES THROUGH THE SAME RULES as every other save, so
+              // the draft/final split and the project-mismatch guard exist in ONE place.
+              // An earlier version wrote straight to the original from here, which is how
+              // "Save draft" on a bitmap still overwrote — and how the wrong project was
+              // targeted with no check at all.
               if (!asset || asset.source !== "project") return;
-              await write.mutateAsync({
-                id: projectId,
-                path: asset.path,
-                content: new Uint8Array(bytes),
-                createParents: true,
-              });
-              clearDraft(projectId, asset.path);
-              dirtyRef.current = false;
-              setDraftActive(false);
-              onNotice?.(`Saved ${asset.path}`, "success");
+              await saveBitmapBytes(bytes, { draft: options?.draft === true });
             }}
           />
         )}
