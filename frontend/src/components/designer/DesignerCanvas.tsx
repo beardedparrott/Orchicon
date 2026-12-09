@@ -36,6 +36,7 @@ import { HtmlDesigner } from "./HtmlDesigner";
 import { MarkdownDesigner } from "./MarkdownDesigner";
 import { NotePopover } from "./NotePopover";
 import { PixelEditor } from "./PixelEditor";
+import { BitmapSurface } from "./BitmapSurface";
 import { SvgDesigner } from "./SvgDesigner";
 import { TableDesigner } from "./TableDesigner";
 import { useDesignerAsset } from "./useDesignerAsset";
@@ -199,6 +200,46 @@ export function DesignerCanvas({
 
   const key = asset ? assetKey(asset) : null;
   const kind = state.kind;
+  /**
+   * rasterSurface — BITMAP or PIXEL for an image asset.
+   *
+   * BITMAP IS THE DEFAULT, as agreed: pushing a large raster through SpriteDoc is
+   * what produced the sheared 512px static (createDoc clamps both axes and the copy
+   * had no stride remap). The operator can switch to the pixel tools explicitly, and
+   * that choice is remembered PER FILE — a sprite opened twice must not need the
+   * toggle setting twice.
+   *
+   * NO HEURISTIC: nothing inspects the bytes to guess which it is. A 64x64 sprite and
+   * a 64x64 photo crop are the same file shape, and guessing wrong on the bitmap side
+   * is lossy.
+   */
+  const [rasterSurface, setRasterSurface] = useState<"bitmap" | "pixel">(() => {
+    if (!asset || asset.source !== "project") return "bitmap";
+    try {
+      const stored = localStorage.getItem(
+        `orchicon:designer-surface:${asset.projectId}:${asset.path}`,
+      );
+      return stored === "pixel" ? "pixel" : "bitmap";
+    } catch {
+      return "bitmap";
+    }
+  });
+  /** Persist the operator's surface choice for THIS file. */
+  const chooseRasterSurface = useCallback(
+    (next: "bitmap" | "pixel") => {
+      setRasterSurface(next);
+      if (!asset || asset.source !== "project") return;
+      try {
+        localStorage.setItem(
+          `orchicon:designer-surface:${asset.projectId}:${asset.path}`,
+          next,
+        );
+      } catch {
+        /* storage disabled: the choice still applies for this session */
+      }
+    },
+    [asset],
+  );
   /** The asset's own path (or attachment name) — what its extension and mime type describe. */
   const assetName = asset ? (asset.source === "project" ? asset.path : asset.name) : "";
   /**
@@ -812,7 +853,22 @@ export function DesignerCanvas({
             {docError}
           </div>
         )}
-        {kind === "pixel" && !docError && (
+        {/*
+          A PIXEL-KIND ASSET OPENS IN THE BITMAP SURFACE BY DEFAULT.
+          The pixel editor is unchanged and still available — but it is now an
+          explicit choice, because its 512 px ceiling is what corrupted a 2208x1800
+          image. The old path (parse every raster into a SpriteDoc) is gone from the
+          default route; `rasterSurface` remembers what the operator picked per file.
+        */}
+        {kind === "pixel" && !docError && rasterSurface === "bitmap" && state.bytes && (
+          <BitmapSurface
+            bytes={state.bytes}
+            name={asset.source === "project" ? asset.path : asset.name}
+            mimeType={asset.source === "url" ? asset.mimeType : undefined}
+            onSwitchToPixel={() => chooseRasterSurface("pixel")}
+          />
+        )}
+        {kind === "pixel" && !docError && rasterSurface === "pixel" && (
           <PixelEditor doc={doc ?? blankDoc()} onDocChange={handleDoc} />
         )}
         {kind === null && (
