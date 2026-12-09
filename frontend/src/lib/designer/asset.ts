@@ -11,6 +11,16 @@
 
 export type DesignerAsset =
   | { source: "project"; projectId: string; path: string }
+  /**
+   * An ABSOLUTE host path with NO project association.
+   *
+   * WHY THIS IS A THIRD KIND rather than a project asset with an absolute path: a project
+   * path is relative to its project root, and that root is the authorization for the write.
+   * A file in /tmp — where an agent drops its output — has no such root and never will, and
+   * pretending otherwise is what produced "path is outside the project directory". This kind
+   * goes through /api/v1/files/absolute, which takes absolute paths only and audits writes.
+   */
+  | { source: "absolute"; path: string }
   | { source: "url"; src: string; name: string; mimeType: string };
 
 /**
@@ -21,14 +31,15 @@ export type DesignerAsset =
  * file must not.
  */
 export function assetKey(a: DesignerAsset): string {
-  return a.source === "project"
-    ? `project:${a.projectId}:${a.path}`
-    : `url:${a.mimeType}|${a.name}|${a.src}`;
+  if (a.source === "project") return `project:${a.projectId}:${a.path}`;
+  if (a.source === "absolute") return `absolute:${a.path}`;
+  return `url:${a.mimeType}|${a.name}|${a.src}`;
 }
 
 /** assetLabel — the short name shown in the Designer header. */
 export function assetLabel(a: DesignerAsset): string {
-  return a.source === "project" ? baseName(a.path) : a.name || "image";
+  if (a.source === "project" || a.source === "absolute") return baseName(a.path);
+  return a.name || "image";
 }
 
 /**
@@ -36,7 +47,8 @@ export function assetLabel(a: DesignerAsset): string {
  * until the operator picks one to save to).
  */
 export function assetPath(a: DesignerAsset): string {
-  return a.source === "project" ? a.path : "";
+  if (a.source === "project" || a.source === "absolute") return a.path;
+  return "";
 }
 
 function baseName(p: string): string {

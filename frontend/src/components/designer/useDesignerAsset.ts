@@ -23,6 +23,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import {
+  fetchAbsoluteFileBytes,
   fetchMediaSrcBytes,
   fetchProjectMediaBytes,
   useReadProjectFile,
@@ -68,6 +69,9 @@ export function designerAssetKey(asset: DesignerAsset): string {
  * svg/html/markdown/table-as-csv-or-tsv — is text and goes through ReadProjectFile.
  */
 export function needsBinaryTransport(asset: DesignerAsset): boolean {
+  // An ABSOLUTE asset is a binary by nature of how it is reached: there is no project text
+  // reader for it, so its bytes always come from the absolute-file endpoint.
+  if (asset.source === "absolute") return true;
   const name = asset.source === "project" ? asset.path : asset.name;
   const mime = asset.source === "url" ? asset.mimeType : undefined;
   const kind = designerKindFor(name, mime);
@@ -89,7 +93,7 @@ export function useDesignerAsset(
   const binary = asset ? needsBinaryTransport(asset) : false;
   const kind: DesignerKind | null = asset
     ? designerKindFor(
-        asset.source === "project" ? asset.path : asset.name,
+        asset.source === "url" ? asset.name : asset.path,
         asset.source === "url" ? asset.mimeType : undefined,
       )
     : null;
@@ -111,12 +115,13 @@ export function useDesignerAsset(
       !!asset &&
       (binary || asset.source === "url") &&
       // A URL asset with no src has nothing to fetch.
-      (asset.source === "project" || !!asset.src),
+      (asset.source === "project" || asset.source === "absolute" || !!asset.src),
     staleTime: 0,
     retry: 0,
     queryFn: async (): Promise<Uint8Array> => {
       if (!asset) return new Uint8Array(0);
       if (asset.source === "url") return fetchMediaSrcBytes(asset.src);
+      if (asset.source === "absolute") return fetchAbsoluteFileBytes(asset.path);
       return fetchProjectMediaBytes(asset.projectId, asset.path);
     },
   });

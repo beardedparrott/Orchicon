@@ -338,3 +338,61 @@ export function useWriteProjectFile() {
     },
   });
 }
+
+// ---------------------------------------------------------------------------
+// ABSOLUTE-PATH FILES (Designer, no project association)
+// ---------------------------------------------------------------------------
+//
+// A file in /tmp that an agent produced is not a project file and has no project root. The
+// project endpoints cannot reach it — their containment is the project_dir — so these two
+// helpers talk to /api/v1/files/absolute, which takes ABSOLUTE paths only, requires
+// project:read / project:write, refuses protected plane state, and audits every write.
+//
+// WHY fetch() AND NOT THE CONNECT CLIENT: the endpoint is a plain http.Handler next to the
+// media route (same reason — a Connect RPC would need the project id this asset does not
+// have), and a body write with a bearer token is exactly what fetch is good at.
+
+/** absoluteFileUrl — GET/POST /api/v1/files/absolute?path=... */
+export function absoluteFileUrl(path: string): string {
+  return `${apiBaseUrl()}/api/v1/files/absolute?path=${encodeURIComponent(path)}`;
+}
+
+/** fetchAbsoluteFileBytes — an absolute host path's bytes. */
+export async function fetchAbsoluteFileBytes(path: string): Promise<Uint8Array> {
+  const res = await fetch(absoluteFileUrl(path), {
+    headers: {
+      ...(getAccessToken() ? { Authorization: `Bearer ${getAccessToken()}` } : {}),
+    },
+  });
+  if (!res.ok) {
+    // The server's message says WHY (protected state, not found, no entitlement), and an
+    // operator needs that sentence rather than "request failed".
+    const text = await res.text().catch(() => "");
+    throw new Error(text.trim() || `could not open ${path} (${res.status})`);
+  }
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+/**
+ * writeAbsoluteFileBytes — write bytes to an absolute host path.
+ *
+ * Returns the path the bytes actually landed on, which the server reports after resolving
+ * symlinks. Showing the operator THAT rather than their request text is the difference
+ * between "saved" and "saved somewhere else".
+ */
+export async function writeAbsoluteFileBytes(path: string, content: Uint8Array): Promise<string> {
+  const res = await fetch(absoluteFileUrl(path), {
+    method: "POST",
+    headers: {
+      ...(getAccessToken() ? { Authorization: `Bearer ${getAccessToken()}` } : {}),
+      "Content-Type": "application/octet-stream",
+    },
+    body: new Uint8Array(content),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(text.trim() || `could not save ${path} (${res.status})`);
+  }
+  const data = (await res.json().catch(() => ({}))) as { path?: string };
+  return data.path || path;
+}

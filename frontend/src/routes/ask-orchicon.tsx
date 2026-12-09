@@ -2375,9 +2375,9 @@ function AskOrchiconPage() {
   const designerAsset = manualAsset ?? autoOpen.asset;
   activeDesignerPathRef.current =
     workspace.open.designer && designerAsset
-      ? designerAsset.source === "project"
-        ? designerAsset.path
-        : designerAsset.name
+      ? designerAsset.source === "url"
+        ? designerAsset.name
+        : designerAsset.path
       : "";
 
   // AC4: a turn that produced a Designer asset opens the rail ON THE DESIGNER TAB.
@@ -2402,7 +2402,7 @@ function AskOrchiconPage() {
     // The rule decides on the KIND, which the asset does not carry: it is derived
     // from the asset's own path (or, for a URL asset, its mime type).
     const kind = designerKindFor(
-      a.source === "project" ? a.path : a.name,
+      a.source === "url" ? a.name : a.path,
       a.source === "url" ? a.mimeType : undefined,
     );
     if (!kind) return; // not a Designer asset (shouldn't happen) — leave the workspace alone
@@ -3836,6 +3836,13 @@ function AskOrchiconPage() {
             projectId={effectiveProjectId ?? ""}
             onSendNote={sendDesignerNote}
             onNotice={(message, kind) => useToastStore.getState().push({ kind, message })}
+            onOpenAbsolutePath={(path) => {
+              // An absolute asset: NO project is assumed, named, or created. The server
+              // endpoint takes absolute paths only, refuses protected plane state, and
+              // audits the write — so /tmp output is editable without becoming a project.
+              setManualAsset({ source: "absolute", path });
+              workspaceDispatch(showPaneAction("designer", narrow));
+            }}
           />,
         )}
 

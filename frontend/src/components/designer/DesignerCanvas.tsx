@@ -17,7 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MessageSquarePlus, Save } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { useWriteProjectFile } from "@/api/projectFiles";
+import { useWriteProjectFile, writeAbsoluteFileBytes } from "@/api/projectFiles";
 import type { DesignerAsset } from "@/lib/designer/asset";
 import { assetKey, assetLabel, assetPath } from "@/lib/designer/asset";
 import { blankDoc, loadDoc } from "@/lib/designer/loadDoc";
@@ -105,6 +105,13 @@ export interface DesignerCanvasProps {
   onSendNote?: (text: string) => Promise<boolean>;
   /** Toast-style feedback; defaults to nothing (the route owns its toasts). */
   onNotice?: (message: string, kind: "success" | "error" | "info") => void;
+  /**
+   * Open a file at an ABSOLUTE host path, with no project association.
+   *
+   * Optional: a host that cannot edit outside projects (the TUI, an older embedding) simply
+   * omits it and the field never renders — the surface stays exactly as it was.
+   */
+  onOpenAbsolutePath?: (path: string) => void;
   className?: string;
 }
 
@@ -115,6 +122,7 @@ export function DesignerCanvas({
   onDocChange,
   onSendNote,
   onNotice,
+  onOpenAbsolutePath,
   className,
 }: DesignerCanvasProps) {
   const state = useDesignerAsset(asset);
@@ -141,6 +149,8 @@ export function DesignerCanvas({
   const [savePathInput, setSavePathInput] = useState("");
   const [noteOpen, setNoteOpen] = useState(false);
   const [saveAsOpen, setSaveAsOpen] = useState(false);
+  /** The absolute path being typed in the empty state. */
+  const [absolutePathInput, setAbsolutePathInput] = useState("");
   /**
    * draftActive drives the "Draft (unsaved)" badge. It is true while the working copy holds an edit
    * the operator has NOT saved — set on the first edit, on a restored draft, and cleared on save or
@@ -262,7 +272,9 @@ export function DesignerCanvas({
     [asset],
   );
   /** The asset's own path (or attachment name) — what its extension and mime type describe. */
-  const assetName = asset ? (asset.source === "project" ? asset.path : asset.name) : "";
+  // The FULL path (or the attachment name): the extension decides the surface and the
+  // save encoding, and a bare label could have lost it.
+  const assetName = asset ? (asset.source === "url" ? asset.name : asset.path) : "";
   /**
    * tableFormat — which tabular format this asset is, or null when it is not a table.
    *
@@ -414,7 +426,7 @@ export function DesignerCanvas({
     // Parse eagerly: a `.gif`/`.png`/`.aseprite` needs its bytes decoded before the
     // pixel editor has anything to show, and doing it here keeps the render pure.
     void loadDoc({
-      path: asset.source === "project" ? asset.path : asset.name,
+      path: asset.source === "url" ? asset.name : asset.path,
       bytes: state.bytes,
       // Only a URL asset carries a mime type; a project asset's kind comes from
       // its own extension.
@@ -602,7 +614,27 @@ export function DesignerCanvas({
    */
   const saveBitmapBytes = useCallback(
     async (bytes: Uint8Array, options: { draft?: boolean } = {}) => {
-      if (!asset || asset.source !== "project") return;
+      if (!asset) return;
+      // AN ABSOLUTE ASSET SAVES TO ITS OWN PATH, through the endpoint that takes absolute
+      // paths. It has no project root, so the project save rules above do not apply to it —
+      // and routing it through them is what produced "path is outside the project
+      // directory" in the first place.
+      if (asset.source === "absolute") {
+        const path = options.draft ? draftSiblingPath(asset.path) : asset.path;
+        try {
+          const landed = await writeAbsoluteFileBytes(path, new Uint8Array(bytes));
+          onNotice?.(
+            options.draft
+              ? `Saved draft ${landed} — your original is untouched`
+              : `Saved ${landed}`,
+            "success",
+          );
+        } catch (err) {
+          onNotice?.(err instanceof Error ? err.message : "The edit could not be saved.", "error");
+        }
+        return;
+      }
+      if (asset.source !== "project") return;
       const path = options.draft ? draftSiblingPath(asset.path) : asset.path;
       try {
         await write.mutateAsync({
@@ -631,6 +663,29 @@ export function DesignerCanvas({
 
   const doSave = useCallback(async (options: { draft?: boolean } = {}) => {
     if (!asset) return;
+    // An ABSOLUTE asset has no project, so planSave's project rules do not describe it.
+    // Its text/pixel bytes go through the same routes, to its own path.
+    if (asset.source === "absolute") {
+      const target = options.draft ? draftSiblingPath(asset.path) : asset.path;
+      try {
+        if (isText) {
+          await writeAbsoluteFileBytes(target, new TextEncoder().encode(currentText));
+        } else if (doc) {
+          const what = docForExport.frames.length > 1 ? "png-sheet" : "png-frame";
+          await writeAbsoluteFileBytes(target, await exportPngBytes(what));
+        } else {
+          onNotice?.("Nothing has been loaded to save yet.", "error");
+          return;
+        }
+        onNotice?.(
+          options.draft ? `Saved draft ${target} — your original is untouched` : `Saved ${target}`,
+          "success",
+        );
+      } catch (err) {
+        onNotice?.(err instanceof Error ? err.message : "The edit could not be saved.", "error");
+      }
+      return;
+    }
     const plan = planSave({
       asset,
       kind: kind ?? "pixel",
@@ -819,6 +874,38 @@ export function DesignerCanvas({
         <p className="text-[10px] text-muted-foreground/70">
           Pick a file in Files, or use “Open in Designer” on a chat image.
         </p>
+        {onOpenAbsolutePath && (
+          /*
+            OPEN ANY ABSOLUTE PATH. An agent drops its output in /tmp and it belongs to no
+            project; there is nothing to navigate to and no project to associate it with.
+            This field is the entry point for exactly that, and it is offered HERE because
+            the empty Designer is where an operator with no file open is already looking.
+          */
+          <form
+            className="mt-2 flex w-full max-w-md items-center gap-1"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const p = absolutePathInput.trim();
+              if (p) onOpenAbsolutePath(p);
+            }}
+          >
+            <input
+              value={absolutePathInput}
+              onChange={(e) => setAbsolutePathInput(e.target.value)}
+              placeholder="/tmp/agent-output.png"
+              aria-label="Absolute file path"
+              data-testid="designer-absolute-path-input"
+              className="min-w-0 flex-1 rounded border border-border/60 bg-background px-1.5 py-0.5 text-[10px]"
+            />
+            <button
+              type="submit"
+              data-testid="designer-absolute-path-open"
+              className="rounded bg-primary px-2 py-0.5 text-[10px] font-medium text-primary-foreground"
+            >
+              Open
+            </button>
+          </form>
+        )}
       </div>
     );
   }
@@ -1042,7 +1129,7 @@ export function DesignerCanvas({
         {kind === "pixel" && rasterSurface === "bitmap" && state.bytes && (
           <BitmapSurface
             bytes={state.bytes}
-            name={asset.source === "project" ? asset.path : asset.name}
+            name={asset.source === "url" ? asset.name : asset.path}
             mimeType={asset.source === "url" ? asset.mimeType : undefined}
             onExportRequest={async (bytes, _mime, options) => {
               // THE BITMAP SURFACE ROUTES THROUGH THE SAME RULES as every other save, so
