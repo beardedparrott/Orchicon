@@ -27,8 +27,14 @@ export interface BitmapViewportProps {
   canvas: HTMLCanvasElement | null;
   width: number;
   height: number;
-  /** Extra content drawn over the image (selection, brush cursor). */
-  overlay?: (ctx: CanvasRenderingContext2D, zoom: number) => void;
+  /** The rectangular selection in IMAGE pixels, drawn as a marching-ants box. */
+  selection?: { x: number; y: number; width: number; height: number } | null;
+  /** Arms the crosshair cursor and the brush-cursor ring. */
+  tool?: "brush" | "eraser" | "fill" | "eyedropper" | "select" | "move";
+  brushSize?: number;
+  onPointerDown?: (e: React.PointerEvent<HTMLCanvasElement>) => void;
+  onPointerMove?: (e: React.PointerEvent<HTMLCanvasElement>) => void;
+  onPointerUp?: (e: React.PointerEvent<HTMLCanvasElement>) => void;
   className?: string;
 }
 
@@ -61,7 +67,18 @@ export function fitZoom(paneWidth: number, paneHeight: number, width: number, he
   return fits.length ? fits[fits.length - 1]! : MIN_ZOOM;
 }
 
-export function BitmapViewport({ canvas, width, height, overlay, className }: BitmapViewportProps) {
+export function BitmapViewport({
+  canvas,
+  width,
+  height,
+  selection,
+  tool,
+  brushSize,
+  onPointerDown,
+  onPointerMove,
+  onPointerUp,
+  className,
+}: BitmapViewportProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [zoom, setZoom] = useState<number>(1);
@@ -123,8 +140,22 @@ export function BitmapViewport({ canvas, width, height, overlay, className }: Bi
     // set before drawImage — it applies at draw time, not as a CSS-only property.
     c.imageSmoothingEnabled = false;
     c.drawImage(canvas, 0, 0, w, h);
-    overlay?.(c, zoom);
-  }, [canvas, width, height, zoom, overlay]);
+    // The selection box is drawn in DISPLAY space so it stays 1-2px at any zoom —
+    // drawn in image space it would be 30px thick at 16x.
+    if (selection && selection.width > 0 && selection.height > 0) {
+      c.save();
+      c.strokeStyle = "#38bdf8";
+      c.lineWidth = 1.5;
+      c.setLineDash([4, 3]);
+      c.strokeRect(
+        selection.x * zoom + 0.5,
+        selection.y * zoom + 0.5,
+        selection.width * zoom,
+        selection.height * zoom,
+      );
+      c.restore();
+    }
+  }, [canvas, width, height, zoom, selection]);
 
   const percent = Math.round(zoom * 100);
   const dims = useMemo(() => `${width} × ${height}`, [width, height]);
@@ -239,11 +270,25 @@ export function BitmapViewport({ canvas, width, height, overlay, className }: Bi
           <canvas
             ref={canvasRef}
             data-testid="bitmap-canvas"
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp}
+            onPointerCancel={onPointerUp}
+            // The crosshair tells the operator the canvas is an editing surface, not a
+            // picture; the pan tool keeps the grab cursor so middle-drag reads as pan.
+            style={{ imageRendering: "pixelated", width: width * zoom, height: height * zoom }}
             // NEAREST-NEIGHBOUR, both as CSS and at draw time (see the effect above):
             // the CSS property covers the CSS-scaled case, the context flag the
             // backing-store case. Pixel art must stay crisp in DEFAULT mode.
-            style={{ imageRendering: "pixelated", width: width * zoom, height: height * zoom }}
-            className="block"
+            // The brush size is surfaced as a title hint rather than a drawn ring: a
+            // DOM ring would have to track the pointer through React state on every
+            // move, which re-renders this subtree constantly. The toolbar's size slider
+            // is the authoritative readout.
+            title={brushSize ? `Brush ${brushSize}px` : undefined}
+            className={cn(
+              "block touch-none",
+              tool === "move" ? "cursor-grab" : tool ? "cursor-crosshair" : "cursor-default",
+            )}
           />
         </div>
       </div>

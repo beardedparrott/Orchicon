@@ -958,6 +958,22 @@ export function DesignerCanvas({
             bytes={state.bytes}
             name={asset.source === "project" ? asset.path : asset.name}
             mimeType={asset.source === "url" ? asset.mimeType : undefined}
+            onExportRequest={async (bytes) => {
+              // SAVE FINAL OVERWRITES THE ORIGINAL — that is the operator's decision and
+              // the point of the feature. What it must never do is write a DIFFERENT
+              // document than the one on screen, which is what the old 512px clamp did.
+              if (!asset || asset.source !== "project") return;
+              await write.mutateAsync({
+                id: projectId,
+                path: asset.path,
+                content: new Uint8Array(bytes),
+                createParents: true,
+              });
+              clearDraft(projectId, asset.path);
+              dirtyRef.current = false;
+              setDraftActive(false);
+              onNotice?.(`Saved ${asset.path}`, "success");
+            }}
           />
         )}
         {/* The pixel editor renders only with a document; without one the notice above
