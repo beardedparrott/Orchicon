@@ -78,10 +78,26 @@ describe("Markdown links with a project bound — file links become in-app actio
     }
   });
 
+  it("opens a markdown link in the Designer's document surface", () => {
+    // `.md`/`.mdx` used to land in File View (read-only render). The Designer renders the
+    // document AND exposes its source, so a clicked document belongs there.
+    for (const path of ["README.md", "./docs/guide.mdx", "notes/spec.md"] as const) {
+      const project = makeProject();
+      const { unmount } = renderWith(`[doc](${path})`, project);
+      const btn = screen.getByTestId("markdown-file-link");
+      expect(btn.getAttribute("data-target"), path).toBe("designer");
+      fireEvent.click(btn);
+      expect(project.onOpenInDesigner, path).toHaveBeenCalledWith(
+        path.replace(/^\.\//, ""),
+      );
+      expect(project.onOpenFile, path).not.toHaveBeenCalled();
+      unmount();
+    }
+  });
+
   it("opens a non-design project file in File View, relative and ./-rooted alike", () => {
     for (const [path, resolved] of [
       ["src/main.ts", "src/main.ts"],
-      ["./README.md", "README.md"],
       ["notes.txt", "notes.txt"],
     ] as const) {
       const project = makeProject();
@@ -95,9 +111,15 @@ describe("Markdown links with a project bound — file links become in-app actio
   });
 
   it("names the path, the range and the destination in the tooltip", () => {
+    // A markdown link now names the Designer, because that is where it opens.
     renderWith(`[x](README.md#L3-L7)`, makeProject());
     expect(screen.getByTestId("markdown-file-link").getAttribute("title")).toBe(
-      "Open README.md lines 3-7 in File View",
+      "Open README.md lines 3-7 in Designer",
+    );
+    // A source file still names File View — the label follows the destination, not the link.
+    renderWith(`[y](src/a.ts#L3-L7)`, makeProject());
+    expect(screen.getAllByTestId("markdown-file-link").at(-1)!.getAttribute("title")).toBe(
+      "Open src/a.ts lines 3-7 in File View",
     );
   });
 });

@@ -6,6 +6,8 @@ import { describe, expect, it } from "vitest";
 import {
   ARTIFACT_LINK_EXTS,
   DESIGNER_LINK_EXTS,
+  INLINE_IMAGE_EXTS,
+  MARKDOWN_LINK_EXTS,
   conversationArtifactUrl,
   isInlineImagePath,
   isSpaRoute,
@@ -130,8 +132,31 @@ describe("linkTarget / isInlineImagePath", () => {
       expect(linkTarget(`art/hero${ext}`)).toBe("designer");
     }
     expect(linkTarget("src/main.ts")).toBe("files");
-    expect(linkTarget("README.md")).toBe("files");
     expect(linkTarget("notes.txt")).toBe("files");
+  });
+
+  it("sends markdown links to the Designer's document surface, not to File View", () => {
+    // THE BUG: `.md` links used to land in File View, which only RENDERS them. The Designer
+    // renders AND exposes the source pane, so a link the operator clicks to inspect a document
+    // belongs there. Note markdown is NOT in DESIGNER_LINK_EXTS (the image/media set) — it has
+    // its own list, and linkTarget composes the two.
+    for (const ext of MARKDOWN_LINK_EXTS) {
+      expect(linkTarget(`docs/notes${ext}`)).toBe("designer");
+    }
+    expect(linkTarget("README.md")).toBe("designer");
+    expect(linkTarget("docs/guide.mdx")).toBe("designer");
+    // Still not an inline image: markdown is a document, not something drawn in prose.
+    expect(isInlineImagePath("README.md")).toBe(false);
+  });
+
+  it("keeps the markdown and image lists separate", () => {
+    // They open DIFFERENT surfaces (document vs rendered visual), so folding `.md` into
+    // DESIGNER_LINK_EXTS would quietly claim markdown is media.
+    expect(MARKDOWN_LINK_EXTS).toEqual([".md", ".mdx"]);
+    for (const ext of MARKDOWN_LINK_EXTS) {
+      expect(DESIGNER_LINK_EXTS).not.toContain(ext);
+      expect(INLINE_IMAGE_EXTS).not.toContain(ext);
+    }
   });
 
   it("recognises the inline image extensions only", () => {

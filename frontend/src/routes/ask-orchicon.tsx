@@ -2467,6 +2467,14 @@ function AskOrchiconPage() {
     (path: string, range: LineRange | null) => {
       if (!effectiveProjectId) return;
       setFilePath(path);
+      // THE FILE TAB, EXPLICITLY. Selecting a path and opening the pane are not enough:
+      // FileRail's `activePane` is chosen by its own `tab` state, and that state is PERSISTED
+      // ("ask-orchicon:fileTab"). An operator who last used the tree sits on `tab === "tree"`,
+      // so a link click opened the rail ON THE TREE — showing the tree beside the file, not the
+      // file. From the transcript that reads as "the link opened the file manager and nothing
+      // else", which is exactly the bug. The tree click does not need this because selectFile
+      // calls onTabChange("file") itself (FileRail.tsx); the LINK path never went through it.
+      setFileTab("file");
       // And the same narrow rule for File View — see showPaneAction.
       workspaceDispatch(showPaneAction("files", narrow));
       // The range is carried by the LINK but FileRail's preview has no per-line elements to scroll
@@ -2479,7 +2487,7 @@ function AskOrchiconPage() {
         });
       }
     },
-    [effectiveProjectId, narrow, setFilePath, workspaceDispatch],
+    [effectiveProjectId, narrow, setFilePath, setFileTab, workspaceDispatch],
   );
 
   /** A note about the active Designer file goes to the conversation as a message. */

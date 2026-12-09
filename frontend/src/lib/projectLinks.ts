@@ -54,6 +54,20 @@ export const DESIGNER_LINK_EXTS: readonly string[] = [
   ".htm",
 ];
 
+/**
+ * MARKDOWN_LINK_EXTS — markdown links open the Designer's Markdown surface.
+ *
+ * WHY THESE ARE NOT IN DESIGNER_LINK_EXTS: that list is the IMAGE/media set, and its members
+ * open a rendered visual surface. Markdown is a DOCUMENT surface — the Designer renders it and
+ * lets the operator edit the source — so it earns its own list rather than being folded in with
+ * the rasters. Kept separate so `linkTarget` composes them explicitly below.
+ *
+ * `.md`/`.mdx` also appear in ARTIFACT_LINK_EXTS, and that is NOT a conflict: artifacts are
+ * files a turn wrote OUTSIDE projectDir and are resolved by `resolveArtifactLink` before this
+ * ever runs. These are PROJECT markdown links, which have a real project path.
+ */
+export const MARKDOWN_LINK_EXTS: readonly string[] = [".md", ".mdx"];
+
 /** INLINE_IMAGE_EXTS — the subset that can be drawn inline in prose as an <img>. */
 export const INLINE_IMAGE_EXTS: readonly string[] = [
   ".png",
@@ -240,9 +254,18 @@ export function isSpaRoute(raw: string): boolean {
   return t.startsWith("/") && !t.startsWith("//");
 }
 
-/** linkTarget — where a resolved file link should open. */
+/**
+ * linkTarget — where a resolved file link should open.
+ *
+ * MARKDOWN GOES TO THE DESIGNER TOO. A `.md` link in a transcript used to land in File View,
+ * which rendered it read-only; the Designer renders it AND exposes the source pane, so it is the
+ * better destination for a file the operator clicked in order to look at. The image/media set and
+ * the markdown set are composed here rather than merged into one constant, because they open
+ * different surfaces.
+ */
 export function linkTarget(path: string): "designer" | "files" {
   const ext = extOf(path);
+  if ((MARKDOWN_LINK_EXTS as readonly string[]).includes(ext)) return "designer";
   return (DESIGNER_LINK_EXTS as readonly string[]).includes(ext) ? "designer" : "files";
 }
 
