@@ -228,6 +228,13 @@ export function DesignerCanvas({
   const chooseRasterSurface = useCallback(
     (next: "bitmap" | "pixel") => {
       setRasterSurface(next);
+      // A docError belongs to the PIXEL parse. Leaving that surface must drop it, or
+      // the error card keeps gating the bitmap render (`!docError` on both branches)
+      // even though nothing on this route needs a SpriteDoc.
+      if (next === "bitmap") {
+        setDocError(null);
+        parsedKey.current = null;
+      }
       if (!asset || asset.source !== "project") return;
       try {
         localStorage.setItem(
@@ -371,6 +378,18 @@ export function DesignerCanvas({
     // `useDesignerAsset` hands back decoded; feeding SVG source to `loadDoc` would
     // throw and park the canvas on a blank sprite.
     if (kind !== "pixel" || !state.bytes) return;
+    // AND ONLY WHEN THE PIXEL SURFACE IS ACTUALLY SHOWING.
+    //
+    // THIS IS THE BUG THAT MADE THE BITMAP SURFACE INVISIBLE. loadDoc builds a
+    // SpriteDoc, whose createDoc clamps BOTH axes to 512 — so for a 2208x1800 image it
+    // throws the oversize refusal. That rejection set docError, and docError gates
+    // BOTH surfaces (`kind === "pixel" && !docError && ...`), so the canvas rendered the
+    // error card even though the bitmap surface never needed a SpriteDoc at all.
+    //
+    // Parsing is now the PIXEL surface's prerequisite, not the asset's. On the bitmap
+    // route nothing is parsed until the operator asks for the pixel editor, which is
+    // also why opening a large image no longer costs a doomed decode-and-clamp.
+    if (rasterSurface !== "pixel") return;
     // Already parsed (and the operator may have edited it since), so do not redo it:
     // a refetch of the same file must not drop their edits.
     if (parsedKey.current === key) return;
@@ -392,7 +411,7 @@ export function DesignerCanvas({
         setDocError(err instanceof Error ? err.message : String(err));
         setDoc(null);
       });
-  }, [asset, key, kind, tableFormat, state.bytes, projectId, flushDraft, reloadNonce]);
+  }, [asset, key, kind, tableFormat, state.bytes, projectId, flushDraft, reloadNonce, rasterSurface]);
 
   // Refresh the working-copy snapshot AFTER the seed effect above so switching assets
   // flushes the PREVIOUS asset's edits under its own path before `latestRef` points at
