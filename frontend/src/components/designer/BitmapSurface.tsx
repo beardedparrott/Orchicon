@@ -104,6 +104,15 @@ export function BitmapSurface({
   /** Undo history: dirty-rect patches, capped at MAX_UNDO_BYTES. Never snapshots. */
   const [history, setHistory] = useState<PatchHistory>(() => createPatchHistory());
   const [tools, setTools] = useState<ToolSettings>(DEFAULT_TOOL);
+  /**
+   * revision — incremented on every pixel change, so the viewport repaints.
+   *
+   * The composite canvas is one element for the document's lifetime and painting
+   * mutates its pixels in place; React cannot observe that, so without a counter the
+   * brush and eraser would appear to do nothing at all.
+   */
+  const [revision, setRevision] = useState(0);
+  const bumpRevision = useCallback(() => setRevision((n) => n + 1), []);
   /** The drag in progress, for brush/eraser. Null when not painting. */
   const strokeRef = useRef<StrokeSession | null>(null);
   /** The rectangular selection, in IMAGE pixels (not screen pixels). */
@@ -165,14 +174,18 @@ export function BitmapSurface({
   }, [bytes, mimeType, budget]);
 
   /** mutate — apply a document change and re-flatten. */
-  const mutate = useCallback((fn: (d: BitmapDoc) => BitmapDoc) => {
-    setDoc((prev) => {
-      if (!prev) return prev;
-      const next = fn(prev);
-      compositeDoc(next);
-      return next;
-    });
-  }, []);
+  const mutate = useCallback(
+    (fn: (d: BitmapDoc) => BitmapDoc) => {
+      setDoc((prev) => {
+        if (!prev) return prev;
+        const next = fn(prev);
+        compositeDoc(next);
+        return next;
+      });
+      bumpRevision();
+    },
+    [bumpRevision],
+  );
 
   /**
    * commitStep — record one undoable step and re-flatten.
@@ -182,15 +195,19 @@ export function BitmapSurface({
    * which is why the rect comes from the SAME geometry the paint used (strokeRect /
    * boundedRect in paint.ts).
    */
-  const commitStep = useCallback((step: Step | null) => {
-    if (!step || step.patches.length === 0) return;
-    setHistory((h) => pushStep(h, step));
-    setDoc((prev) => {
-      if (!prev) return prev;
-      compositeDoc(prev);
-      return { ...prev };
-    });
-  }, []);
+  const commitStep = useCallback(
+    (step: Step | null) => {
+      if (!step || step.patches.length === 0) return;
+      setHistory((h) => pushStep(h, step));
+      setDoc((prev) => {
+        if (!prev) return prev;
+        compositeDoc(prev);
+        return { ...prev };
+      });
+      bumpRevision();
+    },
+    [bumpRevision],
+  );
 
   /** layerAt — the canvas for the active layer, or null. */
   const activeCanvas = doc
@@ -276,6 +293,7 @@ export function BitmapSurface({
         c.restore();
         strokeRef.current = { ...session, rect, points: [p] };
         compositeDoc(doc);
+        bumpRevision();
       }
     },
     [doc, activeCanvas, activeId, tools, imagePoint, commitStep],
@@ -308,10 +326,12 @@ export function BitmapSurface({
         doc.height,
       );
       strokeRef.current = next;
-      // Flatten continuously so the operator sees the stroke as it is painted.
+      // Flatten continuously so the operator sees the stroke as it is painted, and bump
+      // the revision so the viewport actually repaints it.
       compositeDoc(doc);
+      bumpRevision();
     },
-    [doc, activeCanvas, imagePoint],
+    [doc, activeCanvas, imagePoint, bumpRevision],
   );
 
   const onPointerUp = useCallback(() => {
@@ -363,7 +383,8 @@ export function BitmapSurface({
       });
       return { past: h.past.slice(0, -1), future: [step, ...h.future] };
     });
-  }, []);
+    bumpRevision();
+  }, [bumpRevision]);
 
   const redo = useCallback(() => {
     setHistory((h) => {
@@ -377,7 +398,8 @@ export function BitmapSurface({
       });
       return { past: [...h.past, step], future: h.future.slice(1) };
     });
-  }, []);
+    bumpRevision();
+  }, [bumpRevision]);
 
   const cropToSelection = useCallback(() => {
     if (!doc || !selection || selection.width < 1 || selection.height < 1) return;
@@ -397,7 +419,8 @@ export function BitmapSurface({
     setDoc(next);
     setSelection(null);
     setHistory(createPatchHistory());
-  }, [doc, selection]);
+    bumpRevision();
+  }, [doc, selection, bumpRevision]);
 
   const resizeTo = useCallback(
     (width: number, height: number) => {
@@ -426,8 +449,9 @@ export function BitmapSurface({
       compositeDoc(next);
       setDoc(next);
       setHistory(createPatchHistory());
+      bumpRevision();
     },
-    [doc, budget],
+    [doc, budget, bumpRevision],
   );
 
   const rotate = useCallback(
@@ -449,8 +473,9 @@ export function BitmapSurface({
       compositeDoc(next);
       setDoc(next);
       setHistory(createPatchHistory());
+      bumpRevision();
     },
-    [doc],
+    [doc, bumpRevision],
   );
 
   const flip = useCallback(
@@ -467,8 +492,9 @@ export function BitmapSurface({
       compositeDoc(next);
       setDoc(next);
       setHistory(createPatchHistory());
+      bumpRevision();
     },
-    [doc],
+    [doc, bumpRevision],
   );
 
   const addLayerChecked = useCallback(() => {
@@ -559,8 +585,21 @@ export function BitmapSurface({
       </div>
 
       <div className="flex min-h-0 flex-1">
+        <BitmapViewport
+          canvas={doc.composite}
+          width={doc.width}
+          height={doc.height}
+          revision={revision}
+          className="min-w-0 flex-1"
+          selection={selection}
+          tool={tools.tool}
+          brushSize={tools.size}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+        />
         {/* Layers */}
-        <div className="flex w-40 shrink-0 flex-col border-r border-border/60">
+        <div className="flex w-44 shrink-0 flex-col border-l border-border/60">
           <div className="flex items-center justify-between border-b border-border/60 px-2 py-1">
             <span className="text-[10px] font-medium text-muted-foreground">Layers</span>
             <button
@@ -652,18 +691,7 @@ export function BitmapSurface({
           </div>
         </div>
 
-        <BitmapViewport
-          canvas={doc.composite}
-          width={doc.width}
-          height={doc.height}
-          className="min-w-0 flex-1"
-          selection={selection}
-          tool={tools.tool}
-          brushSize={tools.size}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-        />
+
       </div>
     </div>
   );

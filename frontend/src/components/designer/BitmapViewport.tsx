@@ -29,6 +29,16 @@ export interface BitmapViewportProps {
   height: number;
   /** The rectangular selection in IMAGE pixels, drawn as a marching-ants box. */
   selection?: { x: number; y: number; width: number; height: number } | null;
+  /**
+   * revision — bumped by the parent on EVERY pixel change.
+   *
+   * WHY THIS IS NOT JUST `canvas` IN THE DEPENDENCY ARRAY: the composite canvas is ONE
+   * element for the document's whole life, and painting mutates its pixels in place. Its
+   * reference therefore never changes, the paint effect never re-runs, and strokes are
+   * invisible even though every pixel was written correctly. A counter is the honest
+   * signal that the CONTENTS changed; React cannot see a canvas's pixels.
+   */
+  revision?: number;
   /** Arms the crosshair cursor and the brush-cursor ring. */
   tool?: "brush" | "eraser" | "fill" | "eyedropper" | "select" | "move";
   brushSize?: number;
@@ -71,6 +81,7 @@ export function BitmapViewport({
   canvas,
   width,
   height,
+  revision = 0,
   selection,
   tool,
   brushSize,
@@ -155,7 +166,9 @@ export function BitmapViewport({
       );
       c.restore();
     }
-  }, [canvas, width, height, zoom, selection]);
+    // `revision` is deliberately a dependency: see the prop's note.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canvas, width, height, zoom, selection, revision]);
 
   const percent = Math.round(zoom * 100);
   const dims = useMemo(() => `${width} × ${height}`, [width, height]);

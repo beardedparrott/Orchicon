@@ -40,7 +40,7 @@ import { BitmapSurface } from "./BitmapSurface";
 import { SvgDesigner } from "./SvgDesigner";
 import { TableDesigner } from "./TableDesigner";
 import { useDesignerAsset } from "./useDesignerAsset";
-import { planSave, sidecarPaths } from "./designerSave";
+import { draftSiblingPath, planSave, sidecarPaths } from "./designerSave";
 import {
   clearDraft,
   deserializeDoc,
@@ -574,7 +574,7 @@ export function DesignerCanvas({
     [docForExport],
   );
 
-  const doSave = useCallback(async () => {
+  const doSave = useCallback(async (options: { draft?: boolean } = {}) => {
     if (!asset) return;
     const plan = planSave({
       asset,
@@ -589,6 +589,14 @@ export function DesignerCanvas({
       return;
     }
 
+    // SAVE DRAFT WRITES A SIBLING FILE, never the original.
+    //
+    // The operator asked for two buttons so a mistake is impossible: "Save final" is the
+    // ONLY path that overwrites project_dir. A draft lands beside the file as
+    // `<base>.draft<ext>` (landscape_preview.draft.png), which keeps it visible in Files,
+    // readable by an agent, and honest in git status — rather than hidden in browser
+    // storage where nothing else can see it.
+    const targetPath = options.draft ? draftSiblingPath(plan.path) : plan.path;
     try {
       if (kind === "table") {
         // The target format comes from the SAVE PATH, so a Save-as can change the format
@@ -603,7 +611,7 @@ export function DesignerCanvas({
         });
         await write.mutateAsync({
           id: projectId,
-          path: plan.path,
+          path: targetPath,
           content: new Uint8Array(content),
           createParents: true,
         });
@@ -613,7 +621,7 @@ export function DesignerCanvas({
         // what WriteProjectFile's generated signature requires.
         await write.mutateAsync({
           id: projectId,
-          path: plan.path,
+          path: targetPath,
           content: new Uint8Array(bytes),
           createParents: true,
         });
@@ -640,7 +648,7 @@ export function DesignerCanvas({
         const gif = await exportGifBytes();
         await write.mutateAsync({
           id: projectId,
-          path: plan.path,
+          path: targetPath,
           content: new Uint8Array(gif),
           createParents: true,
         });
@@ -649,17 +657,20 @@ export function DesignerCanvas({
         const png = await exportPngBytes(what);
         await write.mutateAsync({
           id: projectId,
-          path: plan.path,
+          path: targetPath,
           content: new Uint8Array(png),
           createParents: true,
         });
       }
       // The save IS the operator's decision, so the draft that stood in for it is now stale: drop
       // it and clear the badge. Leaving it would restore over the file they just wrote.
-      clearDraft(projectId, plan.path);
-      dirtyRef.current = false;
-      setDraftActive(false);
-      onNotice?.(`Saved ${plan.path}`, "success");
+      // Only a FINAL save resolves the unsaved-edit state; a draft is a checkpoint.
+      if (!options.draft) {
+        clearDraft(projectId, plan.path);
+        dirtyRef.current = false;
+        setDraftActive(false);
+      }
+      onNotice?.(options.draft ? `Saved draft ${targetPath} — your original is untouched` : `Saved ${targetPath}`, "success");
     } catch (err) {
       onNotice?.(err instanceof Error ? err.message : "The edit could not be saved.", "error");
     }
@@ -819,14 +830,24 @@ export function DesignerCanvas({
           </button>
           <button
             type="button"
+            onClick={() => void doSave({ draft: true })}
+            disabled={write.isPending}
+            data-testid="designer-save-draft"
+            title="Write a sibling .draft file; your original is untouched"
+            className="flex items-center gap-1 rounded border border-border/60 px-2 py-0.5 text-[10px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+          >
+            Save draft
+          </button>
+          <button
+            type="button"
             onClick={() => void doSave()}
             disabled={write.isPending}
             data-testid="designer-save"
-            title="Save to project_dir (Cmd/Ctrl+S)"
+            title="Overwrite the original file (Cmd/Ctrl+S)"
             className="flex items-center gap-1 rounded bg-primary px-2 py-0.5 text-[10px] font-medium text-primary-foreground disabled:opacity-50"
           >
             <Save className="h-3 w-3" aria-hidden="true" />
-            {write.isPending ? "Saving…" : "Save"}
+            {write.isPending ? "Saving…" : "Save final"}
           </button>
           <button
             ref={noteButtonRef}
