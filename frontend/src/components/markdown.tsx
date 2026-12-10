@@ -29,6 +29,7 @@ import {
   isSpaRoute,
   linkTarget,
   projectPathFromMediaUrl,
+  resolveAbsoluteLink,
   resolveArtifactLink,
   resolveProjectLink,
 } from "@/lib/projectLinks";
@@ -207,6 +208,36 @@ export function MarkdownLink({ href, children, className, project, onClick, ...r
   // projectDir (that is a PROJECT link, handled below), any non-markdown extension, any `..`, and
   // any relative path, so the two branches are disjoint by construction. Only when the page supplies
   // onOpenArtifact does this branch exist; otherwise artifact links stay inert text as before.
+  // AN ABSOLUTE HOST PATH THAT IS NEITHER A PROJECT FILE NOR AN ARTIFACT comes first.
+  //
+  // WHY BEFORE THE ARTIFACT BRANCH: agent output does not land in a conversation's artifact
+  // directory. Antigravity writes its plans to ~/.gemini/antigravity-cli/brain/<id>/*.md,
+  // which the artifact endpoint can never serve — its containment is the Ask dir — so that
+  // branch produced a 404 on a file that plainly exists. resolveAbsoluteLink refuses anything
+  // under projectDir, so a project file still goes through the project branch below and the
+  // three cases stay disjoint.
+  const absolute = project.onOpenAbsolute
+    ? resolveAbsoluteLink(raw, project.projectDir)
+    : null;
+  if (absolute) {
+    return (
+      <button
+        {...(rest as unknown as ButtonHTMLAttributes<HTMLButtonElement>)}
+        className={cn(LINK_CLASS, "cursor-pointer bg-transparent p-0 text-left", className)}
+        data-testid="markdown-absolute-link"
+        data-path={absolute}
+        title={`Open ${absolute} in Designer`}
+        type="button"
+        onClick={(e) => {
+          onClick?.(e as unknown as ReactMouseEvent<HTMLAnchorElement>);
+          project.onOpenAbsolute!(absolute);
+        }}
+      >
+        {children}
+      </button>
+    );
+  }
+
   const artifact = project.onOpenArtifact ? resolveArtifactLink(raw, project.projectDir) : null;
   if (artifact) {
     return (

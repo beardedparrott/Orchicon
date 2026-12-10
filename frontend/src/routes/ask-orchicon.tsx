@@ -2443,6 +2443,52 @@ function AskOrchiconPage() {
    * so the project media route cannot serve it). Same AC1 rule as openInDesignerAt — nothing else
    * closes — and the same showPaneAction for the narrow layout.
    */
+  /**
+   * ownerProjectOfAbsolutePath — the registered project containing this absolute path.
+   *
+   * Longest-prefix wins, and the comparison is on SEGMENT boundaries so
+   * `/gamehouse/x.png` is not treated as inside `/game`. Returns the project-relative path
+   * the project routes need, because they never take an absolute one.
+   */
+  const ownerProjectOfAbsolutePath = useCallback(
+    (path: string, list: readonly { id: string; projectDir?: string }[] | undefined) => {
+      let best: { id: string; rel: string } | null = null;
+      let bestLen = -1;
+      for (const p of list ?? []) {
+        const dir = (p.projectDir ?? "").trim().replace(/\/+$/, "");
+        if (dir === "") continue;
+        if (path === dir || path.startsWith(`${dir}/`)) {
+          if (dir.length > bestLen) {
+            bestLen = dir.length;
+            best = { id: p.id, rel: path.slice(dir.length).replace(/^\/+/, "") };
+          }
+        }
+      }
+      return best;
+    },
+    [],
+  );
+
+  /**
+   * openAbsoluteInDesigner — a link to an absolute path the artifact route cannot serve.
+   *
+   * Agent output lands where the agent writes it (antigravity: ~/.gemini/.../brain). If that
+   * path happens to be inside a REGISTERED project it becomes a project asset, because the
+   * project routes resolve a real text reader; otherwise it takes the absolute door.
+   */
+  const openAbsoluteInDesigner = useCallback(
+    (path: string) => {
+      const owner = ownerProjectOfAbsolutePath(path, projects);
+      if (owner) {
+        setManualAsset({ source: "project", projectId: owner.id, path: owner.rel });
+      } else {
+        setManualAsset({ source: "absolute", path });
+      }
+      workspaceDispatch(showPaneAction("designer", narrow));
+    },
+    [projects, ownerProjectOfAbsolutePath, narrow, workspaceDispatch],
+  );
+
   const openArtifactInDesigner = useCallback(
     (path: string) => {
       if (!activeConvId) return;
@@ -2898,32 +2944,6 @@ function AskOrchiconPage() {
    * without one. Null when the record is missing or carries no directory — which degrades to
    * "file:// links are inert text" rather than a wrong guess.
    */
-  /**
-   * ownerProjectOfAbsolutePath — the registered project containing this absolute path.
-   *
-   * Longest-prefix wins, and the comparison is on SEGMENT boundaries so
-   * `/gamehouse/x.png` is not treated as inside `/game`. Returns the project-relative path
-   * the project routes need, because they never take an absolute one.
-   */
-  const ownerProjectOfAbsolutePath = useCallback(
-    (path: string, list: readonly { id: string; projectDir?: string }[] | undefined) => {
-      let best: { id: string; rel: string } | null = null;
-      let bestLen = -1;
-      for (const p of list ?? []) {
-        const dir = (p.projectDir ?? "").trim().replace(/\/+$/, "");
-        if (dir === "") continue;
-        if (path === dir || path.startsWith(`${dir}/`)) {
-          if (dir.length > bestLen) {
-            bestLen = dir.length;
-            best = { id: p.id, rel: path.slice(dir.length).replace(/^\/+/, "") };
-          }
-        }
-      }
-      return best;
-    },
-    [],
-  );
-
   const projectDirFor = useCallback(
     (projectId: string, list: readonly { id: string; projectDir?: string }[] | undefined) =>
       list?.find((p) => p.id === projectId)?.projectDir ?? "",
@@ -2946,6 +2966,7 @@ function AskOrchiconPage() {
             // in project-bound conversations; AUTO-OPEN works in both (the hook does not
             // depend on this context).
             onOpenArtifact: openArtifactInDesigner,
+            onOpenAbsolute: openAbsoluteInDesigner,
           }
         : null,
     [
@@ -2954,6 +2975,7 @@ function AskOrchiconPage() {
       openInFileView,
       openInDesignerAt,
       openArtifactInDesigner,
+      openAbsoluteInDesigner,
     ],
   );
 
