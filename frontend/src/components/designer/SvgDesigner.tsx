@@ -910,15 +910,16 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
         )}
         {layout !== "code" && (
           <div className="flex min-h-0 min-w-0 flex-1">
-            <SvgLayers
-              source={renderSource}
-              selectedRef={selectedRef}
-              disabled={disabled}
-              open={layersOpen}
-              onToggle={() => setLayersOpen((v) => !v)}
-              onSelect={(ref) => setSelectedRef(ref)}
-              onEdit={layerEdit}
-            />
+            {selectedRef !== null ? (
+              <SvgInspector
+                source={draft ?? source}
+                selectedRef={selectedRef}
+                disabled={disabled}
+                onEdit={(next, nextRef) => applyEdit(next, nextRef ?? undefined)}
+                onDelete={deleteSelection}
+                onError={setOpError}
+              />
+            ) : null}
             <div
               ref={viewportRef}
               tabIndex={0}
@@ -1062,16 +1063,15 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
                 )}
               </div>
             </div>
-            {selectedRef !== null ? (
-              <SvgInspector
-                source={draft ?? source}
-                selectedRef={selectedRef}
-                disabled={disabled}
-                onEdit={(next, nextRef) => applyEdit(next, nextRef ?? undefined)}
-                onDelete={deleteSelection}
-                onError={setOpError}
-              />
-            ) : null}
+            <SvgLayers
+              source={renderSource}
+              selectedRef={selectedRef}
+              disabled={disabled}
+              open={layersOpen}
+              onToggle={() => setLayersOpen((v) => !v)}
+              onSelect={(ref) => setSelectedRef(ref)}
+              onEdit={layerEdit}
+            />
           </div>
         )}
       </div>

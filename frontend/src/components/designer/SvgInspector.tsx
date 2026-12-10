@@ -243,7 +243,9 @@ export function SvgInspector({ source, selectedRef, disabled, onEdit, onDelete, 
       className={cn(
         // `shrink` (not `shrink-0`) for the same reason as SvgLayers: opening the inspector on
         // selection must not take the canvas to 0px. The canvas keeps a floor in SvgDesigner.
-        "flex w-44 shrink min-w-0 flex-col gap-1.5 overflow-y-auto border-l border-border/60 p-2",
+        // LEFT PANEL, divider on its RIGHT. It was on the right (border-l) until the
+        // layers panel moved to match BitmapSurface and PixelEditor; the two swapped.
+        "flex w-44 shrink min-w-0 flex-col gap-1.5 overflow-y-auto border-r border-border/60 p-2",
         disabled && "pointer-events-none opacity-50",
       )}
     >

@@ -97,7 +97,11 @@ export function SvgLayers({ source, selectedRef, disabled, open, onToggle, onSel
       data-testid="designer-svg-layers"
       data-open={open}
       className={cn(
-        "flex flex-col border-r border-border/60",
+        // THE PANEL SITS ON THE RIGHT, matching BitmapSurface and PixelEditor, so its
+        // divider is on its LEFT where the canvas is. Consistency across the three
+        // editing surfaces is worth more than either convention on its own: an operator
+        // who learns where the layers are should not have to re-learn it per file type.
+        "flex flex-col border-l border-border/60",
         // THE PANELS YIELD, NEVER THE CANVAS. Both side panels used to be `shrink-0`, so in a
         // narrow workbench pane (a 480px Designer pane, or the 239px half `split` gives the SVG
         // surface) Layers + Inspector alone exceeded the row and squeezed the canvas to ZERO
