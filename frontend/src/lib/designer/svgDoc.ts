@@ -1245,6 +1245,34 @@ export function insertShapeElement(
 }
 
 /**
+ * insertGroupElement — add an empty `<g>` LAYER at the root and report where it landed.
+ *
+ * A layer in an SVG is a group, so "new layer" is an empty group appended last (on top).
+ * It gets a unique `id` (`layer-1`, `layer-2`, …) so the Layers panel has a name to show
+ * and so the operator can target it from CSS or code. Kept apart from `insertShapeElement`
+ * because a group is a container, not a shape: it has no defaults and must not join the
+ * tool set that enumerates `ShapeKind`.
+ */
+export function insertGroupElement(source: string): { source: string; ref: SvgRef; id: string } {
+  const p = parseSvg(source);
+  const root = p.doc.documentElement;
+  const used = new Set<string>();
+  const walk = (el: Element): void => {
+    const id = el.getAttribute("id");
+    if (id) used.add(id);
+    for (const child of Array.from(el.children)) walk(child);
+  };
+  walk(root);
+  let n = 1;
+  while (used.has(`layer-${n}`)) n++;
+  const id = `layer-${n}`;
+  const el = p.doc.createElementNS(SVG_NS, "g");
+  setAttr(el, "id", id);
+  root.appendChild(el);
+  return { source: serializeSvg(p), ref: refOf(root, el), id };
+}
+
+/**
  * deleteElement — remove an element.
  *
  * A whitespace-only text node before it goes too, so repeated deletes do not leave the

@@ -16,11 +16,12 @@
 // no terminal counterpart; `internal/tui` is deliberately untouched.
 
 import { useMemo } from "react";
-import { ArrowDown, ArrowUp, Copy, Eye, EyeOff, Layers as LayersIcon, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Copy, Eye, EyeOff, Layers as LayersIcon, Plus, Trash2 } from "lucide-react";
 
 import {
   deleteElement,
   duplicateElement,
+  insertGroupElement,
   listSelectableElements,
   reorderElement,
   setElementAttrs,
@@ -115,17 +116,39 @@ export function SvgLayers({ source, selectedRef, disabled, open, onToggle, onSel
         disabled && "pointer-events-none opacity-50",
       )}
     >
-      <button
-        type="button"
-        data-testid="designer-svg-layers-toggle"
-        aria-expanded={open}
-        onClick={onToggle}
-        title="Layers"
-        className="flex items-center gap-1 border-b border-border/60 px-1.5 py-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground hover:text-foreground"
-      >
-        <LayersIcon size={11} aria-hidden="true" />
-        {open ? <span>Layers</span> : null}
-      </button>
+      <div className="flex items-center border-b border-border/60">
+        <button
+          type="button"
+          data-testid="designer-svg-layers-toggle"
+          aria-expanded={open}
+          onClick={onToggle}
+          title="Layers"
+          className="flex min-w-0 flex-1 items-center gap-1 px-1.5 py-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground hover:text-foreground"
+        >
+          <LayersIcon size={11} aria-hidden="true" />
+          {open ? <span>Layers</span> : null}
+        </button>
+        {open ? (
+          <button
+            type="button"
+            data-testid="designer-svg-layer-add"
+            aria-label="New layer"
+            title="New layer"
+            disabled={disabled}
+            // A layer is an empty <g> appended on top and selected, so the next shape the
+            // operator draws or the next inspector edit lands on something they can see.
+            onClick={() =>
+              onEdit((src) => {
+                const out = insertGroupElement(src);
+                return { source: out.source, ref: out.ref };
+              })
+            }
+            className="mr-0.5 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+          >
+            <Plus size={12} aria-hidden="true" />
+          </button>
+        ) : null}
+      </div>
 
       {open ? (
         <div data-testid="designer-svg-layers-list" className="min-h-0 flex-1 overflow-y-auto py-0.5">
