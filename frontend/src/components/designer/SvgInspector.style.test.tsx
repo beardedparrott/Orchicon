@@ -13,6 +13,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
+import fs from "node:fs";
 
 import { SvgDesigner } from "./SvgDesigner";
 
@@ -81,26 +82,57 @@ describe("opacity declared in an inline style (the reported bug)", () => {
   });
 });
 
-describe("shapes with no inline style still work through the attribute", () => {
-  it("writes the attribute for a shape that has no style", async () => {
+describe("opacity always wins the cascade, style or not", () => {
+  it("writes the STYLE even when the shape has none", async () => {
+    // A presentation attribute loses to an inline style AND to a stylesheet rule. The
+    // inspector cannot audit the file's stylesheet, so the element's own declaration is the
+    // only surface that reliably takes effect — and "I moved the slider, so it must move".
     render(<Harness />);
     select("b");
     await type("opacity", "0.5");
     await waitFor(() => {
       const el = canvas().querySelector("#b")!;
-      // THE ATTRIBUTE IS THE CONTRACT HERE. jsdom does not fold presentation attributes into
-      // getComputedStyle, so asserting on the computed value would be testing jsdom rather
-      // than this code — the style case above is asserted on computed because there the
-      // cascade IS the thing being proven.
-      expect(el.getAttribute("opacity")).toBe("0.5");
-      // And no stray style was created for a property the element never declared.
-      expect(el.hasAttribute("style")).toBe(false);
+      expect(el.getAttribute("style")).toContain("opacity: 0.5");
+      expect(getComputedStyle(el).opacity).toBe("0.5");
     });
   });
 
-  it("shows an ATTRIBUTE value when there is no style", async () => {
+  it("shows an existing ATTRIBUTE value, and replaces it with a style on edit", async () => {
     render(<Harness />);
     select("c");
     await waitFor(() => expect(field("opacity").value).toBe("0.9"));
+
+    await type("opacity", "0.4");
+    await waitFor(() => {
+      const el = canvas().querySelector("#c")!;
+      // ONE source of truth: the stale attribute is removed rather than left to disagree.
+      expect(el.getAttribute("opacity")).toBeNull();
+      expect(el.getAttribute("style")).toContain("opacity: 0.4");
+      expect(getComputedStyle(el).opacity).toBe("0.4");
+    });
+  });
+});
+
+describe("the operator's real file", () => {
+  it("fades the whale path, which carries no opacity of any kind", async () => {
+    // The reported case: public/apple-touch-icon.svg. Real markup, no style, no opacity
+    // attribute, no <style> block — and the slider still did nothing.
+    const svg = fs.readFileSync("public/apple-touch-icon.svg", "utf8");
+    function Real() {
+      const [s, setS] = useState(svg);
+      return <SvgDesigner source={s} onChange={setS} />;
+    }
+    render(<Real />);
+    const c = () => screen.getByTestId("designer-svg-canvas");
+    fireEvent.pointerDown(c().querySelector(".whale")!, { clientX: 15, clientY: 15 });
+    fireEvent.pointerUp(screen.getByTestId("designer-svg-viewport"), { clientX: 15, clientY: 15 });
+    await type("opacity", "0.1");
+
+    await waitFor(() => {
+      const el = c().querySelector(".whale")!;
+      expect(el.getAttribute("style")).toContain("opacity: 0.1");
+      // THE ASSERTION THAT MATCHES THE REPORT: the browser's computed value.
+      expect(getComputedStyle(el).opacity).toBe("0.1");
+    });
   });
 });

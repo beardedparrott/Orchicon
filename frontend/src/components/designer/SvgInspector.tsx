@@ -56,6 +56,16 @@ interface FieldProps {
 }
 
 /**
+ * CASCADE_CRITICAL — properties whose control must win against the file's own styling.
+ *
+ * Every one of these is a property an operator changes to SEE something immediately, and
+ * every one is routinely also set by an inline `style` or a class in exported SVGs. Writing
+ * the presentation attribute for those is correct markup that can be silently overruled,
+ * which reads as a dead control.
+ */
+const CASCADE_CRITICAL = new Set(["opacity", "fill-opacity", "stroke-opacity"]);
+
+/**
  * clampOpacity — a value SVG will actually honour.
  *
  * THE BUG THIS PREVENTS: an opacity outside 0..1 is INVALID per spec, and renderers ignore
@@ -217,19 +227,32 @@ export function SvgInspector({ source, selectedRef, disabled, onEdit, onDelete, 
          */
         get: (name: string): string => getStyleProp(el, name) || (el.getAttribute(name) ?? ""),
         /**
-         * set — write to whichever surface is AUTHORITATIVE for this property.
+         * set — write to the surface that WINS THE CASCADE.
          *
-         * Only when `style` ACTUALLY DECLARES this property does it need writing there: that
-         * is the case where an attribute would be overruled. If `style` exists but does not
-         * mention the property, the attribute is still authoritative and is the smaller
-         * change to the operator's file. (Testing `hasAttribute("style")` instead sent every
-         * shape from a Figma-style export down the style path, including properties it never
-         * mentioned — and left the attribute unwritten where it was the right surface.)
+         * A presentation attribute loses to an inline `style`, and both lose to a stylesheet
+         * rule. The inspector cannot audit a stylesheet, so for a property where the operator
+         * expects an immediate visible change, the only surface that is reliably authoritative
+         * is the element's OWN `style` declaration.
+         *
+         * WHY THAT MATTERS HERE: writing `opacity="0.1"` was correct markup and produced no
+         * visible change on a real file, twice, for reasons the attribute alone could not
+         * settle. Writing the declaration makes the control win against the file's own style
+         * and against a class rule, which is what "I moved the slider, so it must move"
+         * means. Other properties (fill, geometry, ids) are written to the attribute — for
+         * those the presentation attribute is the normal, idiomatic edit.
+         *
+         * A stale ATTRIBUTE of the same name is removed at the same time, so the file carries
+         * ONE source of truth for the property instead of two that disagree.
          */
-        set: (name: string, value: string | null): string =>
-          getStyleProp(el, name) !== ""
-            ? setElementStyleProp(source, selectedRef, name, value)
-            : setElementAttrs(source, selectedRef, { [name]: value }),
+        set: (name: string, value: string | null): string => {
+          if (!CASCADE_CRITICAL.has(name)) {
+            return setElementAttrs(source, selectedRef, { [name]: value });
+          }
+          let next = setElementStyleProp(source, selectedRef, name, value);
+          // Drop a now-shadowed attribute, so nobody later reads it and wonders which won.
+          if (el.hasAttribute(name)) next = setElementAttrs(next, selectedRef, { [name]: null });
+          return next;
+        },
         text: el.textContent ?? "",
         box: elementBox(source, selectedRef),
       };

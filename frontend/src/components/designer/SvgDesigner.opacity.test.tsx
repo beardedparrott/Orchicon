@@ -48,7 +48,9 @@ describe("SvgDesigner — opacity reaches the rendered shape", () => {
     await waitFor(() => {
       const el = inlineRect();
       expect(el, "the inline canvas should still contain #a").toBeTruthy();
-      expect(el!.getAttribute("opacity")).toBe("0.5");
+      // THE COMPUTED VALUE, because the element's own style now carries the property and
+      // the shape's appearance is what the operator is judging.
+      expect(getComputedStyle(el!).opacity).toBe("0.5");
     });
   });
 
@@ -62,7 +64,7 @@ describe("SvgDesigner — opacity reaches the rendered shape", () => {
     fireEvent.change(field("opacity"), { target: { value: "0" } });
     fireEvent.blur(field("opacity"));
 
-    await waitFor(() => expect(inlineRect()!.getAttribute("opacity")).toBe("0"));
+    await waitFor(() => expect(getComputedStyle(inlineRect()!).opacity).toBe("0"));
   });
 
   it("repaints the canvas on every opacity change, so the shape fades as it is typed", async () => {
@@ -75,7 +77,7 @@ describe("SvgDesigner — opacity reaches the rendered shape", () => {
       fireEvent.change(field("opacity"), { target: { value: v } });
       fireEvent.blur(field("opacity"));
       // eslint-disable-next-line no-await-in-loop
-      await waitFor(() => expect(inlineRect()!.getAttribute("opacity")).toBe(v));
+      await waitFor(() => expect(getComputedStyle(inlineRect()!).opacity).toBe(v));
     }
   });
 });
@@ -92,11 +94,12 @@ describe("SvgDesigner — opacity is a 0..1 scale that SVG honours", () => {
     fireEvent.blur(field("opacity"));
 
     await waitFor(() => {
-      const v = inlineRect()!.getAttribute("opacity");
-      expect(v).not.toBe("15");
-      // 15 > 1 reads as a percentage, so it becomes 0.15.
-      expect(Number(v)).toBeGreaterThanOrEqual(0);
-      expect(Number(v)).toBeLessThanOrEqual(1);
+      const v = Number(getComputedStyle(inlineRect()!).opacity);
+      // 15 > 1 reads as a percentage, so it becomes 0.15 — and whatever it is, the browser
+      // must agree it is a real opacity.
+      expect(v).not.toBe(1);
+      expect(v).toBeGreaterThanOrEqual(0);
+      expect(v).toBeLessThanOrEqual(1);
     });
   });
 
@@ -108,7 +111,7 @@ describe("SvgDesigner — opacity is a 0..1 scale that SVG honours", () => {
     fireEvent.change(field("opacity"), { target: { value: "50" } });
     fireEvent.blur(field("opacity"));
 
-    await waitFor(() => expect(inlineRect()!.getAttribute("opacity")).toBe("0.5"));
+    await waitFor(() => expect(getComputedStyle(inlineRect()!).opacity).toBe("0.5"));
   });
 
   it("offers a 0..1 range with a visible step, so the control moves", async () => {

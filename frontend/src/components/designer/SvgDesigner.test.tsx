@@ -272,7 +272,11 @@ describe("SvgDesigner — the interactive canvas", () => {
 
     fireEvent.change(field("opacity"), { target: { value: "0.5" } });
     fireEvent.blur(field("opacity"));
-    expect(attr(RECT, "opacity")).toBe("0.5");
+    // Opacity writes the element's own STYLE, which is the surface that wins the cascade
+    // against an inline style or a stylesheet rule.
+    expect(lastOut().doc.documentElement.querySelector("#a")!.getAttribute("style")).toContain(
+      "opacity: 0.5",
+    );
 
     // Geometry fields go through setElementBounds, so x/y/w/h all stay consistent.
     fireEvent.change(field("x"), { target: { value: "25" } });
