@@ -162,6 +162,30 @@ export class UsageEvent extends Message<UsageEvent> {
    */
   reasoningTokens = protoInt64.zero;
 
+  /**
+   * SPEED of this sample, in milliseconds. All three are optional: UNSET MEANS NOT MEASURED, never 0.
+   * Clients must render "—" for an unset field rather than a zero, because a zero would claim the
+   * model answered instantly when in fact the adapter could not observe that window (each adapter kind
+   * declares what it can see in internal/adapter/timing.go).
+   *   duration_ms — request start to last token;
+   *   ttft_ms     — request start to FIRST generated token (time to first token);
+   *   decode_ms   — the decode window, with tool-execution gaps excluded (so a turn that waits on a
+   *                 shell command is not reported as decoding for that whole time).
+   *
+   * @generated from field: optional int64 duration_ms = 18;
+   */
+  durationMs?: bigint;
+
+  /**
+   * @generated from field: optional int64 ttft_ms = 19;
+   */
+  ttftMs?: bigint;
+
+  /**
+   * @generated from field: optional int64 decode_ms = 20;
+   */
+  decodeMs?: bigint;
+
   constructor(data?: PartialMessage<UsageEvent>) {
     super();
     proto3.util.initPartial(data, this);
@@ -187,6 +211,9 @@ export class UsageEvent extends Message<UsageEvent> {
     { no: 15, name: "cache_read_tokens", kind: "scalar", T: 3 /* ScalarType.INT64 */ },
     { no: 16, name: "cache_write_tokens", kind: "scalar", T: 3 /* ScalarType.INT64 */ },
     { no: 17, name: "reasoning_tokens", kind: "scalar", T: 3 /* ScalarType.INT64 */ },
+    { no: 18, name: "duration_ms", kind: "scalar", T: 3 /* ScalarType.INT64 */, opt: true },
+    { no: 19, name: "ttft_ms", kind: "scalar", T: 3 /* ScalarType.INT64 */, opt: true },
+    { no: 20, name: "decode_ms", kind: "scalar", T: 3 /* ScalarType.INT64 */, opt: true },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): UsageEvent {
@@ -426,6 +453,36 @@ export class UsageRecord extends Message<UsageRecord> {
    */
   contextTokens = protoInt64.zero;
 
+  /**
+   * SPEED of this sample, in milliseconds. Mirrors UsageEvent.duration_ms/ttft_ms/decode_ms and the
+   * usage_records columns of the same name (migration 20261204000000_usage_timing.sql).
+   *
+   * OPTIONAL, AND THE PRESENCE IS THE POINT: unset means NOT MEASURED, which is a different claim from
+   * 0 ms. A worker whose adapter cannot observe a first token leaves ttft_ms unset; a client that read
+   * that as 0 would show "first token in 0ms". Derive tokens/second from these and the token columns
+   * with ONE function (internal/speed.Compute) rather than per-client arithmetic — the rates are
+   * deliberately not stored, so the durations stay the single source of truth.
+   *
+   * request start → last token
+   *
+   * @generated from field: optional int64 duration_ms = 23;
+   */
+  durationMs?: bigint;
+
+  /**
+   * request start → first generated token
+   *
+   * @generated from field: optional int64 ttft_ms = 24;
+   */
+  ttftMs?: bigint;
+
+  /**
+   * first → last generated token, tool gaps excluded
+   *
+   * @generated from field: optional int64 decode_ms = 25;
+   */
+  decodeMs?: bigint;
+
   constructor(data?: PartialMessage<UsageRecord>) {
     super();
     proto3.util.initPartial(data, this);
@@ -456,6 +513,9 @@ export class UsageRecord extends Message<UsageRecord> {
     { no: 20, name: "session_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
     { no: 21, name: "billing", kind: "scalar", T: 9 /* ScalarType.STRING */ },
     { no: 22, name: "context_tokens", kind: "scalar", T: 3 /* ScalarType.INT64 */ },
+    { no: 23, name: "duration_ms", kind: "scalar", T: 3 /* ScalarType.INT64 */, opt: true },
+    { no: 24, name: "ttft_ms", kind: "scalar", T: 3 /* ScalarType.INT64 */, opt: true },
+    { no: 25, name: "decode_ms", kind: "scalar", T: 3 /* ScalarType.INT64 */, opt: true },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): UsageRecord {

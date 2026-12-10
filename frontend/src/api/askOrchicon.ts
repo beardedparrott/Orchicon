@@ -190,6 +190,47 @@ export function useSetConversationSkillFiles(id: string) {
   });
 }
 
+// useSetConversationDisabledMCPServers replaces the conversation's per-conversation MCP denylist
+// (an empty list clears it) — the RPC behind the Scope popover's on/off toggle. It is the exact mirror of
+// useSetConversationSkillFiles: the value is server-owned, the write replaces the whole list, and the
+// server echoes the conversation back so the cache is seeded with the authoritative value rather than the
+// optimistic one.
+//
+// The servers' own `enabled` flag is a PROJECT-level decision and is never touched here, so another
+// conversation in the same project still resolves the server. The conversation's MCP set is re-resolved on
+// every turn, so a toggle reaches a conversation that is already running on its next turn.
+export function useSetConversationDisabledMCPServers(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (serverIds: string[]) => {
+      const res = await askOrchiconClient.setConversationDisabledMCPServers({ id, serverIds });
+      return res.conversation as Conversation | undefined;
+    },
+    onSuccess: (conv) => {
+      seedConversationCache(qc, id, conv);
+      qc.invalidateQueries({ queryKey: askKeys.conversations });
+      qc.invalidateQueries({ queryKey: askKeys.conversation(id) });
+    },
+  });
+}
+
+// useSetConversationEnabledMCPServers replaces the conversation's per-conversation MCP allowlist
+// (project-disabled servers switched ON for this conversation only).
+export function useSetConversationEnabledMCPServers(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (serverIds: string[]) => {
+      const res = await askOrchiconClient.setConversationEnabledMCPServers({ id, serverIds });
+      return res.conversation as Conversation | undefined;
+    },
+    onSuccess: (conv) => {
+      seedConversationCache(qc, id, conv);
+      qc.invalidateQueries({ queryKey: askKeys.conversations });
+      qc.invalidateQueries({ queryKey: askKeys.conversation(id) });
+    },
+  });
+}
+
 export function useDeleteConversation() {
   const qc = useQueryClient();
   return useMutation({

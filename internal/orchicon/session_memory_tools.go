@@ -22,8 +22,8 @@ func memoryToolDefs() []ToolDef {
 		},
 		{
 			Name:        "memory_search",
-			Description: "Ranked full-text search over durable memory entries. Query is matched as a literal phrase. Returns id, title, snippet, tags, created_at.",
-			ParamsJSON:  `{"type":"object","properties":{"query":{"type":"string","description":"Plain-text search phrase."},"limit":{"type":"integer","description":"Max results (default 10, max 50)."}},"required":["query"]}`,
+			Description: "Ranked full-text search over durable memory entries (title, body, tags). Entries matching the exact phrase rank first; for multi-word queries, entries containing every word in any order follow — word order does NOT have to match the query. Returns id, title, snippet, tags, created_at.",
+			ParamsJSON:  `{"type":"object","properties":{"query":{"type":"string","description":"Plain-text search words or phrase."},"limit":{"type":"integer","description":"Max results (default 10, max 50)."}},"required":["query"]}`,
 		},
 		{
 			Name:        "memory_read",

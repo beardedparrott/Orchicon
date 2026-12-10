@@ -103,6 +103,12 @@ func (a *Adapter) ContinueSession(ctx context.Context, opts ContinueSessionOpts)
 // Re-attach ONLY when the adapter's persistent transport still holds it (probed by session
 // existence); otherwise seed a fresh session from the durable transcript.
 func (a *Adapter) followUpSession(ctx context.Context, opts ContinueSessionOpts) (*SessionClient, string, bool, error) {
+	// A follow-up on a worker whose work item attached secrets must run on a serve that CARRIES them: the
+	// default serve's env is fixed and has none. The pool hands out the serve keyed by this exact secret
+	// set (starting it when it has been evicted or the plane restarted).
+	if len(opts.Secrets) > 0 {
+		return a.followUpSessionWithSecrets(ctx, opts)
+	}
 	switch opts.AdapterKind {
 	case adapter.KindOpencode:
 		if opts.SessionID != "" {
@@ -149,6 +155,40 @@ func (a *Adapter) followUpSession(ctx context.Context, opts ContinueSessionOpts)
 		}
 	}
 	return nil, "", false, nil
+}
+
+// followUpSessionWithSecrets continues (or re-seeds) a follow-up on the pooled serve that carries the
+// work item's attached secrets. It FAILS rather than falling back to the default serve: a follow-up that
+// quietly ran without the credentials the worker was started with is the failure this exists to prevent.
+func (a *Adapter) followUpSessionWithSecrets(ctx context.Context, opts ContinueSessionOpts) (*SessionClient, string, bool, error) {
+	if a.host == nil || a.hostPool == nil {
+		return nil, "", false, fmt.Errorf("the work item attaches %d secret(s) but no host serve pool is wired to carry them", len(opts.Secrets))
+	}
+	set := a.hostResolvedSet(ctx, scheduler.ExecutionManifest{
+		ExecutionID:        opts.ExecutionID,
+		ProjectID:          opts.ProjectID,
+		WorkerID:           opts.WorkerID,
+		DisabledMCPServers: opts.DisabledMCPServers,
+	}, opts.TenantID)
+	hs, err := a.hostPool.ServeForSecrets(ctx, set, opts.Secrets)
+	if err != nil {
+		return nil, "", false, fmt.Errorf("host serve pool for the follow-up: %w", err)
+	}
+	if err := hs.EnsureStarted(ctx); err != nil {
+		return nil, "", false, fmt.Errorf("host opencode serve unavailable for the follow-up: %w", err)
+	}
+	client := hs.Client()
+	if client == nil {
+		return nil, "", false, fmt.Errorf("host opencode serve has no session client for the follow-up")
+	}
+	if opts.SessionID != "" && client.SessionExists(ctx, opts.SessionID) {
+		return client, opts.SessionID, true, nil
+	}
+	sid, err := client.CreateSession(ctx, opts.ExecutionID+"-followup")
+	if err != nil || sid == "" {
+		return nil, "", false, fmt.Errorf("follow-up session create failed: %v", err)
+	}
+	return client, sid, false, nil
 }
 
 // hostClient returns the session client for the adapter's PERSISTENT host

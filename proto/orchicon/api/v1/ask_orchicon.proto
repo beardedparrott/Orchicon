@@ -132,6 +132,20 @@ message Conversation {
   // `skills` PROMPT SECTION (prose); these are real on-disk paths. The serialized
   // names stay distinct on purpose.
   repeated string skill_files = 17;
+  // disabled_mcp_servers are MCP server ids the operator switched OFF for THIS conversation only. The
+  // resolver drops them from the conversation scope (project ∪ conversation) and reports them in
+  // Resolution.Excluded; the project's own enabled flag is untouched, so other conversations in the same
+  // project still resolve the server.
+  //
+  // DISTINCT FROM the server's own `enabled` column (a project-level decision, made by whoever owns the
+  // row) and from a work item's denylist (a per-run one): this is the per-conversation overlay the Scope
+  // control edits. Persisted on ask_orchicon_conversations.disabled_mcp_servers so a toggle survives a
+  // reload and a plane restart, and applied on every turn's re-resolution — so flipping a toggle reaches a
+  // conversation that is already running, on its next turn, without a restart.
+  repeated string disabled_mcp_servers = 18;
+  // enabled_mcp_servers are project-disabled MCP server ids the operator switched ON for THIS conversation
+  // only. The resolver promotes them to enabled in the conversation scope without mutating mcp_servers.enabled.
+  repeated string enabled_mcp_servers = 19;
 }
 
 // ChatMessage is a single message within a conversation.

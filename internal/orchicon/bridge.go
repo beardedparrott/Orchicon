@@ -35,6 +35,8 @@ type NativeBridge struct {
 
 	// usage records per-execution usage at terminal (step_finish parity).
 	usageRecorder scheduler.UsageRecorderFunc
+	// now is the bridge's notion of "now"; a test seam, nil means time.Now.
+	now func() time.Time
 	// cacheSink drains the session's terminal prefix-cache rollup for OTel
 	// metrics (D3 Nil → no cache metric is emitted.
 	cacheSink func(ctx context.Context, exec db.ExecutionRow, stats CacheStats)
@@ -224,6 +226,12 @@ func (b *NativeBridge) buildSession(ctx context.Context, exec db.ExecutionRow, m
 	// persistent permission policy (Settings → Permissions, ORCHICON_PERMISSION_POLICY) before any
 	// host tool runs.
 	host.SetPathPolicy(permpolicy.NewStore(permpolicy.DefaultPath()).HostSuiteGuard())
+	// The secrets the operator attached to the work item reach this worker's bash (local mode; a
+	// runtime-mode run gets them through its container env, so manifest.Secrets is empty there).
+	if skipped := host.SetSecretEnv(manifest.Secrets); len(skipped) > 0 {
+		b.log.Warn("orchicon: attached secrets refused — their names would override the worker's critical environment",
+			"execution", exec.ID, "names", strings.Join(skipped, ","))
+	}
 	var cleanups []func()
 	// THE EXECUTION'S SANDBOX SCRATCH ENDS WITH THE EXECUTION. Its bash had XDG_DATA_HOME redirected into a
 	// private directory under /tmp/orchicon/sessions, and anything a worker built there (a podman image store
@@ -441,6 +449,7 @@ func (b *NativeBridge) ContinueSession(ctx context.Context, opts scheduler.Conti
 	}
 	manifest := scheduler.ExecutionManifest{
 		DisabledMCPServers: opts.DisabledMCPServers,
+		Secrets:            opts.Secrets,
 		ExecutionID:        opts.ExecutionID,
 		TaskID:             opts.TaskID,
 		ProjectID:          opts.ProjectID,
@@ -563,6 +572,14 @@ func (b *NativeBridge) IsExecutionActive(execID string) bool {
 // SetUsageRecorder implements scheduler.ConfigurableBridge.
 func (b *NativeBridge) SetUsageRecorder(fn scheduler.UsageRecorderFunc) {
 	b.usageRecorder = fn
+}
+
+// clockNow reads the bridge's notion of "now", honouring the test seam.
+func (b *NativeBridge) clockNow() time.Time {
+	if b.now != nil {
+		return b.now()
+	}
+	return time.Now()
 }
 
 // SetFileEditHook wires the diff-pipeline ledger hook for every session this bridge builds (one
@@ -704,6 +721,9 @@ func (b *NativeBridge) emitTurnUsage(ctx context.Context, exec db.ExecutionRow, 
 		AdapterKind:   "orchicon",
 		CorrelationID: exec.ID,
 		WorkflowRunID: exec.WorkflowRunID,
+		// SPEED: the instants the streaming loop observed for this turn. The single mapper reduces them
+		// to nullable milliseconds, so a turn that streamed nothing lands as NULL rather than 0.
+		Timing: u.Timing,
 	})
 }
 

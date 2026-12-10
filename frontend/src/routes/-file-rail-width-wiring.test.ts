@@ -1,16 +1,18 @@
-// FILE-RAIL wiring on BOTH mounts (Ask + execution detail).
+// FILE-RAIL wiring, and what the Ask page's merge did to it.
 //
-// The file rail is the second resizable rail on a row that already has one, and
-// every part of that is easy to regress silently:
-//  - a shared key family would let the Ask page and an execution page overwrite
-//    each other's open/tab/selectedPath/width (four keys, both mounts);
-//  - a mount that forgot `containerRef={diffRowRef}` would lose the container
-//    clamp, and one that forgot `pairedWidth` would clamp independently — the
-//    exact bug this task exists to fix, silently back;
-//  - a mount that forgot `open` (or mounted unconditionally) would leave the
-//    rail's 5 s root listing polling while nobody can see it;
-//  - a chord handler wired into the wrong predicate would collide with the Ask
-//    page's Cmd/Ctrl+F transcript search.
+// TWO PAGES, TWO CONTRACTS, and this file keeps both straight:
+//
+//  - The EXECUTION page still mounts TWO independent rails (a diff sidebar and a
+//    file rail) with their own open flags, widths and toggles, and their own
+//    two-rail clamp. Every assertion about that page below is unchanged by Task
+//    1.1, and asserting it is what proves the merge did not reach into it.
+//
+//  - The ASK page now mounts FIVE panes in one row (File View, Chat, Diff View, Designer,
+//    Conversations) — there is no rail at all. The file rail survives there as a PANE (FileRail
+//    with layout="embedded"), so its keys are the pane's own and its width and open flag belong
+//    to the shared workspace layout. Those assertions live in -workspace-layout-wiring.test.ts;
+//    what this file pins is that the OLD ask keys are gone (a stale value would keep a dead
+//    rail alive) and that the pane's own state still persists.
 //
 // Repo idiom for route-level contracts is a source assertion (there is no jsdom
 // in this Vitest setup); the pure clamp maths is proven in lib/diff, and route
@@ -50,57 +52,69 @@ function diffSidebarMount(src: string): string {
   return src.slice(start, end);
 }
 
-describe("file-rail state is persisted per page under DISTINCT keys", () => {
-  it("the Ask page owns all four ask-orchicon:file* keys", () => {
-    expect(ask).toContain('"ask-orchicon:fileOpen"');
-    expect(ask).toContain('"ask-orchicon:fileTab"');
-    expect(ask).toContain('"ask-orchicon:fileSelectedPath"');
-    expect(ask).toContain('"ask-orchicon:fileRailWidth"');
-  });
-
-  it("the execution page namespaces all four keys by execution id", () => {
+describe("the execution page keeps all four ask-orchicon:file* keys of its own", () => {
+  it("namespaces them by execution id", () => {
     expect(exec).toContain("`execution:${id}:fileOpen`");
     expect(exec).toContain("`execution:${id}:fileTab`");
     expect(exec).toContain("`execution:${id}:fileSelectedPath`");
     expect(exec).toContain("`execution:${id}:fileRailWidth`");
   });
 
-  it("the two key families cannot collide with each other", () => {
-    // The execution keys are templates carrying the id; the Ask keys are
-    // literals. A shared literal would make one page clobber the other.
+  it("cannot collide with the Ask page's keys", () => {
+    // The execution keys are templates carrying the id; the Ask keys are literals.
+    // A shared literal would make one page clobber the other.
     expect(ask).not.toContain("execution:${id}:file");
     expect(exec).not.toContain("ask-orchicon:file");
   });
 
-  it("the file keys cannot collide with the DIFF keys on either page", () => {
-    // Same page, same localStorage: "ask-orchicon:fileOpen" must not be
-    // "ask-orchicon:open", and the width keys are distinct the same way. Both
-    // families are asserted PRESENT, which is what proves the file ones were
-    // added alongside rather than replacing the diff ones.
-    expect(ask).toContain('"ask-orchicon:open"');
-    expect(ask).toContain('"ask-orchicon:railWidth"');
-    expect(exec).toContain("`execution:${id}:open`");
-    expect(exec).toContain("`execution:${id}:railWidth`");
-    // ...and the file keys are NOT produced by a suffix/slice of the diff keys:
-    // each is written out in full at its own usePersistentState call site.
+  it("still seeds the width from the shared default constant", () => {
+    expect(exec).toMatch(
+      /usePersistentState<number>\(\s*`execution:\$\{id\}:fileRailWidth`,\s*RAIL_DEFAULT_WIDTH,/,
+    );
+  });
+});
+
+describe("the Ask page: the rail's keys are gone, the PANE's survive", () => {
+  it("no longer persists the file rail's own open flag or width", () => {
+    // Both belonged to a rail that no longer exists on this page. A stale value
+    // here would keep a dead rail alive across a reload.
+    expect(ask).not.toContain('"ask-orchicon:fileOpen"');
+    expect(ask).not.toContain('"ask-orchicon:fileRailWidth"');
+  });
+
+  it("still persists the file PANE's own sub-tab and selection", () => {
+    // The RAILS merged; the PANES did not. Losing these would reset the tree and
+    // the selected file on every reload.
+    expect(ask).toContain('"ask-orchicon:fileTab"');
+    expect(ask).toContain('"ask-orchicon:fileSelectedPath"');
+  });
+
+  it("does not persist the diff rail's open flag or width either", () => {
+    expect(ask).not.toContain('"ask-orchicon:open"');
+    expect(ask).not.toContain('"ask-orchicon:railWidth"');
+    // ...while the diff PANE's keys stay.
+    expect(ask).toContain('"ask-orchicon:tab"');
+    expect(ask).toContain('"ask-orchicon:selectedPath"');
+  });
+
+  it("seeds pane widths from the workspace layout module, not from a route literal", () => {
+    // The rail is gone: widths come from workspaceLayout's own DEFAULT_LAYOUT and are clamped
+    // against the row there. A route-level width literal would be a second source of truth.
+    expect(ask).toContain("useWorkspaceLayout()");
+    expect(ask).not.toContain("WORKBENCH_WIDTH_KEY");
+    expect(ask).not.toContain("RAIL_DEFAULT_WIDTH");
+  });
+
+  it("neither page's key family can be produced by a suffix of the other's", () => {
     for (const src of [ask, exec]) {
       expect(src).not.toMatch(/fileOpen.*railWidth.*:open/);
     }
   });
-
-  it("both mounts seed the width from the shared default constant", () => {
-    // A literal here would drift from RAIL_DEFAULT_WIDTH and from the diff rail.
-    for (const src of [ask, exec]) {
-      expect(src).toMatch(
-        /usePersistentState<number>\(\s*(?:`execution:\$\{id\}:fileRailWidth`|"ask-orchicon:fileRailWidth"),\s*RAIL_DEFAULT_WIDTH,/,
-      );
-    }
-  });
 });
 
-describe("both mounts wire the rail to the SHARED row and the SHARED clamp", () => {
-  it("the Ask mount passes the row, width, setter, side and the diff rail's width", () => {
-    const mount = fileRailMount(ask);
+describe("the execution page wires its rails to the SHARED row and clamp", () => {
+  it("its FileRail mount passes the row, width, setter, side and the diff width", () => {
+    const mount = fileRailMount(exec);
     expect(mount).toContain("containerRef={diffRowRef}");
     expect(mount).toContain("width={fileRailWidth}");
     expect(mount).toContain("onWidthChange={setFileRailWidth}");
@@ -111,73 +125,93 @@ describe("both mounts wire the rail to the SHARED row and the SHARED clamp", () 
     expect(mount).toContain("open={fileVisible}");
   });
 
-  it("the execution mount passes the row, width, setter, side and the diff rail's width", () => {
-    const mount = fileRailMount(exec);
-    expect(mount).toContain("containerRef={diffRowRef}");
-    expect(mount).toContain("width={fileRailWidth}");
-    expect(mount).toContain("onWidthChange={setFileRailWidth}");
-    expect(mount).toContain('side="right"');
-    expect(mount).toContain("pairedWidth={diffOpen ? railWidth : null}");
-    expect(mount).toContain("open={fileVisible}");
+  it("its DiffSidebar receives the file rail's width (the pairing is mutual)", () => {
+    expect(diffSidebarMount(exec)).toContain("containerRef={diffRowRef}");
+    expect(exec).toContain("pairedWidth={fileVisible ? fileRailWidth : null}");
   });
 
-  it("each DiffSidebar also receives the file rail's width (the pairing is mutual)", () => {
-    for (const src of [ask, exec]) {
-      const mount = diffSidebarMount(src);
-      expect(mount).toContain("containerRef={diffRowRef}");
-      expect(mount).toContain("pairedWidth={fileVisible ? fileRailWidth : null}");
-    }
+  it("keeps DiffSidebar the row's FIRST child, with the file rail after the chat", () => {
+    const refIdx = exec.indexOf("ref={diffRowRef}");
+    const diffIdx = exec.indexOf("<DiffSidebar", refIdx);
+    const fileIdx = fileRailIndex(exec);
+    expect(refIdx).toBeGreaterThan(-1);
+    expect(diffIdx).toBeGreaterThan(refIdx);
+    expect(fileIdx).toBeGreaterThan(diffIdx);
   });
 
-  it("DiffSidebar stays the row's FIRST child, with the file rail after the chat", () => {
-    for (const src of [ask, exec]) {
-      const refIdx = src.indexOf("ref={diffRowRef}");
-      const diffIdx = src.indexOf("<DiffSidebar", refIdx);
-      const fileIdx = fileRailIndex(src);
-      expect(refIdx).toBeGreaterThan(-1);
-      // -diff-rail-width-wiring.test.ts asserts the first two; this pins the third.
-      expect(diffIdx).toBeGreaterThan(refIdx);
-      expect(fileIdx).toBeGreaterThan(diffIdx);
-    }
-    // On the Ask page the file rail also sits BEFORE the fixed conversations
-    // panel, so it is the chat's next sibling and the panel stays a fixed
-    // sibling the clamp reserves room for.
-    expect(fileRailIndex(ask)).toBeLessThan(ask.indexOf('id="conversation-history-panel"'));
-  });
-
-  it("the execution mount resolves the rail's project from the execution itself", () => {
+  it("resolves the rail's project from the execution itself", () => {
     // WorkerExecution.project_id — the run's own project, not the route param.
     expect(exec).toContain('const fileProjectId = exec?.projectId ?? "";');
     expect(fileRailMount(exec)).toContain("projectId={fileProjectId}");
-    // ...and the Ask mount resolves it from the view's effective project.
-    expect(fileRailMount(ask)).toContain("projectId={effectiveProjectId}");
   });
 
-  it("neither page mounts the rail without a project or while it is closed", () => {
-    // FileRail's root listing polls every 5 s with no enabled flag, so mounting
-    // it while invisible is a permanent background poll.
-    expect(ask).toContain("{fileVisible && (\n        <FileRail");
+  it("does not mount the rail without a project or while it is closed", () => {
+    // FileRail's root listing polls every 5 s with no enabled flag, so mounting it
+    // while invisible is a permanent background poll.
     expect(exec).toContain("{fileVisible && (\n              <FileRail");
-    for (const src of [ask, exec]) {
-      expect(src).toContain("const fileVisible = fileOpen && !!");
-    }
+    expect(exec).toContain("const fileVisible = fileOpen && !!");
   });
 });
 
-describe("the toggle: a visible control AND a non-colliding chord", () => {
-  it("both pages render a toggle button beside the diff affordance", () => {
-    for (const src of [ask, exec]) {
+describe("the Ask page renders the file rail as an EMBEDDED pane, not a rail", () => {
+  it("passes the embedded layout and is mounted only while its pane is open", () => {
+    const mount = fileRailMount(ask);
+    expect(mount).toContain('layout="embedded"');
+    // The pane itself is gated by `showPane(id)` in renderPane, so FileRail is NOT mounted while
+    // the pane is closed — its 5 s root listing poll stops with it. `open` is a bare prop because
+    // being mounted IS being open now.
+    expect(ask).toContain("showPane(id) ? (");
+    expect(mount).toContain("open");
+    // Code, not comments: the name may still appear in a comment explaining the old wiring.
+    expect(ask).not.toMatch(/\{workbenchOpen[^}]*\}/);
+    expect(ask).not.toContain("<WorkbenchRail");
+  });
+
+  it("resolves the pane's project from the file project override or the view's effective project", () => {
+    expect(ask).toContain("const resolvedFileProjectId = fileProjectId || effectiveProjectId;");
+    expect(fileRailMount(ask)).toContain("projectId={resolvedFileProjectId}");
+  });
+
+  it("no longer passes a pairedWidth — one rail means one width", () => {
+    // The two-rail clamp existed because two rails shared a row. With one rail the
+    // pairing is meaningless, and passing a dead value would imply otherwise.
+    expect(fileRailMount(ask)).not.toContain("pairedWidth");
+    expect(diffSidebarMount(ask)).not.toContain("pairedWidth");
+  });
+
+  it("sits inside the pane row, before the conversations pane", () => {
+    // Both are panes of the same row now, so the ordering assertion is about the row rather than
+    // about a fixed 288px aside the clamp had to reserve room for.
+    const rowIdx = ask.indexOf("ref={workspaceRowRef}");
+    expect(rowIdx).toBeGreaterThan(-1);
+    expect(fileRailIndex(ask)).toBeGreaterThan(rowIdx);
+    expect(fileRailIndex(ask)).toBeLessThan(ask.indexOf('id="conversation-history-panel"'));
+  });
+});
+
+describe("the toggle: one control on Ask, two on the execution page", () => {
+  it("Ask's rail toggle is gone — the activity bar's five buttons replaced it", () => {
+    // One trigger for a rail became five toggles for five panes. A leftover single trigger would
+    // be a second control for the same thing (the problem the rail's one button fixed).
+    expect(ask).not.toContain("ask-workbench-trigger");
+    expect(ask).toContain("<ActivityBar");
+  });
+
+  it("Ask's two lookalike rail toggles are gone", () => {
+    expect(ask).not.toContain('data-testid="ask-diff-sidebar-trigger"');
+    expect(ask).not.toContain('data-testid="ask-file-rail-trigger"');
+  });
+
+  it("the execution page keeps BOTH of its own toggles", () => {
+    expect(exec).toContain('data-testid="execution-diff-sidebar-trigger"');
+    expect(exec).toContain('data-testid="execution-file-rail-trigger"');
+    for (const src of [exec]) {
       expect(src).toContain('aria-label="Toggle file rail"');
       expect(src).toContain("aria-expanded={fileVisible}");
     }
-    expect(ask).toContain('data-testid="ask-file-rail-trigger"');
-    expect(exec).toContain('data-testid="execution-file-rail-trigger"');
   });
 
-  it("each toggle follows its page's diff trigger", () => {
-    expect(ask.indexOf('data-testid="ask-file-rail-trigger"')).toBeGreaterThan(
-      ask.indexOf('data-testid="ask-diff-sidebar-trigger"'),
-    );
+  it("each page's toggle follows its own header order", () => {
     expect(exec.indexOf('data-testid="execution-file-rail-trigger"')).toBeGreaterThan(
       exec.indexOf('data-testid="execution-diff-sidebar-trigger"'),
     );
@@ -201,7 +235,7 @@ describe("the toggle: a visible control AND a non-colliding chord", () => {
     expect(ask).toContain("// CMD/CTRL+F IS FIND, NOT THE BROWSER'S.");
     expect(ask).toContain('e.key !== "f"');
     for (const src of [ask, exec]) {
-      const start = src.indexOf('if (e.defaultPrevented || !isFileRailChord(e)) return;');
+      const start = src.indexOf("if (e.defaultPrevented || !isFileRailChord(e)) return;");
       expect(start).toBeGreaterThan(-1);
       const slice = src
         .slice(start - 400, start + 200)
@@ -286,6 +320,20 @@ describe("file rail height bound (rail branch only)", () => {
       expect(slice).not.toContain("--file-rail-height");
       expect(slice).not.toContain("h-[var(--");
     }
+  });
+
+  it("the embedded branch renders no width, handle or height of its own", () => {
+    // The pane row owns all three for an embedded pane; a width style here would
+    // fight the rail's own inline width, and a second resize handle inside a tab
+    // would be a control that does nothing.
+    const embedded = branch(
+      'if (layout === "embedded")',
+      '// ---- drawer: narrow viewport, rail layout ----',
+    );
+    expect(embedded).toContain('data-layout="embedded"');
+    expect(embedded).not.toContain("style={{ width");
+    expect(embedded).not.toContain("--file-rail-height");
+    expect(embedded).not.toContain("handleProps");
   });
 
   it("the width contract survives: inline width, no competing w-[…] class", () => {

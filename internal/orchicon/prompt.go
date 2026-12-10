@@ -78,10 +78,12 @@ func fingerprintPrefix(s string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// AssembleSystem returns the session's two-zone system block list for a turn request:
-// block 0 is the static prefix (composite + native layer + env facts) carrying the cache.
+// AssembleSystem returns the session's static system block for a turn request:
+// composite + native layer + env facts (+ follow-up overlay when active), carrying the cache
+// breakpoint. Mutable session state (memory digest, notes, todos) rides at the tail of
+// AssembleMessages so the system message and all prior conversation turns stay byte-identical
+// for prefix caching on every provider.
 func (s *Session) AssembleSystem() []SystemBlock {
-	blocks := make([]SystemBlock, 0, 2)
 	static := s.identity.SystemPrompt + "\n\n" + NativeStaticLayer
 	if s.envFacts != "" {
 		static += "\n\n" + s.envFacts
@@ -91,11 +93,33 @@ func (s *Session) AssembleSystem() []SystemBlock {
 	if s.followUp {
 		static += "\n\n" + followUpSystemOverlay
 	}
-	blocks = append(blocks, SystemBlock{Text: static, Cache: true})
-	if zone := s.renderMutableZone(); zone != "" {
-		blocks = append(blocks, SystemBlock{Text: zone, Cache: false})
+	return []SystemBlock{{Text: static, Cache: true}}
+}
+
+// AssembleMessages returns s.history with the mutable session state (memory digest, notes, todos)
+// appended at the tail for this request only. s.history is never mutated, so prior turns stay
+// byte-identical in the prefix cache as state updates.
+func (s *Session) AssembleMessages() []Message {
+	zone := s.renderMutableZone()
+	if zone == "" {
+		return s.history
 	}
-	return blocks
+	out := make([]Message, len(s.history))
+	copy(out, s.history)
+	if n := len(out); n > 0 && out[n-1].Role == RoleUser {
+		last := out[n-1]
+		content := make([]Content, len(last.Content), len(last.Content)+1)
+		copy(content, last.Content)
+		text := zone
+		if len(content) > 0 {
+			text = "\n\n" + zone
+		}
+		content = append(content, Content{Text: &text})
+		last.Content = content
+		out[n-1] = last
+		return out
+	}
+	return append(out, Message{Role: RoleUser, Content: []Content{{Text: &zone}}})
 }
 
 // followUpSystemOverlay is appended to the static system prefix in follow-up mode
@@ -125,7 +149,7 @@ func (s *Session) renderMutableZone() string {
 		return ""
 	}
 	var sb strings.Builder
-	sb.WriteString("## Session State (mutable — after the cache breakpoint)\n")
+	sb.WriteString("## Session State (mutable — tail of prompt)\n")
 	if digest != "" {
 		// The durable-memory digest is capped (titles+tags only, <=1 KiB) and injected AFTER the cache
 		// breakpoint — the static prefix bytes are untouched (D3 / prefix-stability contract).

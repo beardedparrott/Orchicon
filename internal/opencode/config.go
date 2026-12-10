@@ -475,14 +475,21 @@ func BuildConfigContent(o ConfigOptions) string {
 	}
 	// A container's serve is created ONCE and this config is applied ONCE (the daemon applies
 	// ServeConfig only at container creation).
-	for _, ss := range o.RunMCP {
+	runSpecs := make([]mcpclient.ServerSpec, len(o.RunMCP))
+	for i, ss := range o.RunMCP {
+		runSpecs[i] = ss.Spec
+	}
+	// Key by the sanitized namespace, not the 36-char UUID: opencode prefixes tools with the key and
+	// providers reject names over 64 chars.
+	runNames := mcpclient.ServerNamespaces(runSpecs)
+	for i, ss := range o.RunMCP {
 		if ss.Spec.ID == "" {
 			continue
 		}
-		if _, exists := mcp[ss.Spec.ID]; exists {
+		if _, exists := mcp[runNames[i]]; exists {
 			continue // built-ins (and the user's servers) win a name clash
 		}
-		mcp[ss.Spec.ID] = mcpEntryFromSpec(ss.Spec)
+		mcp[runNames[i]] = mcpEntryFromSpec(ss.Spec)
 	}
 	if len(mcp) > 0 {
 		if o.Shape.isV2() {

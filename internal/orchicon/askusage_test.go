@@ -4,8 +4,10 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/beardedparrott/orchicon/internal/scheduler"
+	"github.com/beardedparrott/orchicon/internal/speed"
 )
 
 // usageTurnStream emits one Finish carrying real usage, then ends.
@@ -41,7 +43,9 @@ func TestDrainOneRoundSurfacesFinishUsage(t *testing.T) {
 	}}
 	var reply, reasoning, roundReasoning strings.Builder
 
-	done, calls, usage, aborted := b.drainOneRound(context.Background(), bus, stream, &reply, &reasoning, &roundReasoning)
+	var clk speed.Clock
+	clk.Begin(time.Now())
+	done, calls, usage, aborted := b.drainOneRound(context.Background(), bus, stream, &reply, &reasoning, &roundReasoning, &clk)
 	if !done {
 		t.Fatal("drainOneRound must report a Finish")
 	}

@@ -1,6 +1,12 @@
 package orchicon
 
-import "context"
+import (
+	"context"
+	"time"
+
+	"github.com/beardedparrott/orchicon/internal/scheduler"
+	"github.com/beardedparrott/orchicon/internal/speed"
+)
 
 // --- Normalized event model (D2) ------------------------------------------
 //
@@ -72,7 +78,7 @@ const (
 	StopOther         StopReason = "other"
 )
 
-// Usage carries token accounting.
+// Usage carries token accounting for ONE provider turn.
 type Usage struct {
 	InputTokens      int64
 	OutputTokens     int64
@@ -80,6 +86,19 @@ type Usage struct {
 	CacheReadTokens  int64
 	CacheWriteTokens int64
 	CostUSD          float64
+	// Timing is how fast that turn was: what the streaming loop observed about when the request was
+	// sent and when the tokens arrived (speed.Marks — instants, not arithmetic).
+	//
+	// It rides on Usage rather than beside it because the sample and its timing are ONE observation of
+	// ONE turn, emitted together: a Usage that carries tokens but no timing would be a row the schema
+	// stores with NULL speed columns and no record of whether the adapter measured or could not.
+	// The zero value means "not measured", and the usage mapper turns it into NULL, never zero.
+	Timing speed.Marks
+	// ServerPrefill and ServerDecode are optional server-reported prefill/decode durations (e.g.
+	// Ollama's prompt_eval_duration and eval_duration). When positive, applyServerTiming overlays
+	// them onto Timing so buffered tool-call or thinking streams do not collapse decode.
+	ServerPrefill time.Duration
+	ServerDecode  time.Duration
 }
 
 // TotalTokens is input + output (cache tokens are input sub-classes, and
@@ -162,6 +181,12 @@ type ContentToolResult struct {
 	Content string
 	// IsError marks a failed tool execution.
 	IsError bool
+	// Images are image outputs the tool produced (an MCP ImageContent, a drawing tool's render).
+	// They travel SEPARATELY from Content: Content keeps a `[image: name]` placeholder so the model
+	// knows an image was produced, while the bytes ride here and are serialised back to a vision-capable
+	// provider (Anthropic image block, OpenAI-compat image_url part). Persisted history drops them
+	// (trimAskHistoryImages) — the durable copy lives in the blob store, not in the model context.
+	Images []scheduler.ChatAttachment
 }
 
 // Message is one conversation message. History marshaling strips assistant

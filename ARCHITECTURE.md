@@ -1546,9 +1546,9 @@ release matrix — linux/darwin/windows on amd64 and arm64, `CGO_ENABLED=0`, bot
 part of `make ci-go`, so the gate and the release cannot disagree about which platforms must build.
 (the release ships five of those six — see *GitHub Releases*)
 
-**`release.yml` guards itself: only tags reachable from `main` are released.** A develop version-bump
-tag is skipped with a warning, so the per-merge tagging in `develop-bump.yml` can never publish a
-release by accident. The release matrix additionally verifies what it is about to publish — if any leg
+**`release.yml` guards itself: only tags reachable from `main` are released.** Any tag not on `main` is
+skipped with a warning, so a stray tag can never publish a release by accident. (Develop mints no
+version tags of its own: the only `v*` tags are releases, and dev builds report `git describe`.) The release matrix additionally verifies what it is about to publish — if any leg
 fails, **no GitHub Release is created**, which is the correct failure but silent at the time: the tag
 exists and nothing is downloadable. If a version has a tag and no release, check `release.yml`'s run for
 that tag before anything else.
@@ -1921,8 +1921,8 @@ branch off `develop`, PR into `develop`, and merge into `develop` — never
 
 1. Never commit to `main` or `develop` — the pre-commit hook enforces this
 2. Branch off `develop`: `git switch -c <type>/<short-description> develop`
-3. The version tag is bumped automatically on each merge to `develop`
-   (`.github/workflows/develop-bump.yml`); `git fetch --tags` before rebuilding
+3. Develop mints no version tags; a dev build reports `git describe` (`v0.7.5-148-gabc1234`).
+   `git fetch --tags` before rebuilding to pick up the latest release
 4. Commit early and often with clear present-tense messages
 5. Before PR: make sure the docs that describe what you changed match it — `ARCHITECTURE.md` for how the system is built, `USERGUIDE.md` for how it is used. (This step used to say "update `UPDATES.md`"; that file is the maintainer's own working inventory and is now **gitignored**, so it is not part of a contribution. Leave README.md's "Last Release Changes" section alone — it only changes when the human cuts a release.)
 6. Ask for approval before creating a PR

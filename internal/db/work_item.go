@@ -98,6 +98,19 @@ func (w WorkItemRow) DisabledMCPServerList() []string {
 	return out
 }
 
+// SecretIDList decodes SecretIDs (the tenant secrets the operator attached to this item); nil on error or
+// an empty list.
+func (w WorkItemRow) SecretIDList() []string {
+	if len(w.SecretIDs) == 0 {
+		return nil
+	}
+	var out []string
+	if err := json.Unmarshal(w.SecretIDs, &out); err != nil || len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 // CreateWorkItem inserts a new work item within the given tenant transaction.
 func CreateWorkItem(ctx context.Context, tx pgx.Tx, w WorkItemRow) (WorkItemRow, error) {
 	if w.Budgets == nil {

@@ -17,6 +17,73 @@ import { Message, proto3, protoInt64, Timestamp } from "@bufbuild/protobuf";
 import { AIProvider, CostSummary, OpenCodeMCP, OpenCodeModel, UsageEvent, UsageRecord, UsageRollup } from "./ai_gateway_pb.js";
 
 /**
+ * SpeedGroupBy is the dimension a GetSpeedSummary response groups by.
+ * UNSPECIFIED behaves as WORKER_ADAPTER_MODEL (the Telemetry table's shape),
+ * so an older client still gets a usable table.
+ *
+ * @generated from enum orchicon.api.v1.SpeedGroupBy
+ */
+export enum SpeedGroupBy {
+  /**
+   * @generated from enum value: SPEED_GROUP_BY_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: SPEED_GROUP_BY_WORKER_ADAPTER_MODEL = 1;
+   */
+  WORKER_ADAPTER_MODEL = 1,
+
+  /**
+   * @generated from enum value: SPEED_GROUP_BY_WORKER = 2;
+   */
+  WORKER = 2,
+
+  /**
+   * provider + model, across workers and adapters
+   *
+   * @generated from enum value: SPEED_GROUP_BY_MODEL = 3;
+   */
+  MODEL = 3,
+
+  /**
+   * adapter kind only
+   *
+   * @generated from enum value: SPEED_GROUP_BY_ADAPTER = 4;
+   */
+  ADAPTER = 4,
+
+  /**
+   * the Ask composer: this model on this adapter
+   *
+   * @generated from enum value: SPEED_GROUP_BY_ADAPTER_MODEL = 5;
+   */
+  ADAPTER_MODEL = 5,
+
+  /**
+   * One group over every row in scope: the "fold everything" shape the
+   * execution page's headline figure and the Ops Deck's per-execution /
+   * per-run speed share, so all of them are the SAME call
+   * (speed.Aggregate(rows, GroupAll)). Key fields are echoed only when
+   * every row in the group agrees on them, so a mixed group leaves them
+   * empty instead of naming one arbitrary member.
+   *
+   * @generated from enum value: SPEED_GROUP_BY_ALL = 6;
+   */
+  ALL = 6,
+}
+// Retrieve enum metadata with: proto3.getEnumType(SpeedGroupBy)
+proto3.util.setEnumType(SpeedGroupBy, "orchicon.api.v1.SpeedGroupBy", [
+  { no: 0, name: "SPEED_GROUP_BY_UNSPECIFIED" },
+  { no: 1, name: "SPEED_GROUP_BY_WORKER_ADAPTER_MODEL" },
+  { no: 2, name: "SPEED_GROUP_BY_WORKER" },
+  { no: 3, name: "SPEED_GROUP_BY_MODEL" },
+  { no: 4, name: "SPEED_GROUP_BY_ADAPTER" },
+  { no: 5, name: "SPEED_GROUP_BY_ADAPTER_MODEL" },
+  { no: 6, name: "SPEED_GROUP_BY_ALL" },
+]);
+
+/**
  * No fields — returns all registered adapter kinds.
  *
  * @generated from message orchicon.api.v1.ListAdapterKindsRequest
@@ -1162,6 +1229,310 @@ export class WorkflowWorkerCost extends Message<WorkflowWorkerCost> {
 
   static equals(a: WorkflowWorkerCost | PlainMessage<WorkflowWorkerCost> | undefined, b: WorkflowWorkerCost | PlainMessage<WorkflowWorkerCost> | undefined): boolean {
     return proto3.util.equals(WorkflowWorkerCost, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.GetSpeedSummaryRequest
+ */
+export class GetSpeedSummaryRequest extends Message<GetSpeedSummaryRequest> {
+  /**
+   * injected from request context; a client value is ignored
+   *
+   * @generated from field: string tenant_id = 1;
+   */
+  tenantId = "";
+
+  /**
+   * optional scope
+   *
+   * @generated from field: string project_id = 2;
+   */
+  projectId = "";
+
+  /**
+   * Ask conversation id (the composer's scope)
+   *
+   * @generated from field: string session_id = 3;
+   */
+  sessionId = "";
+
+  /**
+   * one worker execution
+   *
+   * @generated from field: string execution_id = 4;
+   */
+  executionId = "";
+
+  /**
+   * one work item
+   *
+   * @generated from field: string task_id = 5;
+   */
+  taskId = "";
+
+  /**
+   * model_ref is the full model reference as the client picked it
+   * ("adapter/provider/model"). The server splits it with the same
+   * adapter.AdapterKind / adapter.SplitForServe the usage recorder used,
+   * so GUI and TUI cannot disagree about which rows match. Empty = any.
+   *
+   * @generated from field: string model_ref = 6;
+   */
+  modelRef = "";
+
+  /**
+   * @generated from field: orchicon.api.v1.SpeedGroupBy group_by = 7;
+   */
+  groupBy = SpeedGroupBy.UNSPECIFIED;
+
+  /**
+   * Window. When both are unset AND session/execution/task are all empty,
+   * the server defaults to the last 7 days; otherwise unbounded.
+   *
+   * @generated from field: google.protobuf.Timestamp start = 8;
+   */
+  start?: Timestamp;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp end = 9;
+   */
+  end?: Timestamp;
+
+  /**
+   * Optional: one worker's rows. The execution page uses this to ask for the
+   * worker/model average beside this execution's own figure. Matched on the
+   * same resolution as usage listings (workflow_execution.worker_id, falling
+   * back to the usage row's own worker_id), so a worker's steps count whether
+   * or not the run stamped them.
+   *
+   * @generated from field: string worker_id = 10;
+   */
+  workerId = "";
+
+  constructor(data?: PartialMessage<GetSpeedSummaryRequest>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.GetSpeedSummaryRequest";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "tenant_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "project_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 3, name: "session_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 4, name: "execution_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 5, name: "task_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 6, name: "model_ref", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 7, name: "group_by", kind: "enum", T: proto3.getEnumType(SpeedGroupBy) },
+    { no: 8, name: "start", kind: "message", T: Timestamp },
+    { no: 9, name: "end", kind: "message", T: Timestamp },
+    { no: 10, name: "worker_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): GetSpeedSummaryRequest {
+    return new GetSpeedSummaryRequest().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): GetSpeedSummaryRequest {
+    return new GetSpeedSummaryRequest().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): GetSpeedSummaryRequest {
+    return new GetSpeedSummaryRequest().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: GetSpeedSummaryRequest | PlainMessage<GetSpeedSummaryRequest> | undefined, b: GetSpeedSummaryRequest | PlainMessage<GetSpeedSummaryRequest> | undefined): boolean {
+    return proto3.util.equals(GetSpeedSummaryRequest, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.SpeedSummary
+ */
+export class SpeedSummary extends Message<SpeedSummary> {
+  /**
+   * @generated from field: string worker_id = 1;
+   */
+  workerId = "";
+
+  /**
+   * @generated from field: string worker_name = 2;
+   */
+  workerName = "";
+
+  /**
+   * @generated from field: string adapter_kind = 3;
+   */
+  adapterKind = "";
+
+  /**
+   * @generated from field: string provider = 4;
+   */
+  provider = "";
+
+  /**
+   * @generated from field: string model = 5;
+   */
+  model = "";
+
+  /**
+   * Samples counts the rows that had ANY timing column measured; the three
+   * per-figure counts say how many rows stand behind each average.
+   *
+   * @generated from field: int32 samples = 6;
+   */
+  samples = 0;
+
+  /**
+   * @generated from field: int32 duration_samples = 7;
+   */
+  durationSamples = 0;
+
+  /**
+   * @generated from field: int32 decode_samples = 8;
+   */
+  decodeSamples = 0;
+
+  /**
+   * @generated from field: int32 prefill_samples = 9;
+   */
+  prefillSamples = 0;
+
+  /**
+   * Every average is optional: unset means "no measured row", NEVER 0.
+   *
+   * @generated from field: optional double avg_duration_ms = 10;
+   */
+  avgDurationMs?: number;
+
+  /**
+   * @generated from field: optional double avg_decode_tps = 11;
+   */
+  avgDecodeTps?: number;
+
+  /**
+   * @generated from field: optional double avg_prefill_tps = 12;
+   */
+  avgPrefillTps?: number;
+
+  /**
+   * avg_ttft_ms is the mean time to first token, with its own count.
+   *
+   * WHY IT IS A SEPARATE FIGURE AND NOT PART OF THE PREFILL RATE. Every adapter kind can observe a
+   * first token (internal/adapter/timing.go: TTFT is true for opencode, orchicon, claude AND
+   * antigravity), but only the two per-request kinds can turn it into a prefill RATE — claude and
+   * agy deliberately cannot. Without this field those kinds carry a measured first-token latency
+   * that no surface could show, so their summary degraded to a bare completion time (`avg 10s ·
+   * n=4`) and the one latency figure they DID have was thrown away.
+   *
+   * @generated from field: int32 ttft_samples = 13;
+   */
+  ttftSamples = 0;
+
+  /**
+   * @generated from field: optional double avg_ttft_ms = 14;
+   */
+  avgTtftMs?: number;
+
+  constructor(data?: PartialMessage<SpeedSummary>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.SpeedSummary";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "worker_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "worker_name", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 3, name: "adapter_kind", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 4, name: "provider", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 5, name: "model", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 6, name: "samples", kind: "scalar", T: 5 /* ScalarType.INT32 */ },
+    { no: 7, name: "duration_samples", kind: "scalar", T: 5 /* ScalarType.INT32 */ },
+    { no: 8, name: "decode_samples", kind: "scalar", T: 5 /* ScalarType.INT32 */ },
+    { no: 9, name: "prefill_samples", kind: "scalar", T: 5 /* ScalarType.INT32 */ },
+    { no: 10, name: "avg_duration_ms", kind: "scalar", T: 1 /* ScalarType.DOUBLE */, opt: true },
+    { no: 11, name: "avg_decode_tps", kind: "scalar", T: 1 /* ScalarType.DOUBLE */, opt: true },
+    { no: 12, name: "avg_prefill_tps", kind: "scalar", T: 1 /* ScalarType.DOUBLE */, opt: true },
+    { no: 13, name: "ttft_samples", kind: "scalar", T: 5 /* ScalarType.INT32 */ },
+    { no: 14, name: "avg_ttft_ms", kind: "scalar", T: 1 /* ScalarType.DOUBLE */, opt: true },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): SpeedSummary {
+    return new SpeedSummary().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): SpeedSummary {
+    return new SpeedSummary().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): SpeedSummary {
+    return new SpeedSummary().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: SpeedSummary | PlainMessage<SpeedSummary> | undefined, b: SpeedSummary | PlainMessage<SpeedSummary> | undefined): boolean {
+    return proto3.util.equals(SpeedSummary, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.GetSpeedSummaryResponse
+ */
+export class GetSpeedSummaryResponse extends Message<GetSpeedSummaryResponse> {
+  /**
+   * @generated from field: repeated orchicon.api.v1.SpeedSummary groups = 1;
+   */
+  groups: SpeedSummary[] = [];
+
+  /**
+   * The window actually applied; zero when the query was unbounded.
+   *
+   * @generated from field: google.protobuf.Timestamp window_start = 2;
+   */
+  windowStart?: Timestamp;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp window_end = 3;
+   */
+  windowEnd?: Timestamp;
+
+  /**
+   * truncated is true when the newest-5000-rows cap was hit, so the
+   * averages describe the newest 5000 turns rather than every turn.
+   *
+   * @generated from field: bool truncated = 4;
+   */
+  truncated = false;
+
+  constructor(data?: PartialMessage<GetSpeedSummaryResponse>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.GetSpeedSummaryResponse";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "groups", kind: "message", T: SpeedSummary, repeated: true },
+    { no: 2, name: "window_start", kind: "message", T: Timestamp },
+    { no: 3, name: "window_end", kind: "message", T: Timestamp },
+    { no: 4, name: "truncated", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): GetSpeedSummaryResponse {
+    return new GetSpeedSummaryResponse().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): GetSpeedSummaryResponse {
+    return new GetSpeedSummaryResponse().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): GetSpeedSummaryResponse {
+    return new GetSpeedSummaryResponse().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: GetSpeedSummaryResponse | PlainMessage<GetSpeedSummaryResponse> | undefined, b: GetSpeedSummaryResponse | PlainMessage<GetSpeedSummaryResponse> | undefined): boolean {
+    return proto3.util.equals(GetSpeedSummaryResponse, a, b);
   }
 }
 

@@ -858,18 +858,33 @@ func conversationItems(msgs []*apiv1.ChatMessage) []ChatItem {
 		// THE METADATA ERROR IS CONSULTED BEFORE THE ASSISTANT DEFAULT, and the ORDER is the fix — the SAME
 		// order as the GUI's bubbleKindFor (frontend/src/lib/ask-bubble.ts).
 		text := m.GetContent()
+		// THE TURN'S MEDIA, as the TUI's fallback line per attachment. Terminals cannot draw an image, so
+		// this says what the browser is about to draw instead — name, MIME and size, in the browser's own
+		// order. Nil when the row has no attachments, so an ordinary row is untouched.
+		//
+		// It is a VARIABLE, not an inline call, because a failed turn splits one wire row across two
+		// items (partial prose + error) and the marker must land on exactly one of them.
+		markers := mediaMarkers(m.GetAttachments())
 		at := m.GetCreatedAt().AsTime().UnixMilli()
 		// THE PROSE IS THE MODEL'S WORDS, so it rides the model's band (KindText) exactly as an ordinary
 		// reply does; the error row then carries ONLY the failure and the model that refused.
 		if kind != KindUser && kind != KindNotice {
 			if errText := m.GetMetadata().GetError(); errText != "" {
 				if partial := strings.TrimSpace(m.GetContent()); partial != "" {
+					// THE PARTIAL REPLY CARRIES THE ROW'S MEDIA, AND THEN THE ROW ITSELF DOES NOT.
+					// A turn that attached a screenshot and then failed still has that attachment on
+					// its row, and the partial prose is the only thing left of it — so the marker
+					// belongs here rather than on the error item, which is a statement about HOW the
+					// turn ended, not about what it produced. Without the hand-off one attachment
+					// prints twice under one turn, which reads as two files.
 					items = append(items, ChatItem{
-						Kind: KindText,
-						Text: partial,
-						At:   at,
-						Key:  "m-" + m.GetId() + "-partial",
+						Kind:        KindText,
+						Text:        partial,
+						At:          at,
+						Key:         "m-" + m.GetId() + "-partial",
+						Attachments: mediaMarkers(m.GetAttachments()),
 					})
+					markers = nil
 				}
 				kind = KindError
 				text = FailedTurnText(errText, m.GetMetadata().GetModelRef())
@@ -906,6 +921,8 @@ func conversationItems(msgs []*apiv1.ChatMessage) []ChatItem {
 			At:        at,
 			Key:       "m-" + m.GetId(),
 			MessageID: m.GetId(),
+			// nil when the partial above already drew it — see the hand-off there.
+			Attachments: markers,
 		})
 		if ask := parseAskUserCall(m.GetToolCalls(), m.GetToolResults()); ask != nil {
 			items = append(items, ChatItem{

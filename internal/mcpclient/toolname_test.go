@@ -218,3 +218,31 @@ func TestManagerUUIDWithoutNameStillCapsAndExecutes(t *testing.T) {
 		t.Fatalf("Execute(%q) = %q, %v", defs[0].Name, got, err)
 	}
 }
+
+func TestServerNamespacesUsesNameNotUUID(t *testing.T) {
+	id := "42ffa861-9f5b-455c-8365-c73a6f2bc638"
+	got := ServerNamespaces([]ServerSpec{
+		{ID: id, Name: "pixellab"},
+		{ID: "aaaaaaaa-0000", Name: "orchicon"},
+		{ID: "bbbbbbbb-0000", Name: "pixellab"},
+		{ID: "plain"},
+	})
+	if got[0] != "pixellab" {
+		t.Fatalf("got %q, want pixellab (not the UUID)", got[0])
+	}
+	if got[1] == "orchicon" {
+		t.Fatalf("reserved sidecar name leaked: %q", got[1])
+	}
+	if got[2] == got[0] {
+		t.Fatalf("collision not disambiguated: %q", got[2])
+	}
+	if got[3] != "plain" {
+		t.Fatalf("nameless spec should fall back to ID, got %q", got[3])
+	}
+	// agy prefixes mcp_<name>_; every namespace must leave room for long tool names.
+	for _, n := range got {
+		if len("mcp_"+n+"_")+len("create_character_pro_flash") > 64 {
+			t.Errorf("namespace %q too long", n)
+		}
+	}
+}

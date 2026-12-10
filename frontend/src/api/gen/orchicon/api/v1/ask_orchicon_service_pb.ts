@@ -781,6 +781,172 @@ export class SetConversationSkillFilesResponse extends Message<SetConversationSk
 }
 
 /**
+ * @generated from message orchicon.api.v1.SetConversationDisabledMCPServersRequest
+ */
+export class SetConversationDisabledMCPServersRequest extends Message<SetConversationDisabledMCPServersRequest> {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id = "";
+
+  /**
+   * server_ids REPLACES the conversation's MCP denylist. An empty list CLEARS it (every server the
+   * conversation's scope resolves is available again). Entries are mcp_servers row ids; each must be
+   * visible to the conversation's scope or the call is rejected with InvalidArgument.
+   *
+   * @generated from field: repeated string server_ids = 2;
+   */
+  serverIds: string[] = [];
+
+  constructor(data?: PartialMessage<SetConversationDisabledMCPServersRequest>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.SetConversationDisabledMCPServersRequest";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "server_ids", kind: "scalar", T: 9 /* ScalarType.STRING */, repeated: true },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): SetConversationDisabledMCPServersRequest {
+    return new SetConversationDisabledMCPServersRequest().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): SetConversationDisabledMCPServersRequest {
+    return new SetConversationDisabledMCPServersRequest().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): SetConversationDisabledMCPServersRequest {
+    return new SetConversationDisabledMCPServersRequest().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: SetConversationDisabledMCPServersRequest | PlainMessage<SetConversationDisabledMCPServersRequest> | undefined, b: SetConversationDisabledMCPServersRequest | PlainMessage<SetConversationDisabledMCPServersRequest> | undefined): boolean {
+    return proto3.util.equals(SetConversationDisabledMCPServersRequest, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.SetConversationDisabledMCPServersResponse
+ */
+export class SetConversationDisabledMCPServersResponse extends Message<SetConversationDisabledMCPServersResponse> {
+  /**
+   * @generated from field: orchicon.api.v1.Conversation conversation = 1;
+   */
+  conversation?: Conversation;
+
+  constructor(data?: PartialMessage<SetConversationDisabledMCPServersResponse>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.SetConversationDisabledMCPServersResponse";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "conversation", kind: "message", T: Conversation },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): SetConversationDisabledMCPServersResponse {
+    return new SetConversationDisabledMCPServersResponse().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): SetConversationDisabledMCPServersResponse {
+    return new SetConversationDisabledMCPServersResponse().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): SetConversationDisabledMCPServersResponse {
+    return new SetConversationDisabledMCPServersResponse().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: SetConversationDisabledMCPServersResponse | PlainMessage<SetConversationDisabledMCPServersResponse> | undefined, b: SetConversationDisabledMCPServersResponse | PlainMessage<SetConversationDisabledMCPServersResponse> | undefined): boolean {
+    return proto3.util.equals(SetConversationDisabledMCPServersResponse, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.SetConversationEnabledMCPServersRequest
+ */
+export class SetConversationEnabledMCPServersRequest extends Message<SetConversationEnabledMCPServersRequest> {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id = "";
+
+  /**
+   * server_ids REPLACES the conversation's per-conversation MCP allowlist. An empty list clears it.
+   *
+   * @generated from field: repeated string server_ids = 2;
+   */
+  serverIds: string[] = [];
+
+  constructor(data?: PartialMessage<SetConversationEnabledMCPServersRequest>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.SetConversationEnabledMCPServersRequest";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "server_ids", kind: "scalar", T: 9 /* ScalarType.STRING */, repeated: true },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): SetConversationEnabledMCPServersRequest {
+    return new SetConversationEnabledMCPServersRequest().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): SetConversationEnabledMCPServersRequest {
+    return new SetConversationEnabledMCPServersRequest().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): SetConversationEnabledMCPServersRequest {
+    return new SetConversationEnabledMCPServersRequest().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: SetConversationEnabledMCPServersRequest | PlainMessage<SetConversationEnabledMCPServersRequest> | undefined, b: SetConversationEnabledMCPServersRequest | PlainMessage<SetConversationEnabledMCPServersRequest> | undefined): boolean {
+    return proto3.util.equals(SetConversationEnabledMCPServersRequest, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.SetConversationEnabledMCPServersResponse
+ */
+export class SetConversationEnabledMCPServersResponse extends Message<SetConversationEnabledMCPServersResponse> {
+  /**
+   * @generated from field: orchicon.api.v1.Conversation conversation = 1;
+   */
+  conversation?: Conversation;
+
+  constructor(data?: PartialMessage<SetConversationEnabledMCPServersResponse>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.SetConversationEnabledMCPServersResponse";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "conversation", kind: "message", T: Conversation },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): SetConversationEnabledMCPServersResponse {
+    return new SetConversationEnabledMCPServersResponse().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): SetConversationEnabledMCPServersResponse {
+    return new SetConversationEnabledMCPServersResponse().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): SetConversationEnabledMCPServersResponse {
+    return new SetConversationEnabledMCPServersResponse().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: SetConversationEnabledMCPServersResponse | PlainMessage<SetConversationEnabledMCPServersResponse> | undefined, b: SetConversationEnabledMCPServersResponse | PlainMessage<SetConversationEnabledMCPServersResponse> | undefined): boolean {
+    return proto3.util.equals(SetConversationEnabledMCPServersResponse, a, b);
+  }
+}
+
+/**
  * @generated from message orchicon.api.v1.DeleteConversationRequest
  */
 export class DeleteConversationRequest extends Message<DeleteConversationRequest> {
@@ -1139,6 +1305,13 @@ export class ChatStreamRequest extends Message<ChatStreamRequest> {
    */
   attachments: AttachmentInput[] = [];
 
+  /**
+   * Optional project-relative path (or attachment name) currently open in the Designer pane.
+   *
+   * @generated from field: string active_designer_path = 4;
+   */
+  activeDesignerPath = "";
+
   constructor(data?: PartialMessage<ChatStreamRequest>) {
     super();
     proto3.util.initPartial(data, this);
@@ -1150,6 +1323,7 @@ export class ChatStreamRequest extends Message<ChatStreamRequest> {
     { no: 1, name: "conversation_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
     { no: 2, name: "message", kind: "scalar", T: 9 /* ScalarType.STRING */ },
     { no: 3, name: "attachments", kind: "message", T: AttachmentInput, repeated: true },
+    { no: 4, name: "active_designer_path", kind: "scalar", T: 9 /* ScalarType.STRING */ },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): ChatStreamRequest {
@@ -1546,6 +1720,13 @@ export class InterjectConversationTurnRequest extends Message<InterjectConversat
    */
   attachments: AttachmentInput[] = [];
 
+  /**
+   * Optional project-relative path (or attachment name) currently open in the Designer pane.
+   *
+   * @generated from field: string active_designer_path = 4;
+   */
+  activeDesignerPath = "";
+
   constructor(data?: PartialMessage<InterjectConversationTurnRequest>) {
     super();
     proto3.util.initPartial(data, this);
@@ -1557,6 +1738,7 @@ export class InterjectConversationTurnRequest extends Message<InterjectConversat
     { no: 1, name: "conversation_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
     { no: 2, name: "message", kind: "scalar", T: 9 /* ScalarType.STRING */ },
     { no: 3, name: "attachments", kind: "message", T: AttachmentInput, repeated: true },
+    { no: 4, name: "active_designer_path", kind: "scalar", T: 9 /* ScalarType.STRING */ },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): InterjectConversationTurnRequest {

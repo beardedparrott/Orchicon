@@ -88,6 +88,14 @@ export interface DiffSidebarProps {
    * MIN_CHAT_WIDTH twice and squeezing the chat column between them.
    */
   pairedWidth?: number | null;
+  /**
+   * Render as a PANE INSIDE another rail (the WorkbenchRail's Diffs tab) rather
+   * than as a standalone rail. The host owns the width, the resize handle and the
+   * close affordance, so this skips the narrow-viewport drawer entirely — an
+   * embedded pane is never an overlay, and a scrim sliding over the chat from
+   * inside a tab would be nonsense.
+   */
+  embedded?: boolean;
 }
 
 export function DiffSidebar({
@@ -108,6 +116,7 @@ export function DiffSidebar({
   width = RAIL_DEFAULT_WIDTH,
   onWidthChange,
   pairedWidth,
+  embedded = false,
 }: DiffSidebarProps) {
   // Only fetch the ledger and subscribe to live edits when the sidebar is actually open.
   // Keeping this disabled while closed prevents hidden DiffSidebars on Ask and Execution
@@ -158,6 +167,43 @@ export function DiffSidebar({
         ? "bg-accent text-accent-foreground"
         : "text-muted-foreground hover:text-foreground",
     );
+
+  // ---- embedded: a pane inside another rail ----
+  //
+  // No width style, no resize handle, no drawer, no close button: the host
+  // (WorkbenchRail) owns all of those. Placed BEFORE the narrow branch so an
+  // embedded pane never becomes an overlay.
+  if (embedded) {
+    return (
+      <aside
+        ref={railRef}
+        data-testid="ask-diff-sidebar"
+        data-layout="embedded"
+        className="flex h-full w-full min-h-0 flex-col overflow-hidden bg-background/60"
+      >
+        <TabHeader tab={tab} onTabChange={onTabChange} tabClasses={tabClasses} />
+        {error && <LedgerErrorBanner error={error} />}
+        {tab === "timeline" && (
+          <DiffTimeline files={files} onSelect={(p) => { onSelectPath(p); onTabChange("diff"); }} />
+        )}
+        {tab === "tree" && (
+          <DiffTree files={files} onSelect={(p) => { onSelectPath(p); onTabChange("diff"); }} selectedPath={effectivePath} />
+        )}
+        {tab === "diff" && (
+          <DiffView
+            diff={selected?.edits[selected.edits.length - 1]?.unifiedDiff ?? ""}
+            path={effectivePath}
+            unified={unifiedEffective}
+          />
+        )}
+        {loading && (
+          <div className="border-t border-border/40 px-3 py-1.5 text-[10px] text-muted-foreground">
+            Loading diff…
+          </div>
+        )}
+      </aside>
+    );
+  }
 
   // On narrow viewports the 480px rail can't sit inline with the chat —
   // render the same contents as an overlay drawer so the chat stays visible
@@ -271,7 +317,12 @@ function LedgerErrorBanner({ error }: { error: Error }) {
 function TabHeader({ tab, onTabChange, onClose, tabClasses }: {
   tab: DiffTab;
   onTabChange: (t: DiffTab) => void;
-  onClose: () => void;
+  /**
+   * Omitted when the sidebar is EMBEDDED: a close button inside a tab has nothing
+   * to close back to, and rendering one would invite the operator to dismiss the
+   * whole WorkbenchRail from inside a single tab.
+   */
+  onClose?: () => void;
   tabClasses: (t: DiffTab) => string;
 }) {
   return (
@@ -287,14 +338,16 @@ function TabHeader({ tab, onTabChange, onClose, tabClasses }: {
           {t === "diff" ? "Diff" : t === "tree" ? "Tree" : "Timeline"}
         </button>
       ))}
-      <button
-        type="button"
-        onClick={onClose}
-        aria-label="Close diff sidebar"
-        className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-      >
-        <X aria-hidden="true" className="h-4 w-4" />
-      </button>
+      {onClose && (
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close diff sidebar"
+          className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <X aria-hidden="true" className="h-4 w-4" />
+        </button>
+      )}
     </div>
   );
 }

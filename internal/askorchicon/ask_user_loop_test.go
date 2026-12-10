@@ -54,7 +54,7 @@ func TestAskUserDoesNotWedgeTheStallMonitor(t *testing.T) {
 	m.toolWedgeWindow = time.Minute
 	m.now = func() time.Time { return base }
 	// The model issues ask_user...
-	m.observeToolStart("ask_user")
+	m.observeToolStart("ask_user", "")
 	// ...and it RESOLVES in the same round (the handler records and returns).
 	m.observe("tool_use", map[string]any{
 		"type": "tool", "tool": "ask_user",
@@ -72,7 +72,7 @@ func TestAskUserDoesNotWedgeTheStallMonitor(t *testing.T) {
 	ctl := newChatStallMonitor("opencode/deepseek-v4-flash-free", nil)
 	ctl.toolWedgeWindow = time.Minute
 	ctl.now = func() time.Time { return base }
-	ctl.observeToolStart("bash")
+	ctl.observeToolStart("bash", "")
 	ctl.now = func() time.Time { return base.Add(10 * time.Minute) }
 	if _, wedged := ctl.toolWedge(); !wedged {
 		t.Fatal("control: a tool left open and silent must trip the wedge guard")

@@ -23,3 +23,24 @@ export type { ChordEvent } from "./fileRailChord";
 export { FileContent } from "./FileContent";
 export type { FileView, MarkdownView } from "./FileContent";
 export { FileTree } from "./FileTree";
+
+// In-file search: the shared bar, its controller hook and the pure matching
+// helpers (findInFile.ts is dependency-free — safe to import anywhere without
+// pulling highlight.js into the chunk).
+export { FindInFileBar } from "./FindInFileBar";
+export type { FindInFileBarProps } from "./FindInFileBar";
+export { useFindInFile } from "./useFindInFile";
+export type { FindController } from "./useFindInFile";
+export {
+  MAX_FIND_MATCHES,
+  FIND_MATCH_CLASS,
+  FIND_ACTIVE_CLASS,
+  findTextMatches,
+  findCellMatches,
+  findCountLabel,
+  cycleIndex,
+  splitByMatches,
+  markMatchesInHtml,
+  textareaScrollTopFor,
+} from "./findInFile";
+export type { TextMatch, CellMatch, TextSegment } from "./findInFile";

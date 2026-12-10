@@ -21,6 +21,38 @@ type ToolDef struct {
 	// ServerID is the owning ServerSpec.ID (for provenance/counting when Name
 	// uses a sanitized ServerSpec.Name or a hash-capped prefix).
 	ServerID string
+	// UpstreamName is the tool's own name on its server (Name is the wire name, which may be
+	// namespaced, capped or hashed). The MCP gateway presents this one to the model.
+	UpstreamName string
+}
+
+// Media is ONE image an MCP tool produced, separated from the text of its result.
+//
+// WHY IT IS ITS OWN TYPE RATHER THAN scheduler.ChatAttachment: mcpclient is the leaf-level client and
+// must not import the scheduler. Callers (the orchicon Ask adapter, the askorchicon collector) convert
+// Media into the neutral shape at the boundary — the same way ToolDef is converted to orchicon.ToolDef.
+type Media struct {
+	// Name is a usable file name (already path-sanitised by the server's own URI when it has one,
+	// otherwise "image-<n><ext>"). It is what a client shows and what the blob ref ends with.
+	Name string
+	// MimeType is the image type as the server declared it ("image/png", "image/webp", ...).
+	MimeType string
+	// Data is the RAW image bytes. go-sdk's ImageContent.Data and ResourceContents.Blob are decoded
+	// from base64 on unmarshal, so this is bytes, not a base64 string.
+	Data []byte
+}
+
+// RichResult is what a tool call actually produced: TEXT for the model plus the IMAGES it emitted.
+//
+// Keeping them apart is the whole point. Before this, RenderResult json.Marshal'ed every non-text
+// content into the text, so a PNG became a base64 JSON blob sitting in the model's context — megabytes
+// of noise that taught the model nothing and cost tokens on every subsequent turn.
+type RichResult struct {
+	// Text is the human/model-readable output, with a `[image: name (mime, N bytes)]` placeholder
+	// wherever an image was extracted. The model still learns an image was produced.
+	Text string
+	// Media holds the extracted images, in result order.
+	Media []Media
 }
 
 // Manager owns the MCP client connections for one session/execution: connections are
@@ -121,7 +153,7 @@ func (m *Manager) Start(ctx context.Context, specs []ServerSpec) ([]ToolDef, err
 			wire := wireToolName(serverSeg, spec.ID, t.Name, usedTools)
 			conn.toolName[wire] = t.Name
 			m.toolToConn[wire] = conn
-			def := ToolDef{Name: wire, Description: t.Description, ServerID: spec.ID}
+			def := ToolDef{Name: wire, Description: t.Description, ServerID: spec.ID, UpstreamName: t.Name}
 			if t.InputSchema != nil {
 				if schema, serr := json.Marshal(t.InputSchema); serr == nil {
 					def.ParamsJSON = string(schema)
@@ -168,21 +200,33 @@ func (m *Manager) Defs() []ToolDef {
 }
 
 // Execute routes a tool call to the owning server connection with a per-call timeout and honors
-// context cancellation.
+// context cancellation, returning the TEXT half of the result. Images are dropped from the returned
+// string (they used to be json.Marshal'ed into it as base64) — callers that need them use ExecuteRich.
 func (m *Manager) Execute(ctx context.Context, name string, argsJSON string) (string, error) {
+	r, err := m.ExecuteRich(ctx, name, argsJSON)
+	if err != nil {
+		return "", err
+	}
+	return r.Text, nil
+}
+
+// ExecuteRich is Execute with the images kept: it routes the call the same way, then splits the result
+// into text (with placeholders) and *Media. Errors are identical to Execute's, so a caller may use
+// either without changing its error handling.
+func (m *Manager) ExecuteRich(ctx context.Context, name string, argsJSON string) (RichResult, error) {
 	conn := m.connFor(name)
 	if conn == nil {
-		return "", fmt.Errorf("mcp tool %q: unknown tool (not discovered at session start or server not selected)", name)
+		return RichResult{}, fmt.Errorf("mcp tool %q: unknown tool (not discovered at session start or server not selected)", name)
 	}
 	tool, ok := conn.toolName[name]
 	if !ok {
-		return "", fmt.Errorf("mcp tool %q: unknown tool on server %q", name, conn.spec.ID)
+		return RichResult{}, fmt.Errorf("mcp tool %q: unknown tool on server %q", name, conn.spec.ID)
 	}
 
 	var args map[string]any
 	if strings.TrimSpace(argsJSON) != "" {
 		if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-			return "", fmt.Errorf("mcp tool %q: invalid arguments: %w", name, err)
+			return RichResult{}, fmt.Errorf("mcp tool %q: invalid arguments: %w", name, err)
 		}
 	}
 
@@ -193,18 +237,20 @@ func (m *Manager) Execute(ctx context.Context, name string, argsJSON string) (st
 	res, err := conn.session.CallTool(callCtx, &mcp.CallToolParams{Name: tool, Arguments: args})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			return "", fmt.Errorf("mcp tool %q: timed out after %s on server %q", name, timeout, conn.spec.ID)
+			return RichResult{}, fmt.Errorf("mcp tool %q: timed out after %s on server %q", name, timeout, conn.spec.ID)
 		}
 		if errors.Is(err, context.Canceled) {
-			return "", fmt.Errorf("mcp tool %q: cancelled", name)
+			return RichResult{}, fmt.Errorf("mcp tool %q: cancelled", name)
 		}
-		return "", fmt.Errorf("mcp tool %q: call failed on server %q: %w", name, conn.spec.ID, err)
+		return RichResult{}, fmt.Errorf("mcp tool %q: call failed on server %q: %w", name, conn.spec.ID, err)
 	}
-	text := RenderResult(res)
-	if res.IsError {
-		return "", fmt.Errorf("mcp tool %q: server error: %s", name, text)
+	r := RenderRichResult(res)
+	if res != nil && res.IsError {
+		// The text is kept in the message because an error result often carries the only useful detail
+		// ("sprite not found"), but its IMAGES are deliberately not part of the error.
+		return RichResult{}, fmt.Errorf("mcp tool %q: server error: %s", name, r.Text)
 	}
-	return text, nil
+	return r, nil
 }
 
 // connFor returns the connection that owns a wire tool name (nil if unknown).
@@ -246,34 +292,134 @@ func (m *Manager) teardownLocked() error {
 	return firstErr
 }
 
-// RenderResult renders a CallToolResult into a plain-text string the model can read.
+// RenderResult renders a CallToolResult into a plain-text string the model can read. Images are
+// represented by a short placeholder, never by their bytes: this function is the text side of the
+// result and the only thing that reaches model context.
 func RenderResult(res *mcp.CallToolResult) string {
+	return RenderRichResult(res).Text
+}
+
+// RenderRichResult splits a CallToolResult into text + images (the D3 rules):
+//
+//   - *mcp.TextContent → text, as today.
+//   - *mcp.ImageContent → ALWAYS extracted into Media (named "image-<n><ext>"), leaving a
+//     `[image: name (mime, N bytes)]` placeholder in the text so the model still knows an image was
+//     produced. This is the aseprite/pixellab case that used to dump base64 JSON into context.
+//   - *mcp.EmbeddedResource → extracted into Media ONLY when it carries a Blob AND its mime type is an
+//     image. Any other resource keeps today's behaviour: its Text when it has one, else a JSON marshal
+//     (a resource link or a text file is still worth showing the model).
+//   - Anything else (AudioContent, ResourceLink, ToolResultContent, ...) → JSON marshal, unchanged.
+//     Audio is deliberately out of scope here.
+//
+// StructuredContent still short-circuits FIRST when present (a structured result is the authoritative
+// text), but images are still extracted from Content alongside it — servers that return both, which is
+// what aseprite and pixellab do.
+func RenderRichResult(res *mcp.CallToolResult) RichResult {
 	if res == nil {
-		return ""
-	}
-	if res.StructuredContent != nil {
-		if b, err := json.Marshal(res.StructuredContent); err == nil {
-			return string(b)
-		}
+		return RichResult{}
 	}
 	var sb strings.Builder
-	for _, c := range res.Content {
-		if c == nil {
-			continue
-		}
-		if txt, ok := c.(*mcp.TextContent); ok && txt != nil {
-			if sb.Len() > 0 {
-				sb.WriteString("\n")
-			}
-			sb.WriteString(txt.Text)
-			continue
-		}
-		if b, err := json.Marshal(c); err == nil {
-			if sb.Len() > 0 {
-				sb.WriteString("\n")
-			}
-			sb.WriteString(string(b))
+	media := make([]Media, 0, len(res.Content))
+	n := 0 // extraction index, used for the default image name
+
+	writeSep := func() {
+		if sb.Len() > 0 {
+			sb.WriteString("\n")
 		}
 	}
-	return sb.String()
+	// writeText appends one rendered line, inserting the separator itself.
+	writeText := func(s string) {
+		writeSep()
+		sb.WriteString(s)
+	}
+	// addMedia extracts one image and leaves its placeholder in the text.
+	addMedia := func(m Media) {
+		n++
+		if m.Name == "" {
+			m.Name = fmt.Sprintf("image-%d%s", n, mediaExtFor(m.MimeType))
+		}
+		media = append(media, m)
+		writeText(fmt.Sprintf("[image: %s (%s, %d bytes)]", m.Name, m.MimeType, len(m.Data)))
+	}
+
+	if res.StructuredContent != nil {
+		if b, err := json.Marshal(res.StructuredContent); err == nil {
+			writeText(string(b))
+		}
+	}
+
+	for _, c := range res.Content {
+		switch v := c.(type) {
+		case nil:
+			continue
+		case *mcp.TextContent:
+			if v != nil {
+				writeText(v.Text)
+			}
+		case *mcp.ImageContent:
+			if v != nil && len(v.Data) > 0 {
+				addMedia(Media{MimeType: v.MIMEType, Data: v.Data})
+			}
+		case *mcp.EmbeddedResource:
+			if v == nil || v.Resource == nil {
+				continue
+			}
+			rc := v.Resource
+			if len(rc.Blob) > 0 && strings.HasPrefix(strings.ToLower(strings.TrimSpace(rc.MIMEType)), "image/") {
+				addMedia(Media{Name: resourceName(rc.URI), MimeType: rc.MIMEType, Data: rc.Blob})
+				continue
+			}
+			// Not an image resource: keep the previous rendering so text resources and resource links
+			// are still legible to the model.
+			if rc.Text != "" {
+				writeText(rc.Text)
+				continue
+			}
+			if b, err := json.Marshal(rc); err == nil {
+				writeText(string(b))
+			}
+		default:
+			if b, err := json.Marshal(c); err == nil {
+				writeText(string(b))
+			}
+		}
+	}
+
+	return RichResult{Text: sb.String(), Media: media}
+}
+
+// resourceName turns a resource URI into a file name ("file:///tmp/sprite.png" → "sprite.png").
+// An empty or unusable URI yields "" so the caller substitutes its own default.
+func resourceName(uri string) string {
+	u := strings.TrimSpace(uri)
+	if u == "" {
+		return ""
+	}
+	if i := strings.LastIndexAny(u, "/\\"); i >= 0 {
+		u = u[i+1:]
+	}
+	// Strip a fragment/query so "sprite.png#frame=2" still names a file.
+	if i := strings.IndexAny(u, "?#"); i >= 0 {
+		u = u[:i]
+	}
+	return strings.TrimSpace(u)
+}
+
+// mediaExtFor maps an image mime type to an extension without importing the scheduler (mcpclient stays
+// a leaf package). The scheduler holds the authoritative mapping; this one only names placeholders.
+func mediaExtFor(mime string) string {
+	switch strings.ToLower(strings.TrimSpace(mime)) {
+	case "image/png":
+		return ".png"
+	case "image/jpeg", "image/jpg":
+		return ".jpg"
+	case "image/gif":
+		return ".gif"
+	case "image/webp":
+		return ".webp"
+	case "image/svg+xml":
+		return ".svg"
+	default:
+		return ".bin"
+	}
 }

@@ -1,0 +1,18 @@
+### AC6 live two-poll capture ###
+--- POLL A ---
+poll=a generatedAt=2026-12-07T00:47:16.678775026Z lanes=1 liveRuns=1
+  lane run=wr_st33_lane status=WORKFLOW_RUN_STATUS_RUNNING step=implement
+    WHOLE RUN  lane.speed = samples=2 decode 11.05 tok/s (n=2) | avg 39.00s (n=2) | prefill 1417 tok/s (n=2)
+    WHOLE RUN  totalTokens=2930 costUsd=None
+    THIS EXEC  wx_st33_e1 speed = samples=2 decode 11.05 tok/s (n=2) | avg 39.00s (n=2) | prefill 1417 tok/s (n=2)
+    THIS EXEC  modelRef=None totalTokens=2930 costUsd=None
+  vitals={"liveRuns": 1, "executingWorkers": 1, "tokensLastHour": "31406", "tokensPerBucket": ["0", "0", "0", "0", "0", "0", "0", "0", "30156", "1250", "0", "0"]}
+usage row for wx_st33_e1: prompt=700 comp=280 dur=22000 ttft=500 decode=21500
+--- POLL B (after the 5s snapshot pulse) ---
+poll=b generatedAt=2026-12-07T00:47:23.787835287Z lanes=1 liveRuns=1
+  lane run=wr_st33_lane status=WORKFLOW_RUN_STATUS_RUNNING step=implement
+    WHOLE RUN  lane.speed = samples=3 decode 11.71 tok/s (n=3) | avg 33.33s (n=3) | prefill 1411 tok/s (n=3)
+    WHOLE RUN  totalTokens=3910 costUsd=None
+    THIS EXEC  wx_st33_e1 speed = samples=3 decode 11.71 tok/s (n=3) | avg 33.33s (n=3) | prefill 1411 tok/s (n=3)
+    THIS EXEC  modelRef=None totalTokens=3910 costUsd=None
+  vitals={"liveRuns": 1, "executingWorkers": 1, "tokensLastHour": "32386", "tokensPerBucket": ["0", "0", "0", "0", "0", "0", "0", "0", "30156", "1250", "0", "980"]}

@@ -89,6 +89,23 @@ service AskOrchiconService {
   // rendering a "could not read" note).
   rpc SetConversationSkillFiles(SetConversationSkillFilesRequest) returns (SetConversationSkillFilesResponse);
 
+  // SetConversationDisabledMCPServers REPLACES the conversation's per-conversation MCP denylist (an empty
+  // list clears it). This is the RPC behind the Scope popover's on/off toggle: it switches a server off
+  // for THIS conversation only, leaving the server's own `enabled` flag untouched, so every other
+  // conversation in the project still resolves it.
+  //
+  // Every id must be an MCP server VISIBLE TO THE CONVERSATION's scope (its project's rows plus its own);
+  // an id outside that set is rejected rather than stored, so the denylist can never name a server the
+  // conversation could not reach anyway.
+  //
+  // It takes effect on the NEXT turn of a conversation that is already running: the conversation's MCP set
+  // is re-resolved per turn, so no restart and no push are needed.
+  rpc SetConversationDisabledMCPServers(SetConversationDisabledMCPServersRequest) returns (SetConversationDisabledMCPServersResponse);
+
+  // SetConversationEnabledMCPServers REPLACES the conversation's per-conversation MCP allowlist (ids of
+  // project-disabled servers enabled for THIS conversation only).
+  rpc SetConversationEnabledMCPServers(SetConversationEnabledMCPServersRequest) returns (SetConversationEnabledMCPServersResponse);
+
   // Messages.
 
   // ListMessages returns messages for a conversation, ordered by
@@ -340,6 +357,28 @@ message SetConversationSkillFilesResponse {
   Conversation conversation = 1;
 }
 
+message SetConversationDisabledMCPServersRequest {
+  string id = 1;
+  // server_ids REPLACES the conversation's MCP denylist. An empty list CLEARS it (every server the
+  // conversation's scope resolves is available again). Entries are mcp_servers row ids; each must be
+  // visible to the conversation's scope or the call is rejected with InvalidArgument.
+  repeated string server_ids = 2;
+}
+
+message SetConversationDisabledMCPServersResponse {
+  Conversation conversation = 1;
+}
+
+message SetConversationEnabledMCPServersRequest {
+  string id = 1;
+  // server_ids REPLACES the conversation's per-conversation MCP allowlist. An empty list clears it.
+  repeated string server_ids = 2;
+}
+
+message SetConversationEnabledMCPServersResponse {
+  Conversation conversation = 1;
+}
+
 message DeleteConversationRequest {
   string id = 1;
 }
@@ -402,6 +441,8 @@ message ChatStreamRequest {
   string conversation_id = 1;
   string message = 2;
   repeated AttachmentInput attachments = 3;
+  // Optional project-relative path (or attachment name) currently open in the Designer pane.
+  string active_designer_path = 4;
 }
 
 message ChatStreamResponse {
@@ -485,6 +526,8 @@ message InterjectConversationTurnRequest {
   string conversation_id = 1;
   string message = 2;
   repeated AttachmentInput attachments = 3;
+  // Optional project-relative path (or attachment name) currently open in the Designer pane.
+  string active_designer_path = 4;
 }
 
 // CompactConversationRequest identifies the conversation to compact.

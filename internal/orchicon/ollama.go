@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 // OllamaClient (D5): turns via OpenAI-compat /v1 OR native /api/chat (when num_ctx is set —
@@ -240,13 +241,16 @@ func (c *OllamaClient) streamNative(ctx context.Context, req TurnRequest, numCtx
 type ollamaNativeChunk struct {
 	Message struct {
 		Content   string            `json:"content"`
+		Thinking  string            `json:"thinking"`
 		ToolCalls []ollamaNToolCall `json:"tool_calls"`
 	} `json:"message"`
-	Done            bool   `json:"done"`
-	DoneReason      string `json:"done_reason"`
-	PromptEvalCount int64  `json:"prompt_eval_count"`
-	EvalCount       int64  `json:"eval_count"`
-	Error           string `json:"error"`
+	Done               bool   `json:"done"`
+	DoneReason         string `json:"done_reason"`
+	PromptEvalCount    int64  `json:"prompt_eval_count"`
+	PromptEvalDuration int64  `json:"prompt_eval_duration"`
+	EvalCount          int64  `json:"eval_count"`
+	EvalDuration       int64  `json:"eval_duration"`
+	Error              string `json:"error"`
 }
 
 // ollamaNativeStream decodes the native /api/chat NDJSON stream.
@@ -309,8 +313,10 @@ func (s *ollamaNativeStream) Next(ctx context.Context) (Event, bool, error) {
 		if ch.Error != "" {
 			return s.fail(fmt.Errorf("ollama: provider error: %s", ch.Error))
 		}
-		// Generation order preserved: the chunk's content streams BEFORE its tool calls (the model wrote
-		// the text, then issued the calls); the Done branch always processes fully.
+		// Generation order preserved: thinking, then content, then tool calls, then Done.
+		if ch.Message.Thinking != "" {
+			s.pending = append(s.pending, ReasoningDelta{Text: ch.Message.Thinking})
+		}
 		if ch.Message.Content != "" {
 			// Inline-reasoning routing (thinksplit.go): a "think" tag pair inside content becomes
 			// ReasoningDelta, everything else passes through as TextDelta.
@@ -333,6 +339,12 @@ func (s *ollamaNativeStream) Next(ctx context.Context) (Event, bool, error) {
 			s.think.drain(&s.pending)
 			s.usage.InputTokens = ch.PromptEvalCount
 			s.usage.OutputTokens = ch.EvalCount
+			if ch.PromptEvalDuration > 0 {
+				s.usage.ServerPrefill = time.Duration(ch.PromptEvalDuration)
+			}
+			if ch.EvalDuration > 0 {
+				s.usage.ServerDecode = time.Duration(ch.EvalDuration)
+			}
 			s.stop = mapOllamaDone(ch.DoneReason)
 			s.drained = true
 			s.pending = append(s.pending, Finish{StopReason: s.stop, Usage: s.usage})

@@ -154,21 +154,23 @@ BIN_DIR     := bin
 # Git metadata injected into the binary via -ldflags (internal/version).
 GIT_COMMIT  := $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 BUILD_DATE  := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
-# Version tag resolution. An explicit override wins (e.g. `make build VERSION=v0.1.183`);
-# otherwise the nearest reachable tag is used. `git pull` does NOT fetch tags, and the
-# develop-bump creates a tag on every develop merge; scripts/release.sh creates the
-# canonical RELEASE tag when you decide to publish
-# (develop-bump: one tag per merge to develop; scripts/release.sh: the release tag when
-# you publish), so a stale local tag view would embed an older version (a rebuild could
-# report v0.1.181 for merged v0.1.183 code).
-# Recursive (`=` + `?=`) so the tag is resolved at recipe time, AFTER the fetch-tags
-# prerequisite has synced the local tags.
+# Version resolution. An explicit override wins (e.g. `make build VERSION=v0.7.5`);
+# otherwise `git describe` against the RELEASE tags. The only `v*` tags in this repo are
+# releases (scripts/release.sh creates them), so:
+#   on a release commit:     v0.7.5
+#   N commits past it:       v0.7.5-148-gabc1234   (a dev build, visibly "ahead of 0.7.5")
+# There is no per-merge bump tag any more: a second counter over the same tag namespace is
+# what let dev and release numbers drift apart. `git pull` does NOT fetch tags, so the
+# fetch-tags prerequisite still syncs them before this is read.
+# NOTE the missing --abbrev=0: that flag is what discarded the "-N-gSHA" suffix. The
+# scripts that want only the BASE release (build-site.sh, gen-release-notes.sh, runtime.sh)
+# deliberately keep it.
 # `--match 'v[0-9]*'` KEEPS A MOVING PRERELEASE TAG OUT OF THE VERSION. `git describe --tags` accepts ANY
 # tag, and with several lightweight tags on one commit the tie-break is LEXICAL — so on a commit the canary
 # build had tagged, `canary` beat `v0.5.45` and a local rebuild reported "orchicon canary" for a tree that
 # WAS v0.5.45. Releases are unaffected (CI takes the version from GITHUB_REF_NAME on a tag checkout); it
 # bites local rebuilds, which is where it was noticed. Keep this match on every describe call site.
-VERSION ?= $(shell git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || echo dev)
+VERSION ?= $(shell git describe --tags --match 'v[0-9]*' 2>/dev/null || echo dev)
 LDFLAGS     = -X github.com/beardedparrott/orchicon/internal/version.gitCommit=$(GIT_COMMIT) \
                -X github.com/beardedparrott/orchicon/internal/version.gitTag=$(VERSION) \
                -X github.com/beardedparrott/orchicon/internal/version.buildDate=$(BUILD_DATE)
@@ -991,7 +993,7 @@ release-anchor: ## Assert the release version anchor is never the canary pre-rel
 	bash scripts/tests/release-anchor/run.sh
 
 .PHONY: release-bump-skips-tags
-release-bump-skips-tags: ## Assert a release bump skips bump tags already in use
+release-bump-skips-tags: ## Assert a release bump skips tags already in use
 	bash scripts/tests/release-bump-skips-tags/run.sh
 
 .PHONY: release-notes-digest
@@ -1400,7 +1402,8 @@ NFPM_VERSION   := v2.41.0
 WIX_VERSION    ?= 5.0.2
 WAILS          ?= $(shell command -v wails 2>/dev/null || echo $(HOME)/go/bin/wails)
 DESKTOP_DIST   := dist/desktop
-DESKTOP_VERSION := $(patsubst v%,%,$(VERSION))
+# MSI/deb/AppImage need strictly numeric x.y.z, so a dev suffix (-148-gabc1234) is dropped here.
+DESKTOP_VERSION := $(shell printf '%s' '$(VERSION)' | sed -E 's/^v//; s/-.*$$//')
 # The Wails output paths are the contract the .deb/zip/AppImage steps rely on, and
 # BuildDir defaults to `build` INSIDE the project directory.
 DESKTOP_PROJECT := cmd/orchicon-desktop
@@ -1736,4 +1739,8 @@ ci-dev: ci-go-base fe-lint fe-typecheck fe-test site-check site-version-stamp ve
 
 .PHONY: tui-pty-gate
 tui-pty-gate: ## Standing real-pty TUI verification gate (smoke + mouse + /connect)
-	ORCH_PTY_SMOKE=1 go test ./internal/tui/ -run 'TestPTY' -count=1 -timeout 420s -v
+# 900s, not 420s: the real-pty suite measures ~396s on a loaded host, so a 420s cap leaves ~6%
+# headroom and fails the GATE rather than any test (observed: `FAIL github.com/beardedparrott/orchicon/internal/tui
+# 420.022s` with every TestPTY* passing under a wider timeout). The cap must be above the suite's
+# cost by a factor that survives a slow machine, or it reports a red gate on a green branch.
+	ORCH_PTY_SMOKE=1 go test ./internal/tui/ -run 'TestPTY' -count=1 -timeout 900s -v

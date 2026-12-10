@@ -31,6 +31,76 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// SpeedGroupBy is the dimension a GetSpeedSummary response groups by.
+// UNSPECIFIED behaves as WORKER_ADAPTER_MODEL (the Telemetry table's shape),
+// so an older client still gets a usable table.
+type SpeedGroupBy int32
+
+const (
+	SpeedGroupBy_SPEED_GROUP_BY_UNSPECIFIED          SpeedGroupBy = 0
+	SpeedGroupBy_SPEED_GROUP_BY_WORKER_ADAPTER_MODEL SpeedGroupBy = 1
+	SpeedGroupBy_SPEED_GROUP_BY_WORKER               SpeedGroupBy = 2
+	SpeedGroupBy_SPEED_GROUP_BY_MODEL                SpeedGroupBy = 3 // provider + model, across workers and adapters
+	SpeedGroupBy_SPEED_GROUP_BY_ADAPTER              SpeedGroupBy = 4 // adapter kind only
+	SpeedGroupBy_SPEED_GROUP_BY_ADAPTER_MODEL        SpeedGroupBy = 5 // the Ask composer: this model on this adapter
+	// One group over every row in scope: the "fold everything" shape the
+	// execution page's headline figure and the Ops Deck's per-execution /
+	// per-run speed share, so all of them are the SAME call
+	// (speed.Aggregate(rows, GroupAll)). Key fields are echoed only when
+	// every row in the group agrees on them, so a mixed group leaves them
+	// empty instead of naming one arbitrary member.
+	SpeedGroupBy_SPEED_GROUP_BY_ALL SpeedGroupBy = 6
+)
+
+// Enum value maps for SpeedGroupBy.
+var (
+	SpeedGroupBy_name = map[int32]string{
+		0: "SPEED_GROUP_BY_UNSPECIFIED",
+		1: "SPEED_GROUP_BY_WORKER_ADAPTER_MODEL",
+		2: "SPEED_GROUP_BY_WORKER",
+		3: "SPEED_GROUP_BY_MODEL",
+		4: "SPEED_GROUP_BY_ADAPTER",
+		5: "SPEED_GROUP_BY_ADAPTER_MODEL",
+		6: "SPEED_GROUP_BY_ALL",
+	}
+	SpeedGroupBy_value = map[string]int32{
+		"SPEED_GROUP_BY_UNSPECIFIED":          0,
+		"SPEED_GROUP_BY_WORKER_ADAPTER_MODEL": 1,
+		"SPEED_GROUP_BY_WORKER":               2,
+		"SPEED_GROUP_BY_MODEL":                3,
+		"SPEED_GROUP_BY_ADAPTER":              4,
+		"SPEED_GROUP_BY_ADAPTER_MODEL":        5,
+		"SPEED_GROUP_BY_ALL":                  6,
+	}
+)
+
+func (x SpeedGroupBy) Enum() *SpeedGroupBy {
+	p := new(SpeedGroupBy)
+	*p = x
+	return p
+}
+
+func (x SpeedGroupBy) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SpeedGroupBy) Descriptor() protoreflect.EnumDescriptor {
+	return file_orchicon_api_v1_ai_gateway_service_proto_enumTypes[0].Descriptor()
+}
+
+func (SpeedGroupBy) Type() protoreflect.EnumType {
+	return &file_orchicon_api_v1_ai_gateway_service_proto_enumTypes[0]
+}
+
+func (x SpeedGroupBy) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use SpeedGroupBy.Descriptor instead.
+func (SpeedGroupBy) EnumDescriptor() ([]byte, []int) {
+	return file_orchicon_api_v1_ai_gateway_service_proto_rawDescGZIP(), []int{0}
+}
+
 type ListAdapterKindsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1365,6 +1435,363 @@ func (x *WorkflowWorkerCost) GetReasoningTokens() int64 {
 	return 0
 }
 
+type GetSpeedSummaryRequest struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	TenantId    string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`          // injected from request context; a client value is ignored
+	ProjectId   string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`       // optional scope
+	SessionId   string                 `protobuf:"bytes,3,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`       // Ask conversation id (the composer's scope)
+	ExecutionId string                 `protobuf:"bytes,4,opt,name=execution_id,json=executionId,proto3" json:"execution_id,omitempty"` // one worker execution
+	TaskId      string                 `protobuf:"bytes,5,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`                // one work item
+	// model_ref is the full model reference as the client picked it
+	// ("adapter/provider/model"). The server splits it with the same
+	// adapter.AdapterKind / adapter.SplitForServe the usage recorder used,
+	// so GUI and TUI cannot disagree about which rows match. Empty = any.
+	ModelRef string       `protobuf:"bytes,6,opt,name=model_ref,json=modelRef,proto3" json:"model_ref,omitempty"`
+	GroupBy  SpeedGroupBy `protobuf:"varint,7,opt,name=group_by,json=groupBy,proto3,enum=orchicon.api.v1.SpeedGroupBy" json:"group_by,omitempty"`
+	// Window. When both are unset AND session/execution/task are all empty,
+	// the server defaults to the last 7 days; otherwise unbounded.
+	Start *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=start,proto3" json:"start,omitempty"`
+	End   *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=end,proto3" json:"end,omitempty"`
+	// Optional: one worker's rows. The execution page uses this to ask for the
+	// worker/model average beside this execution's own figure. Matched on the
+	// same resolution as usage listings (workflow_execution.worker_id, falling
+	// back to the usage row's own worker_id), so a worker's steps count whether
+	// or not the run stamped them.
+	WorkerId      string `protobuf:"bytes,10,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetSpeedSummaryRequest) Reset() {
+	*x = GetSpeedSummaryRequest{}
+	mi := &file_orchicon_api_v1_ai_gateway_service_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetSpeedSummaryRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetSpeedSummaryRequest) ProtoMessage() {}
+
+func (x *GetSpeedSummaryRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orchicon_api_v1_ai_gateway_service_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetSpeedSummaryRequest.ProtoReflect.Descriptor instead.
+func (*GetSpeedSummaryRequest) Descriptor() ([]byte, []int) {
+	return file_orchicon_api_v1_ai_gateway_service_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *GetSpeedSummaryRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *GetSpeedSummaryRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *GetSpeedSummaryRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *GetSpeedSummaryRequest) GetExecutionId() string {
+	if x != nil {
+		return x.ExecutionId
+	}
+	return ""
+}
+
+func (x *GetSpeedSummaryRequest) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *GetSpeedSummaryRequest) GetModelRef() string {
+	if x != nil {
+		return x.ModelRef
+	}
+	return ""
+}
+
+func (x *GetSpeedSummaryRequest) GetGroupBy() SpeedGroupBy {
+	if x != nil {
+		return x.GroupBy
+	}
+	return SpeedGroupBy_SPEED_GROUP_BY_UNSPECIFIED
+}
+
+func (x *GetSpeedSummaryRequest) GetStart() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Start
+	}
+	return nil
+}
+
+func (x *GetSpeedSummaryRequest) GetEnd() *timestamppb.Timestamp {
+	if x != nil {
+		return x.End
+	}
+	return nil
+}
+
+func (x *GetSpeedSummaryRequest) GetWorkerId() string {
+	if x != nil {
+		return x.WorkerId
+	}
+	return ""
+}
+
+type SpeedSummary struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	WorkerId    string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
+	WorkerName  string                 `protobuf:"bytes,2,opt,name=worker_name,json=workerName,proto3" json:"worker_name,omitempty"`
+	AdapterKind string                 `protobuf:"bytes,3,opt,name=adapter_kind,json=adapterKind,proto3" json:"adapter_kind,omitempty"`
+	Provider    string                 `protobuf:"bytes,4,opt,name=provider,proto3" json:"provider,omitempty"`
+	Model       string                 `protobuf:"bytes,5,opt,name=model,proto3" json:"model,omitempty"`
+	// Samples counts the rows that had ANY timing column measured; the three
+	// per-figure counts say how many rows stand behind each average.
+	Samples         int32 `protobuf:"varint,6,opt,name=samples,proto3" json:"samples,omitempty"`
+	DurationSamples int32 `protobuf:"varint,7,opt,name=duration_samples,json=durationSamples,proto3" json:"duration_samples,omitempty"`
+	DecodeSamples   int32 `protobuf:"varint,8,opt,name=decode_samples,json=decodeSamples,proto3" json:"decode_samples,omitempty"`
+	PrefillSamples  int32 `protobuf:"varint,9,opt,name=prefill_samples,json=prefillSamples,proto3" json:"prefill_samples,omitempty"`
+	// Every average is optional: unset means "no measured row", NEVER 0.
+	AvgDurationMs *float64 `protobuf:"fixed64,10,opt,name=avg_duration_ms,json=avgDurationMs,proto3,oneof" json:"avg_duration_ms,omitempty"`
+	AvgDecodeTps  *float64 `protobuf:"fixed64,11,opt,name=avg_decode_tps,json=avgDecodeTps,proto3,oneof" json:"avg_decode_tps,omitempty"`
+	AvgPrefillTps *float64 `protobuf:"fixed64,12,opt,name=avg_prefill_tps,json=avgPrefillTps,proto3,oneof" json:"avg_prefill_tps,omitempty"`
+	// avg_ttft_ms is the mean time to first token, with its own count.
+	//
+	// WHY IT IS A SEPARATE FIGURE AND NOT PART OF THE PREFILL RATE. Every adapter kind can observe a
+	// first token (internal/adapter/timing.go: TTFT is true for opencode, orchicon, claude AND
+	// antigravity), but only the two per-request kinds can turn it into a prefill RATE — claude and
+	// agy deliberately cannot. Without this field those kinds carry a measured first-token latency
+	// that no surface could show, so their summary degraded to a bare completion time (`avg 10s ·
+	// n=4`) and the one latency figure they DID have was thrown away.
+	TtftSamples   int32    `protobuf:"varint,13,opt,name=ttft_samples,json=ttftSamples,proto3" json:"ttft_samples,omitempty"`
+	AvgTtftMs     *float64 `protobuf:"fixed64,14,opt,name=avg_ttft_ms,json=avgTtftMs,proto3,oneof" json:"avg_ttft_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SpeedSummary) Reset() {
+	*x = SpeedSummary{}
+	mi := &file_orchicon_api_v1_ai_gateway_service_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SpeedSummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SpeedSummary) ProtoMessage() {}
+
+func (x *SpeedSummary) ProtoReflect() protoreflect.Message {
+	mi := &file_orchicon_api_v1_ai_gateway_service_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SpeedSummary.ProtoReflect.Descriptor instead.
+func (*SpeedSummary) Descriptor() ([]byte, []int) {
+	return file_orchicon_api_v1_ai_gateway_service_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *SpeedSummary) GetWorkerId() string {
+	if x != nil {
+		return x.WorkerId
+	}
+	return ""
+}
+
+func (x *SpeedSummary) GetWorkerName() string {
+	if x != nil {
+		return x.WorkerName
+	}
+	return ""
+}
+
+func (x *SpeedSummary) GetAdapterKind() string {
+	if x != nil {
+		return x.AdapterKind
+	}
+	return ""
+}
+
+func (x *SpeedSummary) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *SpeedSummary) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *SpeedSummary) GetSamples() int32 {
+	if x != nil {
+		return x.Samples
+	}
+	return 0
+}
+
+func (x *SpeedSummary) GetDurationSamples() int32 {
+	if x != nil {
+		return x.DurationSamples
+	}
+	return 0
+}
+
+func (x *SpeedSummary) GetDecodeSamples() int32 {
+	if x != nil {
+		return x.DecodeSamples
+	}
+	return 0
+}
+
+func (x *SpeedSummary) GetPrefillSamples() int32 {
+	if x != nil {
+		return x.PrefillSamples
+	}
+	return 0
+}
+
+func (x *SpeedSummary) GetAvgDurationMs() float64 {
+	if x != nil && x.AvgDurationMs != nil {
+		return *x.AvgDurationMs
+	}
+	return 0
+}
+
+func (x *SpeedSummary) GetAvgDecodeTps() float64 {
+	if x != nil && x.AvgDecodeTps != nil {
+		return *x.AvgDecodeTps
+	}
+	return 0
+}
+
+func (x *SpeedSummary) GetAvgPrefillTps() float64 {
+	if x != nil && x.AvgPrefillTps != nil {
+		return *x.AvgPrefillTps
+	}
+	return 0
+}
+
+func (x *SpeedSummary) GetTtftSamples() int32 {
+	if x != nil {
+		return x.TtftSamples
+	}
+	return 0
+}
+
+func (x *SpeedSummary) GetAvgTtftMs() float64 {
+	if x != nil && x.AvgTtftMs != nil {
+		return *x.AvgTtftMs
+	}
+	return 0
+}
+
+type GetSpeedSummaryResponse struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Groups []*SpeedSummary        `protobuf:"bytes,1,rep,name=groups,proto3" json:"groups,omitempty"`
+	// The window actually applied; zero when the query was unbounded.
+	WindowStart *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=window_start,json=windowStart,proto3" json:"window_start,omitempty"`
+	WindowEnd   *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=window_end,json=windowEnd,proto3" json:"window_end,omitempty"`
+	// truncated is true when the newest-5000-rows cap was hit, so the
+	// averages describe the newest 5000 turns rather than every turn.
+	Truncated     bool `protobuf:"varint,4,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetSpeedSummaryResponse) Reset() {
+	*x = GetSpeedSummaryResponse{}
+	mi := &file_orchicon_api_v1_ai_gateway_service_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetSpeedSummaryResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetSpeedSummaryResponse) ProtoMessage() {}
+
+func (x *GetSpeedSummaryResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_orchicon_api_v1_ai_gateway_service_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetSpeedSummaryResponse.ProtoReflect.Descriptor instead.
+func (*GetSpeedSummaryResponse) Descriptor() ([]byte, []int) {
+	return file_orchicon_api_v1_ai_gateway_service_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *GetSpeedSummaryResponse) GetGroups() []*SpeedSummary {
+	if x != nil {
+		return x.Groups
+	}
+	return nil
+}
+
+func (x *GetSpeedSummaryResponse) GetWindowStart() *timestamppb.Timestamp {
+	if x != nil {
+		return x.WindowStart
+	}
+	return nil
+}
+
+func (x *GetSpeedSummaryResponse) GetWindowEnd() *timestamppb.Timestamp {
+	if x != nil {
+		return x.WindowEnd
+	}
+	return nil
+}
+
+func (x *GetSpeedSummaryResponse) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
 var File_orchicon_api_v1_ai_gateway_service_proto protoreflect.FileDescriptor
 
 const file_orchicon_api_v1_ai_gateway_service_proto_rawDesc = "" +
@@ -1485,7 +1912,56 @@ const file_orchicon_api_v1_ai_gateway_service_proto_rawDesc = "" +
 	"\x11cache_read_tokens\x18\b \x01(\x03R\x0fcacheReadTokens\x12,\n" +
 	"\x12cache_write_tokens\x18\t \x01(\x03R\x10cacheWriteTokens\x12)\n" +
 	"\x10reasoning_tokens\x18\n" +
-	" \x01(\x03R\x0freasoningTokens2\xa9\x06\n" +
+	" \x01(\x03R\x0freasoningTokens\"\x83\x03\n" +
+	"\x16GetSpeedSummaryRequest\x12\x1b\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x02 \x01(\tR\tprojectId\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x03 \x01(\tR\tsessionId\x12!\n" +
+	"\fexecution_id\x18\x04 \x01(\tR\vexecutionId\x12\x17\n" +
+	"\atask_id\x18\x05 \x01(\tR\x06taskId\x12\x1b\n" +
+	"\tmodel_ref\x18\x06 \x01(\tR\bmodelRef\x128\n" +
+	"\bgroup_by\x18\a \x01(\x0e2\x1d.orchicon.api.v1.SpeedGroupByR\agroupBy\x120\n" +
+	"\x05start\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\x05start\x12,\n" +
+	"\x03end\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\x03end\x12\x1b\n" +
+	"\tworker_id\x18\n" +
+	" \x01(\tR\bworkerId\"\xce\x04\n" +
+	"\fSpeedSummary\x12\x1b\n" +
+	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1f\n" +
+	"\vworker_name\x18\x02 \x01(\tR\n" +
+	"workerName\x12!\n" +
+	"\fadapter_kind\x18\x03 \x01(\tR\vadapterKind\x12\x1a\n" +
+	"\bprovider\x18\x04 \x01(\tR\bprovider\x12\x14\n" +
+	"\x05model\x18\x05 \x01(\tR\x05model\x12\x18\n" +
+	"\asamples\x18\x06 \x01(\x05R\asamples\x12)\n" +
+	"\x10duration_samples\x18\a \x01(\x05R\x0fdurationSamples\x12%\n" +
+	"\x0edecode_samples\x18\b \x01(\x05R\rdecodeSamples\x12'\n" +
+	"\x0fprefill_samples\x18\t \x01(\x05R\x0eprefillSamples\x12+\n" +
+	"\x0favg_duration_ms\x18\n" +
+	" \x01(\x01H\x00R\ravgDurationMs\x88\x01\x01\x12)\n" +
+	"\x0eavg_decode_tps\x18\v \x01(\x01H\x01R\favgDecodeTps\x88\x01\x01\x12+\n" +
+	"\x0favg_prefill_tps\x18\f \x01(\x01H\x02R\ravgPrefillTps\x88\x01\x01\x12!\n" +
+	"\fttft_samples\x18\r \x01(\x05R\vttftSamples\x12#\n" +
+	"\vavg_ttft_ms\x18\x0e \x01(\x01H\x03R\tavgTtftMs\x88\x01\x01B\x12\n" +
+	"\x10_avg_duration_msB\x11\n" +
+	"\x0f_avg_decode_tpsB\x12\n" +
+	"\x10_avg_prefill_tpsB\x0e\n" +
+	"\f_avg_ttft_ms\"\xe8\x01\n" +
+	"\x17GetSpeedSummaryResponse\x125\n" +
+	"\x06groups\x18\x01 \x03(\v2\x1d.orchicon.api.v1.SpeedSummaryR\x06groups\x12=\n" +
+	"\fwindow_start\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\vwindowStart\x129\n" +
+	"\n" +
+	"window_end\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\twindowEnd\x12\x1c\n" +
+	"\ttruncated\x18\x04 \x01(\bR\ttruncated*\xe2\x01\n" +
+	"\fSpeedGroupBy\x12\x1e\n" +
+	"\x1aSPEED_GROUP_BY_UNSPECIFIED\x10\x00\x12'\n" +
+	"#SPEED_GROUP_BY_WORKER_ADAPTER_MODEL\x10\x01\x12\x19\n" +
+	"\x15SPEED_GROUP_BY_WORKER\x10\x02\x12\x18\n" +
+	"\x14SPEED_GROUP_BY_MODEL\x10\x03\x12\x1a\n" +
+	"\x16SPEED_GROUP_BY_ADAPTER\x10\x04\x12 \n" +
+	"\x1cSPEED_GROUP_BY_ADAPTER_MODEL\x10\x05\x12\x16\n" +
+	"\x12SPEED_GROUP_BY_ALL\x10\x062\x8f\a\n" +
 	"\x10AIGatewayService\x12g\n" +
 	"\x10ListAdapterKinds\x12(.orchicon.api.v1.ListAdapterKindsRequest\x1a).orchicon.api.v1.ListAdapterKindsResponse\x12^\n" +
 	"\rListProviders\x12%.orchicon.api.v1.ListProvidersRequest\x1a&.orchicon.api.v1.ListProvidersResponse\x12m\n" +
@@ -1494,7 +1970,8 @@ const file_orchicon_api_v1_ai_gateway_service_proto_rawDesc = "" +
 	"\bGetUsage\x12 .orchicon.api.v1.GetUsageRequest\x1a!.orchicon.api.v1.GetUsageResponse\x12L\n" +
 	"\aGetCost\x12\x1f.orchicon.api.v1.GetCostRequest\x1a .orchicon.api.v1.GetCostResponse\x12l\n" +
 	"\x11StreamUsageEvents\x12).orchicon.api.v1.StreamUsageEventsRequest\x1a*.orchicon.api.v1.StreamUsageEventsResponse0\x01\x12g\n" +
-	"\x10GetWorkflowCosts\x12(.orchicon.api.v1.GetWorkflowCostsRequest\x1a).orchicon.api.v1.GetWorkflowCostsResponseB\xcf\x01\n" +
+	"\x10GetWorkflowCosts\x12(.orchicon.api.v1.GetWorkflowCostsRequest\x1a).orchicon.api.v1.GetWorkflowCostsResponse\x12d\n" +
+	"\x0fGetSpeedSummary\x12'.orchicon.api.v1.GetSpeedSummaryRequest\x1a(.orchicon.api.v1.GetSpeedSummaryResponseB\xcf\x01\n" +
 	"\x13com.orchicon.api.v1B\x15AiGatewayServiceProtoP\x01ZCgithub.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1;apiv1\xa2\x02\x03OAX\xaa\x02\x0fOrchicon.Api.V1\xca\x02\x0fOrchicon\\Api\\V1\xe2\x02\x1bOrchicon\\Api\\V1\\GPBMetadata\xea\x02\x11Orchicon::Api::V1b\x06proto3"
 
 var (
@@ -1509,77 +1986,90 @@ func file_orchicon_api_v1_ai_gateway_service_proto_rawDescGZIP() []byte {
 	return file_orchicon_api_v1_ai_gateway_service_proto_rawDescData
 }
 
-var file_orchicon_api_v1_ai_gateway_service_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_orchicon_api_v1_ai_gateway_service_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_orchicon_api_v1_ai_gateway_service_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_orchicon_api_v1_ai_gateway_service_proto_goTypes = []any{
-	(*ListAdapterKindsRequest)(nil),    // 0: orchicon.api.v1.ListAdapterKindsRequest
-	(*ListAdapterKindsResponse)(nil),   // 1: orchicon.api.v1.ListAdapterKindsResponse
-	(*ListOpenCodeModelsRequest)(nil),  // 2: orchicon.api.v1.ListOpenCodeModelsRequest
-	(*ListOpenCodeModelsResponse)(nil), // 3: orchicon.api.v1.ListOpenCodeModelsResponse
-	(*ListOpenCodeMCPsRequest)(nil),    // 4: orchicon.api.v1.ListOpenCodeMCPsRequest
-	(*ListOpenCodeMCPsResponse)(nil),   // 5: orchicon.api.v1.ListOpenCodeMCPsResponse
-	(*ListProvidersRequest)(nil),       // 6: orchicon.api.v1.ListProvidersRequest
-	(*ListProvidersResponse)(nil),      // 7: orchicon.api.v1.ListProvidersResponse
-	(*GetUsageRequest)(nil),            // 8: orchicon.api.v1.GetUsageRequest
-	(*GetUsageResponse)(nil),           // 9: orchicon.api.v1.GetUsageResponse
-	(*GetCostRequest)(nil),             // 10: orchicon.api.v1.GetCostRequest
-	(*GetCostResponse)(nil),            // 11: orchicon.api.v1.GetCostResponse
-	(*StreamUsageEventsRequest)(nil),   // 12: orchicon.api.v1.StreamUsageEventsRequest
-	(*StreamUsageEventsResponse)(nil),  // 13: orchicon.api.v1.StreamUsageEventsResponse
-	(*GetWorkflowCostsRequest)(nil),    // 14: orchicon.api.v1.GetWorkflowCostsRequest
-	(*GetWorkflowCostsResponse)(nil),   // 15: orchicon.api.v1.GetWorkflowCostsResponse
-	(*WorkflowCostAggregate)(nil),      // 16: orchicon.api.v1.WorkflowCostAggregate
-	(*WorkflowRunCost)(nil),            // 17: orchicon.api.v1.WorkflowRunCost
-	(*WorkflowWorkerCost)(nil),         // 18: orchicon.api.v1.WorkflowWorkerCost
-	(*OpenCodeModel)(nil),              // 19: orchicon.api.v1.OpenCodeModel
-	(*OpenCodeMCP)(nil),                // 20: orchicon.api.v1.OpenCodeMCP
-	(*AIProvider)(nil),                 // 21: orchicon.api.v1.AIProvider
-	(*timestamppb.Timestamp)(nil),      // 22: google.protobuf.Timestamp
-	(*UsageRecord)(nil),                // 23: orchicon.api.v1.UsageRecord
-	(UsageRollup)(0),                   // 24: orchicon.api.v1.UsageRollup
-	(*CostSummary)(nil),                // 25: orchicon.api.v1.CostSummary
-	(*UsageEvent)(nil),                 // 26: orchicon.api.v1.UsageEvent
+	(SpeedGroupBy)(0),                  // 0: orchicon.api.v1.SpeedGroupBy
+	(*ListAdapterKindsRequest)(nil),    // 1: orchicon.api.v1.ListAdapterKindsRequest
+	(*ListAdapterKindsResponse)(nil),   // 2: orchicon.api.v1.ListAdapterKindsResponse
+	(*ListOpenCodeModelsRequest)(nil),  // 3: orchicon.api.v1.ListOpenCodeModelsRequest
+	(*ListOpenCodeModelsResponse)(nil), // 4: orchicon.api.v1.ListOpenCodeModelsResponse
+	(*ListOpenCodeMCPsRequest)(nil),    // 5: orchicon.api.v1.ListOpenCodeMCPsRequest
+	(*ListOpenCodeMCPsResponse)(nil),   // 6: orchicon.api.v1.ListOpenCodeMCPsResponse
+	(*ListProvidersRequest)(nil),       // 7: orchicon.api.v1.ListProvidersRequest
+	(*ListProvidersResponse)(nil),      // 8: orchicon.api.v1.ListProvidersResponse
+	(*GetUsageRequest)(nil),            // 9: orchicon.api.v1.GetUsageRequest
+	(*GetUsageResponse)(nil),           // 10: orchicon.api.v1.GetUsageResponse
+	(*GetCostRequest)(nil),             // 11: orchicon.api.v1.GetCostRequest
+	(*GetCostResponse)(nil),            // 12: orchicon.api.v1.GetCostResponse
+	(*StreamUsageEventsRequest)(nil),   // 13: orchicon.api.v1.StreamUsageEventsRequest
+	(*StreamUsageEventsResponse)(nil),  // 14: orchicon.api.v1.StreamUsageEventsResponse
+	(*GetWorkflowCostsRequest)(nil),    // 15: orchicon.api.v1.GetWorkflowCostsRequest
+	(*GetWorkflowCostsResponse)(nil),   // 16: orchicon.api.v1.GetWorkflowCostsResponse
+	(*WorkflowCostAggregate)(nil),      // 17: orchicon.api.v1.WorkflowCostAggregate
+	(*WorkflowRunCost)(nil),            // 18: orchicon.api.v1.WorkflowRunCost
+	(*WorkflowWorkerCost)(nil),         // 19: orchicon.api.v1.WorkflowWorkerCost
+	(*GetSpeedSummaryRequest)(nil),     // 20: orchicon.api.v1.GetSpeedSummaryRequest
+	(*SpeedSummary)(nil),               // 21: orchicon.api.v1.SpeedSummary
+	(*GetSpeedSummaryResponse)(nil),    // 22: orchicon.api.v1.GetSpeedSummaryResponse
+	(*OpenCodeModel)(nil),              // 23: orchicon.api.v1.OpenCodeModel
+	(*OpenCodeMCP)(nil),                // 24: orchicon.api.v1.OpenCodeMCP
+	(*AIProvider)(nil),                 // 25: orchicon.api.v1.AIProvider
+	(*timestamppb.Timestamp)(nil),      // 26: google.protobuf.Timestamp
+	(*UsageRecord)(nil),                // 27: orchicon.api.v1.UsageRecord
+	(UsageRollup)(0),                   // 28: orchicon.api.v1.UsageRollup
+	(*CostSummary)(nil),                // 29: orchicon.api.v1.CostSummary
+	(*UsageEvent)(nil),                 // 30: orchicon.api.v1.UsageEvent
 }
 var file_orchicon_api_v1_ai_gateway_service_proto_depIdxs = []int32{
-	19, // 0: orchicon.api.v1.ListOpenCodeModelsResponse.models:type_name -> orchicon.api.v1.OpenCodeModel
-	20, // 1: orchicon.api.v1.ListOpenCodeMCPsResponse.servers:type_name -> orchicon.api.v1.OpenCodeMCP
-	21, // 2: orchicon.api.v1.ListProvidersResponse.providers:type_name -> orchicon.api.v1.AIProvider
-	22, // 3: orchicon.api.v1.GetUsageRequest.start:type_name -> google.protobuf.Timestamp
-	22, // 4: orchicon.api.v1.GetUsageRequest.end:type_name -> google.protobuf.Timestamp
-	23, // 5: orchicon.api.v1.GetUsageResponse.records:type_name -> orchicon.api.v1.UsageRecord
-	24, // 6: orchicon.api.v1.GetCostRequest.rollup:type_name -> orchicon.api.v1.UsageRollup
-	22, // 7: orchicon.api.v1.GetCostRequest.start:type_name -> google.protobuf.Timestamp
-	22, // 8: orchicon.api.v1.GetCostRequest.end:type_name -> google.protobuf.Timestamp
-	25, // 9: orchicon.api.v1.GetCostResponse.summaries:type_name -> orchicon.api.v1.CostSummary
-	25, // 10: orchicon.api.v1.GetCostResponse.total:type_name -> orchicon.api.v1.CostSummary
-	26, // 11: orchicon.api.v1.StreamUsageEventsResponse.event:type_name -> orchicon.api.v1.UsageEvent
-	22, // 12: orchicon.api.v1.GetWorkflowCostsRequest.start:type_name -> google.protobuf.Timestamp
-	22, // 13: orchicon.api.v1.GetWorkflowCostsRequest.end:type_name -> google.protobuf.Timestamp
-	16, // 14: orchicon.api.v1.GetWorkflowCostsResponse.workflows:type_name -> orchicon.api.v1.WorkflowCostAggregate
-	17, // 15: orchicon.api.v1.WorkflowCostAggregate.runs:type_name -> orchicon.api.v1.WorkflowRunCost
-	22, // 16: orchicon.api.v1.WorkflowCostAggregate.finished_at:type_name -> google.protobuf.Timestamp
-	18, // 17: orchicon.api.v1.WorkflowRunCost.workers:type_name -> orchicon.api.v1.WorkflowWorkerCost
-	22, // 18: orchicon.api.v1.WorkflowRunCost.finished_at:type_name -> google.protobuf.Timestamp
-	0,  // 19: orchicon.api.v1.AIGatewayService.ListAdapterKinds:input_type -> orchicon.api.v1.ListAdapterKindsRequest
-	6,  // 20: orchicon.api.v1.AIGatewayService.ListProviders:input_type -> orchicon.api.v1.ListProvidersRequest
-	2,  // 21: orchicon.api.v1.AIGatewayService.ListOpenCodeModels:input_type -> orchicon.api.v1.ListOpenCodeModelsRequest
-	4,  // 22: orchicon.api.v1.AIGatewayService.ListOpenCodeMCPs:input_type -> orchicon.api.v1.ListOpenCodeMCPsRequest
-	8,  // 23: orchicon.api.v1.AIGatewayService.GetUsage:input_type -> orchicon.api.v1.GetUsageRequest
-	10, // 24: orchicon.api.v1.AIGatewayService.GetCost:input_type -> orchicon.api.v1.GetCostRequest
-	12, // 25: orchicon.api.v1.AIGatewayService.StreamUsageEvents:input_type -> orchicon.api.v1.StreamUsageEventsRequest
-	14, // 26: orchicon.api.v1.AIGatewayService.GetWorkflowCosts:input_type -> orchicon.api.v1.GetWorkflowCostsRequest
-	1,  // 27: orchicon.api.v1.AIGatewayService.ListAdapterKinds:output_type -> orchicon.api.v1.ListAdapterKindsResponse
-	7,  // 28: orchicon.api.v1.AIGatewayService.ListProviders:output_type -> orchicon.api.v1.ListProvidersResponse
-	3,  // 29: orchicon.api.v1.AIGatewayService.ListOpenCodeModels:output_type -> orchicon.api.v1.ListOpenCodeModelsResponse
-	5,  // 30: orchicon.api.v1.AIGatewayService.ListOpenCodeMCPs:output_type -> orchicon.api.v1.ListOpenCodeMCPsResponse
-	9,  // 31: orchicon.api.v1.AIGatewayService.GetUsage:output_type -> orchicon.api.v1.GetUsageResponse
-	11, // 32: orchicon.api.v1.AIGatewayService.GetCost:output_type -> orchicon.api.v1.GetCostResponse
-	13, // 33: orchicon.api.v1.AIGatewayService.StreamUsageEvents:output_type -> orchicon.api.v1.StreamUsageEventsResponse
-	15, // 34: orchicon.api.v1.AIGatewayService.GetWorkflowCosts:output_type -> orchicon.api.v1.GetWorkflowCostsResponse
-	27, // [27:35] is the sub-list for method output_type
-	19, // [19:27] is the sub-list for method input_type
-	19, // [19:19] is the sub-list for extension type_name
-	19, // [19:19] is the sub-list for extension extendee
-	0,  // [0:19] is the sub-list for field type_name
+	23, // 0: orchicon.api.v1.ListOpenCodeModelsResponse.models:type_name -> orchicon.api.v1.OpenCodeModel
+	24, // 1: orchicon.api.v1.ListOpenCodeMCPsResponse.servers:type_name -> orchicon.api.v1.OpenCodeMCP
+	25, // 2: orchicon.api.v1.ListProvidersResponse.providers:type_name -> orchicon.api.v1.AIProvider
+	26, // 3: orchicon.api.v1.GetUsageRequest.start:type_name -> google.protobuf.Timestamp
+	26, // 4: orchicon.api.v1.GetUsageRequest.end:type_name -> google.protobuf.Timestamp
+	27, // 5: orchicon.api.v1.GetUsageResponse.records:type_name -> orchicon.api.v1.UsageRecord
+	28, // 6: orchicon.api.v1.GetCostRequest.rollup:type_name -> orchicon.api.v1.UsageRollup
+	26, // 7: orchicon.api.v1.GetCostRequest.start:type_name -> google.protobuf.Timestamp
+	26, // 8: orchicon.api.v1.GetCostRequest.end:type_name -> google.protobuf.Timestamp
+	29, // 9: orchicon.api.v1.GetCostResponse.summaries:type_name -> orchicon.api.v1.CostSummary
+	29, // 10: orchicon.api.v1.GetCostResponse.total:type_name -> orchicon.api.v1.CostSummary
+	30, // 11: orchicon.api.v1.StreamUsageEventsResponse.event:type_name -> orchicon.api.v1.UsageEvent
+	26, // 12: orchicon.api.v1.GetWorkflowCostsRequest.start:type_name -> google.protobuf.Timestamp
+	26, // 13: orchicon.api.v1.GetWorkflowCostsRequest.end:type_name -> google.protobuf.Timestamp
+	17, // 14: orchicon.api.v1.GetWorkflowCostsResponse.workflows:type_name -> orchicon.api.v1.WorkflowCostAggregate
+	18, // 15: orchicon.api.v1.WorkflowCostAggregate.runs:type_name -> orchicon.api.v1.WorkflowRunCost
+	26, // 16: orchicon.api.v1.WorkflowCostAggregate.finished_at:type_name -> google.protobuf.Timestamp
+	19, // 17: orchicon.api.v1.WorkflowRunCost.workers:type_name -> orchicon.api.v1.WorkflowWorkerCost
+	26, // 18: orchicon.api.v1.WorkflowRunCost.finished_at:type_name -> google.protobuf.Timestamp
+	0,  // 19: orchicon.api.v1.GetSpeedSummaryRequest.group_by:type_name -> orchicon.api.v1.SpeedGroupBy
+	26, // 20: orchicon.api.v1.GetSpeedSummaryRequest.start:type_name -> google.protobuf.Timestamp
+	26, // 21: orchicon.api.v1.GetSpeedSummaryRequest.end:type_name -> google.protobuf.Timestamp
+	21, // 22: orchicon.api.v1.GetSpeedSummaryResponse.groups:type_name -> orchicon.api.v1.SpeedSummary
+	26, // 23: orchicon.api.v1.GetSpeedSummaryResponse.window_start:type_name -> google.protobuf.Timestamp
+	26, // 24: orchicon.api.v1.GetSpeedSummaryResponse.window_end:type_name -> google.protobuf.Timestamp
+	1,  // 25: orchicon.api.v1.AIGatewayService.ListAdapterKinds:input_type -> orchicon.api.v1.ListAdapterKindsRequest
+	7,  // 26: orchicon.api.v1.AIGatewayService.ListProviders:input_type -> orchicon.api.v1.ListProvidersRequest
+	3,  // 27: orchicon.api.v1.AIGatewayService.ListOpenCodeModels:input_type -> orchicon.api.v1.ListOpenCodeModelsRequest
+	5,  // 28: orchicon.api.v1.AIGatewayService.ListOpenCodeMCPs:input_type -> orchicon.api.v1.ListOpenCodeMCPsRequest
+	9,  // 29: orchicon.api.v1.AIGatewayService.GetUsage:input_type -> orchicon.api.v1.GetUsageRequest
+	11, // 30: orchicon.api.v1.AIGatewayService.GetCost:input_type -> orchicon.api.v1.GetCostRequest
+	13, // 31: orchicon.api.v1.AIGatewayService.StreamUsageEvents:input_type -> orchicon.api.v1.StreamUsageEventsRequest
+	15, // 32: orchicon.api.v1.AIGatewayService.GetWorkflowCosts:input_type -> orchicon.api.v1.GetWorkflowCostsRequest
+	20, // 33: orchicon.api.v1.AIGatewayService.GetSpeedSummary:input_type -> orchicon.api.v1.GetSpeedSummaryRequest
+	2,  // 34: orchicon.api.v1.AIGatewayService.ListAdapterKinds:output_type -> orchicon.api.v1.ListAdapterKindsResponse
+	8,  // 35: orchicon.api.v1.AIGatewayService.ListProviders:output_type -> orchicon.api.v1.ListProvidersResponse
+	4,  // 36: orchicon.api.v1.AIGatewayService.ListOpenCodeModels:output_type -> orchicon.api.v1.ListOpenCodeModelsResponse
+	6,  // 37: orchicon.api.v1.AIGatewayService.ListOpenCodeMCPs:output_type -> orchicon.api.v1.ListOpenCodeMCPsResponse
+	10, // 38: orchicon.api.v1.AIGatewayService.GetUsage:output_type -> orchicon.api.v1.GetUsageResponse
+	12, // 39: orchicon.api.v1.AIGatewayService.GetCost:output_type -> orchicon.api.v1.GetCostResponse
+	14, // 40: orchicon.api.v1.AIGatewayService.StreamUsageEvents:output_type -> orchicon.api.v1.StreamUsageEventsResponse
+	16, // 41: orchicon.api.v1.AIGatewayService.GetWorkflowCosts:output_type -> orchicon.api.v1.GetWorkflowCostsResponse
+	22, // 42: orchicon.api.v1.AIGatewayService.GetSpeedSummary:output_type -> orchicon.api.v1.GetSpeedSummaryResponse
+	34, // [34:43] is the sub-list for method output_type
+	25, // [25:34] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	25, // [25:25] is the sub-list for extension extendee
+	0,  // [0:25] is the sub-list for field type_name
 }
 
 func init() { file_orchicon_api_v1_ai_gateway_service_proto_init() }
@@ -1591,18 +2081,20 @@ func file_orchicon_api_v1_ai_gateway_service_proto_init() {
 	file_orchicon_api_v1_ai_gateway_service_proto_msgTypes[2].OneofWrappers = []any{}
 	file_orchicon_api_v1_ai_gateway_service_proto_msgTypes[6].OneofWrappers = []any{}
 	file_orchicon_api_v1_ai_gateway_service_proto_msgTypes[12].OneofWrappers = []any{}
+	file_orchicon_api_v1_ai_gateway_service_proto_msgTypes[20].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_orchicon_api_v1_ai_gateway_service_proto_rawDesc), len(file_orchicon_api_v1_ai_gateway_service_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   19,
+			NumEnums:      1,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_orchicon_api_v1_ai_gateway_service_proto_goTypes,
 		DependencyIndexes: file_orchicon_api_v1_ai_gateway_service_proto_depIdxs,
+		EnumInfos:         file_orchicon_api_v1_ai_gateway_service_proto_enumTypes,
 		MessageInfos:      file_orchicon_api_v1_ai_gateway_service_proto_msgTypes,
 	}.Build()
 	File_orchicon_api_v1_ai_gateway_service_proto = out.File

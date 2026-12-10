@@ -112,3 +112,46 @@ func TestOllamaThinkPassthroughNoTags(t *testing.T) {
 		t.Fatalf("got %q want %q", got, want)
 	}
 }
+
+func TestOllamaNativeStreamCapturesThinkingAndServerDurations(t *testing.T) {
+	lines := []string{
+		`{"message":{"thinking":"step 1"},"done":false}`,
+		`{"message":{"tool_calls":[{"function":{"name":"bash","arguments":{"cmd":"ls"}}}]},"done":true,"done_reason":"stop","prompt_eval_count":1738,"prompt_eval_duration":1000000000,"eval_count":827,"eval_duration":10000000000}`,
+	}
+	s := &ollamaNativeStream{sc: bufio.NewScanner(strings.NewReader(strings.Join(lines, "\n") + "\n")), think: newThinkSplitter()}
+
+	var gotThinking string
+	var gotTool bool
+	var gotUsage Usage
+	var gotFinish bool
+	for {
+		ev, ok, err := s.Next(context.Background())
+		if err != nil {
+			t.Fatalf("Next: %v", err)
+		}
+		if !ok {
+			break
+		}
+		switch e := ev.(type) {
+		case ReasoningDelta:
+			gotThinking += e.Text
+		case ToolCall:
+			gotTool = true
+		case Finish:
+			gotFinish = true
+			gotUsage = e.Usage
+		}
+	}
+	if gotThinking != "step 1" {
+		t.Errorf("thinking = %q, want %q", gotThinking, "step 1")
+	}
+	if !gotTool || !gotFinish {
+		t.Fatalf("gotTool=%v gotFinish=%v, want both true", gotTool, gotFinish)
+	}
+	if gotUsage.InputTokens != 1738 || gotUsage.OutputTokens != 827 {
+		t.Errorf("tokens = (%d, %d), want (1738, 827)", gotUsage.InputTokens, gotUsage.OutputTokens)
+	}
+	if gotUsage.ServerPrefill != 1_000_000_000 || gotUsage.ServerDecode != 10_000_000_000 {
+		t.Errorf("server durations = (%v, %v), want (1s, 10s)", gotUsage.ServerPrefill, gotUsage.ServerDecode)
+	}
+}

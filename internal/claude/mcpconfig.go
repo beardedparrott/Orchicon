@@ -163,11 +163,13 @@ type MCPSecretResolver func(ctx context.Context, tenantID string, env, headers m
 // ADAPTER-SPECIFIC HALF, AND IT IS THE ONLY ONE.
 func MCPServersFromSpecs(specs []mcpclient.ServerSpec) []MCPServer {
 	out := make([]MCPServer, 0, len(specs))
-	for _, sp := range specs {
+	names := mcpclient.ServerNamespaces(specs)
+	for i, sp := range specs {
 		if strings.TrimSpace(sp.ID) == "" {
 			continue
 		}
-		m := MCPServer{Name: sp.ID}
+		// The sanitized namespace, not the 36-char UUID: claude prefixes tools mcp__<name>__.
+		m := MCPServer{Name: names[i]}
 		if u := strings.TrimSpace(sp.URL); u != "" {
 			m.URL = u
 			m.Headers = sp.Headers

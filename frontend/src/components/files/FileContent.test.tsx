@@ -1,13 +1,22 @@
-// Rendered-markup contract for the file pane (AC3b/c/d).
+// @vitest-environment jsdom
+// Rendered-markup contract for the file pane (AC3b/c/d) + in-file search (AC2).
 //
-// No jsdom here: every assertion is a substring of `renderToStaticMarkup`
-// output, which is enough to prove WHICH state rendered and how.
+// The original suites assert substrings of `renderToStaticMarkup` output —
+// enough to prove WHICH state rendered and how — and run unchanged under
+// jsdom. The in-file search suite at the bottom needs a real DOM (focus, key
+// events, scrollIntoView) and drives the component through @testing-library/react.
 
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+// ALIASED: this file's original static-markup helper is `function render(state,
+// view)` — importing RTL's `render` under the same name would silently shadow it
+// and pass FileState objects into RTL's root.
+import { cleanup, fireEvent, render as renderInDom, screen } from "@testing-library/react";
 
 // FIRST: the theme store touches `document` at module init (see the shim).
+// Under jsdom the shim is a no-op (guarded install); it stays for the
+// node-environment siblings that still import it.
 import "@/test/theme-test-dom";
 
 import { HighlightedCode } from "./HighlightedCode";
@@ -217,5 +226,155 @@ describe("FileContent — degraded states (AC3d)", () => {
   it("idle and loading are announced as states, not as content", () => {
     expect(render({ kind: "idle" })).toContain('data-state="idle"');
     expect(render({ kind: "loading" })).toContain('data-state="loading"');
+  });
+});
+
+// ---- in-file search (AC2) ---------------------------------------------------
+
+function findTextState(): Extract<FileState, { kind: "text" }> {
+  return textState({
+    name: "search.go",
+    text: "foo\nbar foo\nfoo",
+    size: 16,
+    returned: 16,
+    language: "go",
+  });
+}
+
+// jsdom has no scrollIntoView; the pane calls it optionally (D9). Assigning a
+// spy lets the AC2 scroll assertions inspect WHICH element was scrolled to
+// (mock.contexts) — that is the proof the active mark, not some other node,
+// came into view.
+const scrollIntoView = vi.fn();
+
+beforeEach(() => {
+  scrollIntoView.mockClear();
+  (Element.prototype as unknown as { scrollIntoView: unknown }).scrollIntoView = scrollIntoView;
+});
+
+afterEach(() => {
+  cleanup();
+  delete (Element.prototype as unknown as { scrollIntoView?: unknown }).scrollIntoView;
+});
+
+function openFindViaKeyboard(): void {
+  fireEvent.keyDown(screen.getByTestId("file-content-scroll"), { key: "f", ctrlKey: true });
+}
+
+function typeQuery(q: string): void {
+  fireEvent.change(screen.getByTestId("find-in-file-input"), { target: { value: q } });
+}
+
+function renderFindPane(): HTMLElement {
+  const rtl = renderInDom(
+    createElement(FileContent, { state: findTextState(), codeView: HighlightedCode }),
+  );
+  return rtl.container;
+}
+
+describe("FileContent — in-file search (AC2)", () => {
+  it("shows the Find button for a text state", () => {
+    renderFindPane();
+    expect(screen.getByTestId("find-in-file-open")).toBeTruthy();
+  });
+
+  it("shows no find bar for binary, error or idle states", () => {
+    const states: FileState[] = [
+      { kind: "binary", name: "logo.png", size: 2048, mediaType: "image/png" },
+      { kind: "error", message: "read file failed" },
+      { kind: "idle" },
+    ];
+    for (const state of states) {
+      const rtl = renderInDom(
+        createElement(FileContent, { state, codeView: HighlightedCode }),
+      );
+      expect(rtl.queryByTestId("find-in-file-open")).toBeNull();
+      expect(rtl.queryByTestId("find-in-file-bar")).toBeNull();
+    }
+  });
+
+  it('shows no find bar in a pinned "preview" pane', () => {
+    const md = textState({
+      name: "README.md",
+      text: "# Title\n\nfoo",
+      language: "markdown",
+      markdown: true,
+    });
+    renderInDom(createElement(FileContent, { state: md, codeView: HighlightedCode, view: "preview" }));
+    expect(screen.queryByTestId("find-in-file-open")).toBeNull();
+    expect(screen.queryByTestId("find-in-file-bar")).toBeNull();
+  });
+
+  it("Ctrl+F opens the bar, typing counts matches and marks them", () => {
+    const container = renderFindPane();
+    expect(screen.queryByTestId("find-in-file-bar")).toBeNull();
+    openFindViaKeyboard();
+    expect(screen.getByTestId("find-in-file-bar")).toBeTruthy();
+    // The input is focused and selected, so typing replaces any old query.
+    expect(document.activeElement).toBe(screen.getByTestId("find-in-file-input"));
+    typeQuery("foo");
+    expect(screen.getByTestId("find-in-file-count").textContent).toBe("1 / 3");
+    // Three marks in the highlighted HTML, exactly one of them active, first.
+    expect(container.querySelectorAll("mark[data-find-match]")).toHaveLength(3);
+    const active = container.querySelectorAll('[data-find-active="true"]');
+    expect(active).toHaveLength(1);
+    expect((active[0] as HTMLElement).getAttribute("data-find-match")).toBe("0");
+  });
+
+  it("Enter / Shift+Enter cycle the active match with wrap-around and scroll it into view", () => {
+    const container = renderFindPane();
+    openFindViaKeyboard();
+    typeQuery("foo");
+    const input = screen.getByTestId("find-in-file-input");
+    const activeIndex = (): string | null =>
+      container.querySelector('[data-find-active="true"]')?.getAttribute("data-find-match") ?? null;
+
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(activeIndex()).toBe("1");
+    expect(screen.getByTestId("find-in-file-count").textContent).toBe("2 / 3");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(activeIndex()).toBe("2");
+    // Wrap forward to the first match.
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(activeIndex()).toBe("0");
+    // Wrap backward.
+    fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+    expect(activeIndex()).toBe("2");
+    expect(screen.getByTestId("find-in-file-count").textContent).toBe("3 / 3");
+
+    // D9: every navigation scrolled the ACTIVE mark into view — the last call's
+    // `this` must be the mark currently marked active, not a stale node.
+    expect(scrollIntoView).toHaveBeenCalled();
+    const last = scrollIntoView.mock.contexts.at(-1) as HTMLElement | undefined;
+    expect(last?.getAttribute("data-find-active")).toBe("true");
+    expect(last?.getAttribute("data-find-match")).toBe("2");
+  });
+
+  it("opening find from a markdown preview switches the pane to source (D10)", () => {
+    const md = textState({
+      name: "README.md",
+      text: "# Title\n\nfoo\nfoo",
+      language: "markdown",
+      markdown: true,
+    });
+    renderInDom(createElement(FileContent, { state: md, codeView: HighlightedCode }));
+    expect(document.querySelector('[data-md-render="preview"]')).toBeTruthy();
+    openFindViaKeyboard();
+    // The pane flipped to source, so the matches are visible.
+    expect(document.querySelector('[data-md-render="source"]')).toBeTruthy();
+    typeQuery("foo");
+    expect(document.querySelectorAll("mark[data-find-match]").length).toBe(2);
+    expect(screen.getByTestId("find-in-file-count").textContent).toBe("1 / 2");
+  });
+
+  it("Esc closes the bar and removes every mark", () => {
+    const container = renderFindPane();
+    fireEvent.click(screen.getByTestId("find-in-file-open"));
+    typeQuery("foo");
+    expect(container.querySelectorAll("mark[data-find-match]").length).toBe(3);
+    fireEvent.keyDown(screen.getByTestId("find-in-file-input"), { key: "Escape" });
+    expect(container.querySelectorAll("mark").length).toBe(0);
+    expect(screen.queryByTestId("find-in-file-bar")).toBeNull();
+    expect(screen.getByTestId("find-in-file-open")).toBeTruthy();
   });
 });

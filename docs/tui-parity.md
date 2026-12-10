@@ -446,6 +446,55 @@ instance.
 **Do not re-file the web app's absence as a parity gap.** It is the one row in this document where
 the GUI will never catch up, and the reason is a browser's capabilities, not unbuilt work.
 
+## Designer document surfaces are desktop-only (deliberate difference)
+
+The Designer tab (`frontend/src/components/designer/`) EDITS documents — SVG/HTML source, pixel
+documents, Markdown, and tabular files. It lives in the web SPA, and `cmd/orchicon-desktop` wraps
+that same SPA, so both inherit it unchanged. **The TUI has no Designer and deliberately does not
+get one**; what it keeps instead is a read-only preview.
+
+| Asset | Desktop / web Designer | TUI |
+|---|---|---|
+| `.md`, `.mdx` | `MarkdownDesigner` — source + live rendered preview, saves back as UTF-8 | **read-only text/syntax preview** (the File view) |
+| `.csv`, `.tsv` | `TableDesigner` — editable grid, saves csv/tsv text | **read-only text/syntax preview** |
+| `.xlsx` | `TableDesigner` — workbook grid, saves workbook **bytes** | no preview — binary; the File pane says so |
+| `.svg`, `.html` | source editor + live preview | read-only source preview |
+| `.png`/`.gif`/`.webp`/`.aseprite` | pixel editor | not rendered |
+
+So for these formats the parity note is: **the TUI keeps a text/syntax preview, read-only.** Nothing
+is lost in the sense that matters for the files: a Designer edit is written back into `project_dir`
+through `WriteProjectFile`, so the TUI shows the operator's saved file on its next read. What the
+TUI cannot do is make the edit in the first place.
+
+**WHY NOT.** A spreadsheet grid and a Markdown surface need cursor state, selection, undo history
+and a live re-render loop. A terminal has a viewport and a keymap, not a grid. The honest answer for
+a terminal is the preview it already has — a half-wired editor would be worse, which is the same
+call recorded for Manage Server and slash commands above.
+
+**The open rules differ by host, and the TUI stays read-only — that divergence is deliberate, not a
+gap.** Three rules, and only the first two apply to the GUI:
+
+1. **A GUI chat FileRail tree click is an explicit request.** Clicking any Designer-capable file —
+   `.md`/`.mdx`, `.csv`/`.tsv`, `.xlsx`, `.svg`, `.html`, the pixel formats — opens the Designer
+   (`FileRail.tsx` `selectFile`, gated on `isDesignerPath`). It does not matter that
+   `AUTO_OPEN_KINDS` in `lib/designer/assetKind.ts` lists only `html`/`svg`/`pixel`: that constant
+   governs **unprompted** opens, and a tree click is not one. `/files` and `/executions` pass no
+   Designer handler, so there the same click keeps the File view.
+2. **A `.md` a turn WROTE auto-opens** (`isWrittenAutoOpenPath`), whether it landed inside
+   `project_dir` (a project asset) or outside it — a conversation **artifact**, served read-only by
+   `GET /api/v1/ask/conversations/{id}/artifact` (`internal/askorchicon/artifact_http.go`, which is
+   TUI-excluded by design and authorises through the conversation lookup). A `.md` merely *mentioned*
+   in prose or read by `read_file` does not open anything, and tables never auto-open.
+3. **The TUI has none of the above, and is not chasing them.** Its File view keeps the read-only
+   text/syntax preview, it does not auto-route a click into a Designer that does not exist, and it
+   never fetches a conversation artifact. So a terminal showing text for `README.md` is not showing a
+   *lesser* view of a surface the desktop would have popped up: the desktop only pops up because a
+   human asked, and the TUI's answer to that request is the honest "no Designer here".
+4. **In-file search is the one place both surfaces converged**: `FindInFileBar`
+   (`components/files/FindInFileBar.tsx`) gives the File view and every Designer surface the same
+   match counter and next/previous cycling. The TUI keeps its own read-only search; it is not wired
+   to this component.
+
 ## Recomputed child work items
 
 Every `missing` row above is a child work item under the **Terminal UI & File Diff Views** epic.

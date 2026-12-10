@@ -61,6 +61,8 @@ type Session struct {
 	history []Message
 	// output accumulates the session's assistant text (OnResult parity).
 	output *strings.Builder
+	// now is the clock's notion of "now"; a test seam, nil means time.Now.
+	now func() time.Time
 	// pendingObserver holds a transcript observer set before the transcript exists
 	// (SetTranscriptObserver pre-Run); OpenTranscript applies it.
 	pendingObserver func(seq int64, typ string, data []byte)
@@ -306,13 +308,13 @@ func NewSession(cfg SessionConfig) (*Session, error) {
 	// the existing budget transport — D4).
 	if len(cfg.Manifest.Budgets) > 0 {
 		s.cp, s.mp = policyFromSettings(cfg.Manifest.Budgets)
-		// Prefer the operator's typed setting (manifest <- tenant column). Fall back to the budget document
-		// only for a worker-level override, which is the one place a JSON value legitimately beats the tenant
-		// default.
-		s.cep = contextEditPolicyFromSettings(cfg.Manifest.Budgets)
-		if m := cfg.Manifest.ContextEditingKeepToolCalls; m != nil && *m > 0 {
-			s.cep.KeepToolCalls = int(*m)
-		}
+		// The typed tenant setting (manifest <- tenant column) is overlaid on the budget document. The
+		// reconciler leaves the manifest value nil when the worker defines its own context_editing block
+		// (scheduler.resolveContextEditingKeep), so a worker-level value, including 0 = off, is not
+		// overwritten here.
+		s.cep = overlayTenantContextEditing(contextEditPolicyFromSettings(cfg.Manifest.Budgets),
+			cfg.Manifest.ContextEditingKeepToolCalls, cfg.Manifest.ContextEditingTriggerTokens,
+			cfg.Manifest.ContextEditingClearAtLeastTokens, cfg.Manifest.ContextEditingExcludeTools)
 		if m := cfg.Manifest.MaxToolOutputBytes; m != nil && *m > 0 {
 			s.maxToolOutputVal = int(*m)
 		}

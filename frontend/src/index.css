@@ -1394,6 +1394,21 @@
   100% { box-shadow: inset 0 0 0 1px transparent, 0 0 0 transparent; }
 }
 
+/* The Designer's transparency checkerboard.
+   A conic-gradient rather than an image asset: it needs no network fetch, it tiles
+   at any zoom, and — the reason it exists at all — a transparent region of a sprite
+   or SVG is otherwise indistinguishable from a white one on a white pane. */
+.designer-checkerboard {
+  background-color: hsl(var(--background));
+  background-image:
+    linear-gradient(45deg, hsl(var(--muted)) 25%, transparent 25%),
+    linear-gradient(-45deg, hsl(var(--muted)) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, hsl(var(--muted)) 75%),
+    linear-gradient(-45deg, transparent 75%, hsl(var(--muted)) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
 @layer utilities {
   .ops-bead-pulse {
     animation: ops-bead-pulse 2s ease-in-out infinite;

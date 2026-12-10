@@ -42,11 +42,12 @@
 //    parent, sizes to content, and is merely clipped by `overflow-hidden`.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FolderTree, PanelRight, X } from "lucide-react";
+import { FolderTree, Palette, PanelRight, X } from "lucide-react";
 
 import { useListProjectDir, useReadProjectFile } from "@/api/projectFiles";
 import { useRailResize } from "@/lib/diff/useRailResize";
 import { RAIL_DEFAULT_WIDTH } from "@/lib/diff/railResize";
+import { isDesignerPath } from "@/lib/designer/assetKind";
 import { cn } from "@/lib/utils";
 
 import { FileContent } from "./FileContent";
@@ -103,7 +104,12 @@ function useIsWide(): boolean {
 }
 
 export type FileRailTab = "tree" | "file";
-export type FileRailLayout = "rail" | "page";
+/**
+ * "rail" (default) = a resizable inline panel; "page" = the full-page 1/2/3-pane
+ * browser; "embedded" = a pane inside ANOTHER rail (the WorkbenchRail's Files
+ * tab), which owns its own width, resize handle and close button.
+ */
+export type FileRailLayout = "rail" | "page" | "embedded";
 
 export interface FileRailProps {
   projectId: string;
@@ -134,6 +140,16 @@ export interface FileRailProps {
   pairedWidth?: number | null;
   /** Header label. */
   title?: string;
+  /** Optional project list + handler so File View can switch projects independently of the conversation. */
+  projects?: Array<{ id: string; title: string }>;
+  onProjectChange?: (projectId: string) => void;
+  /**
+   * "Open in Designer" for the selected file. GUI chat is the ONLY host that supplies it; when it
+   * is present, clicking ANY Designer-capable file in the tree (`.md`/`.mdx`, `.csv`/`.tsv`/`.xlsx`,
+   * images, SVG, HTML) opens it straight in Designer Mode instead of the File view. Hosts that omit
+   * it (`/files`, `/executions`, the TUI) keep the File view for every file, unchanged.
+   */
+  onOpenInDesigner?: (path: string) => void;
 }
 
 const noop = () => {};
@@ -153,6 +169,9 @@ export function FileRail({
   containerRef,
   pairedWidth,
   title = "Files",
+  projects,
+  onProjectChange,
+  onOpenInDesigner,
 }: FileRailProps) {
   // ---- hooks, all of them, unconditionally (see the header note) ----
   const narrow = useIsNarrow();
@@ -195,9 +214,20 @@ export function FileRail({
   const selectFile = useCallback(
     (path: string) => {
       onSelectPath(path);
+      // A TREE CLICK routes ANY Designer-capable file to the Designer, because the
+      // callback's presence IS the request: GUI chat is the only host that passes
+      // onOpenInDesigner (ask-orchicon.tsx), so there a click on README.md opens the
+      // markdown surface and data.csv the table surface instead of the File view.
+      // /files and /executions pass no handler and therefore keep the File view for
+      // every file, exactly as before. The TUI has no Designer surface at all
+      // (docs/tui-parity.md) and is deliberately excluded from this routing.
+      if (onOpenInDesigner && isDesignerPath(path)) {
+        onOpenInDesigner(path);
+        return;
+      }
       onTabChange("file");
     },
-    [onSelectPath, onTabChange],
+    [onSelectPath, onTabChange, onOpenInDesigner],
   );
 
   // ---- below this line the rail may return nothing ----
@@ -241,6 +271,14 @@ export function FileRail({
     <FileContent key={selectedPath || "none"} state={fileState} />
   );
 
+  // The Designer action appears only on the FILE pane (it acts on the selected file)
+  // and only for a path the Designer can actually open. That now includes `.md`/`.mdx`,
+  // `.csv`/`.tsv` and `.xlsx`: those are open-on-REQUEST surfaces, so the button IS how
+  // the operator asks for them. Note `.xlsx` is binary — the File pane shows its degraded
+  // state, which makes this button the only useful way in.
+  const showOpenInDesigner =
+    !!onOpenInDesigner && tab === "file" && !!selectedPath && isDesignerPath(selectedPath);
+
   const activePane = tab === "tree" ? treePane : filePane;
 
   // THE PAGE'S THIRD PANE COMES FROM THE SAME CONTRACT. `view` pins ONE half of
@@ -272,14 +310,47 @@ export function FileRail({
   );
 
   const header = (showTabs: boolean, showClose: boolean) => (
-    <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-2">
+    <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/60 px-3 py-2">
       <FolderTree aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
       <span className="truncate text-xs font-semibold">{title}</span>
+      {projects && projects.length > 0 && onProjectChange && (
+        <select
+          aria-label="File browser project"
+          data-testid="file-rail-project-select"
+          value={projectId}
+          onChange={(e) => onProjectChange(e.target.value)}
+          className="max-w-[140px] truncate rounded border border-border/60 bg-background/80 px-1.5 py-0.5 text-[11px] text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+        >
+          {projects.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.title}
+            </option>
+          ))}
+        </select>
+      )}
       {showTabs && (
         <div className="ml-auto flex items-center gap-1" role="group" aria-label="File rail view">
           <TabButton value="tree" label="Tree" />
           <TabButton value="file" label="File" />
         </div>
+      )}
+      {showOpenInDesigner && (
+        <button
+          type="button"
+          onClick={() => onOpenInDesigner?.(selectedPath)}
+          data-testid="file-rail-open-in-designer"
+          title="Open in Designer"
+          aria-label={`Open ${selectedPath} in Designer`}
+          className={cn(
+            "rounded p-1 text-muted-foreground transition hover:bg-accent hover:text-foreground",
+            !showTabs && !showClose && "ml-auto",
+          )}
+        >
+          {/* A palette icon rather than a second PanelRight: the rail toggle in
+              the page header uses PanelRight, and two lookalike buttons were the
+              very problem this change exists to remove. */}
+          <Palette aria-hidden="true" className="h-3.5 w-3.5" />
+        </button>
       )}
       {showClose && (
         <button
@@ -296,6 +367,27 @@ export function FileRail({
       )}
     </div>
   );
+
+  // ---- embedded: a pane inside another rail ----
+  //
+  // The host (WorkbenchRail) owns the width, the resize handle and the close
+  // affordance, so this branch renders the header + banner + one pane and nothing
+  // else: no `width` style, no handle, no drawer. It is deliberately placed BEFORE
+  // the narrow-viewport drawer branch, because an embedded pane is never an
+  // overlay — the host decides where it lives.
+  if (layout === "embedded") {
+    return (
+      <div
+        data-layout="embedded"
+        data-testid="file-rail"
+        className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-background/60"
+      >
+        {header(true, true)}
+        {banner}
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{activePane}</div>
+      </div>
+    );
+  }
 
   // ---- drawer: narrow viewport, rail layout ----
   if (narrow && layout === "rail") {

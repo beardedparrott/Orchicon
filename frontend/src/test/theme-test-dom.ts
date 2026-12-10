@@ -38,27 +38,36 @@ const documentElement = {
   style: { setProperty: () => {}, removeProperty: () => {} },
 };
 
-Object.defineProperty(globalThis, "document", {
-  configurable: true,
-  value: {
-    documentElement,
-    body: { classList, setAttribute: () => {}, removeAttribute: () => {} },
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  },
-});
-
-Object.defineProperty(globalThis, "window", {
-  configurable: true,
-  value: {
-    matchMedia: () => ({
-      matches: false,
+// GUARDED INSTALL: a jsdom test environment (// @vitest-environment jsdom)
+// already provides a working document/window, and replacing them with this
+// minimal fake would break anything that needs a real DOM (e.g.
+// @testing-library/react's render, which appends into document.body). The shim
+// exists ONLY for the node environment, so it installs only what is missing.
+if (typeof globalThis.document === "undefined") {
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: {
+      documentElement,
+      body: { classList, setAttribute: () => {}, removeAttribute: () => {} },
       addEventListener: () => {},
       removeEventListener: () => {},
-    }),
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  },
-});
+    },
+  });
+}
+
+if (typeof globalThis.window === "undefined") {
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      matchMedia: () => ({
+        matches: false,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    },
+  });
+}
 
 export {};

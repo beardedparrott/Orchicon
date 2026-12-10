@@ -183,7 +183,7 @@ func TestATurnRejectedForMissingReasoningIsRepairedAndResent(t *testing.T) {
 	r := "I need to read the file first."
 	c := &OpenAICompatClient{
 		BaseURL: srv.URL, HTTP: srv.Client(),
-		Retry: RetryPolicy{MaxAttempts: 1, Sleep: func(time.Duration) {}},
+		Retry:  RetryPolicy{MaxAttempts: 1, Sleep: func(time.Duration) {}},
 		Quirks: Quirks{},
 	}
 	_, err := c.StreamTurn(context.Background(), TurnRequest{

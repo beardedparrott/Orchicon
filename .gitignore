@@ -169,3 +169,10 @@ orchicon-e2e-*.md
 
 # Throwaway probe programs (AC evidence scratch) are never deliverable code.
 _probe/
+
+# CPython bytecode for the Python e2e harnesses under scripts/e2e/. RUN OUTPUT, not source:
+# one `designer-integration-gui.cpython-*.pyc` was swept into a commit by a broad `git add`
+# and had to be removed. Bytecode is machine- and version-specific (this one was py314), so
+# committing it would go stale silently the first time the interpreter is upgraded.
+__pycache__/
+*.pyc

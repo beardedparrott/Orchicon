@@ -136,6 +136,15 @@ type Model struct {
 	Fullsend string
 	// Model is the ask model ref, rendered LEFT-aligned on the same stat row.
 	Model string
+	// Speed is the recent-speed segments (~42 tok/s · avg 6.1s · n=5), rendered as one or more rows
+	// immediately ABOVE the stat row, right-aligned. A []string rather than a pre-joined string
+	// because the figures must be able to WRAP: at 40 columns the four segments do not fit on one
+	// line, and joining first then truncating is how the sample count (the segment that says whether
+	// the figure means anything) gets lost.
+	Speed []string
+	// SpeedThin marks the last segment as indicative (fewer than the low-sample threshold), so the
+	// sample count renders in the warning colour rather than as an ordinary number.
+	SpeedThin bool
 
 	// sendRequest is a non-nil callback when Enter produced a send; the
 	// shell checks+clears it after Update (avoids channel plumbing).
@@ -641,6 +650,10 @@ func (m *Model) maxInputRows() int {
 	if m.Chip != "" {
 		overhead++
 	}
+	// The speed figures claim rows of their own (see SpeedRows): if they were not counted here, a
+	// narrow terminal would let the input grow to fill the box and push the figures — and the stat
+	// row with them — off the bottom.
+	overhead += m.SpeedRows()
 	n := m.viewportRows - overhead - minContentRows
 	if n < MinInputRows {
 		n = MinInputRows
@@ -672,7 +685,11 @@ func (m *Model) hintLines() []string {
 	}
 	if len(lines) > maxHintRows {
 		lines = lines[:maxHintRows]
-		lines[maxHintRows-1] = strings.TrimRight(lines[maxHintRows-1], " ") + " …"
+		last := strings.TrimRight(lines[maxHintRows-1], " ")
+		if inner := m.boxInner(); inner > 2 && ansi.StringWidth(last)+2 > inner {
+			last = ansi.Truncate(last, inner-2, "")
+		}
+		lines[maxHintRows-1] = last + " …"
 	}
 	return lines
 }
@@ -710,8 +727,104 @@ func (m *Model) Lines() int {
 	if m.Chip != "" {
 		h++
 	}
+	h += m.SpeedRows()
 	h += m.StatsRows()
 	return h
+}
+
+// SpeedRows is the number of rows the speed figures occupy: one row per wrapped line, 0 when there is
+// nothing to show. The shell reserves exactly this many rows, so a narrow terminal grows the box
+// DOWNWARD instead of squeezing the controls sideways.
+func (m *Model) SpeedRows() int {
+	return len(m.speedLines(m.boxInner()))
+}
+
+// speedLines packs the speed segments into rows no wider than `inner`, right-aligned to sit above the
+// stat strip.
+//
+// THE RULE IS WRAP, NEVER TRUNCATE. `fit`/`ansi.Truncate` would drop the tail — and the tail is
+// `n=5`, the sample count, which is the segment that tells the operator the figure is an average over
+// five turns rather than one. A segment too long even for one line (a pathological rate string) is
+// hard-wrapped rather than cut, so no character is silently lost.
+func (m *Model) speedLines(inner int) []string {
+	if len(m.Speed) == 0 || inner <= 0 {
+		return nil
+	}
+	const sep = " · "
+	var rows []string
+	var cur string
+	flush := func() {
+		if cur != "" {
+			rows = append(rows, cur)
+			cur = ""
+		}
+	}
+	for _, seg := range m.Speed {
+		if seg == "" {
+			continue
+		}
+		// A single segment wider than the row is hard-wrapped; every other case joins greedily.
+		if lipgloss.Width(seg) >= inner {
+			flush()
+			for _, l := range strings.Split(ansi.Hardwrap(seg, inner, true), "\n") {
+				if l != "" {
+					rows = append(rows, l)
+				}
+			}
+			continue
+		}
+		cand := seg
+		if cur != "" {
+			cand = cur + sep + seg
+		}
+		if cur != "" && lipgloss.Width(cand) > inner {
+			flush()
+			cand = seg
+		}
+		cur = cand
+	}
+	flush()
+
+	// Right-align, matching the stat strip below: the figures read as part of the composer's corner,
+	// not as a left column that competes with the prompt.
+	out := make([]string, 0, len(rows))
+	for _, r := range rows {
+		pad := inner - lipgloss.Width(r)
+		if pad > 0 {
+			r = strings.Repeat(" ", pad) + r
+		}
+		out = append(out, theme.ListMeta.Render(r))
+	}
+	return out
+}
+
+// speedLinesStyled is speedLines with the low-sample warning applied: the last segment (`n=…`) is the
+// count, so it is the one piece that gets the warning colour when the average rests on fewer than the
+// threshold of measured turns. Plain rows otherwise — no extra styling means no extra width.
+//
+// THE STRIP IS BYTE-IDENTICAL TO THE PLAIN ROW except for the colour. Styling re-renders the row from
+// its plain text, so every character the un-styled row had — the right-alignment padding at the front
+// and, above all, the trailing space of the ` · ` separator before the count — has to be reproduced.
+// Trimming that space is what a first version of this function did, and it printed `·n=5`: a run-together
+// figure at the exact moment the operator is being warned the figure is indicative.
+func (m *Model) speedLinesStyled(inner int) []string {
+	rows := m.speedLines(inner)
+	if !m.SpeedThin || len(rows) == 0 {
+		return rows
+	}
+	last := rows[len(rows)-1]
+	plain := ansi.Strip(last)
+	idx := strings.LastIndex(plain, "n=")
+	if idx < 0 {
+		return rows
+	}
+	// SPLIT AT THE SEGMENT BOUNDARY AND KEEP EVERYTHING AROUND IT: `head` still carries the row's
+	// right-alignment padding and the separator's trailing space, so re-rendering head+tail reproduces
+	// the plain row exactly. Trailing-space trimming belongs to nothing here — speedLines right-aligns
+	// by front-padding, so a plain row never ends in a space to trim.
+	head, tail := plain[:idx], plain[idx:]
+	return append(append([]string{}, rows[:len(rows)-1]...),
+		theme.ListMeta.Render(head)+theme.StatusWarn.Render(tail))
 }
 
 // StatsRows is 1 when there is a stat strip / mode pill to draw, else 0. The
@@ -1103,7 +1216,15 @@ func (m *Model) Hint() string {
 	if s := strings.TrimSpace(m.abortRunHint); s != "" {
 		parts = append(parts, s)
 	}
-	parts = append(parts, "ctrl+d diff")
+	w := m.Width
+	if w <= 0 {
+		w = 80
+	}
+	if w < 92 {
+		parts = append(parts, "ctrl+d/shift+f")
+	} else {
+		parts = append(parts, "ctrl+d diff", "shift+f files")
+	}
 	if s := strings.TrimSpace(m.Context); s != "" {
 		parts = append(parts, s)
 	}
@@ -1177,6 +1298,12 @@ func (m *Model) View() string {
 	// shortcuts stay readable on a narrow composer.
 	for _, l := range m.hintLines() {
 		rows = append(rows, theme.HintText.Render(fit(l, inner)))
+	}
+	// The speed figures sit ABOVE the stat row, so they can wrap without competing with Send or the
+	// mode pill for the bottom line: a narrow composer grows the box downward instead of hiding the
+	// sample count.
+	for _, r := range m.speedLinesStyled(inner) {
+		rows = append(rows, r)
 	}
 	// The stat row sits BELOW the affordance row, flush against the box's
 	// bottom edge and right-aligned: the stats then the mode pill.

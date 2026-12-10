@@ -151,10 +151,20 @@ func (b *Bridge) renderMCP(ctx context.Context, tenantID string, res mcpclient.R
 	if err := b.resolveMCPSpecSecrets(ctx, tenantID, specs); err != nil {
 		return nil, err
 	}
+	// THE GATEWAY. agy mounts ~128 MCP tools eagerly across ALL servers and `agy acp` does not expose
+	// call_mcp_tool for the overflow, so the third-party set is NOT registered directly: it goes behind
+	// one `orchicon mcp-gateway` server (4 tools, servers connected lazily). The platform's own sidecar
+	// stays direct. The set handed over is exactly the resolved one, so every scope and toggle still applies.
+	if strings.TrimSpace(proxyBin) != "" {
+		if gw, ok := gatewayACPServer(specs, proxyBin); ok {
+			return []acp.MCPServer{builtin, gw}, nil
+		}
+	}
 	out := make([]acp.MCPServer, 0, len(specs)+1)
 	out = append(out, builtin)
-	for _, sp := range specs {
-		if s, ok := acpMCPServerFromSpec(sp, proxyBin); ok {
+	names := mcpclient.ServerNamespaces(specs)
+	for i, sp := range specs {
+		if s, ok := acpMCPServerFromSpec(sp, names[i], proxyBin); ok {
 			out = append(out, s)
 		}
 	}
@@ -198,10 +208,11 @@ func acpMCPServer(s claude.MCPServer) acp.MCPServer {
 	return out
 }
 
-// acpMCPServerFromSpec renders one neutral spec directly, reporting false for an entry with no transport.
+// acpMCPServerFromSpec renders one neutral spec under the sanitized namespace `name` (NOT sp.ID: agy
+// prefixes tools mcp_<name>_ and rejects any that overflow 64 chars), reporting false for an entry with no transport.
 // Third-party stdio servers are wrapped via `orchicon mcp-proxy -- <cmd> ...` when proxyBin is non-empty
 // so duplicate tool names in tools/list are deduplicated before agy constructs its executor.
-func acpMCPServerFromSpec(sp mcpclient.ServerSpec, proxyBin string) (acp.MCPServer, bool) {
+func acpMCPServerFromSpec(sp mcpclient.ServerSpec, name, proxyBin string) (acp.MCPServer, bool) {
 	id := strings.TrimSpace(sp.ID)
 	if id == "" {
 		return acp.MCPServer{}, false
@@ -211,7 +222,7 @@ func acpMCPServerFromSpec(sp mcpclient.ServerSpec, proxyBin string) (acp.MCPServ
 		// exercised a stdio server), so it is flagged rather than silently claimed to work.
 		slog.Default().Warn("antigravity: registering a REMOTE MCP server — agy 1.5.13's support for a remote "+
 			"server was not recorded, so the tool list may not appear", "server", id, "url", u)
-		return acp.MCPServer{Name: id, URL: u, Type: "http", Headers: acp.EnvList(sp.Headers)}, true
+		return acp.MCPServer{Name: name, URL: u, Type: "http", Headers: acp.EnvList(sp.Headers)}, true
 	}
 	if len(sp.Command) == 0 {
 		return acp.MCPServer{}, false
@@ -221,14 +232,14 @@ func acpMCPServerFromSpec(sp mcpclient.ServerSpec, proxyBin string) (acp.MCPServ
 		args = append(args, "mcp-proxy", "--")
 		args = append(args, sp.Command...)
 		return acp.MCPServer{
-			Name:    id,
+			Name:    name,
 			Command: proxyBin,
 			Args:    args,
 			Env:     acp.EnvList(sp.Env),
 		}, true
 	}
 	return acp.MCPServer{
-		Name:    id,
+		Name:    name,
 		Command: sp.Command[0],
 		Args:    append([]string(nil), sp.Command[1:]...),
 		Env:     acp.EnvList(sp.Env),
@@ -244,4 +255,30 @@ func logMCPResolution(where string, servers []acp.MCPServer, provenance string) 
 	}
 	slog.Default().Info("antigravity: MCP servers registered",
 		"transport", where, "servers", strings.Join(names, ","), "provenance", provenance)
+}
+
+// gatewayACPServer renders the resolved third-party set as the single gateway server. The set travels in
+// the child's environment (the same channel a directly registered server's credentials already use) and
+// never touches disk.
+func gatewayACPServer(specs []mcpclient.ServerSpec, bin string) (acp.MCPServer, bool) {
+	usable := make([]mcpclient.ServerSpec, 0, len(specs))
+	for _, sp := range specs {
+		if strings.TrimSpace(sp.ID) != "" && (strings.TrimSpace(sp.URL) != "" || len(sp.Command) > 0) {
+			usable = append(usable, sp)
+		}
+	}
+	if len(usable) == 0 {
+		return acp.MCPServer{}, false
+	}
+	enc, err := mcpclient.EncodeGatewayServers(usable)
+	if err != nil {
+		slog.Default().Warn("antigravity: cannot encode the MCP gateway set; registering servers directly", "error", err)
+		return acp.MCPServer{}, false
+	}
+	return acp.MCPServer{
+		Name:    mcpclient.GatewayServerName,
+		Command: bin,
+		Args:    []string{"mcp-gateway"},
+		Env:     acp.EnvList(map[string]string{mcpclient.GatewayEnv: enc}),
+	}, true
 }

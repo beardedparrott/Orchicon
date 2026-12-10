@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
 	"github.com/beardedparrott/orchicon/internal/db"
 	"github.com/beardedparrott/orchicon/internal/domain"
+	"github.com/beardedparrott/orchicon/internal/speed/speedpb"
 	"github.com/beardedparrott/orchicon/internal/tenant"
 )
 
@@ -138,7 +140,7 @@ func TestOpsSnapshotStepBeadsMatchHeadsUpRules(t *testing.T) {
 				{ID: "b", DependsOn: []string{"a"}},
 				{ID: "c"},
 			},
-			runs:       nil,
+			runs: nil,
 			// headsUp.ts seeds the visited marker on "a", recurses into "b", hits the cycle back at
 			// "a" (depth 0), so b=1, a=1 by memo; c is an independent depth 0 and sorts first.
 			wantOrder:  []string{"c", "b", "a"},
@@ -455,6 +457,166 @@ func opsQueryCount(t *testing.T, pool *db.Pool, tenantID string) int {
 		t.Fatalf("assembleOpsSnapshot: %v", err)
 	}
 	return ctr.queries
+}
+
+// --- AC3: the snapshot fills speed from usage records, and leaves it UNSET when there are none
+
+// opsSnapshotWithResolver runs the snapshot with a per-adapter prefill resolver installed, the way
+// api.go wires it in production (adapter.PerRequestTiming). Unit tests that want the WITHHELD branch
+// call assembleOpsSnapshot directly with perRequest nil.
+func opsSnapshotWithResolver(t *testing.T, pool *db.Pool, tenantID string,
+	req *apiv1.GetOpsSnapshotRequest, perRequest func(kind string) bool) *apiv1.OpsSnapshot {
+	t.Helper()
+	ctx := tenant.WithID(context.Background(), tenantID)
+	svc := New(pool, nil, nil)
+	svc.SetSpeedPerRequest(perRequest)
+	res, err := svc.GetOpsSnapshot(ctx, connect.NewRequest(req))
+	if err != nil {
+		t.Fatalf("GetOpsSnapshot: %v", err)
+	}
+	return res.Msg.GetSnapshot()
+}
+
+// opsSpeedString renders a SpeedSummary for failure output, naming the difference between an UNSET
+// average and one measured as 0 — which is the whole distinction this AC turns on.
+func opsSpeedString(s *apiv1.SpeedSummary) string {
+	if s == nil {
+		return "<unset>"
+	}
+	fmtOpt := func(v *float64) string {
+		if v == nil {
+			return "nil"
+		}
+		return fmt.Sprintf("%.2f", *v)
+	}
+	return fmt.Sprintf("decode=%s prefill=%s duration=%s samples=%d/%d/%d key=%s/%s/%s",
+		fmtOpt(s.AvgDecodeTps), fmtOpt(s.AvgPrefillTps), fmtOpt(s.AvgDurationMs),
+		s.GetSamples(), s.GetDecodeSamples(), s.GetPrefillSamples(),
+		s.GetAdapterKind(), s.GetProvider(), s.GetModel())
+}
+
+// TestOpsSnapshotSpeed pins the AC3 read path: a lane whose execution has measured usage rows
+// carries the shared helper's figure at BOTH scopes, and a lane whose execution has none carries
+// UNSET — not 0, not an empty summary.
+//
+// The expected figure is reduced HERE through the same call the assembly makes
+// (speed.Aggregate(samples, GroupAll) via speedpb.Fold), not typed in as a literal, so this test
+// fails if the assembly stops consulting the helper rather than merely disagreeing with a constant.
+func TestOpsSnapshotSpeed(t *testing.T) {
+	pool := opsTestPool(t)
+	f := seedOpsFixture(t, pool)
+
+	// opencode declares PerRequest (internal/adapter/timing.go), so the resolver the production
+	// wiring injects answers true and the prefill figure is computable.
+	snap := opsSnapshotWithResolver(t, pool, f.tenantID,
+		&apiv1.GetOpsSnapshotRequest{}, func(kind string) bool { return kind == "opencode" })
+
+	want := speedpb.Fold(opsSpeedSamples(true))
+	if want == nil {
+		t.Fatalf("the shared helper folded nothing from %d seeded rows", len(opsSpeedRows))
+	}
+	t.Logf("AC3 expected fold = %s", opsSpeedString(want))
+
+	laneA := opsFindLane(snap, f.runRunningID)
+	if laneA == nil {
+		t.Fatalf("AC3 lane A (%s) missing from %v", f.runRunningID, opsLaneIDs(snap))
+	}
+	if laneA.GetSpeed() == nil {
+		t.Fatalf("AC3 lane A speed is UNSET but its execution has %d measured usage rows", len(opsSpeedRows))
+	}
+	t.Logf("AC3 lane A whole-run speed = %s", opsSpeedString(laneA.GetSpeed()))
+	if got := laneA.GetSpeed().AvgDecodeTps; !near(got, want.AvgDecodeTps) {
+		t.Errorf("AC3 lane decode tok/s = %v, want %v (the helper's figure for the seeded rows)",
+			optF(got), optF(want.AvgDecodeTps))
+	}
+	if got := laneA.GetSpeed().AvgPrefillTps; !near(got, want.AvgPrefillTps) {
+		t.Errorf("AC3 lane prefill tok/s = %v, want %v", optF(got), optF(want.AvgPrefillTps))
+	}
+	if got := laneA.GetSpeed().AvgDurationMs; !near(got, want.AvgDurationMs) {
+		t.Errorf("AC3 lane avg completion = %vms, want %vms", optF(got), optF(want.AvgDurationMs))
+	}
+	if got := laneA.GetSpeed().GetSamples(); got != want.GetSamples() {
+		t.Errorf("AC3 lane sample count = %d, want %d", got, want.GetSamples())
+	}
+
+	// THIS execution: the running step's execution has both rows, so the two scopes agree here.
+	if len(laneA.GetActive()) != 1 {
+		t.Fatalf("AC3 lane A has %d active executions, want 1: %+v", len(laneA.GetActive()), laneA.GetActive())
+	}
+	activeSpeed := laneA.GetActive()[0].GetSpeed()
+	if activeSpeed == nil {
+		t.Fatalf("AC3 lane A's active execution speed is UNSET but its execution has usage rows")
+	}
+	t.Logf("AC3 lane A this-execution speed = %s", opsSpeedString(activeSpeed))
+	if !near(activeSpeed.AvgDecodeTps, want.AvgDecodeTps) {
+		t.Errorf("AC3 this-execution decode tok/s = %v, want %v", optF(activeSpeed.AvgDecodeTps),
+			optF(want.AvgDecodeTps))
+	}
+
+	// Lane B (project B, the approval run) has NO usage rows at all: its speed must be ABSENT. A zero
+	// here would read as "instant" on every client, which is the opposite of "nothing recorded".
+	laneB := opsFindLane(snap, f.runApprovalID)
+	if laneB == nil {
+		t.Fatalf("AC3 lane B (%s) missing from %v", f.runApprovalID, opsLaneIDs(snap))
+	}
+	if laneB.GetSpeed() != nil {
+		t.Errorf("AC3 lane B has no usage rows but serialised speed = %s; want UNSET (nil), never 0",
+			opsSpeedString(laneB.GetSpeed()))
+	}
+	if len(laneB.GetActive()) != 0 {
+		t.Fatalf("AC3 lane B unexpectedly has %d active executions: %+v", len(laneB.GetActive()),
+			laneB.GetActive())
+	}
+	t.Logf("AC3 lane B (no usage rows) speed = %s", opsSpeedString(laneB.GetSpeed()))
+
+	// The withheld branch: a resolver that answers false for every kind must cost ONLY the prefill
+	// figure. Completion time and decode do not depend on PerRequest, so dropping them as well would
+	// hide a number the client can honestly show.
+	withheld := speedpb.Fold(opsSpeedSamples(false))
+	if withheld != nil && withheld.AvgPrefillTps != nil {
+		t.Errorf("AC3 prefill computed (%v) with per-request timing disallowed; want nil",
+			*withheld.AvgPrefillTps)
+	}
+	snapNil := opsSnapshotWithResolver(t, pool, f.tenantID,
+		&apiv1.GetOpsSnapshotRequest{}, nil)
+	laneA2 := opsFindLane(snapNil, f.runRunningID)
+	if laneA2 == nil {
+		t.Fatalf("AC3 lane A missing on the nil-resolver snapshot")
+	}
+	if laneA2.GetSpeed() == nil {
+		t.Fatalf("AC3 a nil resolver must still fold completion time and decode, not blank the figure")
+	}
+	t.Logf("AC3 nil resolver: lane A speed = %s", opsSpeedString(laneA2.GetSpeed()))
+	if laneA2.GetSpeed().AvgPrefillTps != nil {
+		t.Errorf("AC3 nil resolver still produced a prefill figure (%v); want withheld",
+			*laneA2.GetSpeed().AvgPrefillTps)
+	}
+	if laneA2.GetSpeed().GetDecodeSamples() == 0 {
+		t.Errorf("AC3 nil resolver lost the decode samples: %s",
+			opsSpeedString(laneA2.GetSpeed()))
+	}
+	if !near(laneA2.GetSpeed().AvgDecodeTps, want.AvgDecodeTps) {
+		t.Errorf("AC3 nil resolver changed the decode figure: %v, want %v",
+			optF(laneA2.GetSpeed().AvgDecodeTps), optF(want.AvgDecodeTps))
+	}
+}
+
+// near compares two OPTIONAL floats: nil must match nil, and a nil never matches a number. Comparing
+// the pointers (rather than GetAvg…Tps(), which collapses nil to 0) is what keeps "not measured"
+// from being asserted equal to "measured as instant".
+func near(got, want *float64) bool {
+	if got == nil || want == nil {
+		return got == nil && want == nil
+	}
+	return math.Abs(*got-*want) <= 1e-6*math.Max(1, math.Abs(*want))
+}
+
+// optF renders an optional figure for failure output without collapsing nil into 0.
+func optF(v *float64) string {
+	if v == nil {
+		return "nil"
+	}
+	return fmt.Sprintf("%.3f", *v)
 }
 
 // --- AC9: the project filter narrows lanes, incoming and attention ------------------------

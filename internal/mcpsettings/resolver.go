@@ -53,7 +53,7 @@ func (r *Resolver) ResolveScope(ctx context.Context, ref mcpclient.ScopeRef) (mc
 	case mcpclient.ScopeProject:
 		return r.resolveProject(ctx, tenantID, ref.ProjectID)
 	case mcpclient.ScopeConversation:
-		return r.resolveConversation(ctx, tenantID, ref.ProjectID, ref.ConversationID)
+		return r.resolveConversation(ctx, tenantID, ref.ProjectID, ref.ConversationID, ref.DisabledMCPServers)
 	case mcpclient.ScopeWorker:
 		return r.resolveWorker(ctx, tenantID, ref)
 	case mcpclient.ScopeRun:
@@ -85,9 +85,22 @@ func (r *Resolver) resolveProject(ctx context.Context, tenantID, projectID strin
 	return resolutionFromRows(rows), nil
 }
 
-// resolveConversation is the conversation scope: project-owned ∪
-// conversation-owned rows, in ONE owner-scoped read.
-func (r *Resolver) resolveConversation(ctx context.Context, tenantID, projectID, conversationID string) (mcpclient.Resolution, error) {
+// resolveConversation is the conversation scope: project-owned ∪ conversation-owned rows, in ONE
+// owner-scoped read, MINUS the conversation's own denylist.
+//
+// THE DENYLIST IS WHAT MAKES THE SCOPE UI'S TOGGLE WORK. It is read from the conversation row in the SAME
+// transaction (never a second round-trip, and never a read that can fail the turn), and it is applied with
+// the SAME machinery the run scope already uses for the work-item denylist — one implementation of
+// "exclude a server", matched by id or name, reported in Excluded.
+//
+// Excluded, NOT Disabled: `Disabled` means the row's own `enabled` flag is off (a project decision), while
+// Excluded means the operator switched it off for THIS conversation only. Collapsing them would make
+// ask_mcp_tools and the logs unable to tell the two apart, and it would tempt a later change into writing
+// the denylist back onto the server row — which is exactly what the per-conversation toggle must never do.
+//
+// The project's own `enabled` column is never touched: another conversation in the same project still
+// resolves the server.
+func (r *Resolver) resolveConversation(ctx context.Context, tenantID, projectID, conversationID string, disabled []string) (mcpclient.Resolution, error) {
 	tx, err := r.pool.BeginTenantTx(ctx, tenantID)
 	if err != nil {
 		return mcpclient.Resolution{}, err
@@ -97,9 +110,30 @@ func (r *Resolver) resolveConversation(ctx context.Context, tenantID, projectID,
 	if err != nil {
 		return mcpclient.Resolution{}, err
 	}
+	// The conversation carries its own persisted denylist and allowlist; a failed read applies none rather than
+	// failing the turn's resolution over it (same posture as resolveRun's work-item read).
+	var allow denySet
+	if conversationID != "" {
+		if conv, cerr := db.GetConversation(ctx, tx.Tx, tenantID, conversationID); cerr == nil {
+			disabled = append(append([]string(nil), disabled...), conv.DisabledMCPServerList()...)
+			allow = newDenySet(conv.EnabledMCPServerList())
+		}
+	}
+	if len(allow) > 0 {
+		for i := range rows {
+			if rows[i].ConversationID == "" && !rows[i].Enabled &&
+				(allow[strings.ToLower(rows[i].ID)] || allow[strings.ToLower(rows[i].Name)]) {
+				rows[i].Enabled = true
+			}
+		}
+	}
+	deny := newDenySet(disabled)
+	rows, excluded := deny.filterRows(rows)
+	res := resolutionFromRows(rows)
+	res.Excluded = excluded
 	// Provenance is read off each ROW's own owner by resolutionFromRows: a project-owned row is
 	// From=project, a conversation-owned row is From=conversation.
-	return resolutionFromRows(rows), nil
+	return res, nil
 }
 
 // resolveWorker is the per-session scope: project-owned ∪ the resolving VERSION's INLINE specs (its

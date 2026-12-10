@@ -489,6 +489,11 @@ func (s *askSession) prompt(ctx context.Context, system, text string, extra []ac
 		turnCtx = s.liveCtx
 	}
 
+	// SPEED: the request start is the instant the prompt is handed to agy — stamped BEFORE the call so
+	// queueing and prefill are inside the measurement. Cut over per turn.
+	if s.mapper != nil {
+		s.mapper.noteBegin(time.Now())
+	}
 	pending, err := conv.StartPrompt(turnCtx, blocks)
 	if err != nil {
 		if errors.Is(err, acp.ErrTurnBusy) {

@@ -3,9 +3,11 @@ package claude
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/beardedparrott/orchicon/internal/aigateway"
 	"github.com/beardedparrott/orchicon/internal/scheduler"
+	"github.com/beardedparrott/orchicon/internal/speed"
 )
 
 // ASK USAGE — the token, cost and context figures an Ask conversation's meter reads.
@@ -35,7 +37,7 @@ func (s *askSession) noteRequestContext(u Usage) {
 }
 
 // askUsageRecord builds the usage row for one finished Ask turn. ok is false when there is nothing to record.
-func askUsageRecord(tenantID, projectID, convID, modelID string, u Usage, costUSD float64, ctxTokens int64) (scheduler.UsageRecord, bool) {
+func askUsageRecord(tenantID, projectID, convID, modelID string, u Usage, costUSD float64, ctxTokens int64, timing speed.Marks) (scheduler.UsageRecord, bool) {
 	if u == (Usage{}) && costUSD == 0 {
 		return scheduler.UsageRecord{}, false
 	}
@@ -74,11 +76,48 @@ func askUsageRecord(tenantID, projectID, convID, modelID string, u Usage, costUS
 		AdapterKind:      canon.AdapterKind,
 		SessionID:        canon.SessionID,
 		ContextTokens:    ctxTokens,
+		// SPEED: the turn's observed instants. The single mapper reduces them to the row's nullable
+		// duration/ttft/decode columns; a turn that streamed nothing lands as NULL rather than 0.
+		Timing: timing,
 	}, true
 }
 
+// noteBegin stamps the request start for the turn about to be written to the child. It cuts the clock
+// over (Reset then Begin) so a second turn on the same conversation is measured on its own spans.
+func (s *askSession) noteBegin(t time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.clock.Reset()
+	s.clock.Begin(t)
+}
+
+// noteToken records one generated token (a text/reasoning delta, or a tool call being issued).
+func (s *askSession) noteToken() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.clock.Token(time.Now())
+}
+
+// noteGap closes the open streaming span: a tool call's execution is not decode time.
+func (s *askSession) noteGap() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.clock.Gap()
+}
+
+// finishTurnTiming closes the turn and returns its marks, cutting the clock over so the NEXT turn on
+// this session is measured on its own spans.
+func (s *askSession) finishTurnTiming() speed.Marks {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	marks := s.clock.Done(time.Now())
+	s.clock.Reset()
+	return marks
+}
+
 // recordTurnUsage records the turn's usage on its terminal `result`, then clears the per-turn occupancy.
-func (s *askSession) recordTurnUsage(ctx context.Context, ev StreamEvent) {
+// `timing` is what the turn's stream observed about how fast it was.
+func (s *askSession) recordTurnUsage(ctx context.Context, ev StreamEvent, timing speed.Marks) {
 	s.mu.Lock()
 	ctxTokens, tenantID, projectID, model := s.lastCtx, s.tenantID, s.projectID, s.model
 	s.lastCtx = 0
@@ -86,7 +125,7 @@ func (s *askSession) recordTurnUsage(ctx context.Context, ev StreamEvent) {
 	if s.b == nil || s.b.usageRecorder == nil || !ev.UsagePresent {
 		return
 	}
-	rec, ok := askUsageRecord(tenantID, projectID, s.convID, model, ev.Usage, ev.TotalCostUSD, ctxTokens)
+	rec, ok := askUsageRecord(tenantID, projectID, s.convID, model, ev.Usage, ev.TotalCostUSD, ctxTokens, timing)
 	if !ok {
 		return
 	}

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // FileRail — the host-facing contract (AC1) and the rail disciplines it inherits
 // from DiffSidebar.
 //
@@ -7,14 +8,43 @@
 // fetched. What is asserted is the markup contract plus, where a hook/wiring
 // contract cannot be seen in markup, an assertion on the source.
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { cleanup, fireEvent, render as renderDom, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
+// THE CLICK HALF OF AC1 NEEDS A REAL DOM: `renderToStaticMarkup` never fires a handler, so
+// "clicking .md/.csv/.xlsx calls onOpenInDesigner" is proven below with jsdom. FileTree is
+// mocked to a flat list of buttons that call the rail's `onSelectPath` prop — the rail passes
+// that prop through `selectFile`, so the click lands on the exact function under test while
+// the file stays free of the listing/file queries. FileContent is never mounted (the rail
+// stays on the tree tab). The SSR renders above keep working under jsdom: renderToStaticMarkup
+// is environment-independent, and the width hooks fall back to their two-pane/narrow=false
+// answers (jsdom has no matchMedia and innerWidth 1024 is neither narrow nor wide).
+vi.mock("./FileTree", () => ({
+  FileTree: ({ onSelectPath }: { onSelectPath: (path: string) => void }) => (
+    <div data-component="file-tree">
+      {["README.md", "data.csv", "book.xlsx", "x.svg", "src/main.ts", "notes.txt"].map((p) => (
+        <button
+          key={p}
+          type="button"
+          data-testid="mock-tree-row"
+          data-path={p}
+          onClick={() => onSelectPath(p)}
+        >
+          {p}
+        </button>
+      ))}
+    </div>
+  ),
+}));
+
 import { FileRail } from "./FileRail";
+
+afterEach(cleanup);
 
 const SRC = fs.readFileSync(path.join(__dirname, "FileRail.tsx"), "utf8");
 
@@ -240,5 +270,125 @@ describe("FileRail — data flow", () => {
   it("classifies both snapshots through the pure helpers", () => {
     expect(SRC).toContain("classifyDirState(");
     expect(SRC).toContain("classifyFileState(");
+  });
+});
+
+describe("FileRail — Open in Designer for markdown and tabular files", () => {
+  const designerProps = {
+    tab: "file" as const,
+    selectedPath: "README.md",
+    onOpenInDesigner: () => {},
+  };
+
+  it("offers the Designer button for .md, .csv, .tsv and .xlsx", () => {
+    // AC2: these four are open-on-REQUEST surfaces, so the button IS the only way in.
+    for (const selectedPath of ["README.md", "docs/guide.mdx", "data.csv", "data.tsv", "book.xlsx"]) {
+      const html = render({ ...designerProps, selectedPath });
+      expect(html).toContain('data-testid="file-rail-open-in-designer"');
+      expect(html).toContain(`Open ${selectedPath} in Designer`);
+    }
+  });
+
+  it("still offers it for the auto-open kinds and refuses a file it cannot render", () => {
+    const svg = render({ ...designerProps, selectedPath: "art/hero.svg" });
+    expect(svg).toContain('data-testid="file-rail-open-in-designer"');
+    const png = render({ ...designerProps, selectedPath: "art/hero.png" });
+    expect(png).toContain('data-testid="file-rail-open-in-designer"');
+    // A `.txt` is not a Designer asset: no button, rather than a tab that will not open.
+    const txt = render({ ...designerProps, selectedPath: "notes.txt" });
+    expect(txt).not.toContain('data-testid="file-rail-open-in-designer"');
+  });
+
+  it("does NOT offer it on the Tree tab or without a selection", () => {
+    expect(render({ ...designerProps, tab: "tree" })).not.toContain(
+      'data-testid="file-rail-open-in-designer"',
+    );
+    expect(render({ ...designerProps, selectedPath: "" })).not.toContain(
+      'data-testid="file-rail-open-in-designer"',
+    );
+  });
+
+  it("routes a TREE CLICK to the Designer for ANY Designer-capable file when the handler is supplied", () => {
+    // AC1: the callback's presence IS the request. GUI chat is the only host that passes
+    // onOpenInDesigner, so a click on README.md / data.csv / book.xlsx opens the Designer
+    // instead of the File view. The predicate is the permissive isDesignerPath, not the
+    // restrictive isAutoOpenPath — and isAutoOpenPath is no longer imported at all.
+    expect(SRC).toContain("if (onOpenInDesigner && isDesignerPath(path)) {");
+    expect(CODE).not.toContain("isAutoOpenPath(path)");
+    expect(CODE).not.toContain("isAutoOpenPath");
+    // The button uses the same permissive predicate.
+    expect(SRC).toContain("isDesignerPath(selectedPath)");
+  });
+});
+
+describe("FileRail — tree clicks invoke onOpenInDesigner for .md/.csv/.xlsx (AC1, real DOM)", () => {
+  /** The rail in a real DOM, with every handler a spy and FileTree mocked to flat rows. */
+  function mountRail(over: Partial<Parameters<typeof FileRail>[0]> = {}) {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, enabled: false, staleTime: Infinity } },
+    });
+    const onOpenInDesigner = vi.fn();
+    const onTabChange = vi.fn();
+    const onSelectPath = vi.fn();
+    const view = renderDom(
+      <QueryClientProvider client={qc}>
+        <FileRail
+          projectId="p1"
+          open
+          onClose={() => {}}
+          tab="tree"
+          onTabChange={onTabChange}
+          selectedPath=""
+          onSelectPath={onSelectPath}
+          onOpenInDesigner={onOpenInDesigner}
+          {...over}
+        />
+      </QueryClientProvider>,
+    );
+    const row = (p: string) => {
+      const el = screen
+        .getAllByTestId("mock-tree-row")
+        .find((n) => n.getAttribute("data-path") === p);
+      if (!el) throw new Error(`no mocked tree row for ${p}`);
+      return el;
+    };
+    return { view, onOpenInDesigner, onTabChange, onSelectPath, row };
+  }
+
+  it("clicking .md, .csv, .xlsx or .svg invokes onOpenInDesigner when it is provided", () => {
+    // AC1's evidence, verbatim: these clicks route straight to the Designer and never switch
+    // to the File tab. The host still learns about the selection, so its state stays truthful.
+    for (const p of ["README.md", "data.csv", "book.xlsx", "x.svg"]) {
+      const { onOpenInDesigner, onTabChange, onSelectPath, row } = mountRail();
+      fireEvent.click(row(p));
+      expect(onOpenInDesigner, `${p} opens the Designer`).toHaveBeenCalledWith(p);
+      expect(onTabChange, `${p} must not switch to the File tab`).not.toHaveBeenCalled();
+      expect(onSelectPath).toHaveBeenCalledWith(p);
+      cleanup();
+    }
+  });
+
+  it("keeps the File view for a file the Designer cannot render", () => {
+    const { onOpenInDesigner, onTabChange, row } = mountRail();
+    fireEvent.click(row("notes.txt"));
+    expect(onOpenInDesigner).not.toHaveBeenCalled();
+    expect(onTabChange).toHaveBeenCalledWith("file");
+
+    // A code file: unchanged too — .ts is not in DESIGNER_EXTS.
+    fireEvent.click(row("src/main.ts"));
+    expect(onOpenInDesigner).not.toHaveBeenCalled();
+    expect(onTabChange).toHaveBeenCalledWith("file");
+  });
+
+  it("behaves exactly as before on a host that passes no onOpenInDesigner (/files, /executions, TUI)", () => {
+    const { onTabChange, row } = mountRail({ onOpenInDesigner: undefined });
+    // The very files AC1 newly routes now fall through to the File view here.
+    for (const p of ["README.md", "data.csv", "book.xlsx", "x.svg"]) {
+      fireEvent.click(row(p));
+      expect(
+        onTabChange,
+        `${p} keeps the File view without a Designer handler`,
+      ).toHaveBeenCalledWith("file");
+    }
   });
 });

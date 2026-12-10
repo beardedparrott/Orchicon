@@ -33,13 +33,17 @@ package antigravity
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 
+	"time"
+
 	"github.com/beardedparrott/orchicon/internal/adapter"
 	"github.com/beardedparrott/orchicon/internal/antigravity/acp"
 	"github.com/beardedparrott/orchicon/internal/scheduler"
+	"github.com/beardedparrott/orchicon/internal/speed"
 )
 
 // askToolCall remembers what a tool_use asked for, so its later terminal update can name the tool and carry
@@ -73,6 +77,13 @@ type askMapper struct {
 	// ctxUsed/ctxSize are the last context-window gauge agy reported, for the conversation's meter.
 	ctxUsed int64
 	ctxSize int64
+	// clock/clockMu are the SPEED observation for the turn currently streaming, exactly as the worker
+	// mapper's: Begin at the prompt, Token on every generated chunk, Done at the turn's result. What they
+	// produce is deliberately narrow — TTFT yes, decode NO (adapter.TimingSupportFor(KindAntigravity)).
+	clock   speed.Clock
+	clockMu sync.Mutex
+	// now is the clock's notion of "now"; a test seam, nil means time.Now.
+	now func() time.Time
 }
 
 // newAskMapper builds the mapper for one conversation.
@@ -120,6 +131,8 @@ func (m *askMapper) handle(ctx context.Context, s *askSession, u acp.Update) {
 				m.mu.Unlock()
 				s.busEmit(scheduler.SessionEvent{Kind: "delta", Type: "text", Text: t})
 			}
+			// SPEED: an agent message chunk is agy generating — the first one is time-to-first-token.
+			m.noteToken()
 		}
 
 	case acp.AgentThoughtChunk:
@@ -131,6 +144,7 @@ func (m *askMapper) handle(ctx context.Context, s *askSession, u acp.Update) {
 				m.mu.Unlock()
 				s.busEmit(scheduler.SessionEvent{Kind: "delta", Type: "reasoning", IsReasoning: true, Text: t})
 			}
+			m.noteToken() // generated output too
 		}
 
 	case acp.UserMessageChunk:
@@ -216,6 +230,11 @@ func (m *askMapper) handleToolUpdate(ctx context.Context, s *askSession, info ac
 	switch info.Status {
 	case acp.StatusCompleted, acp.StatusFailed:
 		output := toolOutput(info)
+		// MEDIA rides the TERMINAL event ONLY. The in-progress arm below streams partial content, and an
+		// image is not partial — emitting it there as well would persist the same picture several times
+		// (the collector stores each event's Media, it does not dedupe). The bytes ride outside Output so
+		// Output stays the text the model reads.
+		media := toolMedia(info)
 		s.busEmit(scheduler.SessionEvent{
 			Kind:       "tool_result",
 			Type:       "tool_result",
@@ -224,6 +243,7 @@ func (m *askMapper) handleToolUpdate(ctx context.Context, s *askSession, info ac
 			ArgsJSON:   jsonString(input),
 			Output:     output,
 			IsError:    info.Status == acp.StatusFailed,
+			Media:      media,
 		})
 		m.mu.Lock()
 		delete(m.tools, info.ToolCallID)
@@ -326,8 +346,10 @@ func (m *askMapper) RecordTurn(ctx context.Context, s *askSession, res *acp.Prom
 	if strings.TrimSpace(text) != "" {
 		s.busEmit(scheduler.SessionEvent{Kind: "part", Type: "text", Text: text})
 	}
+	// The turn's speed closes HERE, once its stream has settled, and rides out with its tokens.
+	marks := m.finishTiming()
 	if res != nil {
-		m.recordUsage(ctx, s, res, used, size)
+		m.recordUsage(ctx, s, res, used, size, marks)
 	}
 }
 
@@ -340,7 +362,41 @@ func (m *askMapper) RecordTurn(ctx context.Context, s *askSession, res *acp.Prom
 // THE ATTRIBUTION IS THE ASK ONE: ExecutionID, TaskID and WorkerID are all EMPTY because a conversation
 // has none of them, and SessionID carries the conversation id — that is how askorchicon attributes the row
 // (db.FileEditOwnerAskConversation's counterpart on the usage side).
-func (m *askMapper) recordUsage(ctx context.Context, s *askSession, res *acp.PromptResult, used, size int64) {
+// --- speed observation (one clock per turn) ---------------------------------------------
+
+// noteBegin stamps the request start: the instant the turn's prompt was handed to agy.
+func (m *askMapper) noteBegin(t time.Time) {
+	m.clockMu.Lock()
+	defer m.clockMu.Unlock()
+	m.clock.Reset()
+	m.clock.Begin(t)
+}
+
+// noteToken records one generated chunk; the first one is the turn's time-to-first-token.
+func (m *askMapper) noteToken() {
+	m.clockMu.Lock()
+	defer m.clockMu.Unlock()
+	m.clock.Token(m.nowOrNow())
+}
+
+// finishTiming closes the turn and returns its marks with NoDecode set.
+func (m *askMapper) finishTiming() speed.Marks {
+	m.clockMu.Lock()
+	defer m.clockMu.Unlock()
+	marks := m.clock.Done(m.nowOrNow())
+	marks.NoDecode = true
+	return marks
+}
+
+// nowOrNow reads the clock's notion of now, honouring the test seam. Callers hold clockMu.
+func (m *askMapper) nowOrNow() time.Time {
+	if m.now != nil {
+		return m.now()
+	}
+	return time.Now()
+}
+
+func (m *askMapper) recordUsage(ctx context.Context, s *askSession, res *acp.PromptResult, used, size int64, timing speed.Marks) {
 	if m.b.usageRecorder == nil {
 		return
 	}
@@ -376,6 +432,9 @@ func (m *askMapper) recordUsage(ctx context.Context, s *askSession, res *acp.Pro
 		// the tokens. Reporting 0 here is honest; inventing a number would not be.
 		CostUSD:   0,
 		SessionID: m.convID,
+		// SPEED: the turn's observed instants. Only completion time and TTFT survive; NoDecode is set on
+		// the marks, so the decode window lands as NULL rather than a rate built from chunk spans.
+		Timing: timing,
 		// Billing carries the turn's auth regime into the row: subscription turns (oauth-*) are
 		// plan-quota (zero cost, never catalog-priced), key/platform turns are metered. Without it
 		// every Ask turn would fall through to metered and the recorder would fabricate catalog
@@ -409,6 +468,81 @@ func jsonString(m map[string]any) string {
 		return ""
 	}
 	return string(out)
+}
+
+// toolMedia extracts the IMAGES a tool call produced from its ACP content, as neutral ChatAttachments.
+//
+// agy carries a tool's produced picture in one of two shapes, both handled here:
+//
+//  1. Nested: a `content` ToolContent whose Content block is an `image` — {type:"image", data:<raw
+//     base64>, mimeType:"image/png"}. data is RAW base64 (never a data: URL), so MediaFromBase64.
+//  2. Flattened: agy has been seen to put the image block at the TOP level of a ToolContent
+//     (c.Type=="image") rather than nesting it under c.Content; that raw form is recovered from c.Raw.
+//
+// An `image` resource (EmbeddedResource with a Blob) is also decoded, naming itself from its URI. A
+// non-image mime or a non-base64 payload yields nothing. Only the Ask mapper calls this; the worker
+// transcript has no attachment sink, so it never does.
+func toolMedia(info acp.ToolCallInfo) []scheduler.ChatAttachment {
+	var out []scheduler.ChatAttachment
+	n := 0
+	add := func(name, mime, b64 string) {
+		if b64 == "" || !scheduler.IsImageMIME(mime) {
+			return
+		}
+		n++
+		if name == "" {
+			name = "image-" + strconv.Itoa(n) + scheduler.MediaExt(mime)
+		}
+		att, ok := scheduler.MediaFromBase64(name, mime, b64)
+		if ok {
+			out = append(out, att)
+		}
+	}
+	for _, c := range info.Content {
+		// Shape 1: the nested image block.
+		if c.Content != nil && c.Content.Type == "image" {
+			add("", c.Content.MimeType, c.Content.Data)
+		}
+		// An image resource (EmbeddedResource with a Blob), named from its URI.
+		if c.Content != nil && c.Content.Resource != nil && c.Content.Resource.Blob != "" {
+			r := c.Content.Resource
+			add(resourceNameFromURI(r.URI), r.MimeType, r.Blob)
+		}
+		// Shape 2: a flattened top-level image block, recovered from the raw JSON.
+		if c.Type == "image" && len(c.Raw) > 0 {
+			var flat struct {
+				Data     string `json:"data"`
+				MimeType string `json:"mimeType"`
+			}
+			if err := json.Unmarshal(c.Raw, &flat); err == nil {
+				add("", flat.MimeType, flat.Data)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	if len(out) > scheduler.MaxMediaPerEvent {
+		out = out[:scheduler.MaxMediaPerEvent]
+	}
+	return out
+}
+
+// resourceNameFromURI turns a resource URI into a file name ("file:///tmp/sprite.png" → "sprite.png"),
+// stripping any fragment/query. An empty or unusable URI yields "" so the caller names it itself. This
+// mirrors mcpclient.resourceName under a package-local name (antigravity must not import mcpclient).
+func resourceNameFromURI(uri string) string {
+	u := strings.TrimSpace(uri)
+	if u == "" {
+		return ""
+	}
+	if i := strings.LastIndexAny(u, "/\\"); i >= 0 {
+		u = u[i+1:]
+	}
+	if i := strings.IndexAny(u, "?#"); i >= 0 {
+		u = u[:i]
+	}
+	return strings.TrimSpace(u)
 }
 
 // sessionEvent is this package's local alias for the bus event, so a test can name the type without

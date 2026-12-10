@@ -20,6 +20,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/adapter"
 	"github.com/beardedparrott/orchicon/internal/db"
 	"github.com/beardedparrott/orchicon/internal/scheduler"
+	"github.com/beardedparrott/orchicon/internal/speed"
 	"github.com/beardedparrott/orchicon/internal/tenant"
 )
 
@@ -44,6 +45,26 @@ type AskToolProvider interface {
 	AskToolDefs(ctx context.Context) []ToolDef
 	// ExecuteAskTool runs one tool call and returns its result text.
 	ExecuteAskTool(ctx context.Context, name, argsJSON string) (string, error)
+}
+
+// AskToolOutput is one tool call's result in the form the Ask turn wants it: TEXT for the model, plus
+// the IMAGES it produced kept separate.
+//
+// WHY AN OPTIONAL RICH PATH RATHER THAN A CHANGED INTERFACE. AskToolProvider is implemented outside this
+// package (askorchicon.nativeAskTools) and by tests, so widening it would break every implementer for a
+// feature most of them cannot produce. A provider that draws (MCP aseprite/pixellab, the obs screenshot
+// tool) also implements AskToolRichProvider; runAskTool type-asserts it and every other provider keeps
+// returning text through the unchanged method.
+type AskToolOutput struct {
+	Text   string
+	Images []scheduler.ChatAttachment
+}
+
+// AskToolRichProvider is the OPTIONAL richer tool surface: a provider that can return images alongside
+// text implements it in addition to AskToolProvider.
+type AskToolRichProvider interface {
+	// ExecuteAskToolRich runs one tool call and returns its text plus any images it produced.
+	ExecuteAskToolRich(ctx context.Context, name, argsJSON string) (AskToolOutput, error)
 }
 
 // chatBus is the per-turn SessionBus the native bridge feeds from its drain goroutine.
@@ -320,6 +341,13 @@ func messageFingerprint(m Message) uint64 {
 			if c.ToolResult.IsError {
 				io.WriteString(h, "E")
 			}
+			// The image COUNT is part of the fingerprint (not the bytes: the bytes are megabytes and this
+			// runs per message). It is what keeps the "no message may disappear" invariant honest across a
+			// trim that clears ContentToolResult.Images — the trimmed copy still has a tool result, so the
+			// counts have to agree for the invariant to hold.
+			if n := len(c.ToolResult.Images); n > 0 {
+				io.WriteString(h, fmt.Sprintf("I%d", n))
+			}
 		}
 	}
 	return h.Sum64()
@@ -447,7 +475,9 @@ func gunzipAskHistory(raw []byte) ([]byte, error) {
 }
 
 // trimAskHistoryImages returns a copy of the history with every image data URL replaced by
-// askHistoryImageDroppedMarker, plus the number of images replaced.
+// askHistoryImageDroppedMarker, plus the number of images replaced. Tool-result images (ContentToolResult
+// .Images) are cleared and counted too — they are image payloads in the same history and the cap must
+// see them, which is the gap that let a screenshot-heavy turn reach 25.8MB gzipped.
 func trimAskHistoryImages(history []Message) ([]Message, int) {
 	out := make([]Message, len(history))
 	dropped := 0
@@ -460,6 +490,16 @@ func trimAskHistoryImages(history []Message) ([]Message, int) {
 		copy(content, m.Content)
 		for j := range content {
 			if content[j].Image == nil {
+				// A tool result can carry images too (D7): a drawing tool's render rides history the same way
+				// a user's screenshot does, so the storage cap has to cover it. The bytes are dropped here —
+				// their durable copy is in the blob store, keyed by the persisted message, and the
+				// `[image: name]` placeholder left in Content still tells a later turn that one existed.
+				if content[j].ToolResult != nil && len(content[j].ToolResult.Images) > 0 {
+					tr := *content[j].ToolResult
+					dropped += len(tr.Images)
+					tr.Images = nil
+					content[j].ToolResult = &tr
+				}
 				continue
 			}
 			marker := askHistoryImageDroppedMarker
@@ -692,21 +732,31 @@ func askToolDeadline() time.Duration {
 }
 
 // runAskTool executes one native tool call under the deadline, so no tool can outlive the turn that is
-// waiting on it.
-func runAskTool(ctx context.Context, tools AskToolProvider, name, args string) (string, error) {
+// waiting on it, and returns its text plus any images it produced.
+//
+// The rich path is OPT IN per provider: a provider implementing AskToolRichProvider gets its images
+// through, everything else is wrapped into a text-only AskToolOutput. The deadline and the abandonment
+// semantics are identical for both — the images never change WHEN a call is given up on.
+func runAskTool(ctx context.Context, tools AskToolProvider, name, args string) (AskToolOutput, error) {
 	deadline := askToolDeadline()
 	tctx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
 
 	type toolResult struct {
-		out string
+		out AskToolOutput
 		err error
 	}
 	// Buffered: the goroutine must be able to finish and leave even after we stop waiting on it.
 	done := make(chan toolResult, 1)
+	rich, isRich := tools.(AskToolRichProvider)
 	go func() {
+		if isRich {
+			o, err := rich.ExecuteAskToolRich(tctx, name, args)
+			done <- toolResult{out: o, err: err}
+			return
+		}
 		out, err := tools.ExecuteAskTool(tctx, name, args)
-		done <- toolResult{out: out, err: err}
+		done <- toolResult{out: AskToolOutput{Text: out}, err: err}
 	}()
 
 	select {
@@ -715,9 +765,9 @@ func runAskTool(ctx context.Context, tools AskToolProvider, name, args string) (
 	case <-tctx.Done():
 		if ctx.Err() != nil {
 			// The TURN was aborted or its deadline passed — that cause is the honest one to report.
-			return "", ctx.Err()
+			return AskToolOutput{}, ctx.Err()
 		}
-		return "", fmt.Errorf("tool %s did not respond within %s and was abandoned. THIS IS A TOOL FAULT, NOT A MODEL FAULT: the call never returned, so the turn had nothing to continue from. Carry on without it, or use a different approach", name, deadline)
+		return AskToolOutput{}, fmt.Errorf("tool %s did not respond within %s and was abandoned. THIS IS A TOOL FAULT, NOT A MODEL FAULT: the call never returned, so the turn had nothing to continue from. Carry on without it, or use a different approach", name, deadline)
 	}
 }
 
@@ -858,8 +908,17 @@ func (b *NativeBridge) dispatchTurnMessage(ctx context.Context, conversationID, 
 	// The turn context is derived from the request ctx so AbortConversationSession can cancel it
 	// mid-flight (D7) — including the provider HTTP calls on every tool round.
 	turnCtx, cancel := context.WithCancel(ctx)
+	// SPEED: the clock for the CURRENT provider round. One Ask turn is several model calls (one per tool
+	// round), and the usage rows are emitted per round, so the clock is cut over at every round boundary:
+	// a row's timings must describe the request that produced it, not the whole turn.
+	//
+	// No lock is needed — startRound, drainOneRound and the usage sink all run on this drain goroutine.
+	var clk speed.Clock
 	// Start the stream SYNCHRONOUSLY so a pre-stream failure surfaces as a send-accept failure (the
 	// collector fails the turn) rather than a dropped first delta (D4).
+	// The request clock starts BEFORE the call, so connection setup and prefill are inside the
+	// measurement rather than excluded by starting at the first delta.
+	clk.Begin(time.Now())
 	stream, err := b.startTurnWithContextRecovery(turnCtx, prov, &req, sessionID)
 	if err != nil {
 		cancel()
@@ -886,7 +945,10 @@ func (b *NativeBridge) dispatchTurnMessage(ctx context.Context, conversationID, 
 	bus.adopt()
 	b.mu.Unlock()
 
-	go b.drainChatTurn(turnCtx, prov, bus, stream, req, conversationID, sessionID, token, history, b.askUsageSink(prov, tenantID, conversationID, sessionID, modelRef, providerID, model))
+	// The clock HANDS OVER to the drain goroutine: the first stream above was already opened, so its
+	// start belongs to the first round's timings rather than being re-stamped by the drain. The `go`
+	// statement is the happens-before edge, and from here only the drain goroutine touches it.
+	go b.drainChatTurn(turnCtx, prov, bus, stream, req, conversationID, sessionID, token, history, b.askUsageSink(prov, tenantID, conversationID, sessionID, modelRef, providerID, model), &clk)
 
 	// Return nil (accepted) BEFORE the drain goroutine emits, so the
 	// collector observes every event with sent == true (D4).
@@ -895,7 +957,7 @@ func (b *NativeBridge) dispatchTurnMessage(ctx context.Context, conversationID, 
 
 // drainChatTurn reads the provider's TurnStream(s) and maps events onto the SessionBus vocabulary
 // (D3): TextDelta → delta(text) + accumulate into the part buffer.
-func (b *NativeBridge) drainChatTurn(ctx context.Context, prov Provider, bus *chatBus, stream TurnStream, req TurnRequest, conversationID, sessionID string, token uint64, history []Message, usageSink func(context.Context, Usage)) {
+func (b *NativeBridge) drainChatTurn(ctx context.Context, prov Provider, bus *chatBus, stream TurnStream, req TurnRequest, conversationID, sessionID string, token uint64, history []Message, usageSink func(context.Context, Usage), clk *speed.Clock) {
 	defer bus.release()
 	defer func() {
 		// THE TURN IS OVER, so it can no longer drain a note that arrived in the last microseconds.
@@ -955,6 +1017,9 @@ func (b *NativeBridge) drainChatTurn(ctx context.Context, prov Provider, bus *ch
 	// when the turn must end (the failure has already been reported and committed).
 	startRound := func() (TurnStream, bool) {
 		req.Messages = append([]Message(nil), working...)
+		// A NEW provider round: cut the clock over so this round's timings are its own, not the turn's.
+		clk.Reset()
+		clk.Begin(time.Now())
 		next, err := prov.StreamTurn(ctx, req)
 		if err != nil {
 			// COMMIT WHAT THE TURN ALREADY PRODUCED BEFORE LEAVING.
@@ -970,7 +1035,7 @@ func (b *NativeBridge) drainChatTurn(ctx context.Context, prov Provider, bus *ch
 	}
 
 	for round := 0; ; round++ {
-		roundDone, calls, usage, aborted := b.drainOneRound(ctx, bus, stream, &roundReply, &reasoning, &roundReasoning)
+		roundDone, calls, usage, aborted := b.drainOneRound(ctx, bus, stream, &roundReply, &reasoning, &roundReasoning, clk)
 		// Report the round's REAL usage (never estimated).
 		if usageSink != nil {
 			usageSink(ctx, usage)
@@ -1042,7 +1107,10 @@ func (b *NativeBridge) drainChatTurn(ctx context.Context, prov Provider, bus *ch
 
 // drainOneRound consumes one provider stream until its Finish event (or an error/early end),
 // live-emitting deltas onto the bus and accumulating the reply text.
-func (b *NativeBridge) drainOneRound(ctx context.Context, bus *chatBus, stream TurnStream, reply, reasoning, roundReasoning *strings.Builder) (roundDone bool, calls []ToolCall, usage Usage, aborted bool) {
+//
+// `clk` receives the instants observed for this round (its start is already stamped by the caller) so
+// the returned Usage carries the round's speed as well as its tokens.
+func (b *NativeBridge) drainOneRound(ctx context.Context, bus *chatBus, stream TurnStream, reply, reasoning, roundReasoning *strings.Builder, clk *speed.Clock) (roundDone bool, calls []ToolCall, usage Usage, aborted bool) {
 	for {
 		evt, ok, err := stream.Next(ctx)
 		if err != nil {
@@ -1059,18 +1127,34 @@ func (b *NativeBridge) drainOneRound(ctx context.Context, bus *chatBus, stream T
 		case TextDelta:
 			reply.WriteString(e.Text)
 			bus.emit(scheduler.SessionEvent{Kind: "delta", Type: "text", Text: e.Text})
+			clk.Token(b.clockNow()) // generated output: the first one is time-to-first-token
 		case ReasoningDelta:
 			reasoning.WriteString(e.Text)
 			roundReasoning.WriteString(e.Text)
 			bus.emit(scheduler.SessionEvent{Kind: "delta", Type: "reasoning", Text: e.Text, IsReasoning: true})
+			// Reasoning is generated output too, so a model that thinks before speaking is not reported as
+			// having taken its whole prefill to say the first visible word.
+			clk.Token(b.clockNow())
 		case ToolCall:
-			bus.emit(scheduler.SessionEvent{Kind: "tool_part", Type: "tool", Text: e.Name})
+			// The call id travels with the start so a tool_result carrying the SAME id can
+			// pair with it (see askorchicon's closeToolID); an empty id leaves the call
+			// open until some resolution arrives.
+			bus.emit(scheduler.SessionEvent{
+				Kind:       "tool_part",
+				Type:       "tool",
+				Text:       e.Name,
+				ToolCallID: e.ToolCallID,
+			})
 			calls = append(calls, e)
+			clk.Token(b.clockNow()) // a tool call issued is generated output
 		case StreamError:
 			bus.emit(scheduler.SessionEvent{Kind: "error", Type: "error", Text: e.Err.Error()})
 			return false, nil, Usage{}, false
 		case Finish:
-			// The round's REAL provider usage rides the Finish event.
+			// The round's REAL provider usage rides the Finish event — and the round's timing rides with it,
+			// stamped at the instant the stream ended. A round that streamed nothing keeps a zero FirstToken,
+			// which the mapper stores as NULL rather than a fabricated zero.
+			e.Usage.Timing = applyServerTiming(clk.Done(b.clockNow()), e.Usage)
 			return true, calls, e.Usage, false
 		}
 	}
@@ -1108,6 +1192,9 @@ func (b *NativeBridge) askUsageSink(prov Provider, tenantID, conversationID, ses
 			CostUSD:          u.CostUSD,
 			AdapterKind:      adapter.AdapterKind(modelRef),
 			SessionID:        conversationID,
+			// SPEED: the instants the round's streaming loop observed. Through the single mapper (the one
+			// every other producer uses) these become the row's nullable duration/ttft/decode columns.
+			Timing: u.Timing,
 		})
 	}
 }
@@ -1132,7 +1219,7 @@ func (b *NativeBridge) executeToolCalls(ctx context.Context, bus *chatBus, worki
 		if args == "" || !json.Valid([]byte(args)) {
 			args = "{}"
 		}
-		var out string
+		var out AskToolOutput
 		var toolErr error
 		if tools == nil {
 			toolErr = errors.New("orchicon bridge: no Ask tool provider injected — cannot execute tool " + c.Name)
@@ -1147,7 +1234,7 @@ func (b *NativeBridge) executeToolCalls(ctx context.Context, bus *chatBus, worki
 				reason := strings.TrimPrefix(ans, ConsentRefusedPrefix)
 				toolErr = fmt.Errorf("%s — this question was NOT asked and the operator did NOT answer it, so this result is not their words. Correct the call (the reason above says what was wrong) and ask again", reason)
 			default:
-				out = ans
+				out = AskToolOutput{Text: ans}
 			}
 		} else if consentGatedTool(c.Name) {
 			// ASK BEFORE ACTING.
@@ -1159,14 +1246,19 @@ func (b *NativeBridge) executeToolCalls(ctx context.Context, bus *chatBus, worki
 		} else {
 			out, toolErr = runAskTool(ctx, tools, c.Name, args)
 		}
-		content := out
+		content := out.Text
+		// IMAGES SURVIVE ONLY A CLEAN CALL. A tool that failed produced no image worth forwarding: its text
+		// is the error, and re-sending bytes alongside it would have the model look at a picture of the
+		// failure instead of reading it.
+		images := out.Images
 		isErr := false
 		if toolErr != nil {
 			content = toolErr.Error()
+			images = nil
 			isErr = true
 		}
 		*working = append(*working, Message{Role: RoleTool, Content: []Content{{
-			ToolResult: &ContentToolResult{ToolCallID: c.ToolCallID, Content: content, IsError: isErr},
+			ToolResult: &ContentToolResult{ToolCallID: c.ToolCallID, Content: content, IsError: isErr, Images: images},
 		}}})
 		// Diff-pipeline ledger hook (native Ask file-edit gap): a COMPLETED mutating call ledgers its
 		// ground-truth engine payload under the Ask conversation's owner tuple.
@@ -1181,7 +1273,7 @@ func (b *NativeBridge) executeToolCalls(ctx context.Context, bus *chatBus, worki
 				}
 				// Owner id = the conversation id; execDir is "" because the engine payload is exact and needs no
 				// plane-side observer (which also makes the non-git / no-project-dir case work).
-				hook(ctx, conversationID, tenant.FromContext(ctx), "", c.Name, inputMap, out)
+				hook(ctx, conversationID, tenant.FromContext(ctx), "", c.Name, inputMap, out.Text)
 			}
 		}
 		// Emit the RESOLUTION as an adapter-neutral typed event.
@@ -1193,6 +1285,10 @@ func (b *NativeBridge) executeToolCalls(ctx context.Context, bus *chatBus, worki
 			ArgsJSON:   args,
 			Output:     content,
 			IsError:    isErr,
+			// Media rides the event OUTSIDE Output (D15): events are passed in-process through a bounded
+			// channel, so a 10 MiB PNG belongs in a []byte field, not spliced into a string that also gets
+			// logged, mirrored to clients and replayed into model context.
+			Media: images,
 		})
 	}
 }

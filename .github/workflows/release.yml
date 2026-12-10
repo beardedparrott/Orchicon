@@ -68,15 +68,15 @@ jobs:
             exit 0
           fi
           # Tag-push runs: only tags reachable from `main` are releases.
-          # develop carries its own bump tags (v0.1.x) so local rebuilds
-          # report the current version — those must NOT publish a release.
+          # Only release tags exist as v* tags now, but stay defensive: a tag that is
+          # not on main must NOT publish a release.
           TAG="${{ github.ref_name }}"
           if git merge-base --is-ancestor "$TAG" "refs/remotes/origin/main" 2>/dev/null; then
             echo "proceed=true" >> "$GITHUB_OUTPUT"
             echo "Tag ${TAG} is reachable from main — proceeding with release."
           else
             echo "proceed=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Tag ${TAG} is not reachable from main — this is a develop bump tag, not a release. Skipping."
+            echo "::warning::Tag ${TAG} is not reachable from main — this is not a release. Skipping."
           fi
 
   build:

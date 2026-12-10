@@ -13,11 +13,13 @@ import (
 	apiv1connect "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1/apiv1connect"
 	"github.com/beardedparrott/orchicon/internal/adapter"
 	"github.com/beardedparrott/orchicon/internal/aigateway"
+	"github.com/beardedparrott/orchicon/internal/antigravity"
 	"github.com/beardedparrott/orchicon/internal/approval"
 	"github.com/beardedparrott/orchicon/internal/askorchicon"
 	"github.com/beardedparrott/orchicon/internal/auth"
 	"github.com/beardedparrott/orchicon/internal/blobstore"
 	"github.com/beardedparrott/orchicon/internal/category"
+	"github.com/beardedparrott/orchicon/internal/claude"
 	"github.com/beardedparrott/orchicon/internal/config"
 	"github.com/beardedparrott/orchicon/internal/containerengine"
 	"github.com/beardedparrott/orchicon/internal/db"
@@ -147,6 +149,37 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 	projSvc := project.New(deps.Pool, deps.Log, deps.Subscriber)
 	mux.Handle(apiv1connect.NewProjectServiceHandler(projSvc, interceptorOpt))
 
+	// Designer Mode media surfaces (this run). Both are plain http.Handlers mounted on the SAME
+	// authenticated chain as everything else: publicPaths is an explicit allowlist, so these
+	// /api/v1/... routes require a bearer credential automatically. They do NOT go through the RBAC
+	// interceptor (that is Connect-only), so each checks the entitlement itself — the media handler
+	// checks project:read, the blob handler authorizes on the tenant prefix of the ref.
+	// TUI-EXCLUDED BY DESIGN: neither endpoint is wired into the TUI; a terminal cannot render or
+	// edit sprites/SVG/HTML, which is what these two exist for.
+	// Mounted WITHOUT a method qualifier: both handlers refuse non-GET with 405 themselves, and the
+	// desktop shell's route guard (TestProxyCoversEveryPlaneRoute) matches mount patterns against
+	// PATH prefixes — a "GET /api/v1/..." pattern could never match a real request path, so a
+	// method-qualified mount here would be a route the shell can never proxy.
+	mux.Handle("/api/v1/projects/{id}/media", projSvc.MediaHandler())
+	// ABSOLUTE-PATH FILES (Designer): GET/POST /api/v1/files/absolute?path=/abs/path
+	//
+	// A DELIBERATE, SEPARATE DOOR. The project paths above stay hard-contained; this one
+	// exists because an agent drops files in /tmp and an operator edits folders that are not
+	// registered projects, and neither should become a project. It takes ABSOLUTE paths only,
+	// requires project:read (GET) / project:write (POST), refuses protected plane state and
+	// .git in both directions, and logs every write with the real path.
+	// Mounted WITHOUT a method qualifier for the same proxy-guard reason as the routes above:
+	// the handler refuses non-GET/POST itself.
+	mux.Handle("/api/v1/files/absolute", projSvc.AbsoluteFileHandler())
+	mux.Handle("/api/v1/blobs/{ref...}", newBlobHandler(deps.BlobStore, deps.Log))
+	// Conversation artifact markdown (this run): GET /api/v1/ask/conversations/{id}/artifact?path=...
+	// serves the per-conversation .md/.mdx files an Ask turn writes OUTSIDE project_dir (into the
+	// conversation's Ask directory), which the project media endpoint cannot reach. The handler is
+	// mounted next to askSvc below (it lives on askorchicon.Service) and authorized by the
+	// tenant-scoped conversation lookup inside it — Ask has no RBAC resource, so the tenant check IS
+	// the authorization. Same TUI exclusion as media/blobs: a terminal cannot render a document.
+	// Mounted WITHOUT a method qualifier for the same proxy-guard reason as the routes above.
+
 	// CategoryService (first-class categories).
 	catSvc := category.New(deps.Pool, deps.Log)
 	mux.Handle(apiv1connect.NewCategoryServiceHandler(catSvc, interceptorOpt))
@@ -266,6 +299,8 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 	if deps.ContinueSession != nil {
 		execSvc.SetContinueSession(deps.ContinueSession)
 	}
+	// Local-mode follow-ups carry the secrets the operator attached to the work item.
+	execSvc.SetSecretResolver(secrets.New(deps.Pool, deps.SecretsKEK))
 	if deps.AbortExecution != nil {
 		execSvc.SetAbortExecution(deps.AbortExecution)
 	}
@@ -276,6 +311,10 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 	// store; the feed is injected here (the workflow service is built earlier) rather than widening
 	// the workflow package's dependency graph.
 	workflowSvc.SetPendingApprovals(execSvc.PendingApprovalRequests)
+	// Ops lane speed needs the per-adapter "may prefill be computed from this row?" answer, and the
+	// resolver lives in internal/adapter — which imports internal/workflow, so it is injected here
+	// rather than imported there. Same reason the approvals feed above is injected.
+	workflowSvc.SetSpeedPerRequest(adapter.PerRequestTiming)
 
 	mux.Handle(apiv1connect.NewExecutionServiceHandler(execSvc, interceptorOpt))
 	// FileEditService (docs/07 §3.8 diff pipeline): the standalone fetch +
@@ -360,6 +399,15 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 	askSvc := askorchicon.New(deps.Pool, deps.Log, deps.BlobStore, deps.ModelDiscoverer, deps.SecretsKEK)
 	askSvc.SetAdapterKinds(deps.AdapterKinds)
 	askSvc.SetChatKinds(deps.AdapterChatKinds)
+	// The artifact endpoint searches the per-conversation Ask directories of BOTH no-project
+	// adapters (claude + antigravity are siblings by design, see DefaultAntigravityAskRoot), so an
+	// artifact .md is found whichever adapter wrote the turn.
+	askSvc.SetArtifactRoots(func() []string {
+		return []string{claude.DefaultAskRoot(), antigravity.DefaultAntigravityAskRoot()}
+	})
+	// Ask artifact markdown (this run): see the mount note above. askSvc exists here, so the
+	// handler and the roots it serves are wired together.
+	mux.Handle("/api/v1/ask/conversations/{id}/artifact", askSvc.ArtifactHandler())
 	askSvc.SetDispatcher(deps.Dispatcher)
 	// The Ask update_settings tool write path shares the same CLI-aware model ref registry as the
 	// settings validator/picker.
@@ -447,7 +495,6 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 	// There is no tenant-only fallback and no anonymous path into tenant-scoped data, and it is the
 	// ONLY handler chain this package returns — there is no outer mux (see the historical note above).
 	h := middleware.ResolveAuth(mux, deps.AuthHandler.Issuer(), deps.AuthHandler.Resolver(), deps.Log)
-	_ = blobstore.ErrNotFound
 	return h
 }
 

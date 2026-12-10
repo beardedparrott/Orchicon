@@ -11,7 +11,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-import { AbortConversationTurnRequest, AbortConversationTurnResponse, ChatStreamRequest, ChatStreamResponse, CompactConversationRequest, CompactConversationResponse, CreateConversationRequest, CreateConversationResponse, DeleteConversationMessageRequest, DeleteConversationMessageResponse, DeleteConversationRequest, DeleteConversationResponse, GetAgentConfigRequest, GetAgentConfigResponse, GetConversationRequest, GetConversationResponse, GetModelCapabilitiesRequest, GetModelCapabilitiesResponse, InterjectConversationTurnRequest, ListConversationsRequest, ListConversationsResponse, ListMessagesRequest, ListMessagesResponse, ListPendingAsksRequest, ListPendingAsksResponse, ListPermissionGrantsRequest, ListPermissionGrantsResponse, ReplyPermissionAskRequest, ReplyPermissionAskResponse, RevokePermissionGrantRequest, RevokePermissionGrantResponse, SetConversationFullsendRequest, SetConversationFullsendResponse, SetConversationModelRequest, SetConversationModelResponse, SetConversationModeRequest, SetConversationModeResponse, SetConversationProjectRequest, SetConversationProjectResponse, SetConversationSkillFilesRequest, SetConversationSkillFilesResponse, UpdateAgentConfigRequest, UpdateAgentConfigResponse, UpdateConversationTitleRequest, UpdateConversationTitleResponse, UploadAttachmentRequest, UploadAttachmentResponse, WatchTurnStreamRequest } from "./ask_orchicon_service_pb.js";
+import { AbortConversationTurnRequest, AbortConversationTurnResponse, ChatStreamRequest, ChatStreamResponse, CompactConversationRequest, CompactConversationResponse, CreateConversationRequest, CreateConversationResponse, DeleteConversationMessageRequest, DeleteConversationMessageResponse, DeleteConversationRequest, DeleteConversationResponse, GetAgentConfigRequest, GetAgentConfigResponse, GetConversationRequest, GetConversationResponse, GetModelCapabilitiesRequest, GetModelCapabilitiesResponse, InterjectConversationTurnRequest, ListConversationsRequest, ListConversationsResponse, ListMessagesRequest, ListMessagesResponse, ListPendingAsksRequest, ListPendingAsksResponse, ListPermissionGrantsRequest, ListPermissionGrantsResponse, ReplyPermissionAskRequest, ReplyPermissionAskResponse, RevokePermissionGrantRequest, RevokePermissionGrantResponse, SetConversationDisabledMCPServersRequest, SetConversationDisabledMCPServersResponse, SetConversationEnabledMCPServersRequest, SetConversationEnabledMCPServersResponse, SetConversationFullsendRequest, SetConversationFullsendResponse, SetConversationModelRequest, SetConversationModelResponse, SetConversationModeRequest, SetConversationModeResponse, SetConversationProjectRequest, SetConversationProjectResponse, SetConversationSkillFilesRequest, SetConversationSkillFilesResponse, UpdateAgentConfigRequest, UpdateAgentConfigResponse, UpdateConversationTitleRequest, UpdateConversationTitleResponse, UploadAttachmentRequest, UploadAttachmentResponse, WatchTurnStreamRequest } from "./ask_orchicon_service_pb.js";
 import { MethodKind } from "@bufbuild/protobuf";
 
 /**
@@ -173,6 +173,39 @@ export const AskOrchiconService = {
       name: "SetConversationSkillFiles",
       I: SetConversationSkillFilesRequest,
       O: SetConversationSkillFilesResponse,
+      kind: MethodKind.Unary,
+    },
+    /**
+     * SetConversationDisabledMCPServers REPLACES the conversation's per-conversation MCP denylist (an empty
+     * list clears it). This is the RPC behind the Scope popover's on/off toggle: it switches a server off
+     * for THIS conversation only, leaving the server's own `enabled` flag untouched, so every other
+     * conversation in the project still resolves it.
+     *
+     * Every id must be an MCP server VISIBLE TO THE CONVERSATION's scope (its project's rows plus its own);
+     * an id outside that set is rejected rather than stored, so the denylist can never name a server the
+     * conversation could not reach anyway.
+     *
+     * It takes effect on the NEXT turn of a conversation that is already running: the conversation's MCP set
+     * is re-resolved per turn, so no restart and no push are needed.
+     *
+     * @generated from rpc orchicon.api.v1.AskOrchiconService.SetConversationDisabledMCPServers
+     */
+    setConversationDisabledMCPServers: {
+      name: "SetConversationDisabledMCPServers",
+      I: SetConversationDisabledMCPServersRequest,
+      O: SetConversationDisabledMCPServersResponse,
+      kind: MethodKind.Unary,
+    },
+    /**
+     * SetConversationEnabledMCPServers REPLACES the conversation's per-conversation MCP allowlist (ids of
+     * project-disabled servers enabled for THIS conversation only).
+     *
+     * @generated from rpc orchicon.api.v1.AskOrchiconService.SetConversationEnabledMCPServers
+     */
+    setConversationEnabledMCPServers: {
+      name: "SetConversationEnabledMCPServers",
+      I: SetConversationEnabledMCPServersRequest,
+      O: SetConversationEnabledMCPServersResponse,
       kind: MethodKind.Unary,
     },
     /**

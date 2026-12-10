@@ -38,6 +38,13 @@ type Service struct {
 	// api.go (execution.Service.PendingApprovalRequests) so GetOpsSnapshot can surface them without
 	// an import cycle; nil means "none" (CLI/tests), not an error.
 	pendingApprovals func() []*apiv1.ApprovalRequest
+
+	// speedPerRequest answers "may this adapter's usage row be divided by its own first-request TTFT
+	// to produce a prefill rate?" (adapter.PerRequestTiming). It is INJECTED rather than imported
+	// because internal/adapter imports internal/workflow, so the snapshot cannot reach for the answer
+	// itself. A nil resolver (CLI, unit tests) answers false, which WITHHOLDS the prefill figure and
+	// costs nothing else — decode and completion time do not depend on it.
+	speedPerRequest func(kind string) bool
 }
 
 // Compile-time assertion that Service satisfies the handler interface.
@@ -56,6 +63,12 @@ func (s *Service) SetAbortExecution(fn func(ctx context.Context, execID, reason 
 // SetPendingApprovals injects the Tier-2 tool-approval feed used by GetOpsSnapshot's attention rows.
 func (s *Service) SetPendingApprovals(fn func() []*apiv1.ApprovalRequest) {
 	s.pendingApprovals = fn
+}
+
+// SetSpeedPerRequest injects the per-adapter prefill answer the Ops snapshot needs to decide which
+// speed figures a lane's rows may produce (wired in api.go to adapter.PerRequestTiming).
+func (s *Service) SetSpeedPerRequest(fn func(kind string) bool) {
+	s.speedPerRequest = fn
 }
 
 // CreateWorkflow validates input, inserts the workflow header + its first draft version, and

@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -598,4 +599,299 @@ func kit2PadSanity(t *testing.T) {
 	if got := ansi.StringWidth(kit2.Pad("abc", 10)); got != 10 {
 		t.Errorf("kit2.Pad width = %d, want 10", got)
 	}
+}
+
+// ---- Speed rows (child 3, AC5/AC6) ------------------------------------
+
+// speedFixture is one summary with every figure measured, shaped like the shared vector file's "full"
+// case so the expected strings are the formatter's own output and not a literal.
+func speedFixture() *apiv1.SpeedSummary {
+	return &apiv1.SpeedSummary{
+		AdapterKind: "opencode", Provider: "anthropic", Model: "claude-x",
+		Samples: 5, DurationSamples: 5, DecodeSamples: 5, PrefillSamples: 5,
+		AvgDurationMs: &fiveSecondsMs, AvgDecodeTps: &fortyTwoTps, AvgPrefillTps: &eighteenHundredTps,
+	}
+}
+
+var (
+	fiveSecondsMs      = 6100.0
+	fortyTwoTps        = 42.0
+	eighteenHundredTps = 1800.0
+)
+
+// speedSnapshot returns the deck's fake snapshot with speed on the one live lane (active + whole run)
+// and a second lane that has measured NOTHING — the pair is the whole criterion: a figure where there is
+// data, and an em dash where there is none.
+func speedSnapshot(active, run *apiv1.SpeedSummary) *apiv1.OpsSnapshot {
+	snap := fakeSnapshot()
+	l := snap.Lanes[0]
+	l.Active[0].Speed = active
+	l.Speed = run
+	// A second, queued-style lane with no active execution and no usage rows at all.
+	snap.Lanes = append(snap.Lanes, &apiv1.OpsLane{
+		Run: &apiv1.WorkflowRun{
+			Id:        "run-2",
+			Status:    apiv1.WorkflowRunStatus_WORKFLOW_RUN_STATUS_RUNNING,
+			StartedAt: timestamppb.New(fixedNow.Add(-2 * time.Minute)),
+		},
+		WorkflowName: "Hotfix", ProjectId: "proj-2", ProjectName: "Orchicon",
+		Breadcrumb: crumb("wi-1|Orchicon|project,wi-4|Untimed hotfix|work_item"),
+		Steps: []*apiv1.OpsStepBead{{
+			StepId: "h1", Name: "implement", Status: apiv1.StepRunStatus_STEP_RUN_STATUS_RUNNING, QueueIndex: 0,
+		}},
+		CostUsd: 0, TotalTokens: 0,
+	})
+	return snap
+}
+
+// speedRowsOf returns one lane's speed rows in render order, and the text they carry joined.
+//
+// The filter is the row's NUMERIC suffix, not the ⏱ glyph: a figure that wraps onto a second line has
+// no icon on it, so keying off the glyph would silently compare only the first line and call a clipped
+// render a pass.
+func speedRowsOf(t *testing.T, m *Model, runID string) ([]string, string) {
+	t.Helper()
+	var titles []string
+	for _, it := range m.Base.SourceItems(srcOpsDeck) {
+		n, ok := speedRowNum(it.ID, runID)
+		if ok && n >= 3 {
+			titles = append(titles, it.Title)
+		}
+	}
+	if len(titles) == 0 {
+		t.Fatalf("lane %q drew no speed row at all; rows =\n%s", runID, strings.Join(rows(m), "\n"))
+	}
+	return titles, strings.Join(titles, "")
+}
+
+// speedRowNum parses a speed row's ordinal out of `lane:<run>#<n>`. The ordinal exists because the
+// speed group is one item PER WRAPPED LINE (the chain row owns #2).
+func speedRowNum(id, runID string) (int, bool) {
+	prefix := lanePrefix + runID + "#"
+	if !strings.HasPrefix(id, prefix) {
+		return 0, false
+	}
+	n, err := strconv.Atoi(strings.TrimPrefix(id, prefix))
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+// TestOpsDeckLaneSpeedFitsAt40_60_80 is AC5's layout requirement: the figure WRAPS inside the lane's
+// own width at the three widths the criterion names, and never clips. Clipping is invisible in a string
+// that happens to fit, so the check is the same invariant the formatter's own tests use: every produced
+// line fits the width, AND no character the formatter emitted was dropped (a rune-count comparison is
+// immune to where a hard wrap fell, which an exact substring match is not).
+func TestOpsDeckLaneSpeedFitsAt40_60_80(t *testing.T) {
+	snap := speedSnapshot(speedFixture(), speedFixture())
+	// The expected text is the FORMATTER'S OWN OUTPUT for both scopes, rendered at a width so large
+	// that nothing wraps. If FormatSpeed or the row builder ever changes, this test moves with it
+	// instead of asserting a stale literal — and because the comparison is over non-space runes, it
+	// holds no matter where a hard wrap fell, which an exact substring match cannot.
+	want := nonSpace(strings.Join(laneSpeedLines(snap.Lanes[0], 1000), ""))
+
+	for _, w := range []int{40, 60, 80, 160} {
+		m, _ := opsModel(t, snap, w)
+		titles, joined := speedRowsOf(t, m, "run-1")
+
+		for _, ln := range titles {
+			if got := ansi.StringWidth(ln); got > w {
+				t.Errorf("w=%d: speed row is %d columns, wider than the screen (%q)", w, got, ln)
+			}
+			if strings.Contains(ln, "…") {
+				t.Errorf("w=%d: speed row %q was ELIDED — a figure may wrap, never truncate", w, ln)
+			}
+			if strings.Contains(ln, "0 tok/s") {
+				t.Errorf("w=%d: speed row %q prints `0 tok/s`, which must never happen", w, ln)
+			}
+		}
+		if got := nonSpace(joined); got != want {
+			t.Errorf("w=%d: rendered %q, want every character of %q (no clip, no invention)", w, got, want)
+		}
+
+		// Both SCOPES are named. "now" is this execution, "run" is the whole run — the same two scopes
+		// the GUI lane row names, which is what stops a figure from reading as the wrong one.
+		if len(titles) > 0 && !strings.Contains(titles[0], "now ") {
+			t.Errorf("w=%d: speed rows must name the this-execution scope first, got %q", w, titles[0])
+		}
+		if !strings.Contains(joined, "run ") {
+			t.Errorf("w=%d: speed rows must name the whole-run scope, got %q", w, joined)
+		}
+	}
+}
+
+// TestOpsDeckLaneSpeedWideTerminalKeepsSegmentsIntact is the non-degenerate half: given room for a
+// whole figure, each scope renders on its own row with its segments unbroken, rather than being
+// hard-wrapped rune by rune.
+func TestOpsDeckLaneSpeedWideTerminalKeepsSegmentsIntact(t *testing.T) {
+	// A single wide-enough screen width that the list pane leaves ~70 columns for the lane content.
+	m, _ := opsModel(t, speedSnapshot(speedFixture(), nil), 200)
+	titles, _ := speedRowsOf(t, m, "run-1")
+	if len(titles) != 1 {
+		t.Fatalf("a lane that fits on one row drew %d speed rows: %q", len(titles), titles)
+	}
+	// The whole RUN has no speed here, so the run scope is the unset figure and the now scope is measured.
+	for _, seg := range FormatSpeedSegments(speedFixture()) {
+		if !strings.Contains(titles[0], seg) {
+			t.Errorf("speed row %q lost the segment %q", titles[0], seg)
+		}
+	}
+	if !strings.Contains(titles[0], "speed —") {
+		t.Errorf("a lane with no run-level usage must show the unset figure, got %q", titles[0])
+	}
+}
+
+// TestOpsDeckLaneSpeedUnsetAndPartial covers the two degraded states the criterion names: nothing
+// measured at all, and an adapter that can measure a completion time but not a rate.
+func TestOpsDeckLaneSpeedUnsetAndPartial(t *testing.T) {
+	t.Run("nothing measured", func(t *testing.T) {
+		m, _ := opsModel(t, speedSnapshot(nil, nil), 120)
+		_, joined := speedRowsOf(t, m, "run-1")
+		// BOTH scopes are the em dash, and neither prints a zero.
+		if strings.Contains(joined, "0 tok/s") || strings.Contains(joined, "0ms") {
+			t.Errorf("unmeasured lane printed a zero: %q", joined)
+		}
+		for _, want := range []string{"now " + FormatSpeed(nil), "run " + FormatSpeed(nil)} {
+			if !strings.Contains(joined, want) {
+				t.Errorf("speed rows %q missing %q", joined, want)
+			}
+		}
+	})
+
+	t.Run("partial: completion time only", func(t *testing.T) {
+		// The agy shape: a completion time was measured, no decode or prefill rate could be.
+		partial := &apiv1.SpeedSummary{
+			AdapterKind: "agy", Provider: "google", Model: "gemini-2.5",
+			Samples: 4, DurationSamples: 4, DecodeSamples: 0, PrefillSamples: 0,
+			AvgDurationMs: &fiveSecondsMs,
+		}
+		m, _ := opsModel(t, speedSnapshot(partial, partial), 120)
+		_, joined := speedRowsOf(t, m, "run-1")
+		if strings.Contains(joined, "tok/s") {
+			t.Errorf("an adapter that cannot measure a rate must not print `tok/s`: %q", joined)
+		}
+		for _, seg := range FormatSpeedSegments(partial) {
+			if !strings.Contains(joined, seg) {
+				t.Errorf("partial figure %q missing the segment %q", joined, seg)
+			}
+		}
+	})
+
+	t.Run("no active execution", func(t *testing.T) {
+		// A queued run has no "now" scope to name — showing `now speed —` beside it would read as a
+		// broken label rather than as "no worker is on this run".
+		snap := speedSnapshot(nil, speedFixture())
+		snap.Lanes[0].Active = nil
+		m, _ := opsModel(t, snap, 120)
+		_, joined := speedRowsOf(t, m, "run-1")
+		if strings.Contains(joined, "now ") {
+			t.Errorf("a run with no active execution must not name a this-execution scope: %q", joined)
+		}
+		if !strings.Contains(joined, "run "+FormatSpeed(speedFixture())) {
+			t.Errorf("the whole-run figure is missing: %q", joined)
+		}
+	})
+}
+
+// TestOpsDeckLaneSpeedRowSelectsItsLane pins the row-id contract the extra rows introduce: a speed row
+// carries a #3/#4… suffix, and selecting one must still open THAT LANE (opsRowKey cuts at the first '#').
+func TestOpsDeckLaneSpeedRowSelectsItsLane(t *testing.T) {
+	m, _ := opsModel(t, speedSnapshot(speedFixture(), speedFixture()), 120)
+	var speedRowID string
+	for _, it := range m.Base.SourceItems(srcOpsDeck) {
+		if n, ok := speedRowNum(it.ID, "run-1"); ok && n >= 3 {
+			speedRowID = it.ID
+			break
+		}
+	}
+	if speedRowID == "" {
+		t.Fatalf("no speed row for run-1; rows =\n%s", strings.Join(rows(m), "\n"))
+	}
+	if got := opsRowKey(speedRowID); got != lanePrefix+"run-1" {
+		t.Errorf("opsRowKey(%q) = %q, want the lane key %q", speedRowID, got, lanePrefix+"run-1")
+	}
+	if l, ok := m.opsLane(speedRowID); !ok || l.GetRun().GetId() != "run-1" {
+		t.Errorf("selecting the speed row %q did not resolve to run-1", speedRowID)
+	}
+}
+
+// TestOpsDeckLaneDetailSpeed asserts the DETAIL pane carries speed in both scopes through the shared
+// formatter, with the three-cell breakdown rendering em dashes where a figure was not measured.
+func TestOpsDeckLaneDetailSpeed(t *testing.T) {
+	full := speedFixture()
+
+	t.Run("measured", func(t *testing.T) {
+		m, _ := opsModel(t, speedSnapshot(full, full), 160)
+		_, fields, body, err := m.opsDetail(lanePrefix + "run-1")
+		if err != nil {
+			t.Fatalf("detail: %v", err)
+		}
+		var flat strings.Builder
+		for _, f := range fields {
+			flat.WriteString(f.Key + "=" + f.Value + "\n")
+		}
+		if !strings.Contains(flat.String(), "speed (whole run)="+FormatSpeed(full)) {
+			t.Errorf("detail fields missing the whole-run figure:\n%s", flat.String())
+		}
+		if !strings.Contains(flat.String(), "decode / prefill / avg (run)="+laneSpeedCells(full)) {
+			t.Errorf("detail fields missing the decode/prefill/avg cells:\n%s", flat.String())
+		}
+		// THIS execution's own figure, in the body beside the worker line.
+		if !strings.Contains(body, "⏱ "+FormatSpeed(full)) {
+			t.Errorf("detail body missing the active execution's figure:\n%s", body)
+		}
+	})
+
+	t.Run("unmeasured: three dashes, never zeros", func(t *testing.T) {
+		m, _ := opsModel(t, speedSnapshot(nil, nil), 160)
+		_, fields, _, err := m.opsDetail(lanePrefix + "run-1")
+		if err != nil {
+			t.Fatalf("detail: %v", err)
+		}
+		var flat strings.Builder
+		for _, f := range fields {
+			flat.WriteString(f.Key + "=" + f.Value + "\n")
+		}
+		// A run that measured nothing: three dashes, and no `0` anywhere in the speed cells.
+		if !strings.Contains(flat.String(), "decode / prefill / avg (run)=— · — · —") {
+			t.Errorf("an unmeasured run should show three em dashes:\n%s", flat.String())
+		}
+		if strings.Contains(flat.String(), "0 tok/s") || strings.Contains(flat.String(), "0ms") {
+			t.Errorf("speed detail printed a zero:\n%s", flat.String())
+		}
+	})
+
+	t.Run("partial: rate not measured for every adapter kind", func(t *testing.T) {
+		// The per-adapter shapes child 1 recorded: claude has decode but no prefill; antigravity can
+		// prefill but not decode. In BOTH cases the missing column is an em dash, never a zero.
+		claude := &apiv1.SpeedSummary{AdapterKind: "claude", Samples: 7, DurationSamples: 7,
+			DecodeSamples: 7, AvgDurationMs: f64p(9200), AvgDecodeTps: f64p(87.4)}
+		antigravity := &apiv1.SpeedSummary{AdapterKind: "antigravity", Samples: 3, DurationSamples: 3,
+			PrefillSamples: 3, AvgDurationMs: f64p(6100), AvgPrefillTps: f64p(1800)}
+
+		for name, s := range map[string]*apiv1.SpeedSummary{"claude": claude, "antigravity": antigravity} {
+			m, _ := opsModel(t, speedSnapshot(s, s), 160)
+			_, fields, _, err := m.opsDetail(lanePrefix + "run-1")
+			if err != nil {
+				t.Fatalf("detail: %v", err)
+			}
+			var flat strings.Builder
+			for _, f := range fields {
+				flat.WriteString(f.Key + "=" + f.Value + "\n")
+			}
+			got := flat.String()
+			want := "decode / prefill / avg (run)=" + laneSpeedCells(s) + "\n"
+			if !strings.Contains(got, want) {
+				t.Errorf("%s: detail missing %q:\n%s", name, want, got)
+			}
+			if strings.Contains(got, "0 tok/s") || strings.Contains(got, "0ms") {
+				t.Errorf("%s: partial breakdown printed a zero:\n%s", name, got)
+			}
+		}
+		// The two adapters must DASH DIFFERENT COLUMNS — that is what "per adapter kind" means here.
+		if laneSpeedCells(claude) == laneSpeedCells(antigravity) {
+			t.Fatal("claude and antigravity rendered the same breakdown; the dash is not per-adapter")
+		}
+	})
 }

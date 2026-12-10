@@ -25,6 +25,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/opencode"
 	"github.com/beardedparrott/orchicon/internal/orchicon"
 	"github.com/beardedparrott/orchicon/internal/scheduler"
+	"github.com/beardedparrott/orchicon/internal/speed"
 )
 
 // defaultHandshakeTimeout bounds how long a chat turn's attempt waits for the serve to ACCEPT the
@@ -260,6 +261,10 @@ type turnEntry struct {
 	injections int64
 	// injectedAt is when the most recent injection was ACCEPTED.
 	injectedAt time.Time
+	// queuedInjectionsOwed counts injections accepted into a turn whose adapter runs each queued
+	// prompt as its OWN turn (scheduler.SessionQueuesTurns): each one owes a further `idle` before
+	// the conversation is final. The collector absorbs one idle per owed injection.
+	queuedInjectionsOwed int
 }
 
 // turnRegistry tracks in-flight Ask Orchicon turns (keyed by conversation id) with their collector
@@ -329,13 +334,18 @@ func (r *turnRegistry) setTurnContext(convID string, token uint64, reuseSystem, 
 	}
 }
 
-// noteInjection records that a user message was ACCEPTED into the turn's live session.
-func (r *turnRegistry) noteInjection(convID string, token uint64) {
+// noteInjection records that a user message was ACCEPTED into the turn's live session. When
+// queuedAsTurn is true the adapter's queued prompt runs as its OWN turn after the current one
+// (scheduler.SessionQueuesTurns), so the queued turn owes exactly one further `idle`.
+func (r *turnRegistry) noteInjection(convID string, token uint64, queuedAsTurn bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if entry, ok := r.turns[convID]; ok && entry.token == token {
 		entry.injections++
 		entry.injectedAt = time.Now()
+		if queuedAsTurn {
+			entry.queuedInjectionsOwed++
+		}
 		r.turns[convID] = entry
 	}
 }
@@ -348,6 +358,32 @@ func (r *turnRegistry) injectionAcceptedAt(convID string, token uint64) time.Tim
 		return entry.injectedAt
 	}
 	return time.Time{}
+}
+
+// absorbQueuedInjection consumes ONE owed idle for an adapter whose queued prompts run as their own
+// turns (scheduler.SessionQueuesTurns) and reports whether this `idle` WAS owed — i.e. whether the
+// collector must KEEP collecting because a queued turn has not run yet.
+//
+// WHY IT REPORTS THE CONSUMED IDLE AND NOT WHAT REMAINS. The owed count is taken at noteInjection,
+// when the injection is ACCEPTED. The `idle` that arrives while it is still outstanding is the FIRST
+// turn's own completion: the queued prompt is answered AFTER it, with a result of its own. So the
+// accounting is "an idle that lands while an injection is outstanding is absorbed", and a second
+// idle — the queued turn's — finds nothing owed and finalizes the turn. Counting what REMAINS after
+// the decrement instead would drop the very idle that was owed, finalizing the turn at the first
+// one, which is the bug this exists to fix.
+func (r *turnRegistry) absorbQueuedInjection(convID string, token uint64) (absorbed bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entry, ok := r.turns[convID]
+	if !ok || entry.token != token {
+		return false
+	}
+	if entry.queuedInjectionsOwed <= 0 {
+		return false
+	}
+	entry.queuedInjectionsOwed--
+	r.turns[convID] = entry
+	return true
 }
 
 // injectionIdleGrace is how long after an accepted injection an idle is treated as STALE rather
@@ -471,7 +507,9 @@ func (s *Service) ChatStream(ctx context.Context, req *connect.Request[apiv1.Cha
 		return err
 	}
 
-	assistantID, streamEventCh, st, err := s.startConversationTurn(ctx, tenantID, req.Msg.ConversationId, msg, req.Msg.Attachments)
+	assistantID, streamEventCh, st, err := s.startConversationTurnOpts(ctx, tenantID, req.Msg.ConversationId, msg, req.Msg.Attachments, turnDispatchOpts{
+		activeDesignerPath: req.Msg.ActiveDesignerPath,
+	})
 	if err != nil {
 		return err
 	}
@@ -508,7 +546,9 @@ func (s *Service) InterjectConversationTurn(ctx context.Context, req *connect.Re
 	}
 
 	// Wedged (recycle) or idle (start a turn).
-	assistantID, streamEventCh, st, err := s.startConversationTurnOpts(ctx, tenantID, req.Msg.ConversationId, msg, req.Msg.Attachments, turnDispatchOpts{supersede: running})
+	opts := turnDispatchOpts{supersede: running}
+	opts.activeDesignerPath = req.Msg.ActiveDesignerPath
+	assistantID, streamEventCh, st, err := s.startConversationTurnOpts(ctx, tenantID, req.Msg.ConversationId, msg, req.Msg.Attachments, opts)
 	if err != nil {
 		return err
 	}
@@ -603,7 +643,9 @@ func (s *Service) deliverInjection(ctx context.Context, tenantID, convID, msg st
 
 	// 3. Tell the collector to expect work from it. AFTER the send, never before: an injection that failed put
 	// nothing into the session, and counting it would keep a finishing turn open until the reply window expired.
-	s.turns.noteInjection(convID, entry.token)
+	// queuedAsTurn: an adapter whose queued prompts run as their own turns (claude CLI) owes exactly
+	// one further idle for this injection; the collector absorbs it (see absorbQueuedInjection).
+	s.turns.noteInjection(convID, entry.token, queuedPromptsRunAsTurns(client))
 	s.log.Info("ask orchicon interjection injected into the running turn",
 		"conversation", convID, "assistant_message", entry.assistantMsgID, "attachments", len(attachments))
 	return nil
@@ -646,6 +688,16 @@ func (s *Service) startQueuedFollowUp(ctx context.Context, tenantID, convID stri
 func queuesPrompts(client scheduler.ChatTurnClient) bool {
 	if q, ok := client.(scheduler.SessionQueuesPrompts); ok {
 		return q.QueuesPrompts()
+	}
+	return false
+}
+
+// queuedPromptsRunAsTurns reports whether the client's queued prompts run as their OWN turns after
+// the current one (scheduler.SessionQueuesTurns): each accepted injection then owes exactly one
+// further idle, which the collector must absorb instead of finalizing at the first turn's idle.
+func queuedPromptsRunAsTurns(client scheduler.ChatTurnClient) bool {
+	if q, ok := client.(scheduler.SessionQueuesTurns); ok {
+		return q.QueuedPromptsRunAsTurns()
 	}
 	return false
 }
@@ -840,6 +892,8 @@ type turnDispatchOpts struct {
 	// skipPersist says this message's USER ROW ALREADY EXISTS, so the dispatch must not insert it
 	// again.
 	skipPersist bool
+	// activeDesignerPath names the file (or attachment) currently open in the Designer pane.
+	activeDesignerPath string
 }
 
 // userSendFlags says how an operator message entered the conversation, for the audit trail.
@@ -1066,6 +1120,9 @@ func (s *Service) startConversationTurnOpts(ctx context.Context, tenantID, convI
 	if ctxFiles := s.projectContextFilesSection(ctx, tenantID, conv); ctxFiles != "" {
 		convProject = convProject + "\n" + ctxFiles
 	}
+	if p := strings.TrimSpace(opts.activeDesignerPath); p != "" {
+		convProject = convProject + "\n\n## Active Designer View\nThe operator currently has `" + p + "` open in the Designer pane."
+	}
 	// AND THIS CONVERSATION'S SKILLS — the SELECTABLE skill artifacts, rendered by the ONE shared
 	// platform renderer (contextfiles.RenderManifest) over the union of the conversation's skill_files.
 	skillsSection := s.skillManifestSection(ctx, tenantID, conv)
@@ -1119,6 +1176,9 @@ func (s *Service) startConversationTurnOpts(ctx context.Context, tenantID, convI
 		// Partial-reply mirror: the collector's onPartial callbacks feed a throttled flusher that upserts
 		// the running turn's collected text/reasoning AND live tool ledger under the ACKED assistant.
 		turnLedger := newToolLedger()
+		// turnMedia lives next to the ledger for the same reason: both are the turn's side-channel records,
+		// both are written by the drain loop, and both are snapshotted onto the assistant row.
+		turnMedia := newTurnMedia()
 		partialMu := &sync.Mutex{}
 		partialDirty := false
 		var partialText string
@@ -1137,7 +1197,7 @@ func (s *Service) startConversationTurnOpts(ctx context.Context, tenantID, convI
 				}
 				partialMu.Unlock()
 				if dirty {
-					s.upsertPartialMessage(partialCtx, tenantID, convID, assistantID, modelRef, text, rsn, turnLedger)
+					s.upsertPartialMessage(partialCtx, tenantID, convID, assistantID, modelRef, text, rsn, turnLedger, turnMedia)
 					continue
 				}
 				select {
@@ -1178,8 +1238,9 @@ func (s *Service) startConversationTurnOpts(ctx context.Context, tenantID, convI
 					NudgeMax:             settings.StallNudgeMax,
 					NudgeReplyWindowSecs: settings.StallNudgeReplyWindowSeconds,
 				},
-				onPartial:              onPartial,
-				ledger:                 turnLedger,
+				onPartial: onPartial,
+				ledger:    turnLedger,
+				media:     turnMedia,
 			})
 			// Drain the partial mirror before finalizing: stop the flusher, wait for any in-flight write, then
 			// write whatever is still dirty so the finalize below is the LAST write to the row.
@@ -1190,7 +1251,7 @@ func (s *Service) startConversationTurnOpts(ctx context.Context, tenantID, convI
 			pText, pReasoning := partialText, append([]string(nil), partialReasoning...)
 			partialMu.Unlock()
 			if dirty {
-				s.upsertPartialMessage(detached, tenantID, convID, assistantID, modelRef, pText, pReasoning, turnLedger)
+				s.upsertPartialMessage(detached, tenantID, convID, assistantID, modelRef, pText, pReasoning, turnLedger, turnMedia)
 			}
 			// The terminal ledger snapshot travels with the finalize: the collector owns the pointer, so read
 			// the final state from it (every finalize path below persists text + reasoning + tools atomically.
@@ -1200,16 +1261,16 @@ func (s *Service) startConversationTurnOpts(ctx context.Context, tenantID, convI
 				switch {
 				case errors.Is(terr, errTurnSuperseded):
 					if content := strings.TrimSpace(reply); content != "" {
-						s.persistConversationReply(detached, tenantID, convID, assistantID, modelRef, content, sid, "", false, reasoning, finalLedger)
+						s.persistConversationReply(detached, tenantID, convID, assistantID, modelRef, content, sid, "", false, reasoning, finalLedger, turnMedia)
 					} else if finalLedger.hasCalls() {
 						// The turn was interrupted between a tool call and its result: nothing arrived as text, but the
 						// partial mirror already wrote the row.
-						s.persistConversationReply(detached, tenantID, convID, assistantID, modelRef, "", sid, "", false, reasoning, finalLedger)
+						s.persistConversationReply(detached, tenantID, convID, assistantID, modelRef, "", sid, "", false, reasoning, finalLedger, turnMedia)
 					}
 				case errors.Is(terr, errUserStop):
 					// KEEP THE PARTIAL TEXT. stopped=true marks this as a deliberate stop rather than a
 					// failure, so the transcript keeps the text instead of being replaced by an error shell.
-					s.persistConversationReply(detached, tenantID, convID, assistantID, modelRef, strings.TrimSpace(reply), sid, "Turn stopped by the user.", true, reasoning, finalLedger)
+					s.persistConversationReply(detached, tenantID, convID, assistantID, modelRef, strings.TrimSpace(reply), sid, "Turn stopped by the user.", true, reasoning, finalLedger, turnMedia)
 				default:
 					errText := terr.Error()
 					// Surface the failure verbatim on the stream (the TUI dock notice) as well as in the persisted
@@ -1223,10 +1284,10 @@ func (s *Service) startConversationTurnOpts(ctx context.Context, tenantID, convI
 						s.persistConversationSessionID(detached, tenantID, convID, "")
 					}
 					// KEEP WHAT THE TURN PRODUCED.
-					s.persistConversationReply(detached, tenantID, convID, assistantID, modelRef, strings.TrimSpace(reply), sid, errText, false, reasoning, finalLedger)
+					s.persistConversationReply(detached, tenantID, convID, assistantID, modelRef, strings.TrimSpace(reply), sid, errText, false, reasoning, finalLedger, turnMedia)
 				}
 			} else {
-				s.persistConversationReply(detached, tenantID, convID, assistantID, modelRef, strings.TrimSpace(reply), sid, "", false, reasoning, finalLedger)
+				s.persistConversationReply(detached, tenantID, convID, assistantID, modelRef, strings.TrimSpace(reply), sid, "", false, reasoning, finalLedger, turnMedia)
 			}
 			// AN INJECTED MESSAGE THIS ADAPTER COULD NOT QUEUE IS ANSWERED HERE.
 			if terr == nil {
@@ -1240,7 +1301,7 @@ func (s *Service) startConversationTurnOpts(ctx context.Context, tenantID, convI
 		releaseTurn()
 		s.hubs.remove(convID)
 		s.persistConversationReply(detached, tenantID, convID, assistantID, modelRef, "", conv.SessionID,
-			"Ask Orchicon is temporarily unavailable — the opencode serve is starting. Please try again in a moment.", false, []string{}, nil)
+			"Ask Orchicon is temporarily unavailable — the opencode serve is starting. Please try again in a moment.", false, []string{}, nil, nil)
 		close(streamEventCh)
 	}
 
@@ -1555,6 +1616,9 @@ type turnCollectOpts struct {
 	// ledger is the turn's live tool ledger: tool starts/resolutions recorded by the drain loop as they
 	// happen.
 	ledger *toolLedger
+	// media is the turn's image accumulator: the drain loop stores a tool's images to the blob store as
+	// they arrive, and the persisted assistant row carries the resulting attachment REFERENCES (D11/D12).
+	media *turnMedia
 	// consent is the per-turn consent handle (the decision path + the pending-ask registry + the client
 	// wake-up channel), shared across the turn's re-attach attempts.
 	consent *consentTurn
@@ -1797,6 +1861,15 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 			c()
 		}
 	}()
+	// SPEED: what this attempt observed about how fast the model answered. One clock per attempt, and
+	// no lock is needed because everything that touches it — the send below, the delta arms and the
+	// step_finish arm in the drain loop — runs on THIS goroutine.
+	//
+	// The zero value measures nothing, so an attempt that never streamed a single delta records no
+	// first-token time: the row gets a completion time and NULL speed columns rather than a fabricated
+	// zero. Begin is stamped at the send (the prompt is what the model is being asked) and cut over at
+	// each step boundary, which is the granularity the usage rows are emitted at.
+	var clk speed.Clock
 	sendCtx, cancelSend := context.WithCancel(subCtx)
 	sendCancels = append(sendCancels, cancelSend)
 	dispatchSend := func() {
@@ -1818,6 +1891,9 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 			sendCh <- c.client.SendTurnMessage(sendCtx, c.convID, sid, system, c.modelRef, c.userMsg)
 		}()
 	}
+	// The request clock starts HERE, at the instant the prompt is handed to the session — not at the
+	// instant the first delta arrives, which would drop queueing and prefill out of the measurement.
+	clk.Begin(s.clockNow())
 	dispatchSend()
 	// handshakeAttempts counts ACCEPT attempts. The first is dispatched above; a timeout re-dispatches
 	// up to the budget, and only then does the operator see the message.
@@ -1919,6 +1995,12 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 	// AND TELL IT WHICH CALLS IT CANNOT JUDGE BY SILENCE.
 	if inProcessToolRunner(c.client) {
 		monitor.setLocallyBoundedTools(hostSuiteToolNames)
+	}
+	// AND WHEN THE ADAPTER'S OWN CHILD TIMES ITS TOOLS, THE WEDGE SIGNAL DOES NOT APPLY: a silent
+	// open tool is the child working (Bash up to 10 minutes), not a transport that never answered.
+	// The no-progress window still bounds it.
+	if ct, ok := c.client.(scheduler.ChildTimesOwnTools); ok && ct.ToolsTimedByChild() {
+		monitor.setChildTimesOwnTools(true)
 	}
 	stallTick := monitor.noProgressWindow
 	if rw := monitor.repetitionWindow; rw < stallTick {
@@ -2057,6 +2139,18 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 			case "idle":
 				// Turn complete — but only once OUR message was accepted (sent).
 				if sent {
+					// THE QUEUED TURN'S OWN IDLE. An adapter whose queued prompts run as their own
+					// turns (claude CLI, scheduler.SessionQueuesTurns) answers an accepted injection
+					// with exactly one further result AFTER the current turn's; THIS idle is the
+					// FIRST turn's completion, so absorb one owed idle and keep collecting until the
+					// queued turn's own idle arrives. This is what stops a mid-turn injection from
+					// being dropped when the first turn's idle lands — the 2s grace below cannot:
+					// a turn that runs longer than the grace after the injection expires it.
+					if s.turns.absorbQueuedInjection(c.convID, c.token) {
+						s.log.Info("ask orchicon idle absorbed — a queued injection still owes a turn",
+							"conversation", c.convID, "seq", s.turns.injectionSeq(c.convID, c.token))
+						continue
+					}
 					// The counter is read from the registry, which is incremented ONLY after the adapter confirmed
 					// acceptance — an injection that failed cannot keep a turn alive.
 					if seq := s.turns.injectionSeq(c.convID, c.token); seq > observedInjections {
@@ -2133,6 +2227,9 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 				}
 				monitor.observe("text", nil)
 				progress()
+				// A generated text delta: the first one fixes time-to-first-token, the rest extend the
+				// decode window.
+				clk.Token(s.clockNow())
 				// Suspect-kind gate: while the folded-think segmenter has a think run open, even a native
 				// `reasoning` delta is suspect (the serve streams text AND reasoning through the same field:"text".
 				if evt.IsReasoning && !segThink.inThink() {
@@ -2183,8 +2280,16 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 				if !sent {
 					continue
 				}
-				monitor.observeToolStart(evt.Text)
+				// THE ID, so the `tool_result` that resolves this call can be PAIRED with it
+				// (monitor.resolveToolResult below). An id-less start still opens the clock — a
+				// resolution that carries no id (or none this call opened) must NOT close
+				// some OTHER open call, which would strand the real one with no clock at all.
+				monitor.observeToolStart(evt.Text, evt.ToolCallID)
 				progress()
+				// A tool call ISSUED is output the model generated (its arguments are output tokens), so it
+				// counts as a token for timing — but the EXECUTION that follows is not decode time, and the
+				// tool_result arm closes the span so a long-running command is not billed to the model.
+				clk.Token(s.clockNow())
 				endedOnTool, lastTool = true, evt.Text
 				// Live tool ledger: the call is recorded the moment it is issued (not at completion) and mirrored
 				// immediately, so a session killed while the tool runs still shows the call.
@@ -2199,11 +2304,25 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 				if !sent {
 					continue
 				}
+				// Whatever happened between the call being issued and this result — a shell command, a build,
+				// a human answering an approval — was NOT the model decoding. Close the streaming span so the
+				// decode window is the sum of the spans, not the whole wall clock.
+				clk.Gap()
 				c.ledger.recordToolResolution(evt.ToolName, evt.ArgsJSON, evt.Output, evt.IsError)
+				// STORE THE TURN'S IMAGES NOW (D11): the partial mirror snapshots them, so a client that lost
+				// the live stream still gets the attachment reference, and the terminal write carries the same
+				// list. WithoutCancel: the turn may be settling while this lands.
+				s.storeTurnMedia(context.WithoutCancel(ctx), c.tenantID, c.convID, c.assistantMsgID, c.media, evt.Media)
 				endedOnTool, lastTool = true, evt.ToolName
-				// This event is the ONLY resolution signal the native adapter sends — there is no
-				// LegacyEventFromBus "tool_use" part on this transport.
-				monitor.closeTool()
+				// RESOLVE THE CALL THAT WAS OPENED, PAIRED BY ID. This event is the ONLY
+				// resolution signal the native adapter sends (there is no LegacyEventFromBus
+				// "tool_use" part on that transport), and claude pairs its own tool_use part
+				// with it. An UNPAIRED result still resolves the open call — an adapter that
+				// announces a start without an id (opencode's tool_part carries no id) would
+				// otherwise leave a resolved call looking open until the no-progress window
+				// tripped. The pairing only guards the reverse case: a result that names a
+				// DIFFERENT call must not close the one that is actually still running.
+				monitor.resolveToolResult(evt.ToolCallID)
 				// A RESOLVED TOOL IS FORWARD MOTION, and the monitor's clocks measure the absence of exactly that.
 				progress()
 			case "part":
@@ -2214,6 +2333,11 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 				}
 				monitor.observe(evt.Type, evt.Part)
 				progress()
+				// A completed file part is the opencode surface for a produced artifact; its images are
+				// stored here for the same reason as a tool_result's.
+				if len(evt.Media) > 0 {
+					s.storeTurnMedia(context.WithoutCancel(ctx), c.tenantID, c.convID, c.assistantMsgID, c.media, evt.Media)
+				}
 				// Diff pipeline (AC 1): completed mutating tool_use parts on an Ask turn ledger file edits from
 				// real file-state snapshots — owner_kind ask_conversation, same ground truth executions record.
 				if evt.Type == "tool_use" {
@@ -2288,9 +2412,20 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 							})
 						}
 					}
+				case "step_start":
+					// A NEW model request began. Usage rows are emitted per step, so the clock is cut over
+					// here: the previous step's timings belong to the previous row, and this step's start is
+					// now rather than the moment the turn's first prompt was sent.
+					clk.Reset()
+					clk.Begin(s.clockNow())
 				case "step_finish":
-					// Step completion carries token usage + cost (docs/04 §6.1).
-					s.recordTurnUsage(ctx, c, evt.Part)
+					// Step completion carries token usage + cost (docs/04 §6.1), plus the speed observed for
+					// the step that just finished. The clock is cut over so the NEXT step's row is measured on
+					// its own spans rather than inheriting this one's start.
+					marks := clk.Done(s.clockNow())
+					s.recordTurnUsage(ctx, c, evt.Part, marks)
+					clk.Reset()
+					clk.Begin(s.clockNow())
 				case "tool_use":
 					// Live tool ledger: a completed tool call resolves the in-flight entry (arguments backfilled,
 					// result appended) and mirrors immediately — a killed session leaves the tool activity visible.
@@ -2307,7 +2442,15 @@ func (s *Service) runOneTurnAttempt(ctx context.Context, window *turnReplyWindow
 
 // recordTurnUsage captures a live usage sample from an Ask step_finish event (docs/04 §6.1: the
 // opencode tokens/cost shape) through the canonical aigateway dual-write worker executions use.
-func (s *Service) recordTurnUsage(ctx context.Context, c turnCollectOpts, part map[string]any) {
+// clockNow reads the service's notion of "now", honouring the test seam.
+func (s *Service) clockNow() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+func (s *Service) recordTurnUsage(ctx context.Context, c turnCollectOpts, part map[string]any, timing speed.Marks) {
 	if s.usageRecorder == nil {
 		return
 	}
@@ -2328,7 +2471,10 @@ func (s *Service) recordTurnUsage(ctx context.Context, c turnCollectOpts, part m
 	if !ok {
 		provider, model = "unknown", "unknown"
 	}
-	_, _ = s.usageRecorder.Record(context.WithoutCancel(ctx), aigateway.UsageInput{
+	// Through THE ONE MAPPER (aigateway.UsageInputFromRecord), like every other usage producer: the
+	// speed columns are reduced from `timing` there, so this path cannot ship NULL timings while its
+	// neighbour's rows carry them.
+	_, _ = s.usageRecorder.Record(context.WithoutCancel(ctx), aigateway.UsageInputFromRecord(scheduler.UsageRecord{
 		TenantID:         c.tenantID,
 		Provider:         provider,
 		Model:            model,
@@ -2340,7 +2486,8 @@ func (s *Service) recordTurnUsage(ctx context.Context, c turnCollectOpts, part m
 		CostUSD:          cost,
 		AdapterKind:      adapter.AdapterKind(c.modelRef),
 		SessionID:        c.convID,
-	})
+		Timing:           timing,
+	}))
 }
 
 // turnCacheToken reads a sub-count from the opencode tokens.cache sub-object (e.g.
@@ -2368,7 +2515,7 @@ func toTurnInt64(v any) int64 {
 
 // persistConversationReply persists the collected assistant message for a turn under the acked
 // message id and bumps the conversation timestamp.
-func (s *Service) persistConversationReply(ctx context.Context, tenantID, convID, assistantMsgID, modelRef, content, sid, errText string, stopped bool, reasoning []string, ledger *toolLedger) {
+func (s *Service) persistConversationReply(ctx context.Context, tenantID, convID, assistantMsgID, modelRef, content, sid, errText string, stopped bool, reasoning []string, ledger *toolLedger, media *turnMedia) {
 	if s.pool == nil {
 		return
 	}
@@ -2415,7 +2562,7 @@ func (s *Service) persistConversationReply(ctx context.Context, tenantID, convID
 		Content:        content,
 		ToolCalls:      ledgerCalls,
 		ToolResults:    ledgerResults,
-		Attachments:    []byte("[]"),
+		Attachments:    media.snapshotJSON(),
 		Metadata:       metaJSON,
 		Reasoning:      reasoning,
 	}
@@ -2434,7 +2581,7 @@ func (s *Service) persistConversationReply(ctx context.Context, tenantID, convID
 
 // upsertPartialMessage writes the running turn's partial reply under the acked assistant message id
 // (best-effort, its own tiny tenant tx so the collector's hot loop never blocks on the DB).
-func (s *Service) upsertPartialMessage(ctx context.Context, tenantID, convID, assistantMsgID, modelRef, content string, reasoning []string, ledger *toolLedger) {
+func (s *Service) upsertPartialMessage(ctx context.Context, tenantID, convID, assistantMsgID, modelRef, content string, reasoning []string, ledger *toolLedger, media *turnMedia) {
 	if s.pool == nil {
 		return
 	}
@@ -2454,7 +2601,7 @@ func (s *Service) upsertPartialMessage(ctx context.Context, tenantID, convID, as
 		Content:        content,
 		ToolCalls:      ledgerCalls,
 		ToolResults:    ledgerResults,
-		Attachments:    []byte("[]"),
+		Attachments:    media.snapshotJSON(),
 		Metadata:       metaJSON,
 		Reasoning:      reasoning,
 	}); err != nil {

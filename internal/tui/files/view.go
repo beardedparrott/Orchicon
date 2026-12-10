@@ -33,7 +33,7 @@ func (m *Model) headerLine() string {
 		style = theme.DetailKey
 	}
 	inner := m.BodyWidth() + 1 // the pad column joins the header so the ✕ sits one cell in from the bar
-	closeGlyph := "✕"
+	closeGlyph := "✕ "
 	left := ansi.Truncate(m.headerLeft(), inner-ansi.StringWidth(closeGlyph)-1, "…")
 	pad := inner - ansi.StringWidth(left) - ansi.StringWidth(closeGlyph)
 	if pad < 0 {

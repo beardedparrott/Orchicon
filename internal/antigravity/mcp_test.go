@@ -149,63 +149,52 @@ func TestBridge_MCPServersRenderedOnSessionNewWithExpandedSecrets(t *testing.T) 
 			"sidecar has no tenant scope and every orchicon_* call fails", orchEnv)
 	}
 
-	// THE RESOLVED SERVERS FOLLOW, WITH THEIR SECRETS EXPANDED.
-	var github, internal map[string]any
+	// THE RESOLVED SERVERS ARE BEHIND THE GATEWAY (not registered one by one: agy's eager-tool cap), WITH
+	// THEIR SECRETS EXPANDED, and only the gateway + the platform's own servers are on the wire.
+	var gw []mcpclient.ServerSpec
 	for _, s := range wire.MCPServers[1:] {
 		switch s.Name {
+		case mcpclient.GatewayServerName:
+			if len(s.Args) != 1 || s.Args[0] != "mcp-gateway" {
+				t.Errorf("gateway args = %v, want [mcp-gateway]", s.Args)
+			}
+			var kv []map[string]string
+			if err := json.Unmarshal(s.Env, &kv); err != nil {
+				t.Fatalf("gateway env is not a {name,value} list: %v (%s)", err, s.Env)
+			}
+			for _, e := range kv {
+				if e["name"] == mcpclient.GatewayEnv {
+					var derr error
+					if gw, derr = mcpclient.DecodeGatewayServers(e["value"]); derr != nil {
+						t.Fatal(derr)
+					}
+				}
+			}
+		case "github", "internal":
+			t.Errorf("server %q was registered directly; it must sit behind the gateway", s.Name)
+		}
+	}
+	var github, internal *mcpclient.ServerSpec
+	for i := range gw {
+		switch gw[i].ID {
 		case "github":
-			github = map[string]any{"command": s.Command, "args": s.Args, "env": s.Env}
+			github = &gw[i]
 		case "internal":
-			internal = map[string]any{"url": s.URL, "type": s.Type, "headers": s.Headers}
+			internal = &gw[i]
 		}
 	}
-	if github == nil {
-		t.Fatalf("the resolved stdio server never reached session/new; servers: %+v", wire.MCPServers)
+	if github == nil || internal == nil {
+		t.Fatalf("the gateway lacks a resolved server (github=%v internal=%v); servers: %+v", github, internal, wire.MCPServers)
 	}
-	if cmd, _ := github["command"].(string); cmd == "" {
-		t.Errorf("github server command = %v, want mcp-proxy binary", github["command"])
+	if github.Env["GITHUB_PERSONAL_ACCESS_TOKEN"] != "ghp_expanded_secret" {
+		t.Errorf("github token = %q, want the EXPANDED secret — an unexpanded ${SECRET} means the server cannot authenticate",
+			github.Env["GITHUB_PERSONAL_ACCESS_TOKEN"])
 	}
-	if args, _ := github["args"].([]string); len(args) < 3 || args[0] != "mcp-proxy" || args[1] != "--" || args[2] != "npx" {
-		t.Errorf("github server args = %v, want [mcp-proxy -- npx ...]", github["args"])
+	if len(github.Command) == 0 || github.Command[0] != "npx" {
+		t.Errorf("github command = %v, want the original (unproxied) argv", github.Command)
 	}
-	var githubEnv []map[string]string
-	raw, _ := github["env"].(json.RawMessage)
-	if err := json.Unmarshal(raw, &githubEnv); err != nil {
-		t.Fatalf("github env is not a {name,value} list: %v (%s)", err, raw)
-	}
-	var token string
-	for _, e := range githubEnv {
-		if e["name"] == "GITHUB_PERSONAL_ACCESS_TOKEN" {
-			token = e["value"]
-		}
-	}
-	if token != "ghp_expanded_secret" {
-		t.Errorf("github env token = %q, want the EXPANDED secret \"ghp_expanded_secret\" — a ${SECRET} "+
-			"reference reaching agy unexpanded means the server cannot authenticate", token)
-	}
-	if strings.Contains(token, "${") {
-		t.Errorf("an unexpanded ${...} reference reached the wire: %q", token)
-	}
-
-	if internal == nil {
-		t.Fatalf("the resolved remote server never reached session/new; servers: %+v", wire.MCPServers)
-	}
-	if internal["type"] != "http" {
-		t.Errorf("remote server type = %v, want \"http\"", internal["type"])
-	}
-	var headers []map[string]string
-	hraw, _ := internal["headers"].(json.RawMessage)
-	if err := json.Unmarshal(hraw, &headers); err != nil {
-		t.Fatalf("remote headers are not a {name,value} list: %v (%s)", err, hraw)
-	}
-	var authz string
-	for _, hv := range headers {
-		if hv["name"] == "Authorization" {
-			authz = hv["value"]
-		}
-	}
-	if authz != "Bearer expanded_api_token" {
-		t.Errorf("remote Authorization header = %q, want the expanded token", authz)
+	if internal.Headers["Authorization"] != "Bearer expanded_api_token" {
+		t.Errorf("remote Authorization header = %q, want the expanded token", internal.Headers["Authorization"])
 	}
 
 	// AND NOTHING WAS WRITTEN TO A CONFIG DIRECTORY. This is the half of AC4 that is about what the bridge
@@ -340,4 +329,41 @@ func TestBridge_MCPSecretResolutionFailureKeepsTheBuiltin(t *testing.T) {
 		t.Errorf("mcpServers = %+v, want the built-in (+ todos sidecar) only — an unexpandable secret must not cost the worker "+
 			"its orchicon_* tools", wire.MCPServers)
 	}
+}
+
+func TestACPServerNameIsSanitizedNamespaceNotUUID(t *testing.T) {
+	sp := mcpclient.ServerSpec{ID: "42ffa861-9f5b-455c-8365-c73a6f2bc638", Name: "pixellab", Command: []string{"/bin/px"}}
+	names := mcpclient.ServerNamespaces([]mcpclient.ServerSpec{sp})
+	s, ok := acpMCPServerFromSpec(sp, names[0], "")
+	if !ok || s.Name != "pixellab" {
+		t.Fatalf("got %+v ok=%v, want Name=pixellab", s, ok)
+	}
+}
+
+// gatewayMembers returns the server ids fronted by the MCP gateway entry (nil for any other server). The
+// third-party set is no longer registered with agy one by one, so tests asking "was this server offered?"
+// look inside the gateway's env.
+func gatewayMembers(name string, env json.RawMessage) []string {
+	if name != mcpclient.GatewayServerName {
+		return nil
+	}
+	var kv []map[string]string
+	if json.Unmarshal(env, &kv) != nil {
+		return nil
+	}
+	for _, e := range kv {
+		if e["name"] != mcpclient.GatewayEnv {
+			continue
+		}
+		specs, err := mcpclient.DecodeGatewayServers(e["value"])
+		if err != nil {
+			return nil
+		}
+		ids := make([]string, 0, len(specs))
+		for _, sp := range specs {
+			ids = append(ids, sp.ID)
+		}
+		return ids
+	}
+	return nil
 }

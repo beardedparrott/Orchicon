@@ -21,7 +21,10 @@ package claude
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
+
+	"github.com/beardedparrott/orchicon/internal/scheduler"
 )
 
 // Result message subtypes (the terminal turn marker).
@@ -43,6 +46,10 @@ type ToolResult struct {
 	ToolUseID string
 	Content   string
 	IsError   bool
+	// Images are the image blocks (source.type=="base64") that rode the tool_result alongside its text.
+	// They are extracted here and carried to the Ask session as SessionEvent.Media; the worker transcript
+	// (parse.go) has no attachment sink, so for worker runs they are parsed and dropped (D8/D14).
+	Images []scheduler.ChatAttachment
 }
 
 // Usage carries the token counts a `result` message reports.
@@ -260,6 +267,7 @@ func ParseLine(line []byte) (StreamEvent, error) {
 				ToolUseID: strField(block, "tool_use_id"),
 				Content:   flattenContent(block["content"]),
 				IsError:   boolField(block, "is_error"),
+				Images:    imageBlocks(block["content"]),
 			})
 		}
 	case "result":
@@ -340,6 +348,55 @@ func flattenContent(v any) string {
 		return out
 	}
 	return ""
+}
+
+// imageBlocks extracts the IMAGE blocks from a tool_result's content (a string or an array of blocks)
+// and returns them as neutral ChatAttachments. Only source.type=="base64" images are accepted — an
+// Anthropic tool_result carries its inline images that way, and a URL-sourced image is not something this
+// pipeline reads. Each image is named image-<n><ext> from its media type.
+//
+// This is the CLAUDE-side analogue of mcpclient's image extraction: a tool_result the model drew into
+// (a screenshot tool, a chart renderer) must reach SessionEvent.Media rather than be flattened to its
+// text alone.
+func imageBlocks(v any) []scheduler.ChatAttachment {
+	arr, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	var out []scheduler.ChatAttachment
+	n := 0
+	for _, item := range arr {
+		b, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if strField(b, "type") != "image" {
+			continue
+		}
+		src, ok := b["source"].(map[string]any)
+		if !ok {
+			continue
+		}
+		if strField(src, "type") != "base64" {
+			continue
+		}
+		mime := strField(src, "media_type")
+		data := strField(src, "data")
+		if data == "" {
+			continue
+		}
+		n++
+		ext := scheduler.MediaExt(mime)
+		att, ok := scheduler.MediaFromBase64(fmt.Sprintf("image-%d%s", n, ext), mime, data)
+		if !ok {
+			continue
+		}
+		out = append(out, att)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func strField(m map[string]any, key string) string {

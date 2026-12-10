@@ -20,17 +20,37 @@
 // harness sees when it renders synchronously (renderToStaticMarkup does not
 // resolve lazy components — it renders the Suspense fallback).
 
-import { Suspense, lazy, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType } from "react";
 
 import { Markdown } from "@/components/markdown";
 import { cn } from "@/lib/utils";
 
+import { FindInFileBar } from "./FindInFileBar";
+import {
+  FIND_ACTIVE_CLASS,
+  FIND_MATCH_CLASS,
+  findTextMatches,
+  splitByMatches,
+} from "./findInFile";
+import type { TextMatch } from "./findInFile";
 import { formatBytes } from "./fileViewState";
 import type { FileState } from "./fileViewState";
+import { useFindInFile } from "./useFindInFile";
 
-/** The component contract a code view must satisfy (HighlightedCode or a test double). */
-export type CodeView = ComponentType<{ code: string; language: string | null }>;
+/**
+ * The component contract a code view must satisfy (HighlightedCode or a test double).
+ *
+ * `matches`/`activeMatch` are OPTIONAL so an existing double keeps type-checking;
+ * a view that supports in-file search marks its matches and scrolls the active one
+ * into view (HighlightedCode does; the plain fallback in this file does too).
+ */
+export type CodeView = ComponentType<{
+  code: string;
+  language: string | null;
+  matches?: TextMatch[];
+  activeMatch?: number;
+}>;
 
 const LazyHighlightedCode = lazy(() => import("./HighlightedCode"));
 
@@ -104,14 +124,45 @@ function StateBanner({
  * PlainCode is the Suspense fallback AND the no-language path: raw text in a
  * <pre>, no highlighter, no byte-rendering risk.
  */
-function PlainCode({ code, language }: { code: string; language: string | null }) {
+function PlainCode({
+  code,
+  language,
+  matches,
+  activeMatch,
+}: {
+  code: string;
+  language: string | null;
+  matches?: TextMatch[];
+  activeMatch?: number;
+}) {
+  // In-file search (AC2): the no-highlighter path renders <mark> nodes through
+  // splitByMatches — plain React children, no HTML injection, no hljs import.
+  const segments = matches && matches.length > 0 ? splitByMatches(code, matches) : null;
   return (
     <pre
       data-highlight="plain"
       data-language={language ?? "none"}
+      data-find-count={matches?.length ?? 0}
       className="file-code m-0 overflow-auto p-3 font-mono text-xs leading-relaxed"
     >
-      <code>{code}</code>
+      <code>
+        {segments
+          ? segments.map((seg, i) =>
+              seg.match === null ? (
+                seg.text
+              ) : (
+                <mark
+                  key={i}
+                  data-find-match={seg.match}
+                  data-find-active={seg.match === activeMatch ? "true" : undefined}
+                  className={seg.match === activeMatch ? FIND_ACTIVE_CLASS : FIND_MATCH_CLASS}
+                >
+                  {seg.text}
+                </mark>
+              ),
+            )
+          : code}
+      </code>
     </pre>
   );
 }
@@ -183,6 +234,36 @@ export function FileContent({ state, codeView, className, view = "auto" }: FileC
 
   const text = state.kind === "text" ? state.text : "";
   const memoText = useMemo(() => text, [text]);
+
+  // --- in-file search (AC2) -------------------------------------------------
+  // One controller for the whole pane. The search callback is memoised on the
+  // file text, so unrelated re-renders do not re-scan the file.
+  const search = useCallback(
+    (q: string, cs: boolean) => findTextMatches(memoText, q, cs),
+    [memoText],
+  );
+  const find = useFindInFile(search);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  // Scroll the active match into view on every Next/Prev (and on the first match
+  // after a query lands). Optional-call: jsdom has no scrollIntoView.
+  useEffect(() => {
+    if (!find.open || find.active < 0) return;
+    scrollRef.current
+      ?.querySelector<HTMLElement>('[data-find-active="true"]')
+      ?.scrollIntoView?.({ block: "center", inline: "nearest" });
+  }, [find.open, find.active, find.matches]);
+
+  // D10: matches only make sense in SOURCE. Opening find while the markdown
+  // preview is active switches the pane to source, so the marks are visible.
+  useEffect(() => {
+    if (!find.open) return;
+    if (state.kind === "text" && state.markdown && view === "auto" && mdView === "preview") {
+      setMdView("source");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [find.open]);
+  const findMatchesForView = find.open ? find.matches : undefined;
 
   if (view === "preview") {
     // BEFORE the state ladder: a pinned preview pane answers every state with
@@ -285,7 +366,16 @@ export function FileContent({ state, codeView, className, view = "auto" }: FileC
   const showSource = view === "source" || !isMarkdown || mdView === "source";
 
   return (
-    <div data-state="text" data-file-view={view} className={cn(BASES, className)}>
+    <div
+      data-state="text"
+      data-file-view={view}
+      className={cn(BASES, className)}
+      // Cmd/Ctrl+F opens the find bar when focus is inside the pane (D4): the
+      // handler is on the pane root so it only fires for a focused descendant.
+      onKeyDown={(e) => {
+        find.onPaneKeyDown(e);
+      }}
+    >
       <div className="flex shrink-0 items-center gap-2 border-b border-border/40 px-3 py-1.5">
         <span className="truncate font-mono text-[11px] font-medium" title={state.name}>
           {state.name}
@@ -294,8 +384,17 @@ export function FileContent({ state, codeView, className, view = "auto" }: FileC
           {formatBytes(state.size)}
           {state.language ? ` · ${state.language}` : ""}
         </span>
-        {showToggle && (
-          <div className="ml-auto flex shrink-0 items-center gap-1" role="group" aria-label="Markdown view">
+        {/* The find bar and the markdown toggle share one right-aligned cluster, so
+            the layout does not shift when the bar opens or when a pane has no bar
+            (markdown preview). */}
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          {/* view === "preview" already returned above. In markdown AUTO mode the
+              bar stays visible even while the preview is showing (D10): opening
+              find — by button or Ctrl+F — flips the pane to source, because a
+              match you cannot see is not a match. */}
+          {(showSource || view === "auto") && <FindInFileBar find={find} />}
+          {showToggle && (
+          <div className="flex shrink-0 items-center gap-1" role="group" aria-label="Markdown view">
             {(["preview", "source"] as const).map((v) => (
               <button
                 key={v}
@@ -314,7 +413,8 @@ export function FileContent({ state, codeView, className, view = "auto" }: FileC
               </button>
             ))}
           </div>
-        )}
+          )}
+        </div>
       </div>
 
       {state.truncated && (
@@ -329,18 +429,42 @@ export function FileContent({ state, codeView, className, view = "auto" }: FileC
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div
+        ref={scrollRef}
+        tabIndex={0}
+        data-testid="file-content-scroll"
+        className="min-h-0 flex-1 overflow-auto outline-none"
+      >
         {!showSource ? (
           <div data-md-render="preview" className="p-4">
             <Markdown>{memoText}</Markdown>
           </div>
         ) : (
           <div data-md-render={isMarkdown ? "source" : undefined}>
-            <Suspense fallback={<PlainCode code={memoText} language={state.language} />}>
+            <Suspense
+              fallback={
+                <PlainCode
+                  code={memoText}
+                  language={state.language}
+                  matches={findMatchesForView}
+                  activeMatch={find.active}
+                />
+              }
+            >
               {CodeView ? (
-                <CodeView code={memoText} language={state.language} />
+                <CodeView
+                  code={memoText}
+                  language={state.language}
+                  matches={findMatchesForView}
+                  activeMatch={find.active}
+                />
               ) : (
-                <LazyHighlightedCode code={memoText} language={state.language} />
+                <LazyHighlightedCode
+                  code={memoText}
+                  language={state.language}
+                  matches={findMatchesForView}
+                  activeMatch={find.active}
+                />
               )}
             </Suspense>
           </div>

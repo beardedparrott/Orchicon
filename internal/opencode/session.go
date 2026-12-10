@@ -701,6 +701,17 @@ func LegacyEventFromBus(evt BusEvent) (map[string]any, bool) {
 				return nil, false
 			}
 			return map[string]any{"type": ptype, "part": part}, true
+		case "file":
+			// A completed FILE part is how opencode carries a produced artifact (an image a tool rendered,
+			// a file the model wrote as an attachment). Without this arm the part classified as NOTHING and
+			// the artifact never reached SessionEvent.Media. Only a COMPLETED part (time.end set) is
+			// emitted, matching the text/reasoning rule above: an in-flight part would otherwise emit the
+			// same file several times.
+			tm, _ := part["time"].(map[string]any)
+			if _, hasEnd := tm["end"]; !hasEnd {
+				return nil, false
+			}
+			return map[string]any{"type": "file", "part": part}, true
 		}
 	// ---- v2 TELEMETRY (opencode 2.x) ---------------------------------------
 	//

@@ -112,6 +112,40 @@ type TaskReconciler struct {
 	// dispatchOverlap is a test-only hook invoked with the current number of reconcileOne calls in
 	// flight whenever the scan fan-out acquires a semaphore slot.
 	dispatchOverlap func(inFlight int)
+
+	// secretResolver decrypts the tenant secrets a work item has attached (work_items.secret_ids) so a
+	// LOCAL-mode execution receives them on its manifest. Nil on a plane whose secrets store is disabled
+	// (no KEK) — dispatch of an item that attaches secrets then fails LOUD rather than starting without
+	// the credential the operator asked for.
+	secretResolver SecretResolver
+}
+
+// SecretResolver decrypts tenant secrets by id into a name -> plaintext map. *secrets.Service
+// satisfies it (DecryptForInjection); it is an interface here so the scheduler does not import the
+// secrets package and tests can fake it.
+type SecretResolver interface {
+	DecryptForInjection(ctx context.Context, tenantID string, ids []string) (map[string]string, error)
+}
+
+// SetSecretResolver injects the attached-secret decrypter (see secretResolver).
+func (r *TaskReconciler) SetSecretResolver(sr SecretResolver) { r.secretResolver = sr }
+
+// resolveAttachedSecrets returns the decrypted secrets the work item attached, or nil when it attached
+// none. An item that attaches secrets which cannot be resolved is an ERROR, never an empty map: a
+// worker that silently starts without its credential fails at run time with no obvious cause (the
+// incident this exists for).
+func (r *TaskReconciler) resolveAttachedSecrets(ctx context.Context, tenantID string, ids []string) (map[string]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if r.secretResolver == nil {
+		return nil, fmt.Errorf("work item attaches %d secret(s) but this plane's secrets store is unavailable (no KEK)", len(ids))
+	}
+	out, err := r.secretResolver.DecryptForInjection(ctx, tenantID, ids)
+	if err != nil {
+		return nil, fmt.Errorf("resolve attached secrets: %w", err)
+	}
+	return out, nil
 }
 
 // NewTaskReconciler creates a TaskReconciler.
@@ -991,9 +1025,29 @@ func (r *TaskReconciler) startExecution(ctx context.Context, exec db.ExecutionRo
 	// JSON, which is derived from the ladder by an allowlist — a key with no column had nothing to
 	// rehydrate it on read, so a saved value was invisible on the next GetSettings.
 	maxToolOutput := tenantSettingsRow.MaxToolOutputBytes
-	keepToolCalls := tenantSettingsRow.ContextEditingKeepToolCalls
+	keepToolCalls := resolveContextEditingKeep(tenantSettingsRow.ContextEditingKeepToolCalls, version.BudgetOverrides)
+	ceTrigger, ceClearAtLeast, ceExclude := resolveContextEditingBatching(
+		tenantSettingsRow.ContextEditingTriggerTokens, tenantSettingsRow.ContextEditingClearAtLeastTokens,
+		tenantSettingsRow.ContextEditingExcludeTools, version.BudgetOverrides)
+
+	// The secrets the operator attached to the work item. A RUNTIME-mode run gets them through its
+	// container env (runtime.Lifecycle), so only a LOCAL-mode run carries them on the manifest. Resolved
+	// HERE, once, and failed LOUD: an item that attaches a credential the plane cannot supply must not
+	// start without it.
+	var attachedSecrets map[string]string
+	if executionMode == db.ExecutionModeLocal {
+		var serr error
+		attachedSecrets, serr = r.resolveAttachedSecrets(context.Background(), exec.TenantID, task.SecretIDList())
+		if serr != nil {
+			r.log.Error("attached secrets could not be resolved — failing dispatch instead of starting without them",
+				"execution", exec.ID, "task", exec.TaskID, "error", serr)
+			r.markFailedToStart(context.Background(), exec, serr.Error())
+			return
+		}
+	}
 
 	manifest := ExecutionManifest{
+		Secrets:                      attachedSecrets,
 		DisabledMCPServers:           task.DisabledMCPServerList(),
 		ExecutionID:                  exec.ID,
 		TaskID:                       exec.TaskID,
@@ -1027,6 +1081,10 @@ func (r *TaskReconciler) startExecution(ctx context.Context, exec db.ExecutionRo
 		StallToolHangSeconds:         stallToolHang,
 		MaxToolOutputBytes:           maxToolOutput,
 		ContextEditingKeepToolCalls:  keepToolCalls,
+
+		ContextEditingTriggerTokens:      ceTrigger,
+		ContextEditingClearAtLeastTokens: ceClearAtLeast,
+		ContextEditingExcludeTools:       ceExclude,
 	}
 	if r.dispatcher == nil {
 		err := fmt.Errorf("no adapter dispatcher configured — the server must register at least one adapter bridge")
@@ -2442,6 +2500,40 @@ func mergeBudgets(tenantDefault, workerOverride []byte) []byte {
 		return workerOverride
 	}
 	return b
+}
+
+// resolveContextEditingKeep picks the typed tenant value that travels in the manifest. A worker that
+// defines its own `context_editing` block REPLACES the tenant's block (see mergeBudgets), so the tenant's
+// typed column must not be layered back over it. It used to be: the session overwrote the parsed
+// keep_tool_calls with the tenant column whenever that was > 0, which made a worker-level value, including 0
+// to switch clearing off for a local-model worker, a silent no-op while the tenant default was set.
+func resolveContextEditingKeep(tenantColumn *int32, workerOverride []byte) *int32 {
+	if workerDefinesContextEditing(workerOverride) {
+		return nil
+	}
+	return tenantColumn
+}
+
+// resolveContextEditingBatching is resolveContextEditingKeep for the batching knobs: the tenant columns
+// travel in the manifest unless the worker defines its own context_editing block, which replaces the tenant's.
+func resolveContextEditingBatching(trigger, clearAtLeast *int64, exclude []byte, workerOverride []byte) (*int64, *int64, []byte) {
+	if workerDefinesContextEditing(workerOverride) {
+		return nil, nil, nil
+	}
+	return trigger, clearAtLeast, exclude
+}
+
+// workerDefinesContextEditing reports whether a worker's budget_overrides carries a context_editing block.
+func workerDefinesContextEditing(workerOverride []byte) bool {
+	if len(workerOverride) == 0 {
+		return false
+	}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(workerOverride, &m) != nil {
+		return false
+	}
+	_, ok := m["context_editing"]
+	return ok
 }
 
 func strPtr(s string) *string { return &s }

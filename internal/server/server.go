@@ -47,6 +47,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/runtimeimage"
 	"github.com/beardedparrott/orchicon/internal/scheduler"
 	"github.com/beardedparrott/orchicon/internal/secretcrypto"
+	"github.com/beardedparrott/orchicon/internal/secrets"
 	"github.com/beardedparrott/orchicon/internal/telemetry"
 	"github.com/beardedparrott/orchicon/internal/tenant"
 	"github.com/beardedparrott/orchicon/internal/version"
@@ -342,6 +343,10 @@ func New(cfg config.Config, log *slog.Logger, logWriter *logging.RotatingWriter)
 	dispatcher.Register("opencode", adapterBridge)
 
 	taskRec := scheduler.NewTaskReconciler(pool, log, dispatcher)
+	// The secrets an operator attaches to a work item reach a LOCAL-mode worker through the manifest.
+	// Always wired: with no KEK, DecryptForInjection errors and the dispatch of an item that attaches a
+	// secret fails LOUD, while an item that attaches none is untouched.
+	taskRec.SetSecretResolver(secrets.New(pool, secretsKEK))
 	// Diff pipeline (AC 4): at every terminal transition the file-edit
 	// ledger reconciles against the run worktree's git state (best-effort).
 	taskRec.SetFileEditReconciler(newFileEditReconciler(pool, log))
@@ -477,33 +482,13 @@ func New(cfg config.Config, log *slog.Logger, logWriter *logging.RotatingWriter)
 		deps.AskService.SetScopeResolver(mcpsettings.NewResolver(pool))
 		deps.AskService.SetSecretKEK(secretsKEK)
 	}
+	// ONE MAPPER FOR EVERY PRODUCER. This closure used to carry its own hand-written copy of the
+	// UsageRecord→UsageInput field list, and it had already drifted from the one the worker adapter's
+	// usageRecorderFn uses. Both now call the same function, so every adapter's rows get the same
+	// attribution AND the same speed timings — a producer cannot quietly ship NULL speed columns while
+	// its neighbour's rows carry them, with nothing in the schema to explain the difference.
 	nativeBridge.SetUsageRecorder(func(ctx context.Context, in scheduler.UsageRecord) error {
-		_, err := usageRecorder.Record(ctx, aigateway.UsageInput{
-			TenantID:         in.TenantID,
-			ProjectID:        in.ProjectID,
-			TaskID:           in.TaskID,
-			ExecutionID:      in.ExecutionID,
-			WorkerID:         in.WorkerID,
-			Provider:         in.Provider,
-			Model:            in.Model,
-			PromptTokens:     in.PromptTokens,
-			CacheReadTokens:  in.CacheReadTokens,
-			CacheWriteTokens: in.CacheWriteTokens,
-			CompletionTokens: in.CompletionTokens,
-			ReasoningTokens:  in.ReasoningTokens,
-			CostUSD:          in.CostUSD,
-			// AdapterKind/SessionID are carried through so ONE callback serves both shapes: a worker execution
-			// self-describes with its adapter kind and an empty SessionID, while an Ask turn carries the
-			// conversation id in SessionID. Dropping SessionID here orphans every non-native Ask usage row
-			// (its session_id persists as "") so GetUsage({SessionId}) never sees those turns.
-			AdapterKind:   in.AdapterKind,
-			SessionID:     in.SessionID,
-			CorrelationID: in.CorrelationID,
-			TraceID:       in.TraceID,
-			WorkflowRunID: in.WorkflowRunID,
-			Billing:       in.Billing,
-			ContextTokens: in.ContextTokens,
-		})
+		_, err := usageRecorder.Record(ctx, usageInputFromRecord(in))
 		return err
 	})
 	// Session-terminal prefix-cache telemetry (D3: the native bridge drains the

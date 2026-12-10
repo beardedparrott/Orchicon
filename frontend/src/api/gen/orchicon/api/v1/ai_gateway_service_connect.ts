@@ -12,7 +12,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-import { GetCostRequest, GetCostResponse, GetUsageRequest, GetUsageResponse, GetWorkflowCostsRequest, GetWorkflowCostsResponse, ListAdapterKindsRequest, ListAdapterKindsResponse, ListOpenCodeMCPsRequest, ListOpenCodeMCPsResponse, ListOpenCodeModelsRequest, ListOpenCodeModelsResponse, ListProvidersRequest, ListProvidersResponse, StreamUsageEventsRequest, StreamUsageEventsResponse } from "./ai_gateway_service_pb.js";
+import { GetCostRequest, GetCostResponse, GetSpeedSummaryRequest, GetSpeedSummaryResponse, GetUsageRequest, GetUsageResponse, GetWorkflowCostsRequest, GetWorkflowCostsResponse, ListAdapterKindsRequest, ListAdapterKindsResponse, ListOpenCodeMCPsRequest, ListOpenCodeMCPsResponse, ListOpenCodeModelsRequest, ListOpenCodeModelsResponse, ListProvidersRequest, ListProvidersResponse, StreamUsageEventsRequest, StreamUsageEventsResponse } from "./ai_gateway_service_pb.js";
 import { MethodKind } from "@bufbuild/protobuf";
 
 /**
@@ -123,6 +123,22 @@ export const AIGatewayService = {
       name: "GetWorkflowCosts",
       I: GetWorkflowCostsRequest,
       O: GetWorkflowCostsResponse,
+      kind: MethodKind.Unary,
+    },
+    /**
+     * GetSpeedSummary averages the stored speed columns
+     * (usage_records.duration_ms/ttft_ms/decode_ms, rates via
+     * internal/speed.Compute) per group, with a sample count per figure.
+     * Unset means "not measured", never 0. The model_ref filter is split
+     * server-side exactly as the usage recorder splits it, so a client
+     * cannot disagree with the row it is summarising.
+     *
+     * @generated from rpc orchicon.api.v1.AIGatewayService.GetSpeedSummary
+     */
+    getSpeedSummary: {
+      name: "GetSpeedSummary",
+      I: GetSpeedSummaryRequest,
+      O: GetSpeedSummaryResponse,
       kind: MethodKind.Unary,
     },
   }
