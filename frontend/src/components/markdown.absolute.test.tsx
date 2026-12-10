@@ -14,13 +14,14 @@ import { MarkdownProjectContext, type MarkdownProjectValue } from "./markdownPro
 
 afterEach(cleanup);
 
+// A PLACEHOLDER HOME, deliberately — see the note in projectLinks.absolute.test.ts.
 const PLAN =
-  "/home/beardedparrott/.gemini/antigravity-cli/brain/4d8b548e-2355-45ff-b03e-eb73a9e25061/plan.md";
+  "/home/ops/.gemini/antigravity-cli/brain/4d8b548e-2355-45ff-b03e-eb73a9e25061/plan.md";
 
 function project(over: Partial<MarkdownProjectValue> = {}): MarkdownProjectValue {
   return {
     projectId: "p1",
-    projectDir: "/home/beardedparrott/projects/Orchicon",
+    projectDir: "/home/ops/game",
     onOpenFile: vi.fn(),
     onOpenInDesigner: vi.fn(),
     onOpenArtifact: vi.fn(),

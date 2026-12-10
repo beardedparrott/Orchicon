@@ -11,8 +11,10 @@ import { describe, expect, it } from "vitest";
 import { resolveAbsoluteLink, resolveArtifactLink, resolveProjectLink } from "./projectLinks";
 
 const DIR = "/home/ops/game";
+// A PLACEHOLDER HOME, deliberately. This test must pass on any machine, and a fixture
+// pinned to one person's directory is a test that can only pass there.
 const AGY_PLAN =
-  "/home/beardedparrott/.gemini/antigravity-cli/brain/4d8b548e-2355-45ff-b03e-eb73a9e25061/plan.md";
+  "/home/ops/.gemini/antigravity-cli/brain/4d8b548e-2355-45ff-b03e-eb73a9e25061/plan.md";
 
 describe("resolveAbsoluteLink — agent output outside every project", () => {
   it("accepts an antigravity plan under ~/.gemini", () => {
