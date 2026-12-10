@@ -54,7 +54,6 @@ A chat can enable MCP servers that its project has disabled. Ask Orchicon gets a
 - **Context editing can clear tool results in one batch** once prompt occupancy reaches a trigger, instead of round by round. The trigger, minimum clear size and excluded tools are tenant settings, and a worker version's own setting overrides them.
 - **Ask turns no longer stop early.** Long Bash and subagent calls on claude are no longer mistaken for a wedge, interjections sent mid-turn are kept, and the composer's Send no longer gets stuck.
 - **Git output is preserved** when a scheduler failure has no fatal line.
-- **`make` keeps frontend dependencies in sync** when `package-lock.json` is newer.
 
 ## v0.7.1
 
