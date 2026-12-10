@@ -18,10 +18,12 @@ import {
   SvgDocError,
   elementBox,
   findElement,
+  getStyleProp,
   parseSvg,
   reorderElement,
   setElementAttrs,
   setElementBounds,
+  setElementStyleProp,
   setElementText,
   type SvgRef,
 } from "@/lib/designer/svgDoc";
@@ -204,7 +206,30 @@ export function SvgInspector({ source, selectedRef, disabled, onEdit, onDelete, 
       const el = findElement(p, selectedRef);
       return {
         tag: el.localName,
-        get: (name: string): string => el.getAttribute(name) ?? "",
+        /**
+         * get — the value ACTUALLY IN EFFECT.
+         *
+         * INLINE STYLE WINS OVER THE PRESENTATION ATTRIBUTE. A shape carrying
+         * `style="opacity:1"` ignores a perfectly valid `opacity="0.3"` attribute, so
+         * reading the attribute alone showed "" for a shape whose opacity plainly existed,
+         * and any edit the operator made looked like it did nothing. Whenever a property is
+         * declared in `style`, that is the value the inspector must show.
+         */
+        get: (name: string): string => getStyleProp(el, name) || (el.getAttribute(name) ?? ""),
+        /**
+         * set — write to whichever surface is AUTHORITATIVE for this property.
+         *
+         * Only when `style` ACTUALLY DECLARES this property does it need writing there: that
+         * is the case where an attribute would be overruled. If `style` exists but does not
+         * mention the property, the attribute is still authoritative and is the smaller
+         * change to the operator's file. (Testing `hasAttribute("style")` instead sent every
+         * shape from a Figma-style export down the style path, including properties it never
+         * mentioned — and left the attribute unwritten where it was the right surface.)
+         */
+        set: (name: string, value: string | null): string =>
+          getStyleProp(el, name) !== ""
+            ? setElementStyleProp(source, selectedRef, name, value)
+            : setElementAttrs(source, selectedRef, { [name]: value }),
         text: el.textContent ?? "",
         box: elementBox(source, selectedRef),
       };
@@ -226,8 +251,14 @@ export function SvgInspector({ source, selectedRef, disabled, onEdit, onDelete, 
     }
   };
 
+  /**
+   * setAttr — write one property, through the surface that is actually authoritative.
+   *
+   * `info.set` decides between the inline style and the presentation attribute. Writing the
+   * attribute alone was the reported bug: the file's own `style="opacity:1"` overruled it.
+   */
   const setAttr = (name: string, value: string): void =>
-    edit(() => setElementAttrs(source, selectedRef, { [name]: value === "" ? null : value }));
+    edit(() => info.set(name, value === "" ? null : value));
 
   const geometry = (name: "x" | "y" | "width" | "height", value: string): void => {
     const box = info.box;
