@@ -2,16 +2,11 @@
 # ============================================================================
 # release-bump-skips-tags/run.sh — a bump must SKIP tags already in use.
 #
-# WHY THIS EXISTS. scripts/release.sh anchors the next version on the newest
-# PUBLISHED release, then refuses to reuse an existing tag. But develop-bump.yml
-# mints a vX.Y.Z tag on EVERY merge to develop, so those two rules collided on
-# every single release: `patch` from published v0.6.10 computed v0.6.11 while
-# v0.6.11..v0.6.17 were already on origin, and the script died telling the
-# operator to "pick another version" — which had to be found by hand.
-#
-# The fix keeps bumping past taken numbers. A bump means "the next RELEASED
-# version", and a bump tag is not a release, so skipping is the correct reading of
-# `patch`. An EXPLICIT vX.Y.Z is still refused when taken: the operator named it.
+# WHY THIS EXISTS. A bump must land on the next free number, never on one already
+# in use. Since develop stopped minting per-merge tags the only way a candidate is
+# taken is an orphan tag from a release whose publish failed; skipping it keeps the
+# next release moving instead of dying on a number the operator has to hunt for.
+# An EXPLICIT vX.Y.Z is still refused when taken: the operator named it.
 #
 # This gate pins that arithmetic without needing a repo, a remote, or network: it
 # extracts the logic's contract as a table of cases.
