@@ -291,7 +291,22 @@ export async function fetchMediaSrcBytes(src: string): Promise<Uint8Array> {
         ...(getAccessToken() ? { Authorization: `Bearer ${getAccessToken()}` } : {}),
       },
     });
-    if (!res.ok) throw new Error(`asset fetch failed: ${res.status}`);
+    if (!res.ok) {
+      // A 404 ON THE ARTIFACT ENDPOINT IS NOT A TRANSPORT FAILURE, and saying "asset fetch
+      // failed: 404" hides that. That endpoint only serves files under the conversation's
+      // Ask directory; a link to a path the turn did not write there — an absolute path, a
+      // file in another folder — cannot be found however many times it is retried. The
+      // operator needs to know the DIFFERENCE between "the plane is down" and "that file is
+      // not where this route can look".
+      if (res.status === 404 && src.includes("/artifact?")) {
+        throw new Error(
+          "This markdown file is not in the conversation's artifact directory, so the " +
+            "artifact route cannot serve it. If it lives somewhere else on disk, open it " +
+            "with the Designer's path field instead.",
+        );
+      }
+      throw new Error(`asset fetch failed: ${res.status}`);
+    }
     return new Uint8Array(await res.arrayBuffer());
   }
   // A `blob:` URL is same-origin and needs no headers; a remote URL is fetched

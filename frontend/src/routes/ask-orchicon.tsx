@@ -2898,6 +2898,32 @@ function AskOrchiconPage() {
    * without one. Null when the record is missing or carries no directory — which degrades to
    * "file:// links are inert text" rather than a wrong guess.
    */
+  /**
+   * ownerProjectOfAbsolutePath — the registered project containing this absolute path.
+   *
+   * Longest-prefix wins, and the comparison is on SEGMENT boundaries so
+   * `/gamehouse/x.png` is not treated as inside `/game`. Returns the project-relative path
+   * the project routes need, because they never take an absolute one.
+   */
+  const ownerProjectOfAbsolutePath = useCallback(
+    (path: string, list: readonly { id: string; projectDir?: string }[] | undefined) => {
+      let best: { id: string; rel: string } | null = null;
+      let bestLen = -1;
+      for (const p of list ?? []) {
+        const dir = (p.projectDir ?? "").trim().replace(/\/+$/, "");
+        if (dir === "") continue;
+        if (path === dir || path.startsWith(`${dir}/`)) {
+          if (dir.length > bestLen) {
+            bestLen = dir.length;
+            best = { id: p.id, rel: path.slice(dir.length).replace(/^\/+/, "") };
+          }
+        }
+      }
+      return best;
+    },
+    [],
+  );
+
   const projectDirFor = useCallback(
     (projectId: string, list: readonly { id: string; projectDir?: string }[] | undefined) =>
       list?.find((p) => p.id === projectId)?.projectDir ?? "",
@@ -3837,10 +3863,19 @@ function AskOrchiconPage() {
             onSendNote={sendDesignerNote}
             onNotice={(message, kind) => useToastStore.getState().push({ kind, message })}
             onOpenAbsolutePath={(path) => {
-              // An absolute asset: NO project is assumed, named, or created. The server
-              // endpoint takes absolute paths only, refuses protected plane state, and
-              // audits the write — so /tmp output is editable without becoming a project.
-              setManualAsset({ source: "absolute", path });
+              // A PATH INSIDE A REGISTERED PROJECT BECOMES A PROJECT ASSET.
+              //
+              // The project routes are the better ones when the file is in a project: they
+              // are contained by construction and they resolve to the project's OWN text
+              // reader, so a .md opens as a document rather than being handed to the
+              // raster decoder. Only a path outside every project takes the absolute door
+              // — which is what that door is for.
+              const owner = ownerProjectOfAbsolutePath(path, projects);
+              if (owner) {
+                setManualAsset({ source: "project", projectId: owner.id, path: owner.rel });
+              } else {
+                setManualAsset({ source: "absolute", path });
+              }
               workspaceDispatch(showPaneAction("designer", narrow));
             }}
           />,

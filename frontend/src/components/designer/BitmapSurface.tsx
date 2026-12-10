@@ -155,7 +155,7 @@ export function BitmapSurface({
     setError(null);
     void (async () => {
       try {
-        const decoded = await decodeRaster(bytes, mimeType);
+        const decoded = await decodeRaster(bytes, mimeType, name);
         if (cancelled) return;
         // THE BUDGET CHECK COMES BEFORE ANY LAYER ALLOCATION. Refusing here is what
         // stops an unopenable image from becoming a blank pane with no explanation.
