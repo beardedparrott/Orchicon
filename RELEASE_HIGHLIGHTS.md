@@ -56,9 +56,6 @@ A chat can enable MCP servers that its project has disabled. Ask Orchicon gets a
 - **Git output is preserved** when a scheduler failure has no fatal line.
 - **`make` keeps frontend dependencies in sync** when `package-lock.json` is newer.
 
-### Changed: one version number, not two
-Develop no longer tags every merge. The only `v*` tags are releases, so a development build reports `git describe`, such as `v0.7.5-148-gabc1234` (148 commits past 0.7.5), and can no longer drift from the release number. Cutting a release now fast-forwards `main` to `develop` so development builds see the new tag, and `scripts/release.sh` refuses to tag a `main` that `develop` cannot see.
-
 ## v0.7.1
 
 v0.7.1 replaces v0.7.0, which was withdrawn: everything that shipped in v0.7.0 is below, plus two fixes.
