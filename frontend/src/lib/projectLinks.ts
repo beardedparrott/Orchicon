@@ -20,7 +20,7 @@
 // operator never bound) and again server-side (internal/project/media.go), because the
 // first check is a UI decision and the second is the security boundary.
 
-import { extOf } from "@/lib/designer/assetKind";
+import { extOf, isDesignerPath } from "@/lib/designer/assetKind";
 
 /** A `#L10-L20` fragment, inclusive on both ends. */
 export interface LineRange {
@@ -53,6 +53,20 @@ export const DESIGNER_LINK_EXTS: readonly string[] = [
   ".html",
   ".htm",
 ];
+
+/**
+ * MARKDOWN_LINK_EXTS — markdown links open the Designer's Markdown surface.
+ *
+ * WHY THESE ARE NOT IN DESIGNER_LINK_EXTS: that list is the IMAGE/media set, and its members
+ * open a rendered visual surface. Markdown is a DOCUMENT surface — the Designer renders it and
+ * lets the operator edit the source — so it earns its own list rather than being folded in with
+ * the rasters. Kept separate so `linkTarget` composes them explicitly below.
+ *
+ * `.md`/`.mdx` also appear in ARTIFACT_LINK_EXTS, and that is NOT a conflict: artifacts are
+ * files a turn wrote OUTSIDE projectDir and are resolved by `resolveArtifactLink` before this
+ * ever runs. These are PROJECT markdown links, which have a real project path.
+ */
+export const MARKDOWN_LINK_EXTS: readonly string[] = [".md", ".mdx"];
 
 /** INLINE_IMAGE_EXTS — the subset that can be drawn inline in prose as an <img>. */
 export const INLINE_IMAGE_EXTS: readonly string[] = [
@@ -240,9 +254,18 @@ export function isSpaRoute(raw: string): boolean {
   return t.startsWith("/") && !t.startsWith("//");
 }
 
-/** linkTarget — where a resolved file link should open. */
+/**
+ * linkTarget — where a resolved file link should open.
+ *
+ * MARKDOWN GOES TO THE DESIGNER TOO. A `.md` link in a transcript used to land in File View,
+ * which rendered it read-only; the Designer renders it AND exposes the source pane, so it is the
+ * better destination for a file the operator clicked in order to look at. The image/media set and
+ * the markdown set are composed here rather than merged into one constant, because they open
+ * different surfaces.
+ */
 export function linkTarget(path: string): "designer" | "files" {
   const ext = extOf(path);
+  if ((MARKDOWN_LINK_EXTS as readonly string[]).includes(ext)) return "designer";
   return (DESIGNER_LINK_EXTS as readonly string[]).includes(ext) ? "designer" : "files";
 }
 
@@ -351,4 +374,57 @@ export function resolveArtifactLink(raw: string, projectDir: string): string | n
  */
 export function conversationArtifactUrl(conversationId: string, path: string): string {
   return `/api/v1/ask/conversations/${encodeURIComponent(conversationId)}/artifact?path=${encodeURIComponent(path)}`;
+}
+
+/**
+ * resolveAbsoluteLink — an absolute path the Designer can open directly.
+ *
+ * THE THIRD CASE, and it exists because agent output does not land in a project or in a
+ * conversation's artifact dir. Antigravity writes plans to
+ * ~/.gemini/antigravity-cli/brain/<id>/*.md; the artifact endpoint's containment is the Ask
+ * directory, so it can NEVER serve one and 404s no matter how often it is retried. An
+ * absolute link to a real document therefore belongs on the absolute-file endpoint.
+ *
+ * DISJOINT FROM THE OTHER TWO RESOLVERS BY CONSTRUCTION, and the caller must test it in this
+ * order: inside projectDir is a PROJECT link (resolveProjectLink owns it), a path under the
+ * conversation's artifact dir is an ARTIFACT, and everything else absolute lands here. This
+ * function refuses anything under projectDir for exactly that reason, so a project file can
+ * never be routed to the absolute endpoint by accident.
+ *
+ * THE PATH IS NOT VALIDATED AGAINST THE FILESYSTEM HERE — the client has no business
+ * deciding what is readable. The endpoint refuses protected plane state, `.git`, `..` and
+ * relative paths, which is where that judgement belongs.
+ */
+export function resolveAbsoluteLink(raw: string, projectDir: string): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (trimmed === "") return null;
+  if (trimmed.includes("\0")) return null;
+  if (trimmed.startsWith("//")) return null;
+  // A scheme other than file: is someone else's problem (https:, mailto:, javascript:).
+  if (SCHEME_RE.test(trimmed) && !/^file:/i.test(trimmed)) return null;
+
+  const isFile = /^file:/i.test(trimmed);
+  let base = trimmed;
+  if (isFile) {
+    base = base.replace(/^file:\/\//i, "").replace(/^file:/i, "");
+  }
+  base = stripHashAndQuery(base).base;
+  if (base === "") return null;
+  if (isFile) {
+    base = base.replace(/^localhost(?=\/|$)/i, "");
+    if (base === "") return null;
+  }
+
+  const decoded = decodeSafely(base);
+  if (decoded.includes("\0")) return null;
+  if (!decoded.startsWith("/")) return null; // relative paths are never absolute links
+  if (decoded.split("/").includes("..")) return null;
+
+  // INSIDE THE PROJECT IS A PROJECT LINK. Kept out of here so the two can never disagree
+  // about which endpoint a file goes through.
+  if (underDir(decoded, (projectDir ?? "").trim())) return null;
+
+  // Only a path the Designer can actually render earns a live link; anything else stays text.
+  return isDesignerPath(decoded) ? decoded : null;
 }

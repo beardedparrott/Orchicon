@@ -53,6 +53,21 @@ export function planSave(input: PlanSaveInput): PlanSaveResult {
     return { ok: false, reason: "No project bound — open a project to save edits." };
   }
 
+  // THE ASSET'S PROJECT WINS, AND A MISMATCH IS REFUSED.
+  //
+  // A project asset's path is RELATIVE TO ITS OWN project root. Writing it against a
+  // different project id resolves inside the wrong root, and the server refuses with
+  // "path is outside the project directory" — which is what an operator saw after
+  // opening a file from the file rail's project while the conversation sat on another.
+  // Saying which two projects disagree is far more useful than a containment error.
+  if (asset.source === "project" && asset.projectId !== projectId) {
+    return {
+      ok: false,
+      reason:
+        "This file belongs to a different project than the one being saved to — reopen it from its own project.",
+    };
+  }
+
   // A project asset always saves back to its own path — EXCEPT a JPEG, which cannot be
   // encoded at all (see jpegSaveTarget), so it redirects to a sibling PNG.
   if (asset.source === "project") {
@@ -124,4 +139,28 @@ export function modeForKind(kind: DesignerKind, path: string): SaveMode {
 export function sidecarPaths(path: string): { sheet: string; image: string } {
   const base = path.replace(/\.(aseprite|ase)$/i, "");
   return { image: `${base}.png`, sheet: `${base}.json` };
+}
+
+/**
+ * draftSiblingPath — where a "Save draft" writes, given the asset's own path.
+ *
+ * `art/hero.png` → `art/hero.draft.png`. A SIBLING, not a hidden working folder, because
+ * the point of a draft is that it is inspectable: it shows up in Files, an agent can read
+ * it, and `git status` tells the truth about it. Anything else is a file the operator has
+ * to be told how to find.
+ *
+ * WHY THE EXTENSION IS PRESERVED: the draft is the same FORMAT as its original (a PNG
+ * draft is a PNG), so an extension-swapping name like `hero.png.draft` would produce a
+ * file whose own tools reject it. Inserting `.draft` before the extension keeps it openable.
+ *
+ * An extension-less path gets `.draft` appended, so the function is total rather than
+ * silently returning the original (which would make "Save draft" overwrite it — exactly
+ * the mistake the two buttons exist to prevent).
+ */
+export function draftSiblingPath(path: string): string {
+  const dot = path.lastIndexOf(".");
+  const slash = path.lastIndexOf("/");
+  // A dot in a DIRECTORY name (`art.v2/hero`) is not an extension.
+  if (dot <= slash || dot === path.length - 1) return `${path}.draft`;
+  return `${path.slice(0, dot)}.draft${path.slice(dot)}`;
 }

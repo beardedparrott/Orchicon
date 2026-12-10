@@ -52,10 +52,10 @@ describe("planSave — project assets", () => {
   });
 
   it("picks the encoding from the path, not just the surface", () => {
-    expect(planSave({ asset: project("a.gif"), kind: "pixel", projectId: "p" })).toMatchObject({ mode: "gif" });
-    expect(planSave({ asset: project("a.png"), kind: "pixel", projectId: "p" })).toMatchObject({ mode: "png" });
-    expect(planSave({ asset: project("a.svg"), kind: "svg", projectId: "p" })).toMatchObject({ mode: "text" });
-    expect(planSave({ asset: project("a.html"), kind: "html", projectId: "p" })).toMatchObject({ mode: "text" });
+    expect(planSave({ asset: project("a.gif"), kind: "pixel", projectId: "p1" })).toMatchObject({ mode: "gif" });
+    expect(planSave({ asset: project("a.png"), kind: "pixel", projectId: "p1" })).toMatchObject({ mode: "png" });
+    expect(planSave({ asset: project("a.svg"), kind: "svg", projectId: "p1" })).toMatchObject({ mode: "text" });
+    expect(planSave({ asset: project("a.html"), kind: "html", projectId: "p1" })).toMatchObject({ mode: "text" });
   });
 
   it("routes a markdown and tabular asset to its own path with the right mode", () => {
@@ -80,18 +80,18 @@ describe("planSave — project assets", () => {
   it("redirects a .jpg/.jpeg save to a sibling .png — the editor cannot encode JPEG", () => {
     // Writing PNG bytes into a file named .jpg would leave the operator a file their own tools
     // reject, so the save goes to the sibling PNG and the toast names it.
-    expect(planSave({ asset: project("art/hero.jpg"), kind: "pixel", projectId: "p" })).toEqual({
+    expect(planSave({ asset: project("art/hero.jpg"), kind: "pixel", projectId: "p1" })).toEqual({
       ok: true,
       path: "art/hero.png",
       mode: "png",
     });
-    expect(planSave({ asset: project("art/hero.jpeg"), kind: "pixel", projectId: "p" })).toEqual({
+    expect(planSave({ asset: project("art/hero.jpeg"), kind: "pixel", projectId: "p1" })).toEqual({
       ok: true,
       path: "art/hero.png",
       mode: "png",
     });
     // A .png is left alone, and a .jpg text asset (nonsensical, but harmless) is redirected too.
-    expect(planSave({ asset: project("art/hero.png"), kind: "pixel", projectId: "p" })).toMatchObject({
+    expect(planSave({ asset: project("art/hero.png"), kind: "pixel", projectId: "p1" })).toMatchObject({
       path: "art/hero.png",
     });
   });
@@ -99,7 +99,7 @@ describe("planSave — project assets", () => {
   it("routes .aseprite to the sidecar pair", () => {
     // The Designer reads .aseprite but does not write it; it saves the PNG + JSON
     // pair Aseprite imports, and says so.
-    const r = planSave({ asset: project("hero.aseprite"), kind: "pixel", projectId: "p" });
+    const r = planSave({ asset: project("hero.aseprite"), kind: "pixel", projectId: "p1" });
     expect(r).toEqual({ ok: true, path: "hero.aseprite", mode: "aseprite-sidecars" });
   });
 
@@ -111,7 +111,7 @@ describe("planSave — project assets", () => {
   });
 
   it("refuses an asset with no path", () => {
-    const r = planSave({ asset: { source: "project", projectId: "p", path: "" }, kind: "svg", projectId: "p" });
+    const r = planSave({ asset: { source: "project", projectId: "p1", path: "" }, kind: "svg", projectId: "p1" });
     expect(r).toMatchObject({ ok: false });
   });
 });
@@ -136,13 +136,13 @@ describe("planSave — URL assets", () => {
 
   it("strips leading ./ and / so a path cannot escape project_dir", () => {
     // The RPC is project-relative; an absolute path would fail or land outside.
-    expect(planSave({ asset: url(), kind: "pixel", projectId: "p", savePathInput: "/a/b.png" })).toMatchObject({ path: "a/b.png" });
-    expect(planSave({ asset: url(), kind: "pixel", projectId: "p", savePathInput: "./a/b.png" })).toMatchObject({ path: "a/b.png" });
+    expect(planSave({ asset: url(), kind: "pixel", projectId: "p1", savePathInput: "/a/b.png" })).toMatchObject({ path: "a/b.png" });
+    expect(planSave({ asset: url(), kind: "pixel", projectId: "p1", savePathInput: "./a/b.png" })).toMatchObject({ path: "a/b.png" });
   });
 
   it("refuses a whitespace-only or empty path", () => {
-    expect(planSave({ asset: url(), kind: "pixel", projectId: "p", savePathInput: "   " })).toMatchObject({ ok: false });
-    expect(planSave({ asset: url(), kind: "pixel", projectId: "p", savePathInput: "/" })).toMatchObject({ ok: false });
+    expect(planSave({ asset: url(), kind: "pixel", projectId: "p1", savePathInput: "   " })).toMatchObject({ ok: false });
+    expect(planSave({ asset: url(), kind: "pixel", projectId: "p1", savePathInput: "/" })).toMatchObject({ ok: false });
   });
 });
 

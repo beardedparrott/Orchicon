@@ -17,7 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MessageSquarePlus, Save } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { useWriteProjectFile } from "@/api/projectFiles";
+import { useWriteProjectFile, writeAbsoluteFileBytes } from "@/api/projectFiles";
 import type { DesignerAsset } from "@/lib/designer/asset";
 import { assetKey, assetLabel, assetPath } from "@/lib/designer/asset";
 import { blankDoc, loadDoc } from "@/lib/designer/loadDoc";
@@ -36,10 +36,11 @@ import { HtmlDesigner } from "./HtmlDesigner";
 import { MarkdownDesigner } from "./MarkdownDesigner";
 import { NotePopover } from "./NotePopover";
 import { PixelEditor } from "./PixelEditor";
+import { BitmapSurface } from "./BitmapSurface";
 import { SvgDesigner } from "./SvgDesigner";
 import { TableDesigner } from "./TableDesigner";
 import { useDesignerAsset } from "./useDesignerAsset";
-import { planSave, sidecarPaths } from "./designerSave";
+import { draftSiblingPath, planSave, sidecarPaths } from "./designerSave";
 import {
   clearDraft,
   deserializeDoc,
@@ -104,6 +105,13 @@ export interface DesignerCanvasProps {
   onSendNote?: (text: string) => Promise<boolean>;
   /** Toast-style feedback; defaults to nothing (the route owns its toasts). */
   onNotice?: (message: string, kind: "success" | "error" | "info") => void;
+  /**
+   * Open a file at an ABSOLUTE host path, with no project association.
+   *
+   * Optional: a host that cannot edit outside projects (the TUI, an older embedding) simply
+   * omits it and the field never renders — the surface stays exactly as it was.
+   */
+  onOpenAbsolutePath?: (path: string) => void;
   className?: string;
 }
 
@@ -114,6 +122,7 @@ export function DesignerCanvas({
   onDocChange,
   onSendNote,
   onNotice,
+  onOpenAbsolutePath,
   className,
 }: DesignerCanvasProps) {
   const state = useDesignerAsset(asset);
@@ -140,6 +149,8 @@ export function DesignerCanvas({
   const [savePathInput, setSavePathInput] = useState("");
   const [noteOpen, setNoteOpen] = useState(false);
   const [saveAsOpen, setSaveAsOpen] = useState(false);
+  /** The absolute path being typed in the empty state. */
+  const [absolutePathInput, setAbsolutePathInput] = useState("");
   /**
    * draftActive drives the "Draft (unsaved)" badge. It is true while the working copy holds an edit
    * the operator has NOT saved — set on the first edit, on a restored draft, and cleared on save or
@@ -199,8 +210,71 @@ export function DesignerCanvas({
 
   const key = asset ? assetKey(asset) : null;
   const kind = state.kind;
+  /**
+   * writeProjectId — the project a SAVE must target, which is the ASSET's own project.
+   *
+   * THE BUG THIS FIXES: the canvas was handed `effectiveProjectId` (the conversation's
+   * current project) but writes went to whatever project the operator had picked in the
+   * file rail. Open `Assets/.../landscape_preview.png` from project A while the
+   * conversation sits on project B, and the save was sent to B's root with A's relative
+   * path — the server correctly refused with "path is outside the project directory".
+   *
+   * A project asset carries its own projectId (see DesignerAsset), and that is the only
+   * authority for where its bytes belong: the file IS in that project. The prop remains
+   * the fallback for a URL asset, which has no project until the operator types a path.
+   */
+  const writeProjectId = asset?.source === "project" ? asset.projectId : projectId;
+  /**
+   * rasterSurface — BITMAP or PIXEL for an image asset.
+   *
+   * BITMAP IS THE DEFAULT, as agreed: pushing a large raster through SpriteDoc is
+   * what produced the sheared 512px static (createDoc clamps both axes and the copy
+   * had no stride remap). The operator can switch to the pixel tools explicitly, and
+   * that choice is remembered PER FILE — a sprite opened twice must not need the
+   * toggle setting twice.
+   *
+   * NO HEURISTIC: nothing inspects the bytes to guess which it is. A 64x64 sprite and
+   * a 64x64 photo crop are the same file shape, and guessing wrong on the bitmap side
+   * is lossy.
+   */
+  const [rasterSurface, setRasterSurface] = useState<"bitmap" | "pixel">(() => {
+    if (!asset || asset.source !== "project") return "bitmap";
+    try {
+      const stored = localStorage.getItem(
+        `orchicon:designer-surface:${asset.projectId}:${asset.path}`,
+      );
+      return stored === "pixel" ? "pixel" : "bitmap";
+    } catch {
+      return "bitmap";
+    }
+  });
+  /** Persist the operator's surface choice for THIS file. */
+  const chooseRasterSurface = useCallback(
+    (next: "bitmap" | "pixel") => {
+      setRasterSurface(next);
+      // A docError belongs to the PIXEL parse. Leaving that surface must drop it, or
+      // the error card keeps gating the bitmap render (`!docError` on both branches)
+      // even though nothing on this route needs a SpriteDoc.
+      if (next === "bitmap") {
+        setDocError(null);
+        parsedKey.current = null;
+      }
+      if (!asset || asset.source !== "project") return;
+      try {
+        localStorage.setItem(
+          `orchicon:designer-surface:${asset.projectId}:${asset.path}`,
+          next,
+        );
+      } catch {
+        /* storage disabled: the choice still applies for this session */
+      }
+    },
+    [asset],
+  );
   /** The asset's own path (or attachment name) — what its extension and mime type describe. */
-  const assetName = asset ? (asset.source === "project" ? asset.path : asset.name) : "";
+  // The FULL path (or the attachment name): the extension decides the surface and the
+  // save encoding, and a bare label could have lost it.
+  const assetName = asset ? (asset.source === "url" ? asset.name : asset.path) : "";
   /**
    * tableFormat — which tabular format this asset is, or null when it is not a table.
    *
@@ -288,7 +362,10 @@ export function DesignerCanvas({
       // Restore THIS file's draft, if one exists. Project assets only: a chat attachment has no
       // projectId:path identity to file it under, and its edits are never persisted.
       const path = asset.source === "project" ? asset.path : "";
-      const draft = asset.source === "project" && projectId && path ? loadDraft(projectId, path) : null;
+      const draft =
+        asset.source === "project" && path
+          ? loadDraft(asset.projectId, path)
+          : null;
       if (draft?.kind === "text") {
         setTextDraft(draft.text);
         dirtyRef.current = true;
@@ -330,6 +407,18 @@ export function DesignerCanvas({
     // `useDesignerAsset` hands back decoded; feeding SVG source to `loadDoc` would
     // throw and park the canvas on a blank sprite.
     if (kind !== "pixel" || !state.bytes) return;
+    // AND ONLY WHEN THE PIXEL SURFACE IS ACTUALLY SHOWING.
+    //
+    // THIS IS THE BUG THAT MADE THE BITMAP SURFACE INVISIBLE. loadDoc builds a
+    // SpriteDoc, whose createDoc clamps BOTH axes to 512 — so for a 2208x1800 image it
+    // throws the oversize refusal. That rejection set docError, and docError gates
+    // BOTH surfaces (`kind === "pixel" && !docError && ...`), so the canvas rendered the
+    // error card even though the bitmap surface never needed a SpriteDoc at all.
+    //
+    // Parsing is now the PIXEL surface's prerequisite, not the asset's. On the bitmap
+    // route nothing is parsed until the operator asks for the pixel editor, which is
+    // also why opening a large image no longer costs a doomed decode-and-clamp.
+    if (rasterSurface !== "pixel") return;
     // Already parsed (and the operator may have edited it since), so do not redo it:
     // a refetch of the same file must not drop their edits.
     if (parsedKey.current === key) return;
@@ -337,7 +426,7 @@ export function DesignerCanvas({
     // Parse eagerly: a `.gif`/`.png`/`.aseprite` needs its bytes decoded before the
     // pixel editor has anything to show, and doing it here keeps the render pure.
     void loadDoc({
-      path: asset.source === "project" ? asset.path : asset.name,
+      path: asset.source === "url" ? asset.name : asset.path,
       bytes: state.bytes,
       // Only a URL asset carries a mime type; a project asset's kind comes from
       // its own extension.
@@ -350,8 +439,23 @@ export function DesignerCanvas({
       .catch((err) => {
         setDocError(err instanceof Error ? err.message : String(err));
         setDoc(null);
+        // A FAILED PIXEL PARSE MUST NOT STAY PERSISTED. The choice is remembered per
+        // file (deliberately - a sprite should reopen as a sprite), but an image the
+        // pixel model cannot represent will fail IDENTICALLY every time. Persisting it
+        // would reopen the file straight into the error, with the operator stranded on
+        // a surface that can never work. Dropping it means the file comes back on the
+        // bitmap surface, which is the one that can open it.
+        if (asset?.source === "project") {
+          try {
+            localStorage.removeItem(
+              `orchicon:designer-surface:${asset.projectId}:${asset.path}`,
+            );
+          } catch {
+            /* storage disabled: nothing persisted to clear */
+          }
+        }
       });
-  }, [asset, key, kind, tableFormat, state.bytes, projectId, flushDraft, reloadNonce]);
+  }, [asset, key, kind, tableFormat, state.bytes, projectId, flushDraft, reloadNonce, rasterSurface]);
 
   // Refresh the working-copy snapshot AFTER the seed effect above so switching assets
   // flushes the PREVIOUS asset's edits under its own path before `latestRef` points at
@@ -428,7 +532,7 @@ export function DesignerCanvas({
       clearTimeout(debounceRef.current);
       debounceRef.current = null;
     }
-    if (asset?.source === "project" && asset.path && projectId) clearDraft(projectId, asset.path);
+    if (asset?.source === "project" && asset.path) clearDraft(asset.projectId, asset.path);
     quotaNotifiedRef.current.delete(asset ? assetKey(asset) : "");
     dirtyRef.current = false;
     setTextDraft(null);
@@ -499,12 +603,96 @@ export function DesignerCanvas({
     [docForExport],
   );
 
-  const doSave = useCallback(async () => {
+  /**
+   * saveBitmapBytes — write the flattened bitmap, honouring draft-vs-final and the
+   * asset's own project.
+   *
+   * Extracted because the bitmap surface used to write directly to the original path
+   * from its own callback: that skipped the draft/final split AND the project guard, so
+   * "Save draft" overwrote and a cross-project save was refused by the server with a
+   * containment error instead of being caught before the call.
+   */
+  const saveBitmapBytes = useCallback(
+    async (bytes: Uint8Array, options: { draft?: boolean } = {}) => {
+      if (!asset) return;
+      // AN ABSOLUTE ASSET SAVES TO ITS OWN PATH, through the endpoint that takes absolute
+      // paths. It has no project root, so the project save rules above do not apply to it —
+      // and routing it through them is what produced "path is outside the project
+      // directory" in the first place.
+      if (asset.source === "absolute") {
+        const path = options.draft ? draftSiblingPath(asset.path) : asset.path;
+        try {
+          const landed = await writeAbsoluteFileBytes(path, new Uint8Array(bytes));
+          onNotice?.(
+            options.draft
+              ? `Saved draft ${landed} — your original is untouched`
+              : `Saved ${landed}`,
+            "success",
+          );
+        } catch (err) {
+          onNotice?.(err instanceof Error ? err.message : "The edit could not be saved.", "error");
+        }
+        return;
+      }
+      if (asset.source !== "project") return;
+      const path = options.draft ? draftSiblingPath(asset.path) : asset.path;
+      try {
+        await write.mutateAsync({
+          id: asset.projectId,
+          path,
+          content: new Uint8Array(bytes),
+          createParents: true,
+        });
+        if (!options.draft) {
+          clearDraft(asset.projectId, asset.path);
+          dirtyRef.current = false;
+          setDraftActive(false);
+        }
+        onNotice?.(
+          options.draft
+            ? `Saved draft ${path} — your original is untouched`
+            : `Saved ${path}`,
+          "success",
+        );
+      } catch (err) {
+        onNotice?.(err instanceof Error ? err.message : "The edit could not be saved.", "error");
+      }
+    },
+    [asset, write, onNotice],
+  );
+
+  const doSave = useCallback(async (options: { draft?: boolean } = {}) => {
     if (!asset) return;
+    // An ABSOLUTE asset has no project, so planSave's project rules do not describe it.
+    // Its text/pixel bytes go through the same routes, to its own path.
+    if (asset.source === "absolute") {
+      const target = options.draft ? draftSiblingPath(asset.path) : asset.path;
+      try {
+        if (isText) {
+          await writeAbsoluteFileBytes(target, new TextEncoder().encode(currentText));
+        } else if (doc) {
+          const what = docForExport.frames.length > 1 ? "png-sheet" : "png-frame";
+          await writeAbsoluteFileBytes(target, await exportPngBytes(what));
+        } else {
+          onNotice?.("Nothing has been loaded to save yet.", "error");
+          return;
+        }
+        onNotice?.(
+          options.draft ? `Saved draft ${target} — your original is untouched` : `Saved ${target}`,
+          "success",
+        );
+      } catch (err) {
+        onNotice?.(err instanceof Error ? err.message : "The edit could not be saved.", "error");
+      }
+      return;
+    }
     const plan = planSave({
       asset,
       kind: kind ?? "pixel",
-      projectId,
+      // THE ASSET'S PROJECT, NOT THE PROP. Passing the conversation's project made the
+      // mismatch guard fire on every save from a file opened via the file rail — which
+      // is the bug being fixed, and would have been reintroduced here.
+      projectId: writeProjectId,
       savePathInput,
     });
     if (!plan.ok) {
@@ -514,6 +702,20 @@ export function DesignerCanvas({
       return;
     }
 
+    // SAVE DRAFT WRITES A SIBLING FILE, never the original.
+    //
+    // The operator asked for two buttons so a mistake is impossible: "Save final" is the
+    // ONLY path that overwrites project_dir. A draft lands beside the file as
+    // `<base>.draft<ext>` (landscape_preview.draft.png), which keeps it visible in Files,
+    // readable by an agent, and honest in git status — rather than hidden in browser
+    // storage where nothing else can see it.
+    const targetPath = options.draft ? draftSiblingPath(plan.path) : plan.path;
+    // planSave already refused a mismatch; this asserts the invariant at the write site
+    // so a future caller cannot route a save around it.
+    if (asset.source === "project" && asset.projectId !== writeProjectId) {
+      onNotice?.("This file belongs to a different project than the one being saved to.", "error");
+      return;
+    }
     try {
       if (kind === "table") {
         // The target format comes from the SAVE PATH, so a Save-as can change the format
@@ -527,8 +729,8 @@ export function DesignerCanvas({
           text: currentText,
         });
         await write.mutateAsync({
-          id: projectId,
-          path: plan.path,
+          id: writeProjectId,
+          path: targetPath,
           content: new Uint8Array(content),
           createParents: true,
         });
@@ -537,8 +739,8 @@ export function DesignerCanvas({
         // `new Uint8Array(buf)` copies into an ArrayBuffer-backed view, which is
         // what WriteProjectFile's generated signature requires.
         await write.mutateAsync({
-          id: projectId,
-          path: plan.path,
+          id: writeProjectId,
+          path: targetPath,
           content: new Uint8Array(bytes),
           createParents: true,
         });
@@ -564,8 +766,8 @@ export function DesignerCanvas({
       } else if (plan.mode === "gif") {
         const gif = await exportGifBytes();
         await write.mutateAsync({
-          id: projectId,
-          path: plan.path,
+          id: writeProjectId,
+          path: targetPath,
           content: new Uint8Array(gif),
           createParents: true,
         });
@@ -573,18 +775,21 @@ export function DesignerCanvas({
         const what = docForExport.frames.length > 1 ? "png-sheet" : "png-frame";
         const png = await exportPngBytes(what);
         await write.mutateAsync({
-          id: projectId,
-          path: plan.path,
+          id: writeProjectId,
+          path: targetPath,
           content: new Uint8Array(png),
           createParents: true,
         });
       }
       // The save IS the operator's decision, so the draft that stood in for it is now stale: drop
       // it and clear the badge. Leaving it would restore over the file they just wrote.
-      clearDraft(projectId, plan.path);
-      dirtyRef.current = false;
-      setDraftActive(false);
-      onNotice?.(`Saved ${plan.path}`, "success");
+      // Only a FINAL save resolves the unsaved-edit state; a draft is a checkpoint.
+      if (!options.draft) {
+        clearDraft(writeProjectId, plan.path);
+        dirtyRef.current = false;
+        setDraftActive(false);
+      }
+      onNotice?.(options.draft ? `Saved draft ${targetPath} — your original is untouched` : `Saved ${targetPath}`, "success");
     } catch (err) {
       onNotice?.(err instanceof Error ? err.message : "The edit could not be saved.", "error");
     }
@@ -592,6 +797,7 @@ export function DesignerCanvas({
     asset,
     kind,
     projectId,
+    writeProjectId,
     savePathInput,
     currentText,
     tableFormat,
@@ -668,6 +874,38 @@ export function DesignerCanvas({
         <p className="text-[10px] text-muted-foreground/70">
           Pick a file in Files, or use “Open in Designer” on a chat image.
         </p>
+        {onOpenAbsolutePath && (
+          /*
+            OPEN ANY ABSOLUTE PATH. An agent drops its output in /tmp and it belongs to no
+            project; there is nothing to navigate to and no project to associate it with.
+            This field is the entry point for exactly that, and it is offered HERE because
+            the empty Designer is where an operator with no file open is already looking.
+          */
+          <form
+            className="mt-2 flex w-full max-w-md items-center gap-1"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const p = absolutePathInput.trim();
+              if (p) onOpenAbsolutePath(p);
+            }}
+          >
+            <input
+              value={absolutePathInput}
+              onChange={(e) => setAbsolutePathInput(e.target.value)}
+              placeholder="/tmp/agent-output.png"
+              aria-label="Absolute file path"
+              data-testid="designer-absolute-path-input"
+              className="min-w-0 flex-1 rounded border border-border/60 bg-background px-1.5 py-0.5 text-[10px]"
+            />
+            <button
+              type="submit"
+              data-testid="designer-absolute-path-open"
+              className="rounded bg-primary px-2 py-0.5 text-[10px] font-medium text-primary-foreground"
+            >
+              Open
+            </button>
+          </form>
+        )}
       </div>
     );
   }
@@ -744,14 +982,24 @@ export function DesignerCanvas({
           </button>
           <button
             type="button"
+            onClick={() => void doSave({ draft: true })}
+            disabled={write.isPending}
+            data-testid="designer-save-draft"
+            title="Write a sibling .draft file; your original is untouched"
+            className="flex items-center gap-1 rounded border border-border/60 px-2 py-0.5 text-[10px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+          >
+            Save draft
+          </button>
+          <button
+            type="button"
             onClick={() => void doSave()}
             disabled={write.isPending}
             data-testid="designer-save"
-            title="Save to project_dir (Cmd/Ctrl+S)"
+            title="Overwrite the original file (Cmd/Ctrl+S)"
             className="flex items-center gap-1 rounded bg-primary px-2 py-0.5 text-[10px] font-medium text-primary-foreground disabled:opacity-50"
           >
             <Save className="h-3 w-3" aria-hidden="true" />
-            {write.isPending ? "Saving…" : "Save"}
+            {write.isPending ? "Saving…" : "Save final"}
           </button>
           <button
             ref={noteButtonRef}
@@ -803,16 +1051,101 @@ export function DesignerCanvas({
             onSheetsChange={handleSheets}
           />
         )}
-        {(kind === "pixel" || kind === "table") && docError && (
+        {/*
+          THE RASTER SURFACE TOGGLE LIVES HERE, NOT INSIDE THE SURFACE.
+
+          WHY IT MOVED: the toggle was rendered by BitmapSurface, so choosing "Pixel
+          editor" unmounted the only control that could take you back. On a large image
+          the pixel parse then failed, the error card replaced the surface, and the
+          operator was STUCK — the reported bug. A control that can move you between two
+          states must not live inside one of them.
+
+          It is rendered for every pixel-kind asset and every outcome, including the
+          error state, so there is always a way back.
+        */}
+        {kind === "pixel" && (
+          <div
+            data-testid="raster-surface-toggle"
+            role="group"
+            aria-label="Raster surface"
+            className="flex shrink-0 items-center gap-1 border-b border-border/60 px-2 py-1"
+          >
+            {(["bitmap", "pixel"] as const).map((surface) => (
+              <button
+                key={surface}
+                type="button"
+                onClick={() => chooseRasterSurface(surface)}
+                aria-pressed={rasterSurface === surface}
+                data-testid={`raster-surface-${surface}`}
+                className={cn(
+                  "rounded px-2 py-0.5 text-[10px] capitalize transition",
+                  rasterSurface === surface
+                    ? "bg-accent text-accent-foreground"
+                    : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                )}
+              >
+                {surface === "bitmap" ? "Bitmap" : "Pixel editor"}
+              </button>
+            ))}
+            <span className="ml-auto text-[10px] text-muted-foreground">
+              {rasterSurface === "bitmap"
+                ? "Full-resolution editing"
+                : "Pixel art · 512 px limit"}
+            </span>
+          </div>
+        )}
+
+        {/*
+          THE ERROR IS A NOTICE, NOT A SCREEN. It used to REPLACE the surface area, which
+          meant a failure took the toolbar with it and left no route back. Now it is a
+          banner above whatever surface is selected, and the toggle stays live above it.
+
+          It carries its own "Back to bitmap" action as well: the banner is where the
+          operator's attention already is, so the fix should be reachable from it.
+        */}
+        {kind === "pixel" && docError && (
           <div
             role="alert"
             data-testid="designer-doc-error"
-            className="m-2 rounded border border-destructive/40 bg-destructive/10 p-2 text-[11px] text-destructive"
+            className="m-2 flex items-start gap-2 rounded border border-destructive/40 bg-destructive/10 p-2 text-[11px] text-destructive"
           >
-            {docError}
+            <span className="min-w-0 flex-1">{docError}</span>
+            <button
+              type="button"
+              onClick={() => chooseRasterSurface("bitmap")}
+              data-testid="designer-doc-error-recover"
+              className="shrink-0 rounded border border-destructive/40 px-1.5 py-0.5 font-medium hover:bg-destructive/15"
+            >
+              Back to bitmap
+            </button>
           </div>
         )}
-        {kind === "pixel" && !docError && (
+        {/*
+          A PIXEL-KIND ASSET OPENS IN THE BITMAP SURFACE BY DEFAULT.
+          The pixel editor is unchanged and still available — an explicit choice,
+          because its 512 px ceiling is what corrupted a 2208x1800 image. `rasterSurface`
+          remembers the operator's pick per file.
+        */}
+        {kind === "pixel" && rasterSurface === "bitmap" && state.bytes && (
+          <BitmapSurface
+            bytes={state.bytes}
+            name={asset.source === "url" ? asset.name : asset.path}
+            mimeType={asset.source === "url" ? asset.mimeType : undefined}
+            onExportRequest={async (bytes, _mime, options) => {
+              // THE BITMAP SURFACE ROUTES THROUGH THE SAME RULES as every other save, so
+              // the draft/final split and the project-mismatch guard exist in ONE place.
+              // An earlier version wrote straight to the original from here, which is how
+              // "Save draft" on a bitmap still overwrote — and how the wrong project was
+              // targeted with no check at all.
+              if (!asset || asset.source !== "project") return;
+              await saveBitmapBytes(bytes, { draft: options?.draft === true });
+            }}
+          />
+        )}
+        {/* The pixel editor renders only with a document; without one the notice above
+            already explains why, and this would show a blank canvas pretending the file
+            opened. */}
+        {kind === "pixel" && rasterSurface === "pixel" && !docError && (
           <PixelEditor doc={doc ?? blankDoc()} onDocChange={handleDoc} />
         )}
         {kind === null && (

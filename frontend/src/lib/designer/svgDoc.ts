@@ -1062,6 +1062,107 @@ export function elementBox(source: string, ref: SvgRef): Bounds | null {
 }
 
 /**
+ * parseStyle — an inline `style` declaration into name→value pairs.
+ *
+ * WHY AN INLINE STYLE MATTERS MORE THAN A PRESENTATION ATTRIBUTE: in CSS, an inline
+ * declaration WINS over a presentation attribute. So `<rect style="opacity:1">` ignores a
+ * perfectly valid `opacity="0.3"` attribute — the inspector wrote the right value and the
+ * shape did not change, which is exactly what "the opacity control does nothing" looks like.
+ * Many exported SVGs (Figma, Illustrator, most icon sets) put their paint in `style`, so
+ * this is the common case, not an edge one.
+ */
+export function parseStyle(style: string | null | undefined): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const decl of (style ?? "").split(";")) {
+    const at = decl.indexOf(":");
+    if (at < 0) continue;
+    const name = decl.slice(0, at).trim();
+    const value = decl.slice(at + 1).trim();
+    if (name === "") continue;
+    out.set(name, value);
+  }
+  return out;
+}
+
+/**
+ * getStyleProp — one inline style value, or "" when it is not declared there.
+ *
+ * The inspector reads this BEFORE the attribute: a property set in `style` is the one
+ * actually in effect, so showing the attribute value would display a number whose change the
+ * operator cannot see.
+ */
+export function getStyleProp(el: Element, name: string): string {
+  return parseStyle(el.getAttribute("style")).get(name) ?? "";
+}
+
+/**
+ * setStyleProp — set (or, with null, remove) ONE declaration, leaving the rest untouched.
+ *
+ * WHY NOT setAttribute("style", …) WHOLESALE: rebuilding the attribute from parseStyle would
+ * silently drop anything the parser does not understand — comments, duplicate declarations,
+ * an `!important`, or a vendor property with an unusual value. Editing one declaration in
+ * place keeps every other byte the operator's file had, which is the same promise the
+ * attribute editors already make.
+ *
+ * The same safety rules as setAttr: an event handler or a `javascript:` URL is refused,
+ * because this markup is rendered into the live document.
+ */
+export function setStyleProp(el: Element, name: string, value: string | null): void {
+  const prop = name.trim();
+  if (prop === "") throw new SvgDocError("a style property name is required");
+  if (/^on/i.test(prop)) {
+    throw new SvgDocError(`refusing to set the event handler style ${prop}`);
+  }
+  if (value !== null && /url\(\s*['"]?\s*javascript:/i.test(value)) {
+    throw new SvgDocError(`refusing the javascript: value for ${prop}`);
+  }
+
+  const style = el.getAttribute("style") ?? "";
+  const kept: string[] = [];
+  let replaced = false;
+  for (const decl of style.split(";")) {
+    const at = decl.indexOf(":");
+    if (at < 0) {
+      if (decl.trim() !== "") kept.push(decl.trim());
+      continue;
+    }
+    const declName = decl.slice(0, at).trim();
+    if (declName.toLowerCase() !== prop.toLowerCase()) {
+      kept.push(`${declName}: ${decl.slice(at + 1).trim()}`);
+      continue;
+    }
+    // THE DECLARATION WE ARE EDITING. `!important` is the file author's stated intent and
+    // would defeat the operator's new value, so it goes with it.
+    if (value !== null) kept.push(`${prop}: ${value}`);
+    replaced = true;
+  }
+  if (value !== null && !replaced) kept.push(`${prop}: ${value}`);
+
+  if (kept.length === 0) {
+    el.removeAttribute("style");
+    return;
+  }
+  el.setAttribute("style", kept.join("; "));
+}
+
+/**
+ * setElementStyleProp — the same containment as setElementAttrs, but for ONE inline style
+ * declaration.
+ *
+ * THE PUBLIC ENTRY POINT, and it exists because the presentation attribute alone is not
+ * authoritative: an inline `style` beats it, so a control that only writes the attribute can
+ * be silently overruled by the file itself.
+ */
+export function setElementStyleProp(
+  source: string,
+  ref: SvgRef,
+  name: string,
+  value: string | null,
+): string {
+  return mutate(source, ref, (_p, el) => setStyleProp(el, name, value));
+}
+
+/**
  * setElementAttrs — set or remove attributes on one element.
  *
  * `null` removes. Prefixed names resolve their namespace (decision 9), `on*` handlers and
@@ -1141,6 +1242,34 @@ export function insertShapeElement(
     parent.insertBefore(el, reference);
   }
   return { source: serializeSvg(p), ref: refOf(root, el) };
+}
+
+/**
+ * insertGroupElement — add an empty `<g>` LAYER at the root and report where it landed.
+ *
+ * A layer in an SVG is a group, so "new layer" is an empty group appended last (on top).
+ * It gets a unique `id` (`layer-1`, `layer-2`, …) so the Layers panel has a name to show
+ * and so the operator can target it from CSS or code. Kept apart from `insertShapeElement`
+ * because a group is a container, not a shape: it has no defaults and must not join the
+ * tool set that enumerates `ShapeKind`.
+ */
+export function insertGroupElement(source: string): { source: string; ref: SvgRef; id: string } {
+  const p = parseSvg(source);
+  const root = p.doc.documentElement;
+  const used = new Set<string>();
+  const walk = (el: Element): void => {
+    const id = el.getAttribute("id");
+    if (id) used.add(id);
+    for (const child of Array.from(el.children)) walk(child);
+  };
+  walk(root);
+  let n = 1;
+  while (used.has(`layer-${n}`)) n++;
+  const id = `layer-${n}`;
+  const el = p.doc.createElementNS(SVG_NS, "g");
+  setAttr(el, "id", id);
+  root.appendChild(el);
+  return { source: serializeSvg(p), ref: refOf(root, el), id };
 }
 
 /**

@@ -161,6 +161,16 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 	// PATH prefixes — a "GET /api/v1/..." pattern could never match a real request path, so a
 	// method-qualified mount here would be a route the shell can never proxy.
 	mux.Handle("/api/v1/projects/{id}/media", projSvc.MediaHandler())
+	// ABSOLUTE-PATH FILES (Designer): GET/POST /api/v1/files/absolute?path=/abs/path
+	//
+	// A DELIBERATE, SEPARATE DOOR. The project paths above stay hard-contained; this one
+	// exists because an agent drops files in /tmp and an operator edits folders that are not
+	// registered projects, and neither should become a project. It takes ABSOLUTE paths only,
+	// requires project:read (GET) / project:write (POST), refuses protected plane state and
+	// .git in both directions, and logs every write with the real path.
+	// Mounted WITHOUT a method qualifier for the same proxy-guard reason as the routes above:
+	// the handler refuses non-GET/POST itself.
+	mux.Handle("/api/v1/files/absolute", projSvc.AbsoluteFileHandler())
 	mux.Handle("/api/v1/blobs/{ref...}", newBlobHandler(deps.BlobStore, deps.Log))
 	// Conversation artifact markdown (this run): GET /api/v1/ask/conversations/{id}/artifact?path=...
 	// serves the per-conversation .md/.mdx files an Ask turn writes OUTSIDE project_dir (into the

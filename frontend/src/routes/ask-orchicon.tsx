@@ -2375,9 +2375,9 @@ function AskOrchiconPage() {
   const designerAsset = manualAsset ?? autoOpen.asset;
   activeDesignerPathRef.current =
     workspace.open.designer && designerAsset
-      ? designerAsset.source === "project"
-        ? designerAsset.path
-        : designerAsset.name
+      ? designerAsset.source === "url"
+        ? designerAsset.name
+        : designerAsset.path
       : "";
 
   // AC4: a turn that produced a Designer asset opens the rail ON THE DESIGNER TAB.
@@ -2402,7 +2402,7 @@ function AskOrchiconPage() {
     // The rule decides on the KIND, which the asset does not carry: it is derived
     // from the asset's own path (or, for a URL asset, its mime type).
     const kind = designerKindFor(
-      a.source === "project" ? a.path : a.name,
+      a.source === "url" ? a.name : a.path,
       a.source === "url" ? a.mimeType : undefined,
     );
     if (!kind) return; // not a Designer asset (shouldn't happen) — leave the workspace alone
@@ -2443,6 +2443,52 @@ function AskOrchiconPage() {
    * so the project media route cannot serve it). Same AC1 rule as openInDesignerAt — nothing else
    * closes — and the same showPaneAction for the narrow layout.
    */
+  /**
+   * ownerProjectOfAbsolutePath — the registered project containing this absolute path.
+   *
+   * Longest-prefix wins, and the comparison is on SEGMENT boundaries so
+   * `/gamehouse/x.png` is not treated as inside `/game`. Returns the project-relative path
+   * the project routes need, because they never take an absolute one.
+   */
+  const ownerProjectOfAbsolutePath = useCallback(
+    (path: string, list: readonly { id: string; projectDir?: string }[] | undefined) => {
+      let best: { id: string; rel: string } | null = null;
+      let bestLen = -1;
+      for (const p of list ?? []) {
+        const dir = (p.projectDir ?? "").trim().replace(/\/+$/, "");
+        if (dir === "") continue;
+        if (path === dir || path.startsWith(`${dir}/`)) {
+          if (dir.length > bestLen) {
+            bestLen = dir.length;
+            best = { id: p.id, rel: path.slice(dir.length).replace(/^\/+/, "") };
+          }
+        }
+      }
+      return best;
+    },
+    [],
+  );
+
+  /**
+   * openAbsoluteInDesigner — a link to an absolute path the artifact route cannot serve.
+   *
+   * Agent output lands where the agent writes it (antigravity: ~/.gemini/.../brain). If that
+   * path happens to be inside a REGISTERED project it becomes a project asset, because the
+   * project routes resolve a real text reader; otherwise it takes the absolute door.
+   */
+  const openAbsoluteInDesigner = useCallback(
+    (path: string) => {
+      const owner = ownerProjectOfAbsolutePath(path, projects);
+      if (owner) {
+        setManualAsset({ source: "project", projectId: owner.id, path: owner.rel });
+      } else {
+        setManualAsset({ source: "absolute", path });
+      }
+      workspaceDispatch(showPaneAction("designer", narrow));
+    },
+    [projects, ownerProjectOfAbsolutePath, narrow, workspaceDispatch],
+  );
+
   const openArtifactInDesigner = useCallback(
     (path: string) => {
       if (!activeConvId) return;
@@ -2467,6 +2513,14 @@ function AskOrchiconPage() {
     (path: string, range: LineRange | null) => {
       if (!effectiveProjectId) return;
       setFilePath(path);
+      // THE FILE TAB, EXPLICITLY. Selecting a path and opening the pane are not enough:
+      // FileRail's `activePane` is chosen by its own `tab` state, and that state is PERSISTED
+      // ("ask-orchicon:fileTab"). An operator who last used the tree sits on `tab === "tree"`,
+      // so a link click opened the rail ON THE TREE — showing the tree beside the file, not the
+      // file. From the transcript that reads as "the link opened the file manager and nothing
+      // else", which is exactly the bug. The tree click does not need this because selectFile
+      // calls onTabChange("file") itself (FileRail.tsx); the LINK path never went through it.
+      setFileTab("file");
       // And the same narrow rule for File View — see showPaneAction.
       workspaceDispatch(showPaneAction("files", narrow));
       // The range is carried by the LINK but FileRail's preview has no per-line elements to scroll
@@ -2479,7 +2533,7 @@ function AskOrchiconPage() {
         });
       }
     },
-    [effectiveProjectId, narrow, setFilePath, workspaceDispatch],
+    [effectiveProjectId, narrow, setFilePath, setFileTab, workspaceDispatch],
   );
 
   /** A note about the active Designer file goes to the conversation as a message. */
@@ -2912,6 +2966,7 @@ function AskOrchiconPage() {
             // in project-bound conversations; AUTO-OPEN works in both (the hook does not
             // depend on this context).
             onOpenArtifact: openArtifactInDesigner,
+            onOpenAbsolute: openAbsoluteInDesigner,
           }
         : null,
     [
@@ -2920,6 +2975,7 @@ function AskOrchiconPage() {
       openInFileView,
       openInDesignerAt,
       openArtifactInDesigner,
+      openAbsoluteInDesigner,
     ],
   );
 
@@ -3828,6 +3884,22 @@ function AskOrchiconPage() {
             projectId={effectiveProjectId ?? ""}
             onSendNote={sendDesignerNote}
             onNotice={(message, kind) => useToastStore.getState().push({ kind, message })}
+            onOpenAbsolutePath={(path) => {
+              // A PATH INSIDE A REGISTERED PROJECT BECOMES A PROJECT ASSET.
+              //
+              // The project routes are the better ones when the file is in a project: they
+              // are contained by construction and they resolve to the project's OWN text
+              // reader, so a .md opens as a document rather than being handed to the
+              // raster decoder. Only a path outside every project takes the absolute door
+              // — which is what that door is for.
+              const owner = ownerProjectOfAbsolutePath(path, projects);
+              if (owner) {
+                setManualAsset({ source: "project", projectId: owner.id, path: owner.rel });
+              } else {
+                setManualAsset({ source: "absolute", path });
+              }
+              workspaceDispatch(showPaneAction("designer", narrow));
+            }}
           />,
         )}
 

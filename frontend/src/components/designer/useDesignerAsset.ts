@@ -23,6 +23,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import {
+  fetchAbsoluteFileBytes,
   fetchMediaSrcBytes,
   fetchProjectMediaBytes,
   useReadProjectFile,
@@ -68,6 +69,22 @@ export function designerAssetKey(asset: DesignerAsset): string {
  * svg/html/markdown/table-as-csv-or-tsv — is text and goes through ReadProjectFile.
  */
 export function needsBinaryTransport(asset: DesignerAsset): boolean {
+  // ABSOLUTE IS A TRANSPORT, NOT A FORMAT — this is the distinction that broke it.
+  //
+  // An absolute asset has no project text reader, so its bytes ALWAYS arrive over the
+  // absolute-file endpoint. But "arrives as bytes" is not "is binary": a .md in /tmp is a
+  // DOCUMENT whose bytes happen to come from there. Treating the transport as the format
+  // made every absolute markdown file decode to text: "" — the Designer showed a valid,
+  // non-empty file as EMPTY.
+  //
+  // So an absolute asset is binary only when its KIND is binary, decided exactly as a
+  // project asset's is.
+  const absoluteName = asset.source === "absolute" ? asset.path : "";
+  if (asset.source === "absolute") {
+    const absKind = designerKindFor(absoluteName);
+    if (absKind === "pixel") return true;
+    return absKind === "table" && tableFormatFor(absoluteName) === "xlsx";
+  }
   const name = asset.source === "project" ? asset.path : asset.name;
   const mime = asset.source === "url" ? asset.mimeType : undefined;
   const kind = designerKindFor(name, mime);
@@ -89,7 +106,7 @@ export function useDesignerAsset(
   const binary = asset ? needsBinaryTransport(asset) : false;
   const kind: DesignerKind | null = asset
     ? designerKindFor(
-        asset.source === "project" ? asset.path : asset.name,
+        asset.source === "url" ? asset.name : asset.path,
         asset.source === "url" ? asset.mimeType : undefined,
       )
     : null;
@@ -109,14 +126,17 @@ export function useDesignerAsset(
     enabled:
       enabled &&
       !!asset &&
-      (binary || asset.source === "url") &&
+      // ABSOLUTE ALWAYS FETCHES, text or not: the absolute endpoint is its ONLY transport,
+      // so gating it on `binary` left a text absolute asset with nothing to read.
+      (binary || asset.source === "url" || asset.source === "absolute") &&
       // A URL asset with no src has nothing to fetch.
-      (asset.source === "project" || !!asset.src),
+      (asset.source === "project" || asset.source === "absolute" || !!asset.src),
     staleTime: 0,
     retry: 0,
     queryFn: async (): Promise<Uint8Array> => {
       if (!asset) return new Uint8Array(0);
       if (asset.source === "url") return fetchMediaSrcBytes(asset.src);
+      if (asset.source === "absolute") return fetchAbsoluteFileBytes(asset.path);
       return fetchProjectMediaBytes(asset.projectId, asset.path);
     },
   });
@@ -125,7 +145,7 @@ export function useDesignerAsset(
     if (!asset) return { status: "idle", kind: null, text: "", bytes: null, error: null };
     if (!enabled) return { status: "idle", kind, text: "", bytes: null, error: null };
 
-    if (binary || asset.source === "url") {
+    if (binary || asset.source === "url" || asset.source === "absolute") {
       if (byteQuery.isLoading) return { status: "loading", kind, text: "", bytes: null, error: null };
       if (byteQuery.error) {
         return {
@@ -171,7 +191,7 @@ export function useDesignerAsset(
         kind,
         text: "",
         bytes: null,
-        error: `${extOf(asset.source === "project" ? asset.path : "")} is binary — reload the Designer`,
+        error: `${extOf(asset.path)} is binary — reload the Designer`,
       };
     }
     if (data.truncated) {

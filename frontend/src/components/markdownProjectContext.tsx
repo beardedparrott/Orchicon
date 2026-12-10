@@ -36,6 +36,19 @@ export interface MarkdownProjectValue {
    * links did before this feature. The renderer only branches on it when it is set.
    */
   onOpenArtifact?: (path: string) => void;
+  /**
+   * Open an ABSOLUTE host path that is neither a project file nor a conversation artifact.
+   *
+   * OPTIONAL, and it is the third case rather than a widening of the artifact one. An agent
+   * writes its plans where it likes — antigravity uses
+   * ~/.gemini/antigravity-cli/brain/<id>/*.md — and that directory is NOT a conversation's
+   * artifact dir, so the artifact endpoint can never serve it (it would 404 however often
+   * it were retried). Routing such a link here means it opens through the absolute-file
+   * endpoint, which takes absolute paths and refuses protected plane state.
+   *
+   * Omitting it leaves those links as inert text, exactly as before.
+   */
+  onOpenAbsolute?: (path: string) => void;
 }
 
 export const MarkdownProjectContext = createContext<MarkdownProjectValue | null>(null);

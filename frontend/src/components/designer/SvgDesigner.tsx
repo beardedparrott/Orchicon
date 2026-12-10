@@ -726,6 +726,24 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
     release(e);
     if (!d || d.kind === "pan") return;
     const final = toUser(e);
+
+    // A ZERO-LENGTH MOVE IS A SELECT, NOT AN EDIT.
+    //
+    // A plain click starts a "move" drag and lifts at the same point. Committing that used
+    // to run moveElementBy(start, ref, 0, 0) — harmless when the coordinates are real, but
+    // it also THREW "moveElementBy needs finite numbers" whenever the pointer-up carried no
+    // usable position (a synthetic/synthesised event, a `pointercancel`, and jsdom for
+    // every case). The operator saw an error banner for merely clicking a shape.
+    //
+    // Guarding on finiteness here rather than in the pure function is deliberate:
+    // moveElementBy SHOULD refuse NaN — that is what protects the document. The caller is
+    // what must not ask the question in the first place.
+    if (d.kind === "move") {
+      const dx = final.x - d.start.x;
+      const dy = final.y - d.start.y;
+      if (!Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) return;
+    }
+
     let created: { source: string; ref: SvgRef } | null = null;
     try {
       if (d.kind === "create") {
@@ -910,15 +928,16 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
         )}
         {layout !== "code" && (
           <div className="flex min-h-0 min-w-0 flex-1">
-            <SvgLayers
-              source={renderSource}
-              selectedRef={selectedRef}
-              disabled={disabled}
-              open={layersOpen}
-              onToggle={() => setLayersOpen((v) => !v)}
-              onSelect={(ref) => setSelectedRef(ref)}
-              onEdit={layerEdit}
-            />
+            {selectedRef !== null ? (
+              <SvgInspector
+                source={draft ?? source}
+                selectedRef={selectedRef}
+                disabled={disabled}
+                onEdit={(next, nextRef) => applyEdit(next, nextRef ?? undefined)}
+                onDelete={deleteSelection}
+                onError={setOpError}
+              />
+            ) : null}
             <div
               ref={viewportRef}
               tabIndex={0}
@@ -1062,16 +1081,15 @@ export function SvgDesigner({ source, onChange, className }: SvgDesignerProps) {
                 )}
               </div>
             </div>
-            {selectedRef !== null ? (
-              <SvgInspector
-                source={draft ?? source}
-                selectedRef={selectedRef}
-                disabled={disabled}
-                onEdit={(next, nextRef) => applyEdit(next, nextRef ?? undefined)}
-                onDelete={deleteSelection}
-                onError={setOpError}
-              />
-            ) : null}
+            <SvgLayers
+              source={renderSource}
+              selectedRef={selectedRef}
+              disabled={disabled}
+              open={layersOpen}
+              onToggle={() => setLayersOpen((v) => !v)}
+              onSelect={(ref) => setSelectedRef(ref)}
+              onEdit={layerEdit}
+            />
           </div>
         )}
       </div>
