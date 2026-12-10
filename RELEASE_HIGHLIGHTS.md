@@ -25,6 +25,29 @@
 > numbers. The published release reads correctly while this file is wrong —
 > so grep the release log for that warning rather than assuming the two agree.
 
+## v0.7.5
+
+### New: the Designer draws, not just views
+The Designer gained a **bitmap surface**: large rasters render at full resolution (oversized ones are refused rather than sheared), with brush, eraser, fill, colour pick, select, crop and resize, plus Save draft and Save final on the surface. Saves go to the asset's own project. You can also open **any absolute path** in the Designer with no project attached, and markdown links route to it. On the SVG surface the Layers panel moves to the right with a **New layer** button, and the inspector's numeric fields (opacity among them) are clamped to values SVG honours and apply as you step them with the spinner or arrow keys. The pixel editor adds box select, middle-click pan, wheel zoom and Aseprite 1.3 support. Under it, authenticated media endpoints and a `WriteProjectFile` RPC let the Designer save edited sprites, SVGs and HTML back to the project directory.
+
+### New: speed telemetry
+Orchicon now records how fast models actually respond: average completion time plus decode and prefill tokens per second, each with a sample count and grouped by worker, model and adapter. They appear in the Telemetry **Speed** table and in OTel metrics, and the Ask composer shows speed in both the web GUI and the terminal client. A group with no samples shows as unset, never as 0. Ollama turns now capture the model's thinking and use the server's own timings, so tool-call streams no longer report a decode time of a few milliseconds.
+
+### New: a lazy MCP gateway for Antigravity
+`agy` loads about 128 MCP tools up front and could not reach the rest, so large servers such as PixelLab were partly unusable. Antigravity now gets the platform's own servers directly plus one gateway server that fronts the others and connects to each lazily, with `list_servers`, `search_tools`, `describe_tool` and `call_tool`. Scopes and per-item disables apply unchanged. MCP server names are also sanitised for agy, claude and opencode instead of using UUIDs, which pushed tool names over agy's 64-character limit.
+
+### New: per-conversation MCP servers and a better Ask workspace
+A chat can enable MCP servers that its project has disabled. Ask Orchicon gets a multi-pane workspace with resizable, draggable panes and a decoupled composer, the file rail remembers its project and expanded folders, and the terminal client gains a rail close button, smooth resize and Ctrl+Left/Right.
+
+### Faster, steadier Ask sessions and executions
+- **Context editing can clear tool results in one batch** once prompt occupancy reaches a trigger, instead of round by round. The trigger, minimum clear size and excluded tools are tenant settings, and a worker version's own setting overrides them.
+- **Ask turns no longer stop early.** Long Bash and subagent calls on claude are no longer mistaken for a wedge, interjections sent mid-turn are kept, and the composer's Send no longer gets stuck.
+- **Git output is preserved** when a scheduler failure has no fatal line.
+- **`make` keeps frontend dependencies in sync** when `package-lock.json` is newer.
+
+### Changed: one version number, not two
+Develop no longer tags every merge. The only `v*` tags are releases, so a development build reports `git describe`, such as `v0.7.5-148-gabc1234` (148 commits past 0.7.5), and can no longer drift from the release number. Cutting a release now fast-forwards `main` to `develop` so development builds see the new tag, and `scripts/release.sh` refuses to tag a `main` that `develop` cannot see.
+
 ## v0.7.1
 
 v0.7.1 replaces v0.7.0, which was withdrawn: everything that shipped in v0.7.0 is below, plus two fixes.
