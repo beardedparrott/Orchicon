@@ -12,7 +12,7 @@
 // Number fields commit only on a finite parse — `1e`, `-` and the empty string are all
 // valid mid-typing states, and writing NaN into an attribute would break the document.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   SvgDocError,
@@ -141,14 +141,47 @@ function Field({ id, label, value, numeric, paint, disabled, onCommit }: FieldPr
     setDirty(false);
   }, [value]);
 
+  // A numeric edit lands in the document WITHOUT waiting for blur. The spinner arrows and the
+  // Up/Down keys never blur the field, so a blur-only commit left the canvas on the OLD value
+  // while the field showed the new one — "the control says 0.3 and nothing changed". The
+  // browser reports those edits with no text `inputType`; typed digits are debounced instead
+  // so "0.1" is not committed as "0" first. Blur and Enter still commit at once.
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelTimer = (): void => {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+  };
+  useEffect(() => cancelTimer, []);
+
+  const validNumeric = (text: string): boolean => !numeric || text.trim() === "" || Number.isFinite(Number(text));
+
   const commit = (): void => {
+    cancelTimer();
     if (!dirty) return;
     setDirty(false);
-    if (numeric && draft.trim() !== "" && !Number.isFinite(Number(draft))) {
+    if (!validNumeric(draft)) {
       setDraft(value);
       return;
     }
     onCommit(draft);
+  };
+
+  const onInput = (next: string, inputType: string | undefined): void => {
+    setDraft(next);
+    setDirty(true);
+    if (!numeric || !validNumeric(next)) return;
+    cancelTimer();
+    const typed = typeof inputType === "string" && /^(insert|delete)/.test(inputType);
+    if (!typed) {
+      setDirty(false);
+      onCommit(next);
+      return;
+    }
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      setDirty(false);
+      onCommit(next);
+    }, 350);
   };
 
   return (
@@ -169,14 +202,12 @@ function Field({ id, label, value, numeric, paint, disabled, onCommit }: FieldPr
         value={draft}
         disabled={disabled}
         spellCheck={false}
-        onChange={(e) => {
-          setDraft(e.target.value);
-          setDirty(true);
-        }}
+        onChange={(e) => onInput(e.target.value, (e.nativeEvent as InputEvent).inputType)}
         onBlur={commit}
         onKeyDown={(e) => {
           if (e.key === "Enter") e.currentTarget.blur();
           if (e.key === "Escape") {
+            cancelTimer();
             setDraft(value);
             setDirty(false);
           }
