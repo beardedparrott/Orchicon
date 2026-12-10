@@ -21,7 +21,7 @@
 # WHAT IT DOES, IN ORDER, AND WHY EACH STEP IS THERE
 #   1. Refuses to run anywhere but `main`, on a clean tree, up to date with origin.
 #   2. Computes the next version from the highest released tag — from PUBLISHED
-#      GitHub releases, not from every tag, so develop's bump tags cannot inflate it.
+#      GitHub releases, not from every tag, so a stray tag cannot inflate it.
 #   3. Requires RELEASE_HIGHLIGHTS.md to have a `## <version>` section, and says so
 #      before tagging rather than publishing fallback notes.
 #   4. Creates the annotated tag on HEAD and pushes it.
@@ -30,23 +30,15 @@
 # It does NOT merge anything. `develop` -> `main` is yours to open and merge first;
 # this takes a merged `main` and publishes it.
 #
-# READ THIS BEFORE OPENING THE RELEASE PR — IT IS THE MOST EXPENSIVE MISTAKE HERE.
+# VERSION MODEL. The only `v*` tags in this repo are releases, and this script is the only thing
+# that mints them. Develop does NOT tag merges: a dev build reports `git describe`, e.g.
+# `v0.7.5-148-gabc1234` ("148 commits past release 0.7.5"). There is therefore one counter, not
+# two, and a release number can never be consumed by an unpublished tag. For that to hold, the
+# release commit has to be an ancestor of develop (see the reachability check below), because
+# `git describe` on develop can only see tags reachable from it.
 #
-# `develop-bump.yml` mints a `vX.Y.Z` tag on EVERY merge to `develop`, including
-# documentation-only ones. So the PR that writes `## v0.6.21` into
-# RELEASE_HIGHLIGHTS.md CONSUMES v0.6.21 the moment it merges, and step 3 then fails
-# with "no section for v0.6.21" for a version that is now a bump tag — a guaranteed
-# round trip through develop and main, every release.
-#
-# The fix is one word in the PR TITLE: put `[NoDevBump]` at the FRONT of it. The
-# merge then rides the current tag instead of minting one. Do it on the highlights
-# PR and on the develop -> main release PR.
-#
-#   [NoDevBump] docs(release): v0.6.21 highlights
-#   [NoDevBump] Release v0.6.21: merge develop into main
-#
-# A bump argument now SKIPS every tag already in use (bump tags are not releases), so
-# `patch` lands on the next genuinely free number and prints what it skipped. An
+# A bump argument SKIPS any tag already in use (an orphan from a release whose publish failed),
+# so `patch` lands on the next genuinely free number and prints what it skipped. An
 # explicit vX.Y.Z is still refused when taken — you named it, so it is never
 # silently renumbered.
 # ============================================================================
@@ -83,8 +75,22 @@ if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
 fi
 ok "up to date with origin/main"
 
+# THE RELEASE COMMIT MUST BE VISIBLE FROM develop. `git describe` only counts tags reachable from
+# the commit it runs on, and a dev build reports `<release>-<N>-g<sha>`. If main's tip exists only
+# on main (a merge commit made by a develop->main PR), the new tag is invisible to develop and
+# develop keeps reporting the PREVIOUS release — the same drift this scheme exists to prevent.
+# So main must be a fast-forward of develop (or develop must have merged main back) before tagging.
+git rev-parse --verify --quiet origin/develop >/dev/null || die "origin/develop not found — cannot verify the release is visible from develop."
+if ! git merge-base --is-ancestor HEAD origin/develop; then
+  die "main has commits that origin/develop does not contain, so the tag would be invisible to develop.
+  Make main a fast-forward of develop (preferred):
+    git push origin origin/develop:main      # admin push; main must then equal develop's tip
+  or merge main back into develop first, then re-run from an up-to-date main."
+fi
+ok "release commit is reachable from origin/develop"
+
 # --- 2. the version, from PUBLISHED releases --------------------------------
-# `git tag` alone would be wrong: develop-bump tags every merge, and a stray bump tag
+# `git tag` alone would be wrong: a stray or orphan tag
 # must never decide what the next RELEASE is called. The published releases are the
 # only honest anchor.
 command -v gh >/dev/null 2>&1 || die "gh is required (it reads published releases and dispatches the workflow)"
@@ -122,22 +128,11 @@ if ! printf '%s' "$LATEST" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
   Pass an explicit version instead:  scripts/release.sh vX.Y.Z"
 fi
 
-# A BUMP SKIPS EVERY TAG ALREADY IN USE, and that is the whole point of this block.
-#
-# The anchor above is the newest PUBLISHED release, but `develop-bump.yml` mints a
-# `vX.Y.Z` tag on EVERY merge to develop. So the arithmetic below almost always lands on
-# a number that already exists as a bump tag — `patch` from published v0.6.10 computes
-# v0.6.11 while v0.6.11..v0.6.17 are already on origin — and the old code then DIED,
-# telling the operator to "pick another version". That turned a mechanical step into a
-# manual one, every single release, and the numbers it told you to pick had to be found
-# by hand with `git tag --list | sort -V | tail`.
-#
-# The fix is to keep bumping until the name is free. A bump means "the next released
-# version", and a bump tag is not a release — it is a marker that the tree advanced. So
-# skipping taken numbers is the CORRECT reading of `patch`, not a workaround. An EXPLICIT
-# vX.Y.Z is still honoured exactly and still refused when taken, because there the
-# operator named a specific version and silently publishing under a different one would
-# be worse than failing.
+# A BUMP SKIPS ANY TAG ALREADY IN USE. Develop mints no version tags, so a taken candidate means an
+# orphan from a release whose publish failed. Skipping it keeps the next release moving instead of
+# dying on a number the operator must hunt for. An EXPLICIT vX.Y.Z is still honoured exactly and
+# refused when taken: the operator named a specific version, and silently publishing a different
+# one would be worse than failing.
 tag_taken() { git rev-parse -q --verify "refs/tags/$1" >/dev/null 2>&1; }
 
 case "$BUMP" in
@@ -164,7 +159,7 @@ case "$BUMP" in
     done
     [ -n "${NEW:-}" ] || die "could not find a free tag by bumping from ${LATEST} — 200 candidates were all taken"
     if [ -n "$skipped" ]; then
-      info "skipped bump tags already in use: ${skipped% }"
+      info "skipped tags already in use: ${skipped% }"
     fi
     ;;
   v[0-9]*.[0-9]*.[0-9]*)
@@ -187,25 +182,17 @@ info "next version:   ${NEW}"
 # The release body is RELEASE_HIGHLIGHTS.md's `## <version>` section. Creating the tag
 # first and discovering the notes are missing afterwards publishes fallback text.
 if ! grep -qE "^## ${NEW}$" RELEASE_HIGHLIGHTS.md 2>/dev/null; then
-  # THE MESSAGE NAMES THE TRAP, because this is where it is actually encountered. The
-  # usual cause is not a forgotten section: it is a section written for a number that a
-  # bump tag then consumed, leaving the heading one release behind.
-  #
-  # (There is deliberately no "did you mean the next tag up?" auto-correction here. NEW
-  # is guaranteed free by the bump logic above, so any silently-picked alternative would
-  # be a DIFFERENT version than the operator asked to publish — and a release number is
-  # not something to guess on their behalf.)
+  # NEW is guaranteed free by the bump logic above, so there is deliberately no "did you mean the
+  # next tag up?" auto-correction: a release number is not something to guess on the operator's behalf.
   die "RELEASE_HIGHLIGHTS.md has no '## ${NEW}' section.
 
   Add it ABOVE the previous release's section (the file is newest-first), then re-run.
   The release body is generated from it; without the section the release publishes a
   fallback and prints a warning nobody reads.
 
-  If you ALREADY wrote this section, check which number it carries:
-    grep -nE '^## v[0-9]' RELEASE_HIGHLIGHTS.md | head -3
-  A heading one release behind means the PR that added it minted a bump tag for the very
-  number it named. Renumber the heading to ${NEW} and re-merge with [NoDevBump] at the
-  FRONT of the PR title, so that merge rides the current tag instead of consuming another."
+  Develop no longer mints version tags, so writing the section cannot consume the number.
+  Check that the heading matches the version being cut:
+    grep -nE '^## v[0-9]' RELEASE_HIGHLIGHTS.md | head -3"
 fi
 ok "RELEASE_HIGHLIGHTS.md has a ${NEW} section"
 

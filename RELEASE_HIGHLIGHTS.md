@@ -15,12 +15,9 @@
 > tells the tooling which version these highlights describe; update it
 > when you cut.
 >
-> READ THE HEADING OFF THE TAG, and do not predict it. The version a release
-> will carry is `auto-release`'s to compute, and it counts from the highest
-> tag of ANY kind — including the `vX.Y.<n>` bump that `develop-bump` pushes
-> every time `develop` advances. So a merge to develop can move the next
-> release up by one before you have written a word: v0.5.43 was the develop
-> bump, and the release that followed it shipped as v0.5.44.
+> The heading must name the version `scripts/release.sh` is about to cut. Develop mints
+> no version tags any more, so writing this section cannot consume the number: the next
+> release is the last release plus one (`scripts/release.sh --dry-run patch` prints it).
 >
 > A stale heading does NOT fail the build, which is what makes it easy to
 > miss: `scripts/gen-release-notes.sh` prints its own heading (the tag) and
