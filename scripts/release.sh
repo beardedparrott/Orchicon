@@ -21,7 +21,7 @@
 # WHAT IT DOES, IN ORDER, AND WHY EACH STEP IS THERE
 #   1. Refuses to run anywhere but `main`, on a clean tree, up to date with origin.
 #   2. Computes the next version from the highest released tag — from PUBLISHED
-#      GitHub releases, not from every tag, so develop's bump tags cannot inflate it.
+#      GitHub releases, not from every tag, so a stray tag cannot inflate it.
 #   3. Requires RELEASE_HIGHLIGHTS.md to have a `## <version>` section, and says so
 #      before tagging rather than publishing fallback notes.
 #   4. Creates the annotated tag on HEAD and pushes it.
@@ -90,7 +90,7 @@ fi
 ok "release commit is reachable from origin/develop"
 
 # --- 2. the version, from PUBLISHED releases --------------------------------
-# `git tag` alone would be wrong: develop-bump tags every merge, and a stray bump tag
+# `git tag` alone would be wrong: a stray or orphan tag
 # must never decide what the next RELEASE is called. The published releases are the
 # only honest anchor.
 command -v gh >/dev/null 2>&1 || die "gh is required (it reads published releases and dispatches the workflow)"
@@ -128,22 +128,11 @@ if ! printf '%s' "$LATEST" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
   Pass an explicit version instead:  scripts/release.sh vX.Y.Z"
 fi
 
-# A BUMP SKIPS EVERY TAG ALREADY IN USE, and that is the whole point of this block.
-#
-# The anchor above is the newest PUBLISHED release, but `develop-bump.yml` mints a
-# `vX.Y.Z` tag on EVERY merge to develop. So the arithmetic below almost always lands on
-# a number that already exists as a bump tag — `patch` from published v0.6.10 computes
-# v0.6.11 while v0.6.11..v0.6.17 are already on origin — and the old code then DIED,
-# telling the operator to "pick another version". That turned a mechanical step into a
-# manual one, every single release, and the numbers it told you to pick had to be found
-# by hand with `git tag --list | sort -V | tail`.
-#
-# The fix is to keep bumping until the name is free. A bump means "the next released
-# version", and a bump tag is not a release — it is a marker that the tree advanced. So
-# skipping taken numbers is the CORRECT reading of `patch`, not a workaround. An EXPLICIT
-# vX.Y.Z is still honoured exactly and still refused when taken, because there the
-# operator named a specific version and silently publishing under a different one would
-# be worse than failing.
+# A BUMP SKIPS ANY TAG ALREADY IN USE. Develop mints no version tags, so a taken candidate means an
+# orphan from a release whose publish failed. Skipping it keeps the next release moving instead of
+# dying on a number the operator must hunt for. An EXPLICIT vX.Y.Z is still honoured exactly and
+# refused when taken: the operator named a specific version, and silently publishing a different
+# one would be worse than failing.
 tag_taken() { git rev-parse -q --verify "refs/tags/$1" >/dev/null 2>&1; }
 
 case "$BUMP" in
@@ -170,7 +159,7 @@ case "$BUMP" in
     done
     [ -n "${NEW:-}" ] || die "could not find a free tag by bumping from ${LATEST} — 200 candidates were all taken"
     if [ -n "$skipped" ]; then
-      info "skipped bump tags already in use: ${skipped% }"
+      info "skipped tags already in use: ${skipped% }"
     fi
     ;;
   v[0-9]*.[0-9]*.[0-9]*)

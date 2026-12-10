@@ -993,7 +993,7 @@ release-anchor: ## Assert the release version anchor is never the canary pre-rel
 	bash scripts/tests/release-anchor/run.sh
 
 .PHONY: release-bump-skips-tags
-release-bump-skips-tags: ## Assert a release bump skips bump tags already in use
+release-bump-skips-tags: ## Assert a release bump skips tags already in use
 	bash scripts/tests/release-bump-skips-tags/run.sh
 
 .PHONY: release-notes-digest

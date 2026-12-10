@@ -116,32 +116,38 @@ compact digest of the same story via `--sync-readme`, so it is never hand-edited
 `site/` and the install scripts stage on `develop` and only reach orchicon.dev
 when the release PR merges to `main` (CloudFlare Pages is pinned to `main`).
 
-### Run these in order, and expect the `[NoDevBump]` trap
+### Versions: one counter, release tags only
+
+The only `v*` tags in this repo are **releases**, and `scripts/release.sh` is the only
+thing that creates them. `develop` mints no tags. A dev build reports `git describe`:
+
+| Build | Reports |
+|---|---|
+| a release (`main` at the tag) | `v0.7.5` |
+| `develop`, 148 commits later | `v0.7.5-148-gabc1234` |
+
+So dev and release numbers cannot drift: a dev version is always "N commits past
+release X". The release after `v0.7.5` is `v0.7.6` (`release.sh patch`).
+
+### Run these in order
 
 1. **Merge your work to `develop` through a PR.** Direct pushes to `develop` are
    refused; branch protection also blocks a plain `gh pr merge` — use `--admin`
    once checks are green.
-2. **Write the highlights heading BEFORE the release PR.** Add a `## vX.Y.Z`
-   section to `RELEASE_HIGHLIGHTS.md` (newest-first, above the previous one).
-   `scripts/release.sh` refuses a version with no section, so doing this last
-   means a second round trip through `develop` and `main`.
-3. **Merge `develop` → `main`** via a PR.
+2. **Write the highlights heading BEFORE cutting.** Add a `## vX.Y.Z` section to
+   `RELEASE_HIGHLIGHTS.md` (newest-first) naming the version `release.sh` will cut
+   (`scripts/release.sh --dry-run patch` prints it). Docs-only PRs do not consume
+   a number any more.
+3. **Make `main` a fast-forward of `develop`:** `git push origin origin/develop:main`
+   (an admin push; `main` requires PRs for everyone else). Do **not** use a merge
+   commit or a squash for this: `git describe` on `develop` only sees tags reachable
+   from it, so a tag on a main-only merge commit would leave `develop` reporting the
+   previous release. `release.sh` refuses to tag a `main` that `develop` cannot see.
 4. **Run `scripts/release.sh patch`** (or an explicit `vX.Y.Z`) from `main`, on a
-   clean tree. A bump now SKIPS every tag already in use — see below.
+   clean tree.
 
-**THE TRAP, WHICH COSTS A ROUND TRIP EVERY TIME.** `develop-bump.yml` mints a
-`vX.Y.Z` tag on **every** merge to `develop` — including docs-only PRs. So the
-act of opening a PR to name the release *burns the number you just named*, and
-`release.sh` then reports the heading is missing for a version that is now a
-bump tag. Put **`[NoDevBump]` at the FRONT of the PR title** for any merge that
-must not mint a tag — every highlights/docs PR, and the `develop` → `main`
-release PR itself. The marker makes the merge share the current tag instead of
-advancing it. Without it, naming a release consumes its version.
-
-**A bump skips taken numbers now.** `patch` from published `v0.6.17` with bump
-tags `v0.6.18`–`v0.6.20` already on origin lands on `v0.6.21`, printing what it
-skipped. An EXPLICIT `vX.Y.Z` is still refused when taken — you named it, so it
-will not be silently renumbered. If you are unsure which number is free:
+A bump still skips any tag already in use (an orphan from a failed publish). An
+EXPLICIT `vX.Y.Z` is refused when taken. To see the highest tag:
 
 ```bash
 git fetch --tags --force origin
@@ -151,4 +157,4 @@ git tag --list 'v[0-9]*.*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tai
 **Verify after publishing**: `gh release view vX.Y.Z` should show **13 assets**,
 and the binary names must carry the real version — a `dev` version stamp means
 the ldflags did not apply. The release workflow's guard rejects any tag not
-reachable from `main`, so a develop bump tag can never publish by accident.
+reachable from `main`, so a stray tag can never publish by accident.

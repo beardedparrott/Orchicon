@@ -84,9 +84,8 @@ fi
 # Releases API: only the human's develop→main merge publishes a Release, so
 # `gh release list` returns exactly the prior release (the current one is not
 # created yet when the notes are generated). This deliberately ignores git
-# tags that are NOT releases — the develop version-bump tags (v0.1.x on
-# develop) are ancestors of main after the merge and would otherwise be
-# mistaken for the prior release. Falls back to a git-only heuristic only
+# tags that are NOT releases (an orphan tag from a failed publish, say), which
+# would otherwise be mistaken for the prior release. Falls back to a git-only heuristic only
 # when gh is unavailable.
 if [ -z "$PREV_TAG" ]; then
   if command -v gh >/dev/null 2>&1 && [ -n "${GH_TOKEN:-}" ]; then
