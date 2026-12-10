@@ -558,8 +558,15 @@ describe("SvgDesigner — <text> insert, inline edit and resize", () => {
     fireEvent.keyDown(editor, { key: "Escape" });
 
     expect(screen.queryByTestId("designer-svg-text-editor")).toBeNull();
-    expect(findElement(lastOut(), "5").textContent).toBe("Text");
+    // THE DOCUMENT IS UNTOUCHED — asserted by "no further change events", not by reading the
+    // last one. `lastOut()` would throw when nothing has been emitted at all, and SELECTING a
+    // shape is now a pure select that emits nothing: a zero-length move is not an edit, so
+    // clicking to select no longer writes the document. Asserting the COUNT is both stronger
+    // (it covers the no-writes-yet case) and correct regardless of how selection works.
     expect(changes).toHaveBeenCalledTimes(before);
+    if (before > 0) {
+      expect(findElement(lastOut(), "5").textContent).toBe("Text");
+    }
   });
 
   it("ignores a double-click on a shape that is not text", () => {

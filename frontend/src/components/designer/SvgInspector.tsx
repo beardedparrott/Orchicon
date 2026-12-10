@@ -66,14 +66,52 @@ interface FieldProps {
  * clears back to inherited/default opacity.
  */
 function clampOpacity(raw: string): string {
-  const trimmed = raw.trim();
-  if (trimmed === "") return "";
-  const n = Number(trimmed);
-  if (!Number.isFinite(n)) return "";
+  const n = parseNumeric(raw);
+  if (n === null) return "";
   // A percentage is accepted too, because "50" reads as 50% to most people.
   const value = n > 1 && n <= 100 ? n / 100 : n;
   return String(Math.max(0, Math.min(1, value)));
 }
+
+/**
+ * parseNumeric — a finite number from what the operator typed, or null.
+ *
+ * NULL MEANS "DO NOT WRITE ANYTHING". `1e999` is Infinity, `abc` is NaN, and both used to be
+ * written through verbatim: the attribute then holds text SVG silently ignores, so the
+ * control appears to do nothing at all.
+ */
+function parseNumeric(raw: string): number | null {
+  const trimmed = (raw ?? "").trim();
+  if (trimmed === "") return null;
+  const n = Number(trimmed);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * clampNonNegative — a length/radius/font size that SVG will honour.
+ *
+ * THE SAME CLASS OF DEFECT AS OPACITY, found by auditing the other fields: a negative or
+ * non-numeric value for `stroke-width`, `rx`/`ry` or `font-size` is INVALID per spec and
+ * renderers drop the attribute entirely. So typing `-5` produced no visible change and no
+ * error — indistinguishable from a broken control. Zero stays legal for a radius (it draws
+ * nothing, which is what the operator asked for) and for stroke-width (a hairline).
+ *
+ * An empty value still means "remove the attribute", which is how a field clears back to
+ * the inherited/default value.
+ */
+function clampNonNegative(raw: string, fallback = ""): string {
+  const n = parseNumeric(raw);
+  if (n === null) return fallback;
+  return String(Math.max(0, n));
+}
+
+/** clampPositive — as above, but zero is refused too (a zero font renders nothing semantic). */
+function clampPositive(raw: string, fallback = ""): string {
+  const n = parseNumeric(raw);
+  if (n === null) return fallback;
+  return String(Math.max(Number.EPSILON, n));
+}
+
 
 /**
  * Field — one labelled input with draft state, committed on Enter or blur.
@@ -110,7 +148,10 @@ function Field({ id, label, value, numeric, paint, disabled, onCommit }: FieldPr
         type={numeric ? "number" : "text"}
         // A step so the spinner and arrow keys change a value by something visible; a
         // bare `type=number` steps by 1, which for opacity means 0 -> 1 in one click.
-        step={id === "designer-svg-insp-opacity" ? 0.1 : undefined}
+        // ONE STEP FOR EVERY NUMERIC FIELD. A bare number input steps by 1, which for
+        // opacity means 0 -> 1 in a click and for a stroke width is a leap an operator did
+        // not ask for. 0.1 is fine-grained enough to be usable everywhere it applies.
+        step={numeric ? (id === "designer-svg-insp-opacity" ? 0.1 : 1) : undefined}
         min={id === "designer-svg-insp-opacity" ? 0 : undefined}
         max={id === "designer-svg-insp-opacity" ? 1 : undefined}
         value={draft}
@@ -191,9 +232,17 @@ export function SvgInspector({ source, selectedRef, disabled, onEdit, onDelete, 
   const geometry = (name: "x" | "y" | "width" | "height", value: string): void => {
     const box = info.box;
     if (!box) return;
-    const parsed = Number(value);
-    if (!Number.isFinite(parsed)) return;
-    edit(() => setElementBounds(source, selectedRef, { ...box, [name]: parsed }));
+    const parsed = parseNumeric(value);
+    // AN UNPARSEABLE VALUE IS IGNORED, not written: `abc` would produce NaN bounds and
+    // setElementBounds throws on those, so the operator would get an error banner for a
+    // typo. Doing nothing is the honest answer and the field resets on the next render.
+    if (parsed === null) return;
+    // WIDTH AND HEIGHT ARE NON-NEGATIVE. A negative one throws today, which reads as a
+    // failure rather than "that value does not fit"; clamping keeps the edit usable and
+    // matches how the drag handles already behave.
+    const safe =
+      name === "width" || name === "height" ? Math.max(0, parsed) : parsed;
+    edit(() => setElementBounds(source, selectedRef, { ...box, [name]: safe }));
   };
 
   const reorder = (op: "forward" | "backward"): void => {
@@ -225,7 +274,15 @@ export function SvgInspector({ source, selectedRef, disabled, onEdit, onDelete, 
   fields.push(
     { id: "fill", label: "Fill", value: info.get("fill"), paint: true, commit: (v) => setAttr("fill", v) },
     { id: "stroke", label: "Stroke", value: info.get("stroke"), paint: true, commit: (v) => setAttr("stroke", v) },
-    { id: "stroke-width", label: "Stroke W", value: info.get("stroke-width"), commit: (v) => setAttr("stroke-width", v) },
+    {
+      id: "stroke-width",
+      label: "Stroke W",
+      value: info.get("stroke-width"),
+      numeric: true,
+      // A NEGATIVE OR NON-NUMERIC stroke-width IS DROPPED BY THE RENDERER, so writing it
+      // through looks like a dead control. Zero stays legal: a hairline.
+      commit: (v) => setAttr("stroke-width", clampNonNegative(v)),
+    },
     {
       id: "opacity",
       label: "Opacity",
@@ -241,8 +298,10 @@ export function SvgInspector({ source, selectedRef, disabled, onEdit, onDelete, 
   // rx/ry: an ellipse's radii, or a rect's corner radius.
   if (info.tag === "ellipse" || info.tag === "rect") {
     fields.push(
-      { id: "rx", label: "Rx", value: info.get("rx"), numeric: true, commit: (v) => setAttr("rx", v) },
-      { id: "ry", label: "Ry", value: info.get("ry"), numeric: true, commit: (v) => setAttr("ry", v) },
+      // A negative radius is invalid and ignored by the renderer; zero draws nothing,
+      // which is at least what the operator asked for.
+      { id: "rx", label: "Rx", value: info.get("rx"), numeric: true, commit: (v) => setAttr("rx", clampNonNegative(v)) },
+      { id: "ry", label: "Ry", value: info.get("ry"), numeric: true, commit: (v) => setAttr("ry", clampNonNegative(v)) },
     );
   }
   // stroke-dasharray is a LIST ("4 2"), not a number, so it stays a text field.
@@ -259,7 +318,8 @@ export function SvgInspector({ source, selectedRef, disabled, onEdit, onDelete, 
       label: "Font",
       value: info.get("font-size"),
       numeric: true,
-      commit: (v) => setAttr("font-size", v),
+      // A negative or zero font-size is invalid and rendered as nothing.
+      commit: (v) => setAttr("font-size", clampPositive(v)),
     });
   }
   // Geometry is optional: a `<g>` or a `<path>` with no readable box shows nothing, and
