@@ -54,6 +54,28 @@ interface FieldProps {
 }
 
 /**
+ * clampOpacity — a value SVG will actually honour.
+ *
+ * THE BUG THIS PREVENTS: an opacity outside 0..1 is INVALID per spec, and renderers ignore
+ * the attribute entirely. So typing "15" — which an operator reasonably reads as "15 out of
+ * 100", or simply types without thinking — produced no visual change whatsoever, which
+ * looks exactly like a broken control. Clamping to 1.0 makes the input do what it says and
+ * pivots the slider to the maximum instead of silently doing nothing.
+ *
+ * An empty value is preserved as: it means "remove the attribute", which is how the field
+ * clears back to inherited/default opacity.
+ */
+function clampOpacity(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed === "") return "";
+  const n = Number(trimmed);
+  if (!Number.isFinite(n)) return "";
+  // A percentage is accepted too, because "50" reads as 50% to most people.
+  const value = n > 1 && n <= 100 ? n / 100 : n;
+  return String(Math.max(0, Math.min(1, value)));
+}
+
+/**
  * Field — one labelled input with draft state, committed on Enter or blur.
  *
  * The draft resets when `value` changes underneath it (a selection change, an undo, a
@@ -86,6 +108,11 @@ function Field({ id, label, value, numeric, paint, disabled, onCommit }: FieldPr
         id={id}
         data-testid={`designer-svg-insp-${id.replace(/^designer-svg-insp-/, "")}`}
         type={numeric ? "number" : "text"}
+        // A step so the spinner and arrow keys change a value by something visible; a
+        // bare `type=number` steps by 1, which for opacity means 0 -> 1 in one click.
+        step={id === "designer-svg-insp-opacity" ? 0.1 : undefined}
+        min={id === "designer-svg-insp-opacity" ? 0 : undefined}
+        max={id === "designer-svg-insp-opacity" ? 1 : undefined}
         value={draft}
         disabled={disabled}
         spellCheck={false}
@@ -199,7 +226,17 @@ export function SvgInspector({ source, selectedRef, disabled, onEdit, onDelete, 
     { id: "fill", label: "Fill", value: info.get("fill"), paint: true, commit: (v) => setAttr("fill", v) },
     { id: "stroke", label: "Stroke", value: info.get("stroke"), paint: true, commit: (v) => setAttr("stroke", v) },
     { id: "stroke-width", label: "Stroke W", value: info.get("stroke-width"), commit: (v) => setAttr("stroke-width", v) },
-    { id: "opacity", label: "Opacity", value: info.get("opacity"), numeric: true, commit: (v) => setAttr("opacity", v) },
+    {
+      id: "opacity",
+      label: "Opacity",
+      value: info.get("opacity"),
+      numeric: true,
+      // OPACITY IS A 0..1 SCALE, NOT A FREE NUMBER. A `step` of 0.1 makes the spinner and
+      // the arrow keys move by a visible amount, and a value outside the range is
+      // CLAMPED rather than written through — `opacity="2"` is ignored by SVG renderers,
+      // so it looks exactly like the control doing nothing.
+      commit: (v) => setAttr("opacity", clampOpacity(v)),
+    },
   );
   // rx/ry: an ellipse's radii, or a rect's corner radius.
   if (info.tag === "ellipse" || info.tag === "rect") {
