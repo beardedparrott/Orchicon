@@ -27,8 +27,19 @@
 
 ## v0.7.5
 
-### New: the Designer draws, not just views
-The Designer gained a **bitmap surface**: large rasters render at full resolution (oversized ones are refused rather than sheared), with brush, eraser, fill, colour pick, select, crop and resize, plus Save draft and Save final on the surface. Saves go to the asset's own project. You can also open **any absolute path** in the Designer with no project attached, and markdown links route to it. On the SVG surface the Layers panel moves to the right with a **New layer** button, and the inspector's numeric fields (opacity among them) are clamped to values SVG honours and apply as you step them with the spinner or arrow keys. The pixel editor adds box select, middle-click pan, wheel zoom and Aseprite 1.3 support. Under it, authenticated media endpoints and a `WriteProjectFile` RPC let the Designer save edited sprites, SVGs and HTML back to the project directory.
+### New: Designer mode — view, edit and annotate everything an agent makes
+Agents produce more than code: icons, sprites, mock-ups, spreadsheets, write-ups. The Designer is where you look at that work and fix it without leaving the conversation. It opens beside your chat in the web app and the desktop app, and it picks the right editor from the file itself:
+
+- **SVG** (`.svg`) opens in an interactive vector canvas. Draw shapes, select with resize and rotate handles, and adjust fill, stroke, opacity and the other properties in an inspector, with the source beside it. A **Layers** panel on the right lists the groups and has a **New layer** button. Type a broken path into the source and the last good render stays on screen, with a banner saying why.
+- **Images** (`.png`, `.jpg`, `.webp`, `.gif`) open on the new **bitmap surface** at full resolution, not a shrunk preview, with brush, eraser, fill, colour pick, select, crop and resize. An image too large to hold is refused rather than saved back sheared.
+- **Pixel art** (`.aseprite`, `.ase`, and any image up to 512 px) switches to the pixel editor, one click from the bitmap surface. It has layers, frames, a palette and an animation timeline you can play, reads Aseprite files and GIFs, and exports GIF, sprite-sheet PNG and Aseprite JSON. It also gains box select, middle-click pan, wheel zoom and Aseprite 1.3 support.
+- **Spreadsheets** (`.csv`, `.tsv`, `.xlsx`) open as an editable grid. Sort and filter change only what you see, never the order of the file, and the first row is treated as a header you can switch off. Multi-sheet workbooks open sheet by sheet. Saving an `.xlsx` writes values only: formulas become their last result and formatting is dropped, and the editor says so.
+- **Markdown** (`.md`, `.mdx`) is live split-and-preview with GitHub-style rendering.
+- **HTML** (`.html`) previews live in a sandbox, so a page you are reviewing cannot reach your session.
+
+**Leave notes for the agent.** The **Note** button next to the file opens a small box. Type "make the arrows heavier" or "the Q3 column is wrong" and send it. The note goes into the conversation with the file's name and, for text files up to 64 KiB, the file's current contents, so the agent acts on exactly the revision you were looking at and does not have to find it first. If sending fails, your text stays in the box.
+
+**It opens itself, and keeps drafts.** When a turn creates or edits something the Designer can show, it opens on that file. Spreadsheets and Markdown open on request, so a passing mention of `README.md` does not take over the chat. Edits are kept as a local draft in your browser until you choose **Save draft** or **Save final**, and saves go to the asset's own project. You can open any absolute path with no project attached, and Markdown links route to the Designer.
 
 ### New: speed telemetry
 Orchicon now records how fast models actually respond: average completion time plus decode and prefill tokens per second, each with a sample count and grouped by worker, model and adapter. They appear in the Telemetry **Speed** table and in OTel metrics, and the Ask composer shows speed in both the web GUI and the terminal client. A group with no samples shows as unset, never as 0. Ollama turns now capture the model's thinking and use the server's own timings, so tool-call streams no longer report a decode time of a few milliseconds.
