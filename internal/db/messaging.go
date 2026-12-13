@@ -858,10 +858,14 @@ func InsertMessagingDelivery(ctx context.Context, tx pgx.Tx, tenantID string, r 
 	q := `INSERT INTO messaging_deliveries (id, tenant_id, link_id, kind, payload, source_message_id, seq)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT DO NOTHING`
-	if _, err := tx.Exec(ctx, q, r.ID, tenantID, r.LinkID, r.Kind, r.Payload, r.SourceMessageID, r.Seq); err != nil {
+	tag, err := tx.Exec(ctx, q, r.ID, tenantID, r.LinkID, r.Kind, r.Payload, r.SourceMessageID, r.Seq)
+	if err != nil {
 		return false, fmt.Errorf("db: insert messaging delivery: %w", err)
 	}
-	return true, nil
+	// ON CONFLICT DO NOTHING reports zero affected rows on a conflict. The boolean must come from
+	// RowsAffected(): returning a constant true made every caller's "did THIS call insert it?"
+	// check always win the race, so a duplicate final could be enqueued twice.
+	return tag.RowsAffected() == 1, nil
 }
 
 // GetMessagingDelivery loads one delivery row by id.

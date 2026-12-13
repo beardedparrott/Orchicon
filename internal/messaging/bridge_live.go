@@ -11,6 +11,7 @@ import (
 	"errors"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -22,7 +23,11 @@ import (
 // liveEditThrottle allows at most one live edit per interval per conversation, LEADING EDGE: the
 // first streamed text edits immediately, then at most one per interval. The watcher arms a trailing
 // flush for throttled events and cancels it when the turn finalizes.
+//
+// A throttle is shared by every watch attached to one conversation, so its clock state is guarded
+// by mu: the fields are read and written from whichever goroutine is draining that turn.
 type liveEditThrottle struct {
+	mu       sync.Mutex
 	interval time.Duration
 	now      func() time.Time
 	last     time.Time
@@ -36,6 +41,8 @@ func newLiveEditThrottle(interval time.Duration) *liveEditThrottle {
 // allow reports whether a live edit may go out now, recording it when it does. The first call
 // always passes (leading edge).
 func (t *liveEditThrottle) allow() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	now := t.now()
 	if !t.hasLast {
 		t.last = now
@@ -52,12 +59,16 @@ func (t *liveEditThrottle) allow() bool {
 // touch records that an edit went out now (the trailing flush), so the next allow() is a full
 // interval away.
 func (t *liveEditThrottle) touch() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	t.last = t.now()
 	t.hasLast = true
 }
 
 // remaining returns how long until the next edit is allowed (0 when one is allowed now).
 func (t *liveEditThrottle) remaining() time.Duration {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if !t.hasLast {
 		return 0
 	}
@@ -206,12 +217,6 @@ func (b *Bridge) watch(ctx context.Context, target deliveryTarget, convID, assis
 	th := b.throttleFor(convID)
 	tally := newToolTally()
 	var text strings.Builder
-	var trailing *time.Timer
-	defer func() {
-		if trailing != nil {
-			trailing.Stop()
-		}
-	}()
 
 	live := limits.CanEdit
 	placeholderID := ""
@@ -244,30 +249,54 @@ func (b *Bridge) watch(ctx context.Context, target deliveryTarget, convID, assis
 		}
 	}
 
-	for resp := range events {
-		switch e := resp.GetEvent().(type) {
-		case *apiv1.ChatStreamResponse_TextChunk:
-			text.WriteString(e.TextChunk.GetContent())
-		case *apiv1.ChatStreamResponse_ToolCallStart:
-			tally.add(cleanToolName(e.ToolCallStart.GetFunctionName()))
-		default:
-			// Reasoning, heartbeats, permission asks, errors: ignored for live progress.
+	// The trailing flush is driven from THIS goroutine as a select case, never as a time.AfterFunc
+	// callback. An AfterFunc callback runs on the timer's own goroutine, so it wrote `trailing`,
+	// `th` and the shared `text` builder concurrently with the drain loop below — a real data race
+	// (`go test -race` flagged it in TestBridgeLiveEditsThrottled). Driving it here keeps every
+	// piece of streaming state on one goroutine, and it also removes the "stop the stale timer on
+	// close" problem entirely: when the channel closes the loop exits and the deferred finalize
+	// runs with no timer ever in flight.
+	var trailingTimer *time.Timer
+	var trailingC <-chan time.Time // nil channel blocks forever in select = "no flush armed"
+	stopTrailing := func() {
+		if trailingTimer != nil {
+			trailingTimer.Stop()
+			trailingTimer = nil
 		}
-		if th.allow() {
-			push()
-			trailing = nil
-		} else if trailing == nil {
-			// A throttled event arms ONE trailing flush that fires when the throttle opens; the
-			// callback marks the throttle (so the next live edit is a full interval away) and
-			// clears itself. It is cancelled when the channel closes — the final replacement must
-			// not race a stale live edit.
-			if d := th.remaining(); d > 0 {
-				trailing = time.AfterFunc(d, func() {
-					trailing = nil
-					th.touch()
-					push()
-				})
+		trailingC = nil
+	}
+
+	draining := true
+	for draining {
+		select {
+		case resp, ok := <-events:
+			if !ok {
+				draining = false // the turn's dispatch channel closed; the deferred finalize delivers
+				break
 			}
+			switch e := resp.GetEvent().(type) {
+			case *apiv1.ChatStreamResponse_TextChunk:
+				text.WriteString(e.TextChunk.GetContent())
+			case *apiv1.ChatStreamResponse_ToolCallStart:
+				tally.add(cleanToolName(e.ToolCallStart.GetFunctionName()))
+			default:
+				// Reasoning, heartbeats, permission asks, errors: ignored for live progress.
+			}
+			if th.allow() {
+				push()
+				stopTrailing()
+			} else if trailingC == nil {
+				// A throttled event arms ONE trailing flush for when the throttle opens.
+				if d := th.remaining(); d > 0 {
+					trailingTimer = time.NewTimer(d)
+					trailingC = trailingTimer.C
+				}
+			}
+		case <-trailingC:
+			// The throttle opened: flush the newest streamed text, then re-arm on the next event.
+			th.touch()
+			push()
+			stopTrailing()
 		}
 	}
 }

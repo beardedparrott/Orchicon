@@ -118,7 +118,13 @@ func (b *Bridge) pruneSeen(ctx context.Context) {
 		}
 		if _, err := db.PruneMessagingInboundSeen(ctx, ttx.Tx, tenantID, 24*time.Hour); err != nil {
 			b.log.Warn("messaging bridge: prune seen failed", "tenant", tenantID, "error", err)
+			_ = ttx.Rollback(ctx)
+			continue
 		}
-		_ = ttx.Rollback(ctx)
+		// The DELETE must be COMMITTED. Rolling this tx back discarded the prune, so the dedupe table
+		// grew without bound and the 24h window was never actually applied.
+		if err := ttx.Commit(ctx); err != nil {
+			b.log.Warn("messaging bridge: prune seen commit failed", "tenant", tenantID, "error", err)
+		}
 	}
 }
