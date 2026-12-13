@@ -42,6 +42,14 @@ func TestUsageBillingColumnRoundTripsAndRollsUp(t *testing.T) {
 	if err := db.SeedDevTenant(ctx, pool, tnt); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
+	// RESET BEFORE SEEDING. This test owns a FIXED tenant id and asserts exact counts for it, but
+	// nothing removed its usage_records between runs — so a second run against the same database saw
+	// the previous rows plus these 3 and failed with "listed 9 rows with 6 plan-quota, want 3 and
+	// 2" (reproduces identically at base 9d842066d on a reused database). Tests must be re-runnable
+	// against a reused database; wipe this tenant's rows first.
+	if _, err := pool.Pool.Exec(ctx, `DELETE FROM usage_records WHERE tenant_id = $1`, tnt); err != nil {
+		t.Fatalf("reset usage_records: %v", err)
+	}
 
 	now := time.Now().UTC()
 	// Two plan-quota turns and one metered turn of the same model — the shape a single Antigravity work
@@ -181,6 +189,11 @@ func TestUsageContextTokensColumnRoundTrips(t *testing.T) {
 	const tnt = "tnt_usage_ctx_test"
 	if err := db.SeedDevTenant(ctx, pool, tnt); err != nil {
 		t.Fatalf("seed tenant: %v", err)
+	}
+	// Same reset as the billing test above: a fixed tenant plus exact row counts means a reused
+	// database otherwise fails on the second run.
+	if _, err := pool.Pool.Exec(ctx, `DELETE FROM usage_records WHERE tenant_id = $1`, tnt); err != nil {
+		t.Fatalf("reset usage_records: %v", err)
 	}
 	now := time.Now().UTC()
 	const sess = "conv_ctx_tokens_probe"
