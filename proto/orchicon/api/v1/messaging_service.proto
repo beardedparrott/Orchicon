@@ -1,0 +1,112 @@
+syntax = "proto3";
+
+package orchicon.api.v1;
+
+import "orchicon/api/v1/messaging.proto";
+
+// MessagingService manages chat-platform connections and per-user links
+// (Messaging epic, task 1). Credential VALUES are write-only: they are
+// written through the tenant secrets store and never returned.
+service MessagingService {
+  rpc ListConnections(ListConnectionsRequest) returns (ListConnectionsResponse);
+  rpc CreateConnection(CreateConnectionRequest) returns (CreateConnectionResponse);
+  rpc UpdateConnection(UpdateConnectionRequest) returns (UpdateConnectionResponse);
+  rpc DeleteConnection(DeleteConnectionRequest) returns (DeleteConnectionResponse);
+  rpc GetConnectionStatus(GetConnectionStatusRequest) returns (GetConnectionStatusResponse);
+  rpc ListLinks(ListLinksRequest) returns (ListLinksResponse);
+  rpc UpdateLink(UpdateLinkRequest) returns (UpdateLinkResponse);
+  rpc RevokeLink(RevokeLinkRequest) returns (RevokeLinkResponse);
+}
+
+message ListConnectionsRequest {}
+
+message ListConnectionsResponse {
+  repeated MessagingConnection connections = 1;
+}
+
+message CreateConnectionRequest {
+  // Kind is one of: slack | discord | telegram.
+  string kind = 1;
+  string display_name = 2;
+  bool enabled = 3;
+  // WRITE-ONLY: key -> plaintext credential value. Stored in the tenant
+  // secrets store (owned secrets); never returned by any RPC.
+  map<string, string> credential_values = 4;
+  // Alternatively reference an existing tenant secret: key -> secret id.
+  map<string, string> credential_secret_ids = 5;
+}
+
+message CreateConnectionResponse {
+  MessagingConnection connection = 1;
+}
+
+message UpdateConnectionRequest {
+  string id = 1;
+  optional string display_name = 2;
+  optional bool enabled = 3;
+  // Set/rotate values; an empty-string value removes that key.
+  map<string, string> credential_values = 4;
+  // Repoint a key at an existing tenant secret.
+  map<string, string> credential_secret_ids = 5;
+}
+
+message UpdateConnectionResponse {
+  MessagingConnection connection = 1;
+}
+
+message DeleteConnectionRequest {
+  string id = 1;
+}
+
+message DeleteConnectionResponse {}
+
+message GetConnectionStatusRequest {
+  string id = 1;
+}
+
+message GetConnectionStatusResponse {
+  MessagingConnectionStatus status = 1;
+}
+
+message ListLinksRequest {
+  // Empty lists links for all connections in the tenant.
+  string connection_id = 1;
+  bool include_revoked = 2;
+}
+
+message ListLinksResponse {
+  repeated MessagingLink links = 1;
+}
+
+// FavouriteModelRefs replaces the favourites list when present on
+// UpdateLinkRequest.
+message FavouriteModelRefs {
+  repeated string refs = 1;
+}
+
+message UpdateLinkRequest {
+  string id = 1;
+  optional string default_project_id = 2;
+  optional string default_mode = 3;
+  // Empty string clears (NULL) the default model ref.
+  optional string default_model_ref = 4;
+  // Present = replace the whole favourites list (max 10, no duplicates).
+  FavouriteModelRefs favourite_model_refs = 5;
+  // Must parse as a JSON object.
+  optional string alert_prefs_json = 6;
+  // Present = replace.
+  MessagingQuietHours quiet_hours = 7;
+  optional int32 fullsend_ttl_seconds = 8;
+}
+
+message UpdateLinkResponse {
+  MessagingLink link = 1;
+}
+
+message RevokeLinkRequest {
+  string id = 1;
+}
+
+message RevokeLinkResponse {
+  MessagingLink link = 1;
+}

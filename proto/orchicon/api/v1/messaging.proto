@@ -1,0 +1,81 @@
+syntax = "proto3";
+
+package orchicon.api.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// MessagingCredentialRef references a tenant secret that holds a platform
+// credential for a messaging connection. It NEVER carries the secret value.
+message MessagingCredentialRef {
+  // Key names the credential slot, e.g. "bot_token", "app_token",
+  // "test_user_token". Allowed keys depend on the connection kind.
+  string key = 1;
+  // Secret id in the tenant secrets store (internal/secrets).
+  string secret_id = 2;
+  // Owned reports the secret was created by this connection and is deleted
+  // with it; false means the connection only references a pre-existing
+  // tenant secret.
+  bool owned = 3;
+}
+
+// MessagingConnection is one chat-platform connection row.
+message MessagingConnection {
+  string id = 1;
+  string tenant_id = 2;
+  // Kind is one of: slack | discord | telegram.
+  string kind = 3;
+  string display_name = 4;
+  bool enabled = 5;
+  repeated MessagingCredentialRef credentials = 6;
+  string status = 7;
+  string last_error = 8;
+  google.protobuf.Timestamp last_event_at = 9;
+  google.protobuf.Timestamp created_at = 10;
+  google.protobuf.Timestamp updated_at = 11;
+}
+
+// MessagingConnectionStatus is the live or last-persisted runtime status of
+// a connection.
+message MessagingConnectionStatus {
+  string connection_id = 1;
+  // State is one of: stopped | connecting | connected | reconnecting | error.
+  string state = 2;
+  string last_error = 3;
+  google.protobuf.Timestamp last_event_at = 4;
+  google.protobuf.Timestamp since = 5;
+  int32 restarts = 6;
+  // Live is true when the value comes from the running Manager; false means
+  // it is the last persisted row values.
+  bool live = 7;
+}
+
+// MessagingQuietHours is a daily quiet window in an IANA timezone. Empty
+// start/end means quiet hours are off.
+message MessagingQuietHours {
+  string start = 1;
+  string end = 2;
+  string tz = 3;
+}
+
+// MessagingLink is a platform user bound to an Orchicon user on a
+// connection, with per-link defaults.
+message MessagingLink {
+  string id = 1;
+  string tenant_id = 2;
+  string connection_id = 3;
+  string platform_user_id = 4;
+  string platform_dm_ref = 5;
+  string orchicon_user_id = 6;
+  repeated string role_snapshot = 7;
+  string default_project_id = 8;
+  string default_mode = 9;
+  string default_model_ref = 10;
+  repeated string favourite_model_refs = 11;
+  // Alert prefs as a JSON object (transport is jsonb; shape is task 6's).
+  string alert_prefs_json = 12;
+  MessagingQuietHours quiet_hours = 13;
+  int32 fullsend_ttl_seconds = 14;
+  google.protobuf.Timestamp revoked_at = 15;
+  google.protobuf.Timestamp created_at = 16;
+  google.protobuf.Timestamp updated_at = 17;
+}
