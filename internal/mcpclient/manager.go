@@ -10,6 +10,8 @@ import (
 	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/beardedparrott/orchicon/internal/mediatype"
 )
 
 // ToolDef mirrors the native tool-registry definition shape (the orchicon adapter converts to
@@ -305,9 +307,13 @@ func RenderResult(res *mcp.CallToolResult) string {
 //   - *mcp.ImageContent → ALWAYS extracted into Media (named "image-<n><ext>"), leaving a
 //     `[image: name (mime, N bytes)]` placeholder in the text so the model still knows an image was
 //     produced. This is the aseprite/pixellab case that used to dump base64 JSON into context.
-//   - *mcp.EmbeddedResource → extracted into Media ONLY when it carries a Blob AND its mime type is an
-//     image. Any other resource keeps today's behaviour: its Text when it has one, else a JSON marshal
-//     (a resource link or a text file is still worth showing the model).
+//   - *mcp.EmbeddedResource → extracted into Media when it carries a Blob AND its mime type is an
+//     image, OR when it is on the non-image FILE allow-list (internal/mediatype: text, pdf, zip,
+//     json, gzip, tar, octet-stream) and within mediatype.MaxFileBytes. That blob case is the
+//     "attach file" tool output: any MCP tool returning a file artefact (a report generator, a zip
+//     writer) yields a named file on the orchicon-native adapter. Any other resource keeps today's
+//     behaviour: its Text when it has one, else a JSON marshal (a resource link or a disallowed
+//     blob is still legible to the model).
 //   - Anything else (AudioContent, ResourceLink, ToolResultContent, ...) → JSON marshal, unchanged.
 //     Audio is deliberately out of scope here.
 //
@@ -341,6 +347,15 @@ func RenderRichResult(res *mcp.CallToolResult) RichResult {
 		media = append(media, m)
 		writeText(fmt.Sprintf("[image: %s (%s, %d bytes)]", m.Name, m.MimeType, len(m.Data)))
 	}
+	// addFile extracts one allow-listed file artefact, like addMedia but with a file placeholder.
+	addFile := func(m Media) {
+		n++
+		if m.Name == "" {
+			m.Name = fmt.Sprintf("file-%d%s", n, mediatype.FileExt(m.MimeType))
+		}
+		media = append(media, m)
+		writeText(fmt.Sprintf("[file: %s (%s, %d bytes)]", m.Name, m.MimeType, len(m.Data)))
+	}
 
 	if res.StructuredContent != nil {
 		if b, err := json.Marshal(res.StructuredContent); err == nil {
@@ -367,6 +382,10 @@ func RenderRichResult(res *mcp.CallToolResult) RichResult {
 			rc := v.Resource
 			if len(rc.Blob) > 0 && strings.HasPrefix(strings.ToLower(strings.TrimSpace(rc.MIMEType)), "image/") {
 				addMedia(Media{Name: resourceName(rc.URI), MimeType: rc.MIMEType, Data: rc.Blob})
+				continue
+			}
+			if len(rc.Blob) > 0 && mediatype.IsFile(rc.MIMEType) && int64(len(rc.Blob)) <= mediatype.MaxFileBytes {
+				addFile(Media{Name: resourceName(rc.URI), MimeType: rc.MIMEType, Data: rc.Blob})
 				continue
 			}
 			// Not an image resource: keep the previous rendering so text resources and resource links

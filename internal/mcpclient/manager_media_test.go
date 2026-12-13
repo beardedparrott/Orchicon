@@ -118,14 +118,28 @@ func TestRenderRichResultKeepsNonImageResources(t *testing.T) {
 		t.Errorf("a text resource produced Media %+v, want none", r.Media)
 	}
 
-	// A non-image resource WITH a blob is still not media.
+	// A blob on the file allow-list IS media now (task 4/11): a PDF resource is a file artefact.
+	pdfRes := &mcp.CallToolResult{Content: []mcp.Content{
+		&mcp.EmbeddedResource{Resource: &mcp.ResourceContents{
+			URI: "file:///report.pdf", MIMEType: "application/pdf", Blob: []byte("%PDF-1.4 fake"),
+		}},
+	}}
+	richPDF := RenderRichResult(pdfRes)
+	if len(richPDF.Media) != 1 || richPDF.Media[0].MimeType != "application/pdf" || richPDF.Media[0].Name != "report.pdf" {
+		t.Fatalf("RenderRichResult.Media = %+v, want one named application/pdf", richPDF.Media)
+	}
+	if got := RenderResult(pdfRes); !strings.Contains(got, "[file: report.pdf (application/pdf,") {
+		t.Errorf("RenderResult = %q, want the file placeholder", got)
+	}
+
+	// A DISALLOWED blob type is still not media — the old behaviour, kept.
 	blobRes := &mcp.CallToolResult{Content: []mcp.Content{
 		&mcp.EmbeddedResource{Resource: &mcp.ResourceContents{
-			URI: "file:///data.bin", MIMEType: "application/octet-stream", Blob: []byte("xx"),
+			URI: "file:///payload.exe", MIMEType: "application/x-msdownload", Blob: []byte("MZ"),
 		}},
 	}}
 	if r := RenderRichResult(blobRes); len(r.Media) != 0 {
-		t.Errorf("a non-image blob produced Media %+v, want none", r.Media)
+		t.Errorf("a disallowed blob produced Media %+v, want none", r.Media)
 	}
 
 	// nil and empty results are safe.
