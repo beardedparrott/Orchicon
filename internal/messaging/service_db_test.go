@@ -119,6 +119,7 @@ func TestMessagingServiceHandler(t *testing.T) {
 		_, _ = ptx.Exec(context.Background(), `DELETE FROM tenant_secrets WHERE tenant_id = $1`, tenantID)
 		_, _ = ptx.Exec(context.Background(), `DELETE FROM messaging_connections WHERE tenant_id = $1`, tenantID)
 		_ = ptx.Commit(context.Background())
+		_, _ = pool.Pool.Exec(context.Background(), `DELETE FROM tenants WHERE id = $1`, tenantID)
 	})
 
 	// --- 1. Create (slack, two credential values, enabled) ---
@@ -363,6 +364,16 @@ func TestMessagingServiceHandler(t *testing.T) {
 		for _, r := range rows {
 			if bytes.Contains(r.Before, []byte(tok)) || bytes.Contains(r.After, []byte(tok)) ||
 				bytes.Contains(r.Before, []byte(tok2)) || bytes.Contains(r.After, []byte(tok2)) {
+				t.Errorf("audit %s row leaks a credential value", tc.action)
+			}
+		}
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func disabledStr(s string) *string { return &s }
+er, []byte(tok2)) {
 				t.Errorf("audit %s row leaks a credential value", tc.action)
 			}
 		}
