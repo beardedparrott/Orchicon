@@ -19,6 +19,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/auth"
 	"github.com/beardedparrott/orchicon/internal/blobstore"
 	"github.com/beardedparrott/orchicon/internal/category"
+	"github.com/beardedparrott/orchicon/internal/channels"
 	"github.com/beardedparrott/orchicon/internal/claude"
 	"github.com/beardedparrott/orchicon/internal/config"
 	"github.com/beardedparrott/orchicon/internal/containerengine"
@@ -27,6 +28,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/execution"
 	"github.com/beardedparrott/orchicon/internal/fileedit"
 	"github.com/beardedparrott/orchicon/internal/mcpsettings"
+	"github.com/beardedparrott/orchicon/internal/messaging"
 	"github.com/beardedparrott/orchicon/internal/middleware"
 	"github.com/beardedparrott/orchicon/internal/opencode"
 	"github.com/beardedparrott/orchicon/internal/policy"
@@ -394,6 +396,18 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 		secretsSvc.SetOnChanged(deps.ProvidersService.InvalidateSecret)
 	}
 	mux.Handle(apiv1connect.NewSecretsServiceHandler(secretsSvc, interceptorOpt))
+
+	// MessagingService — chat-platform connections + links (Messaging epic, task 1). The Manager's
+	// registry is EMPTY until the connector tasks register slack/discord/telegram factories; an
+	// enabled connection of an unregistered kind reports state=error "no connector registered for
+	// kind …", which is the honest status (the `enabled` flag IS acted on: Sync starts/stops it).
+	msgMgr := channels.NewManager(channels.NewRegistry(), channels.ManagerOptions{
+		Log:      deps.Log,
+		SinkFor:  func(channels.ConnectionConfig) channels.Sink { return channels.LogSink(deps.Log) }, // bridge replaces in task 3
+		OnStatus: messaging.PersistStatus(deps.Pool, deps.Log),
+	})
+	messagingSvc := messaging.New(deps.Pool, secrets.New(deps.Pool, deps.SecretsKEK), msgMgr, deps.Log)
+	mux.Handle(apiv1connect.NewMessagingServiceHandler(messagingSvc, interceptorOpt))
 
 	// AskOrchiconService — conversational agent.
 	askSvc := askorchicon.New(deps.Pool, deps.Log, deps.BlobStore, deps.ModelDiscoverer, deps.SecretsKEK)

@@ -30,6 +30,10 @@ var readEntitlements = []string{
 	"worker:read", "workflowrun:read", "policy:read", "approval:read",
 	"recovery:read", "runtimeimage:read", "secret:read", "settings:read",
 	"mcp:read", "auth:read", "conversation:read", "message:read",
+	// ask:read became required once AskOrchiconService was mapped to the
+	// "ask" resource in internal/rbac (messaging epic 1/11); previously the
+	// service was unmapped and failed open.
+	"ask:read",
 }
 
 func testPlane(t *testing.T) (*httptest.Server, *db.Pool, string, string) {

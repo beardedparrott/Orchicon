@@ -24,6 +24,7 @@ import { ApprovalService } from "@/api/gen/orchicon/api/v1/approval_service_conn
 import { AskOrchiconService } from "@/api/gen/orchicon/api/v1/ask_orchicon_service_connect";
 import { AuthService } from "@/api/gen/orchicon/api/v1/auth_service_connect";
 import { WebhookService } from "@/api/gen/orchicon/api/v1/webhook_service_connect";
+import { MessagingService } from "@/api/gen/orchicon/api/v1/messaging_service_connect";
 import { SettingsService } from "@/api/gen/orchicon/api/v1/settings_service_connect";
 import { RuntimeImageService } from "@/api/gen/orchicon/api/v1/runtime_image_service_connect";
 import { SecretsService } from "@/api/gen/orchicon/api/v1/secret_service_connect";
@@ -170,6 +171,8 @@ export const aiGatewayClient = createClient(AIGatewayService, connectTransport);
 export const approvalClient = createClient(ApprovalService, connectTransport);
 export const authClient = createClient(AuthService, connectTransport);
 export const webhookClient = createClient(WebhookService, connectTransport);
+// messagingClient is consumed by the Messaging UI (epic task 9); generation only in task 1.
+export const messagingClient = createClient(MessagingService, connectTransport);
 export const settingsClient = createClient(SettingsService, connectTransport);
 export const askOrchiconClient = createClient(AskOrchiconService, connectTransport);
 export const runtimeImageClient = createClient(RuntimeImageService, connectTransport);

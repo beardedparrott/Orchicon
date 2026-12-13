@@ -28,13 +28,9 @@ func toolGetCurrentConversation(ctx context.Context, pool *db.Pool, args json.Ra
 	if err != nil {
 		return nil, err
 	}
-	modelRef, source := conv.ModelRef, "conversation"
-	if modelRef == "" {
-		settings, err := db.GetTenantSettings(ctx, ttx.Tx, tenantID)
-		if err != nil {
-			return nil, err
-		}
-		modelRef, source = settings.DefaultAskOrchiconModel, "tenant_default"
+	modelRef, source, err := resolveConversationModel(ctx, ttx.Tx, tenantID, conv.ID, conv.ModelRef)
+	if err != nil {
+		return nil, err
 	}
 	out := map[string]any{
 		"conversation_id":   conv.ID,

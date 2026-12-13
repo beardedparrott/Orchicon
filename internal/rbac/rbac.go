@@ -9,6 +9,9 @@ import (
 // resource or action (admin role carries "*").
 type Entitlement string
 
+// EntitlementChannelFullsend gates turning FULLSEND on from a chat platform (Messaging epic task 6).
+const EntitlementChannelFullsend Entitlement = "channel:fullsend"
+
 // EntitlementFor returns the entitlement required to invoke an RPC procedure.
 func EntitlementFor(procedure string) Entitlement {
 	// procedure = "/orchicon.api.v1.<Service>/<Method>"
@@ -67,6 +70,10 @@ func serviceToResource(service string) string {
 		return "webhook"
 	case "RuntimeImageService":
 		return "runtimeimage"
+	case "MessagingService":
+		return "messaging"
+	case "AskOrchiconService":
+		return "ask"
 	}
 	return ""
 }
