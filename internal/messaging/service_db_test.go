@@ -99,9 +99,18 @@ func TestMessagingServiceHandler(t *testing.T) {
 		tenantID, tenantID, "Messaging test"); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
+	// audit_events.actor_identity_id has an FK to identities; the actor
+	// identity used below must exist. Unique per run so a crashed earlier
+	// run cannot collide on the primary key.
+	idnID := "idn_msg_" + db.NewID()
+	if _, err := pool.Pool.Exec(ctx0,
+		`INSERT INTO identities (id, tenant_id, subject) VALUES ($1,$2,$3)`,
+		idnID, tenantID, "messaging-test-subject"); err != nil {
+		t.Fatalf("seed identity: %v", err)
+	}
 	ctx := tenant.WithID(ctx0, tenantID)
 	ctx = auth.WithIdentity(ctx, auth.ResolvedIdentity{
-		IdentityID: "idn_test", TenantID: tenantID,
+		IdentityID: idnID, TenantID: tenantID,
 		Entitlements: []string{"*"}, AuthMethod: "dev",
 	})
 
@@ -125,6 +134,7 @@ func TestMessagingServiceHandler(t *testing.T) {
 		_, _ = ptx.Exec(context.Background(), `DELETE FROM tenant_secrets WHERE tenant_id = $1`, tenantID)
 		_, _ = ptx.Exec(context.Background(), `DELETE FROM messaging_connections WHERE tenant_id = $1`, tenantID)
 		_ = ptx.Commit(context.Background())
+		_, _ = pool.Pool.Exec(context.Background(), `DELETE FROM identities WHERE tenant_id = $1`, tenantID)
 		_, _ = pool.Pool.Exec(context.Background(), `DELETE FROM tenants WHERE id = $1`, tenantID)
 	})
 
