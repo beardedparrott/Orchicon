@@ -13,6 +13,15 @@ import (
 func TestStalenessIsMeasuredFromActivityIncludingHeartbeats(t *testing.T) {
 	c := NewController(nil)
 
+	// Pin the wall clock for the whole test: the fixture and streamIsStale must read the SAME
+	// millisecond. Without this the "exactly the timeout" case below is a race — one tick between
+	// the two reads moves the boundary by a millisecond and the assertion flips. The package runs
+	// its tests sequentially (no t.Parallel), and the defer restores the real clock.
+	pinned := now()
+	real := now
+	now = func() int64 { return pinned }
+	defer func() { now = real }()
+
 	// Nothing heard for longer than the timeout → stale.
 	c.state["c1"] = &convState{streaming: true, lastActivity: now() - askStreamStallTimeout.Milliseconds() - 1}
 	if !c.streamIsStale("c1") {
