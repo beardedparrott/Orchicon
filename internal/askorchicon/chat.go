@@ -610,7 +610,7 @@ func (s *Service) deliverInjection(ctx context.Context, tenantID, convID, msg st
 	system := entry.reuseSystem
 	modelRef := entry.modelRef
 	if strings.TrimSpace(modelRef) == "" {
-		modelRef = s.modelRefOrFallback(ctx, tenantID, conv.ModelRef)
+		modelRef = s.modelRefOrFallback(ctx, tenantID, convID, conv.ModelRef)
 	}
 
 	// NOT the request context: the stream this call arrived on may drop, and the injection must still
@@ -1080,7 +1080,7 @@ func (s *Service) startConversationTurnOpts(ctx context.Context, tenantID, convI
 
 	// --- 3. Resolve model and build prompts (DB-only, no serve
 	// interaction — the reply is collected detached). ---
-	modelRef := s.modelRefOrFallback(ctx, tenantID, conv.ModelRef)
+	modelRef := s.modelRefOrFallback(ctx, tenantID, convID, conv.ModelRef)
 	if modelRef == "" {
 		// NO MODEL IS CONFIGURED ANYWHERE, AND THERE IS NO HONEST DEFAULT TO INVENT. THE MODEL IS
 		// FREE-TIER-ONLY.
@@ -2911,7 +2911,7 @@ func (s *Service) conversationProjectContext(ctx context.Context, tenantID strin
 	return b.String()
 }
 
-func (s *Service) modelRefOrFallback(ctx context.Context, tenantID, convModelRef string) string {
+func (s *Service) modelRefOrFallback(ctx context.Context, tenantID, convID, convModelRef string) string {
 	if convModelRef != "" {
 		return convModelRef
 	}
@@ -2920,11 +2920,11 @@ func (s *Service) modelRefOrFallback(ctx context.Context, tenantID, convModelRef
 		return ""
 	}
 	defer ttx.Rollback(ctx)
-	settings, err := db.GetTenantSettings(ctx, ttx.Tx, tenantID)
+	ref, _, err := resolveConversationModel(ctx, ttx.Tx, tenantID, convID, "")
 	if err != nil {
 		return ""
 	}
-	return settings.DefaultAskOrchiconModel
+	return ref
 }
 
 // foldReasoningTail returns the live reasoning tail with the body the segmenter flush JUST

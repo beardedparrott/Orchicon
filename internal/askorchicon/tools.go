@@ -218,7 +218,7 @@ func allTools(pool *db.Pool, log *slog.Logger, secretsKEK []byte) []ToolDefiniti
 		// --- Session (this conversation) ---
 		{
 			Name:        "get_current_conversation",
-			Description: "Read THIS conversation's own session facts: its conversation id, its mode, and the model_ref it resolves to with the source of that value (conversation = the conversation carries its own ref; tenant_default = it falls back to the tenant's DefaultAskOrchiconModel). Use it to name the current model in full (adapter/provider/model) before asking the user whether to reuse it for a dispatch.",
+			Description: "Read THIS conversation's own session facts: its conversation id, its mode, and the model_ref it resolves to with the source of that value (conversation = the conversation carries its own ref; messaging_link = the conversation is bound to a chat-platform link whose default model applies; tenant_default = it falls back to the tenant's DefaultAskOrchiconModel). Use it to name the current model in full (adapter/provider/model) before asking the user whether to reuse it for a dispatch.",
 			Mutating:    false,
 			Fn:          toolGetCurrentConversation,
 			Properties:  map[string]PropertySchema{},

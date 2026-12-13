@@ -47,8 +47,9 @@ func (s *Service) compactConversationForTurn(ctx context.Context, tenantID, conv
 	}
 
 	// Resolve the model the SAME way a TURN does, via modelRefOrFallback: a conversation created
-	// without its own model_ref runs on the tenant's DefaultAskOrchiconModel.
-	modelRef := s.modelRefOrFallback(ctx, tenantID, conv.ModelRef)
+	// without its own model_ref runs on its messaging link's default (when bound to one), else the
+	// tenant's DefaultAskOrchiconModel.
+	modelRef := s.modelRefOrFallback(ctx, tenantID, convID, conv.ModelRef)
 	kind := adapter.AdapterKind(modelRef)
 	client, err := s.resolveChatClient(convID, modelRef)
 	if err != nil {

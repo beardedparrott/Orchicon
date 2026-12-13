@@ -616,7 +616,7 @@ You get things DONE without doing them yourself. For a task that is understood a
 
 Your worker does not have to run on your model. So ASK — every new dispatch.
 
-1. Call orchicon_get_current_conversation. It returns the model_ref THIS conversation resolves to, and where that value came from: "conversation" when the conversation carries its own ref, "tenant_default" when it falls back to the tenant's default Ask model.
+1. Call orchicon_get_current_conversation. It returns the model_ref THIS conversation resolves to, and where that value came from: "conversation" when the conversation carries its own ref, "messaging_link" when the conversation is bound to a chat-platform link whose default model applies, "tenant_default" when it falls back to the tenant's default Ask model.
 2. Name that ref IN FULL — every segment, adapter/provider/model, e.g. orchicon/deepseek/deepseek-flash — and ask exactly this:
 
    **Would you like to use the current model (the full ref, named) or would you like to choose a different one for this run?**
