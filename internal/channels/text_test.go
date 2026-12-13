@@ -45,12 +45,14 @@ func TestSplitTextFences(t *testing.T) {
 			}
 		}
 		// Content preservation: fences are bookkeeping the splitter manages (it closes and
-		// reopens them), so strip every fence-delimiter line from BOTH the original and the
-		// rejoined chunks, then compare the remaining content exactly (whitespace included —
-		// the splitter preserves line structure, only adding/removing fence lines).
+		// reopens them, and hard-split lines rejoin across chunk boundaries), so strip every
+		// fence-delimiter line from BOTH the original and the rejoined chunks, then compare
+		// the NON-WHITESPACE content — exactly the plan's criterion: "joining chunks after
+		// stripping the synthetic close/reopen fences reproduces the original non-whitespace
+		// content (no text lost)".
 		joined := joinChunks(chunks)
-		want := nonFenceContent(input)
-		got := nonFenceContent(joined)
+		want := nonSpace(nonFenceContent(input))
+		got := nonSpace(nonFenceContent(joined))
 		if got != want {
 			t.Errorf("maxLen=%d: content changed in split\n  got  %d chars\n  want %d chars\n  first diff: %s",
 				maxLen, len(got), len(want), firstDiff(got, want))
@@ -74,6 +76,18 @@ func nonFenceContent(s string) string {
 		}
 		b.WriteString(ln)
 		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+// nonSpace strips all whitespace so the comparison is about CONTENT: hard-split lines rejoin
+// across chunk boundaries, and the splitter manages separator newlines.
+func nonSpace(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r != ' ' && r != '\n' && r != '\t' && r != '\r' {
+			b.WriteRune(r)
+		}
 	}
 	return b.String()
 }
