@@ -442,6 +442,73 @@ func TestDeliveryRetryAfterHonoured(t *testing.T) {
 	})
 }
 
+func TestResumeConversationPersistsThread(t *testing.T) {
+	be := newBridgeEnv(t, channels.Limits{MaxTextLen: 200, CanEdit: true})
+	ctx := context.Background()
+
+	// An existing conversation to resume into, and an OLD active thread on the same (link, ref)
+	// pointing at a different conversation (what /resume replaces).
+	ttx, err := be.env.pool.BeginTenantTx(ctx, be.env.tenantID)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	defer ttx.Rollback(ctx)
+	newConv, err := db.CreateConversation(ctx, ttx.Tx, db.ConversationRow{
+		ID: "conv_new", TenantID: be.env.tenantID, Title: "resumed", Mode: "iteration",
+	})
+	if err != nil {
+		t.Fatalf("create conversation: %v", err)
+	}
+	if _, err := db.CreateMessagingThread(ctx, ttx.Tx, be.env.tenantID, db.MessagingThreadRow{
+		ID: db.NewID(), TenantID: be.env.tenantID, LinkID: be.linkID,
+		PlatformThreadRef: strptr("thread-1"), ConversationID: "conv_old", Active: true,
+	}); err != nil {
+		t.Fatalf("seed old thread: %v", err)
+	}
+	if err := ttx.Commit(ctx); err != nil {
+		t.Fatalf("commit seed: %v", err)
+	}
+
+	link := db.MessagingLinkRow{ID: be.linkID, TenantID: be.env.tenantID, ConnectionID: be.connID}
+	if err := be.bridge.ResumeConversation(ctx, link, "thread-1", newConv.ID); err != nil {
+		t.Fatalf("ResumeConversation: %v", err)
+	}
+
+	// The mapping must be PERSISTED (a rolled-back tx would return nil and lose it): the new row is
+	// active and bound to newConv, and the old row for the same ref is deactivated.
+	ttx2, err := be.env.pool.BeginTenantTx(ctx, be.env.tenantID)
+	if err != nil {
+		t.Fatalf("begin verify tx: %v", err)
+	}
+	defer ttx2.Rollback(ctx)
+	active, err := db.GetActiveMessagingThread(ctx, ttx2.Tx, be.env.tenantID, be.linkID, "thread-1")
+	if err != nil {
+		t.Fatalf("active thread after resume: %v", err)
+	}
+	if !active.Active || active.ConversationID != newConv.ID {
+		t.Fatalf("active thread = %+v, want active row bound to %s", active, newConv.ID)
+	}
+	if active.ID == "thread-old" { // sanity: the seeded row had a generated id
+		t.Fatalf("unexpected seeded row id")
+	}
+
+	// A resumed conversation must still be a real conversation (GetConversation succeeded inside the
+	// tx — re-read it from a fresh tx to prove the whole path is durable).
+	if _, err := db.GetConversation(ctx, ttx2.Tx, be.env.tenantID, newConv.ID); err != nil {
+		t.Fatalf("get conversation: %v", err)
+	}
+}
+
+func TestResumeConversationUnknownConversationFails(t *testing.T) {
+	be := newBridgeEnv(t, channels.Limits{MaxTextLen: 200, CanEdit: true})
+	link := db.MessagingLinkRow{ID: be.linkID, TenantID: be.env.tenantID, ConnectionID: be.connID}
+	if err := be.bridge.ResumeConversation(context.Background(), link, "thread-x", "conv_missing"); err == nil {
+		t.Fatal("ResumeConversation with a missing conversation returned nil, want error")
+	}
+}
+
+func strptr(s string) *string { return &s }
+
 func TestDeliveryDeadLetterAfterMaxAttempts(t *testing.T) {
 	be := newBridgeEnv(t, channels.Limits{MaxTextLen: 200, CanEdit: true})
 	be.bridge.opts.MaxAttempts = 3

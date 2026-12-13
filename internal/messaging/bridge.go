@@ -321,7 +321,10 @@ func (b *Bridge) ResumeConversation(ctx context.Context, link db.MessagingLinkRo
 	if _, err := db.GetConversation(ctx, ttx.Tx, link.TenantID, convID); err != nil {
 		return err
 	}
-	return b.storeThreadTx(ctx, ttx, link.TenantID, link.ID, threadRef, convID)
+	if err := b.storeThreadTx(ctx, ttx, link.TenantID, link.ID, threadRef, convID); err != nil {
+		return err
+	}
+	return ttx.Commit(ctx)
 }
 
 // storeThread deactivates any active thread for (link, threadRef) and inserts the new mapping in
