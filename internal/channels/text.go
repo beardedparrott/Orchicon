@@ -97,7 +97,7 @@ func (s *textSplitter) add(ln string) {
 		if len(s.cur) > 0 {
 			add++
 		}
-		if len(s.cur)+add+reserve > s.maxLen {
+		if s.curLen+add+reserve > s.maxLen {
 			s.hardSplit(ln, openAfter)
 			return
 		}
