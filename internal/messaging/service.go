@@ -13,6 +13,7 @@ import (
 	connect "connectrpc.com/connect"
 
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
+	"github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1/apiv1connect"
 	"github.com/beardedparrott/orchicon/internal/audit"
 	"github.com/beardedparrott/orchicon/internal/auth"
 	"github.com/beardedparrott/orchicon/internal/channels"
@@ -168,7 +169,7 @@ func (s *Service) syncRuntime(ctx context.Context, tenantID string, row db.Messa
 			s.log.Warn("messaging: credential resolution failed for connection sync",
 				"connection", row.ID, "error", err)
 		} else {
-			for k, c := range row.CredentialSecrets {
+			for k := range row.CredentialSecrets {
 				// DecryptForInjection returns name -> value; find the value for this key's secret.
 				name := secretName(row.Kind, row.ID, k)
 				if v, ok := byName[name]; ok {
@@ -744,5 +745,4 @@ func (s *Service) RevokeLink(ctx context.Context, req *connect.Request[apiv1.Rev
 		return nil, mapErr("revoke link", err)
 	}
 	return connect.NewResponse(&apiv1.RevokeLinkResponse{Link: linkView(row)}), nil
-}: linkView(row)}), nil
 }
