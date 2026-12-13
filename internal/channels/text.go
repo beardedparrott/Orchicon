@@ -213,3 +213,21 @@ func runeCut(str string, maxLen int) int {
 func isRuneStart(s string, i int) bool {
 	return s[i]&0xC0 != 0x80
 }
+
+// MarkdownProvider is the optional interface a connector implements to expose its platform's
+// Markdown dialect. Connectors that do not implement it get IdentityMarkdown via ConverterFor
+// (Messaging epic, task 3).
+type MarkdownProvider interface {
+	Markdown() MarkdownConverter
+}
+
+// ConverterFor returns the connector's Markdown converter, falling back to IdentityMarkdown for
+// connectors that do not implement MarkdownProvider.
+func ConverterFor(c Connector) MarkdownConverter {
+	if p, ok := c.(MarkdownProvider); ok {
+		if conv := p.Markdown(); conv != nil {
+			return conv
+		}
+	}
+	return IdentityMarkdown
+}
