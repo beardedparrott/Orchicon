@@ -139,22 +139,36 @@ func TestMessagingSchemaRLS(t *testing.T) {
 		t.Fatalf("begin probe tx: %v", err)
 	}
 	defer tx.Rollback(ctx)
-	var isSuper bool
-	if err := tx.Tx.QueryRow(ctx, `SELECT current_setting('is_superuser')`).Scan(&isSuper); err != nil {
+	var isSuperStr string
+	if err := tx.Tx.QueryRow(ctx, `SELECT current_setting('is_superuser')`).Scan(&isSuperStr); err != nil {
 		t.Fatalf("is_superuser: %v", err)
 	}
+	isSuper := isSuperStr == "on" || isSuperStr == "true"
 	if isSuper {
-		if _, err := tx.Tx.Exec(ctx,
+		// A superuser bypasses RLS, so probe as a role that is subject to it. The grants are
+		// committed FIRST: GRANT inside a transaction that later aborts (the deliberate constraint
+		// violations below are expected errors) would roll the grants back.
+		gtx, gerr := pool.Pool.Begin(ctx)
+		if gerr != nil {
+			t.Fatalf("grant tx: %v", gerr)
+		}
+		if _, err := gtx.Exec(ctx,
 			`DO $$ BEGIN CREATE ROLE orchicon_rls_probe NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$`); err != nil {
+			_ = gtx.Rollback(ctx)
 			t.Fatalf("create probe role: %v", err)
 		}
 		for _, tbl := range msgTables {
-			if _, err := tx.Tx.Exec(ctx, `GRANT SELECT ON `+tbl+` TO orchicon_rls_probe`); err != nil {
+			if _, err := gtx.Exec(ctx, `GRANT SELECT ON `+tbl+` TO orchicon_rls_probe`); err != nil {
+				_ = gtx.Rollback(ctx)
 				t.Fatalf("grant %s: %v", tbl, err)
 			}
 		}
-		if _, err := tx.Tx.Exec(ctx, `GRANT orchicon_rls_probe TO CURRENT_USER`); err != nil {
+		if _, err := gtx.Exec(ctx, `GRANT orchicon_rls_probe TO CURRENT_USER`); err != nil {
+			_ = gtx.Rollback(ctx)
 			t.Fatalf("grant membership: %v", err)
+		}
+		if err := gtx.Commit(ctx); err != nil {
+			t.Fatalf("grant commit: %v", err)
 		}
 		if _, err := tx.Tx.Exec(ctx, `SET LOCAL ROLE orchicon_rls_probe`); err != nil {
 			t.Fatalf("set local role: %v", err)
@@ -261,22 +275,35 @@ func TestMessagingCRUDRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create link: %v", err)
 	}
-	if _, err := db.CreateMessagingLink(ctx, ttx.Tx, tenantID, db.MessagingLinkRow{
+	// --- EXPECTED-VIOLATION section. Postgres aborts a transaction on ANY error, so every
+	// intentional constraint violation here gets its own tenant tx. ---
+	vtx, err := pool.BeginTenantTx(ctx, tenantID)
+	if err != nil {
+		t.Fatalf("begin violation tx: %v", err)
+	}
+	if _, err := db.CreateMessagingLink(ctx, vtx.Tx, tenantID, db.MessagingLinkRow{
 		ID: db.NewID(), TenantID: tenantID, ConnectionID: conn.ID,
 		PlatformUserID: "U-CRUD", OrchiconUserID: "ident-crud-2",
 	}); err == nil {
 		t.Error("duplicate (connection_id, platform_user_id) accepted, want unique violation")
 	}
+	_ = vtx.Rollback(ctx)
+
+	vtx2, err := pool.BeginTenantTx(ctx, tenantID)
+	if err != nil {
+		t.Fatalf("begin violation tx 2: %v", err)
+	}
 	favs := make([]string, 11)
 	for i := range favs {
 		favs[i] = "orchicon/p/m"
 	}
-	if _, err := db.CreateMessagingLink(ctx, ttx.Tx, tenantID, db.MessagingLinkRow{
+	if _, err := db.CreateMessagingLink(ctx, vtx2.Tx, tenantID, db.MessagingLinkRow{
 		ID: db.NewID(), TenantID: tenantID, ConnectionID: conn.ID,
 		PlatformUserID: "U-CRUD-2", OrchiconUserID: "ident-crud-2", FavouriteModelRefs: favs,
 	}); err == nil {
 		t.Error("11 favourite_model_refs accepted, want CHECK violation")
 	}
+	_ = vtx2.Rollback(ctx)
 
 	// Link field updates + default model ref.
 	modelRef := "orchicon/anthropic/claude"
@@ -393,7 +420,7 @@ func TestMessagingCRUDRoundTrip(t *testing.T) {
 	}
 
 	// Model resolution reads the link default through the active thread.
-	if err := db.CreateMessagingThread(ctx, ttx.Tx, tenantID, db.MessagingThreadRow{
+	if _, err := db.CreateMessagingThread(ctx, ttx.Tx, tenantID, db.MessagingThreadRow{
 		ID: db.NewID(), TenantID: tenantID, LinkID: link.ID, ConversationID: "conv-crud-2",
 	}); err != nil {
 		t.Fatalf("create second thread: %v", err)
