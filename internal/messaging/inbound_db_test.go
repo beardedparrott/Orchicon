@@ -17,7 +17,6 @@ import (
 	"time"
 
 	connect "connectrpc.com/connect"
-	assets "github.com/beardedparrott/orchicon"
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
 	"github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1/apiv1connect"
 	"github.com/beardedparrott/orchicon/internal/auth"
@@ -25,23 +24,15 @@ import (
 	"github.com/beardedparrott/orchicon/internal/channels/channeltest"
 	"github.com/beardedparrott/orchicon/internal/db"
 	"github.com/beardedparrott/orchicon/internal/middleware"
-	"github.com/beardedparrott/orchicon/internal/migrate"
 	"github.com/beardedparrott/orchicon/internal/rbac"
 	"github.com/beardedparrott/orchicon/internal/tenant"
 )
-
-var migrateOnce sync.Once
 
 // startPipeline builds the gatekeeper over env's pool with a FakeConnector as the outbound
 // connector, and returns it plus a synchronous inject function. `next` receives only events from
 // linked users (the stand-in for task 3's bridge).
 func startPipeline(t *testing.T, env *msgTestEnv, next channels.Sink) (*Inbound, *channeltest.FakeConnector, func(channels.InboundEvent)) {
 	t.Helper()
-	migrateOnce.Do(func() {
-		if err := migrate.Run(context.Background(), env.pool, assets.MigrationsFS, assets.MigrationsDir); err != nil {
-			t.Fatalf("apply migrations: %v", err)
-		}
-	})
 	fake := channeltest.NewFakeConnector(channeltest.DefaultLimits)
 	in := NewInbound(env.pool, auth.NewResolver(env.pool),
 		func(string) (channels.Connector, bool) { return fake, true }, nil)
@@ -801,4 +792,72 @@ func TestPairingCodes_StoredHashed(t *testing.T) {
 			t.Fatalf("plaintext code appears in a link row: %s", txt)
 		}
 	}
+}
+
+// --- owner-change regression ---------------------------------------------------
+
+// TestPairing_OwnerChangeRepairDeactivatesThreads pins the re-pair branch of
+// UpsertMessagingLinkFromPairing: when a link's owner CHANGES, the old link's threads must be
+// deactivated in the same tx (a conversation must never silently switch owner).
+func TestPairing_OwnerChangeRepairDeactivatesThreads(t *testing.T) {
+	env := newMsgTestEnv(t)
+	aID := env.seedIdentity(t, "Alice A")
+	bID := env.seedIdentity(t, "Bob B")
+	_, fake, inject := startPipeline(t, env, &countingSink{})
+
+	// Pair P to A and create a thread of that link.
+	_, codeA := createCodeAs(t, env, aID)
+	evA := dm(channels.EventCommand, "P", codeA)
+	evA.Command = "link"
+	inject(evA)
+	linkA, ok := getLink(t, env, "P")
+	if !ok {
+		t.Fatal("pairing as A failed")
+	}
+	ctx := context.Background()
+	ttx, err := env.pool.BeginTenantTx(ctx, env.tenantID)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	thread, err := db.CreateMessagingThread(ctx, ttx.Tx, env.tenantID, db.MessagingThreadRow{
+		ID:             db.NewID(),
+		LinkID:         linkA.ID,
+		ConversationID: db.NewID(),
+		Active:         true,
+	})
+	if err != nil {
+		t.Fatalf("create thread: %v", err)
+	}
+	if err := ttx.Commit(ctx); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	// Re-pair P as B. The link row keeps its id; its owner becomes B and its threads die.
+	_, codeB := createCodeAs(t, env, bID)
+	evB := dm(channels.EventCommand, "P", codeB)
+	evB.Command = "link"
+	inject(evB)
+	linkB, ok := getLink(t, env, "P")
+	if !ok {
+		t.Fatal("re-pairing as B failed")
+	}
+	if linkB.ID != linkA.ID {
+		t.Fatalf("re-pair must refresh the same link row: got %q, want %q", linkB.ID, linkA.ID)
+	}
+	if linkB.OrchiconUserID != bID {
+		t.Fatalf("link owner = %q, want %q", linkB.OrchiconUserID, bID)
+	}
+	ttx, err = env.pool.BeginTenantTx(ctx, env.tenantID)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	defer ttx.Rollback(ctx)
+	var active bool
+	if err := ttx.QueryRow(ctx, `SELECT active FROM messaging_threads WHERE id = $1`, thread.ID).Scan(&active); err != nil {
+		t.Fatalf("query thread: %v", err)
+	}
+	if active {
+		t.Fatal("owner-change re-pair must deactivate the prior owner's threads")
+	}
+	_ = fake
 }

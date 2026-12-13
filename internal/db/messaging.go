@@ -715,21 +715,17 @@ func UpsertMessagingLinkFromPairing(ctx context.Context, tx pgx.Tx, tenantID str
 		return MessagingLinkRow{}, false, fmt.Errorf("db: marshal role_snapshot: %w", err)
 	}
 	// Lock the existing row so a concurrent re-pair cannot interleave.
-	var existingOwner string
+	var existingID, existingOwner string
 	exists := true
-	qe := `SELECT orchicon_user_id FROM messaging_links
+	qe := `SELECT id, orchicon_user_id FROM messaging_links
 		WHERE tenant_id = $1 AND connection_id = $2 AND platform_user_id = $3 FOR UPDATE`
-	switch err := tx.QueryRow(ctx, qe, tenantID, row.ConnectionID, row.PlatformUserID).Scan(&existingOwner); {
+	switch err := tx.QueryRow(ctx, qe, tenantID, row.ConnectionID, row.PlatformUserID).Scan(&existingID, &existingOwner); {
 	case errors.Is(err, pgx.ErrNoRows):
 		exists = false
 	case err != nil:
 		return MessagingLinkRow{}, false, fmt.Errorf("db: lock messaging link: %w", err)
 	}
 	if exists && existingOwner != row.OrchiconUserID {
-		var existingID string
-		if err := tx.QueryRow(ctx, qe, tenantID, row.ConnectionID, row.PlatformUserID).Scan(&existingID); err != nil {
-			return MessagingLinkRow{}, false, fmt.Errorf("db: read messaging link id: %w", err)
-		}
 		if _, err := tx.Exec(ctx, `UPDATE messaging_threads SET active = false, updated_at = now()
 			WHERE tenant_id = $1 AND link_id = $2`, tenantID, existingID); err != nil {
 			return MessagingLinkRow{}, false, fmt.Errorf("db: deactivate messaging threads on re-pair: %w", err)

@@ -9,11 +9,16 @@ import (
 	"sync"
 	"testing"
 
+	assets "github.com/beardedparrott/orchicon"
 	"github.com/beardedparrott/orchicon/internal/auth"
 	"github.com/beardedparrott/orchicon/internal/channels"
 	"github.com/beardedparrott/orchicon/internal/db"
+	"github.com/beardedparrott/orchicon/internal/migrate"
 	"github.com/beardedparrott/orchicon/internal/tenant"
 )
+
+// testMigrateOnce applies the shared migrations once per test process.
+var testMigrateOnce sync.Once
 
 // msgTestEnv is one test's isolated world inside the shared test database.
 type msgTestEnv struct {
@@ -23,8 +28,8 @@ type msgTestEnv struct {
 	connID string
 }
 
-// newMsgTestEnv migrates nothing (migrate.Run happens once per process is fine — the shared
-// migrations are idempotent) but opens the pool and seeds a fresh tenant per test.
+// newMsgTestEnv opens the pool, applies the shared migrations once per process (idempotent),
+// and seeds a fresh tenant per test.
 func newMsgTestEnv(t *testing.T) *msgTestEnv {
 	t.Helper()
 	dsn := os.Getenv("ORCHICON_TEST_DSN")
@@ -37,6 +42,12 @@ func newMsgTestEnv(t *testing.T) *msgTestEnv {
 		t.Fatalf("open test pool: %v", err)
 	}
 	t.Cleanup(pool.Close)
+
+	testMigrateOnce.Do(func() {
+		if err := migrate.Run(ctx, pool, assets.MigrationsFS, assets.MigrationsDir); err != nil {
+			t.Fatalf("apply migrations: %v", err)
+		}
+	})
 
 	tenantID := "tnt_msg2_" + db.NewID()
 	if _, err := pool.Pool.Exec(ctx,
