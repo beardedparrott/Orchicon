@@ -154,14 +154,16 @@ func TestStoreTurnMediaDedupesRepeatedNames(t *testing.T) {
 	}
 }
 
-// The rejection rules: a non-image, empty bytes, or an oversize payload is dropped rather than stored.
-func TestStoreTurnMediaRejectsNonImages(t *testing.T) {
+// The rejection rules: a DISALLOWED type, empty bytes, or an oversize image is dropped rather than
+// stored. NOTE (task 4/11): the old version of this test dropped `text/plain` because images were the
+// only kind kept; that input is now on the file allow-list and moved to the file tests below.
+func TestStoreTurnMediaRejectsDisallowedTypes(t *testing.T) {
 	store := &fakeBlobStore{}
 	s := newMediaTestService(store)
 	tm := newTurnMedia()
 
 	s.storeTurnMedia(context.Background(), "tnt_1", "conv_1", "msg_1", tm, []scheduler.ChatAttachment{
-		{Name: "a.txt", MimeType: "text/plain", Data: []byte("hello")},
+		{Name: "payload.exe", MimeType: "application/x-msdownload", Data: []byte("MZ")},
 		{Name: "empty.png", MimeType: "image/png", Data: nil},
 		{Name: "huge.png", MimeType: "image/png", Data: make([]byte, scheduler.MaxMediaBytes+1)},
 		{Name: "good.png", MimeType: "image/png", Data: mediaTestPNG},
@@ -172,6 +174,82 @@ func TestStoreTurnMediaRejectsNonImages(t *testing.T) {
 	}
 	if !strings.HasSuffix(store.refs[0], "good.png") {
 		t.Errorf("stored %q, want the good image", store.refs[0])
+	}
+}
+
+// Task 4/11 AC2: allow-listed FILE media (a PDF and a text log) is stored like an image, under the
+// same ref scheme, and the attachment is typed "pdf"/"file" rather than "image".
+func TestStoreTurnMediaKeepsAllowListedFiles(t *testing.T) {
+	store := &fakeBlobStore{}
+	s := newMediaTestService(store)
+	tm := newTurnMedia()
+
+	pdf := []byte("%PDF-1.4 fake")
+	s.storeTurnMedia(context.Background(), "tnt_1", "conv_1", "msg_1", tm, []scheduler.ChatAttachment{
+		{Name: "report.pdf", MimeType: "application/pdf", Data: pdf},
+		{Name: "app.log", MimeType: "text/plain", Data: []byte("hello")},
+	})
+
+	if len(store.refs) != 2 {
+		t.Fatalf("stored %d blobs, want 2", len(store.refs))
+	}
+	if store.refs[0] != "ask_orchicon/tnt_1/conv_1/msg_1/report.pdf" {
+		t.Errorf("ref = %q, want the tenant/conv/msg-scoped pdf", store.refs[0])
+	}
+	if string(store.bytes[1]) != "hello" {
+		t.Errorf("stored bytes = %q, want the log text", store.bytes[1])
+	}
+
+	var atts []*apiv1.Attachment
+	if err := json.Unmarshal(tm.snapshotJSON(), &atts); err != nil {
+		t.Fatalf("snapshot is not an attachment array: %v", err)
+	}
+	if len(atts) != 2 {
+		t.Fatalf("snapshot holds %d attachments, want 2", len(atts))
+	}
+	if atts[0].AttachmentType != "pdf" || atts[1].AttachmentType != "file" {
+		t.Errorf("AttachmentTypes = %q, %q; want pdf, file", atts[0].AttachmentType, atts[1].AttachmentType)
+	}
+	for _, a := range atts {
+		if !strings.HasPrefix(a.Url, "/api/v1/blobs/") {
+			t.Errorf("Url = %q, want the /api/v1/blobs/ route", a.Url)
+		}
+	}
+}
+
+// A disallowed file type is dropped even though it is non-image with bytes.
+func TestStoreTurnMediaDropsDisallowedFile(t *testing.T) {
+	store := &fakeBlobStore{}
+	s := newMediaTestService(store)
+	tm := newTurnMedia()
+
+	s.storeTurnMedia(context.Background(), "tnt_1", "conv_1", "msg_1", tm, []scheduler.ChatAttachment{
+		{Name: "evil.exe", MimeType: "application/x-msdownload", Data: []byte("MZ\x90")},
+	})
+
+	if len(store.refs) != 0 {
+		t.Fatalf("stored %d blobs (%q), want none", len(store.refs), store.refs)
+	}
+	if got := string(tm.snapshotJSON()); got != "[]" {
+		t.Errorf("snapshot = %q, want []", got)
+	}
+}
+
+// A FILE larger than the file cap is dropped; the file cap is larger than the image cap, so an image
+// that would be dropped may pass when carried as a file — but only up to MaxFileMediaBytes.
+func TestStoreTurnMediaFileSizeCap(t *testing.T) {
+	store := &fakeBlobStore{}
+	s := newMediaTestService(store)
+	tm := newTurnMedia()
+
+	s.storeTurnMedia(context.Background(), "tnt_1", "conv_1", "msg_1", tm, []scheduler.ChatAttachment{
+		{Name: "huge.pdf", MimeType: "application/pdf", Data: make([]byte, scheduler.MaxFileMediaBytes+1)},
+		{Name: "big.png", MimeType: "image/png", Data: make([]byte, scheduler.MaxMediaBytes+1)},
+		{Name: "ok.pdf", MimeType: "application/pdf", Data: make([]byte, scheduler.MaxFileMediaBytes)},
+	})
+
+	if len(store.refs) != 1 || !strings.HasSuffix(store.refs[0], "ok.pdf") {
+		t.Fatalf("stored %v, want only ok.pdf", store.refs)
 	}
 }
 
