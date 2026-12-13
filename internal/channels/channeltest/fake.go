@@ -14,6 +14,7 @@ import (
 	"io"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/beardedparrott/orchicon/internal/channels"
 )
@@ -86,6 +87,14 @@ type FakeConnector struct {
 	files   map[string]fakeFile
 	cmds    []channels.CommandSpec
 	nextID  int
+
+	// Failure injection (Messaging epic, task 3 — delivery retry/dead-letter tests). sendErrs is
+	// consumed one entry per Send attempt BEFORE recording (a nil entry = succeed); sendErrAll is
+	// sticky. sendTimes records every Send attempt for retry-gap assertions.
+	sendErrs    []error
+	sendErrAll  error
+	sendTimes   []time.Time
+	failSendErr bool
 }
 
 type fakeFile struct {
@@ -140,6 +149,22 @@ func (f *FakeConnector) Start(ctx context.Context, sink channels.Sink) error {
 // Send implements channels.Connector: splits over MaxTextLen, records one OutMsg per chunk
 // (buttons on the last), validates buttons and the per-message button cap.
 func (f *FakeConnector) Send(_ context.Context, m channels.OutMsg) (channels.PlatformMsgRef, error) {
+	f.mu.Lock()
+	f.sendTimes = append(f.sendTimes, time.Now())
+	var sendErr error
+	if len(f.sendErrs) > 0 {
+		sendErr = f.sendErrs[0]
+		f.sendErrs = f.sendErrs[1:]
+	} else if f.sendErrAll != nil {
+		sendErr = f.sendErrAll
+	}
+	f.mu.Unlock()
+	if sendErr != nil {
+		f.mu.Lock()
+		f.failSendErr = true
+		f.mu.Unlock()
+		return channels.PlatformMsgRef{}, sendErr
+	}
 	if len(m.Buttons) > f.limits.MaxButtonsPerMsg {
 		return channels.PlatformMsgRef{}, fmt.Errorf("channeltest: %d buttons exceed the limit %d", len(m.Buttons), f.limits.MaxButtonsPerMsg)
 	}
@@ -173,6 +198,13 @@ func (f *FakeConnector) Edit(_ context.Context, ref channels.PlatformMsgRef, m c
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if len(f.sendErrs) > 0 {
+		sendErr := f.sendErrs[0]
+		f.sendErrs = f.sendErrs[1:]
+		if sendErr != nil {
+			return sendErr
+		}
+	}
 	for _, s := range f.sent {
 		if s.ChatRef == ref.ChatRef && ref.MessageID != "" {
 			f.edits = append(f.edits, Edited{Ref: ref, Msg: m})
@@ -283,4 +315,29 @@ func (f *FakeConnector) ClickButton(chatRef string, b channels.Button) {
 		MessageID:      fmt.Sprintf("click-%d", len(b.Payload)),
 		ButtonPayload:  b.Payload,
 	}
+}
+
+// --- Failure injection (tests in other packages use these; Messaging epic task 3) ------------
+
+// FailSends configures the next N Send/Edit calls to fail with the given errors, in order. A nil
+// entry means that call succeeds.
+func (f *FakeConnector) FailSends(errs ...error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sendErrs = append(f.sendErrs, errs...)
+}
+
+// FailAllSends makes every future Send fail with err until FailAllSends(nil) clears it.
+func (f *FakeConnector) FailAllSends(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sendErrAll = err
+}
+
+// SendAttempts returns the time of every Send attempt, in order — a retry test measures the gap
+// between attempts to assert the platform's Retry-After was honoured.
+func (f *FakeConnector) SendAttempts() []time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]time.Time(nil), f.sendTimes...)
 }

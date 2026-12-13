@@ -403,13 +403,21 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 	// kind …", which is the honest status (the `enabled` flag IS acted on: Sync starts/stops it).
 	// The pairing gatekeeper is the FIRST stage of the inbound pipeline (task 2): unknown platform
 	// users get one private-bot reply per 24h and nothing else; linked users' events reach `next`
-	// acting as the pairing user with live entitlements. Task 3's bridge replaces `next`.
+	// acting as the pairing user with live entitlements. Task 3's bridge replaces `next` (below,
+	// once askSvc exists — SinkFor only runs from RPCs/boot after the server is assembled).
 	var msgMgr *channels.Manager
+	var msgBridge *messaging.Bridge
 	inbound := messaging.NewInbound(deps.Pool, auth.NewResolver(deps.Pool),
 		func(id string) (channels.Connector, bool) { return msgMgr.Connector(id) }, deps.Log)
 	msgMgr = channels.NewManager(channels.NewRegistry(), channels.ManagerOptions{
-		Log:      deps.Log,
-		SinkFor:  func(cfg channels.ConnectionConfig) channels.Sink { return inbound.SinkFor(cfg, channels.LogSink(deps.Log)) },
+		Log: deps.Log,
+		SinkFor: func(cfg channels.ConnectionConfig) channels.Sink {
+			var next channels.Sink = channels.LogSink(deps.Log)
+			if msgBridge != nil {
+				next = msgBridge
+			}
+			return inbound.SinkFor(cfg, next)
+		},
 		OnStatus: messaging.PersistStatus(deps.Pool, deps.Log),
 		Commands: channels.BaseCommands(),
 	})
@@ -509,6 +517,18 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 	}
 	deps.AskService = askSvc
 	mux.Handle(apiv1connect.NewAskOrchiconServiceHandler(askSvc, interceptorOpt))
+
+	// Messaging epic task 3: the conversation bridge — DM messages start real Ask turns, replies
+	// reach the DM through the durable delivery queue. *askorchicon.Service satisfies
+	// messaging.TurnEngine (asserted in the askorchicon tests). Same lifetime pattern as the
+	// runtime-image reconciler above.
+	msgBridge = messaging.NewBridge(messaging.BridgeOptions{
+		Pool:     deps.Pool,
+		Engine:   askSvc,
+		Log:      deps.Log,
+		Outbound: func(id string) (channels.Connector, bool) { return msgMgr.Connector(id) },
+	})
+	go msgBridge.Run(context.Background())
 
 	// ANY future UI surface that finds itself unable to send a credential must satisfy that constraint
 	// the same way — read through the authenticated client.
