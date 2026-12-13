@@ -275,6 +275,16 @@ func TestMessagingCRUDRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create link: %v", err)
 	}
+	// COMMIT the base rows before the expected-violation inserts: an FK check in ANOTHER
+	// transaction blocks on an uncommitted referenced row until this commits.
+	if err := ttx.Commit(ctx); err != nil {
+		t.Fatalf("commit base rows: %v", err)
+	}
+	ttx, err = pool.BeginTenantTx(ctx, tenantID)
+	if err != nil {
+		t.Fatalf("reopen tx: %v", err)
+	}
+	defer ttx.Rollback(ctx)
 	// --- EXPECTED-VIOLATION section. Postgres aborts a transaction on ANY error, so every
 	// intentional constraint violation here gets its own tenant tx. ---
 	vtx, err := pool.BeginTenantTx(ctx, tenantID)
@@ -358,7 +368,8 @@ func TestMessagingCRUDRoundTrip(t *testing.T) {
 		t.Errorf("second revoke = %v, want idempotent nil", err)
 	}
 
-	// Seen dedupe + prune clamp.
+	// Seen dedupe + prune clamp. msg-1h must SURVIVE the 24h-clamped prune (without the clamp,
+	// olderThan=1m would take it too); msg-3d (72h old) must be deleted by it.
 	if err := db.RecordMessagingInboundSeen(ctx, ttx.Tx, tenantID, conn.ID, "msg-crud"); err != nil {
 		t.Fatalf("record seen: %v", err)
 	}
@@ -367,27 +378,39 @@ func TestMessagingCRUDRoundTrip(t *testing.T) {
 	}
 	if _, err := ttx.Tx.Exec(ctx,
 		`INSERT INTO messaging_inbound_seen (tenant_id, connection_id, platform_message_id, seen_at)
-		 VALUES ($1, $2, 'msg-old', now() - interval '1 hour')`, tenantID, conn.ID); err != nil {
-		t.Fatalf("seed old seen: %v", err)
+		 VALUES ($1, $2, 'msg-1h', now() - interval '1 hour'), ($1, $2, 'msg-3d', now() - interval '72 hours')`,
+		tenantID, conn.ID); err != nil {
+		t.Fatalf("seed aged seen rows: %v", err)
 	}
-	if n, err := db.PruneMessagingInboundSeen(ctx, ttx.Tx, tenantID, time.Minute); err != nil || n != 0 {
-		t.Errorf("prune with olderThan=1m = (%d, %v), want (0, nil) — the 24h clamp must keep it", n, err)
+	if n, err := db.PruneMessagingInboundSeen(ctx, ttx.Tx, tenantID, time.Minute); err != nil || n != 1 {
+		t.Errorf("prune with olderThan=1m = (%d, %v), want (1, nil) — the 24h clamp must keep the 1h row", n, err)
 	}
-	if n, err := db.PruneMessagingInboundSeen(ctx, ttx.Tx, tenantID, 48*time.Hour); err != nil || n != 1 {
-		t.Errorf("prune with olderThan=48h = (%d, %v), want (1, nil)", n, err)
+	if n, err := db.PruneMessagingInboundSeen(ctx, ttx.Tx, tenantID, 48*time.Hour); err != nil || n != 0 {
+		t.Errorf("prune with olderThan=48h = (%d, %v), want (0, nil) — only msg-crud and msg-1h remain", n, err)
+	}
+	var survivors int
+	if err := ttx.Tx.QueryRow(ctx,
+		`SELECT count(*) FROM messaging_inbound_seen WHERE tenant_id = $1 AND connection_id = $2`,
+		tenantID, conn.ID).Scan(&survivors); err != nil {
+		t.Fatalf("count survivors: %v", err)
+	}
+	if survivors != 2 {
+		t.Errorf("survivors = %d, want 2 (msg-crud + msg-1h)", survivors)
 	}
 
-	// Fullsend grant: upsert is stable per conversation, expiry sweep finds it.
+	// Fullsend grant: upsert is stable per conversation; the expiry sweep deletes the EXPIRED row
+	// and must leave a re-granted (unexpired) row alone.
+	expiredAt := time.Now().Add(-time.Hour)
 	g1, err := db.UpsertMessagingFullsendGrant(ctx, ttx.Tx, tenantID, db.MessagingFullsendGrantRow{
 		ID: db.NewID(), TenantID: tenantID, ConversationID: "conv-crud", LinkID: link.ID,
-		ExpiresAt: time.Now().Add(-time.Hour),
+		ExpiresAt: expiredAt,
 	})
 	if err != nil {
 		t.Fatalf("upsert grant: %v", err)
 	}
 	g2, err := db.UpsertMessagingFullsendGrant(ctx, ttx.Tx, tenantID, db.MessagingFullsendGrantRow{
 		ID: db.NewID(), TenantID: tenantID, ConversationID: "conv-crud", LinkID: link.ID,
-		ExpiresAt: time.Now().Add(time.Hour),
+		ExpiresAt: expiredAt,
 	})
 	if err != nil {
 		t.Fatalf("re-upsert grant: %v", err)
@@ -406,18 +429,52 @@ func TestMessagingCRUDRoundTrip(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Error("expiry sweep did not find the grant")
+		t.Error("expiry sweep did not find the expired grant")
+	}
+	// Re-grant after the sweep: a NEW row, and the next sweep must not touch it.
+	g3, err := db.UpsertMessagingFullsendGrant(ctx, ttx.Tx, tenantID, db.MessagingFullsendGrantRow{
+		ID: db.NewID(), TenantID: tenantID, ConversationID: "conv-crud", LinkID: link.ID,
+		ExpiresAt: time.Now().Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("re-grant after sweep: %v", err)
+	}
+	if g3.ID == g1.ID {
+		t.Errorf("post-sweep grant reused the swept row id %q", g1.ID)
+	}
+	deleted2, err := db.DeleteExpiredMessagingFullsendGrants(ctx, ttx.Tx, time.Now())
+	if err != nil {
+		t.Fatalf("second expiry sweep: %v", err)
+	}
+	for _, d := range deleted2 {
+		if d.ConversationID == "conv-crud" {
+			t.Error("second sweep deleted the unexpired re-grant")
+		}
 	}
 
-	// Pairing code: unique hash.
-	if err := db.CreateMessagingPairingCode(ctx, ttx.Tx, tenantID, db.NewID(), conn.ID,
+	// Pairing code: unique hash. Its own txs — a unique violation aborts the tx it ran in, and
+	// the sections AFTER this one (second thread, cascade delete) need a clean ttx.
+	ptx3, err := pool.BeginTenantTx(ctx, tenantID)
+	if err != nil {
+		t.Fatalf("begin pairing tx: %v", err)
+	}
+	if err := db.CreateMessagingPairingCode(ctx, ptx3.Tx, tenantID, db.NewID(), conn.ID,
 		"hash-crud", "ident-crud", time.Now().Add(time.Hour)); err != nil {
+		_ = ptx3.Rollback(ctx)
 		t.Fatalf("create pairing code: %v", err)
 	}
-	if err := db.CreateMessagingPairingCode(ctx, ttx.Tx, tenantID, db.NewID(), conn.ID,
+	if err := ptx3.Commit(ctx); err != nil {
+		t.Fatalf("commit pairing code: %v", err)
+	}
+	ptx4, err := pool.BeginTenantTx(ctx, tenantID)
+	if err != nil {
+		t.Fatalf("begin pairing tx 2: %v", err)
+	}
+	if err := db.CreateMessagingPairingCode(ctx, ptx4.Tx, tenantID, db.NewID(), conn.ID,
 		"hash-crud", "ident-crud", time.Now().Add(time.Hour)); err == nil {
 		t.Error("duplicate code_hash accepted, want unique violation")
 	}
+	_ = ptx4.Rollback(ctx)
 
 	// Model resolution reads the link default through the active thread.
 	if _, err := db.CreateMessagingThread(ctx, ttx.Tx, tenantID, db.MessagingThreadRow{
