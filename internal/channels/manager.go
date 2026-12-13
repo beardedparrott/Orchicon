@@ -82,6 +82,9 @@ type ManagerOptions struct {
 	// OnStatus is called (outside the lock) after every status transition. The persistence hook
 	// (messaging.PersistStatus) writes the connection row here.
 	OnStatus func(Status)
+	// Commands is the slash-command set registered with each connector once it is live. Nil means
+	// BaseCommands() (currently just /link — Messaging epic 2/11; task 6 appends /help).
+	Commands []CommandSpec
 	Log      *slog.Logger
 }
 
@@ -214,6 +217,12 @@ func (m *Manager) run(ctx context.Context, mc *managedConn) {
 		}
 
 		mc.setConn(conn)
+		// Register the command set once the connector is live (Messaging epic 2/11). A failure is
+		// logged, not fatal: the commands are a convenience, the gatekeeper still guards everything.
+		if err := conn.RegisterCommands(ctx, m.commandSet()); err != nil {
+			m.log.Warn("channels: register commands failed",
+				"connection", mc.cfg.ID, "kind", mc.cfg.Kind, "error", err)
+		}
 		m.setStatus(mc.cfg.ID, mc.cfg.TenantID, StateConnecting, "", nil)
 		sink := m.guardedSink(mc.cfg)
 		lastRunStart = time.Now()
@@ -249,6 +258,14 @@ func (m *Manager) run(ctx context.Context, mc *managedConn) {
 		}
 		attempt++
 	}
+}
+
+// commandSet returns the configured command set, defaulting to BaseCommands().
+func (m *Manager) commandSet() []CommandSpec {
+	if len(m.opts.Commands) > 0 {
+		return m.opts.Commands
+	}
+	return BaseCommands()
 }
 
 // guardedSink wraps the caller's sink so the DM-only rule holds and ConnectionID is stamped.

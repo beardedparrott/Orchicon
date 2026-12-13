@@ -3,7 +3,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-import { CreateConnectionRequest, CreateConnectionResponse, DeleteConnectionRequest, DeleteConnectionResponse, GetConnectionStatusRequest, GetConnectionStatusResponse, ListConnectionsRequest, ListConnectionsResponse, ListLinksRequest, ListLinksResponse, RevokeLinkRequest, RevokeLinkResponse, UpdateConnectionRequest, UpdateConnectionResponse, UpdateLinkRequest, UpdateLinkResponse } from "./messaging_service_pb.js";
+import { CreateConnectionRequest, CreateConnectionResponse, CreatePairingCodeRequest, CreatePairingCodeResponse, DeleteConnectionRequest, DeleteConnectionResponse, GetConnectionStatusRequest, GetConnectionStatusResponse, GetPairingStatusRequest, GetPairingStatusResponse, ListConnectionsRequest, ListConnectionsResponse, ListLinksRequest, ListLinksResponse, RevokeLinkRequest, RevokeLinkResponse, UpdateConnectionRequest, UpdateConnectionResponse, UpdateLinkRequest, UpdateLinkResponse } from "./messaging_service_pb.js";
 import { MethodKind } from "@bufbuild/protobuf";
 
 /**
@@ -86,6 +86,27 @@ export const MessagingService = {
       name: "RevokeLink",
       I: RevokeLinkRequest,
       O: RevokeLinkResponse,
+      kind: MethodKind.Unary,
+    },
+    /**
+     * Pairing (Messaging epic 2/11). Clients: web + TUI pairing steps land in tasks 9/10 — they
+     * call CreatePairingCode and poll GetPairingStatus.
+     *
+     * @generated from rpc orchicon.api.v1.MessagingService.CreatePairingCode
+     */
+    createPairingCode: {
+      name: "CreatePairingCode",
+      I: CreatePairingCodeRequest,
+      O: CreatePairingCodeResponse,
+      kind: MethodKind.Unary,
+    },
+    /**
+     * @generated from rpc orchicon.api.v1.MessagingService.GetPairingStatus
+     */
+    getPairingStatus: {
+      name: "GetPairingStatus",
+      I: GetPairingStatusRequest,
+      O: GetPairingStatusResponse,
       kind: MethodKind.Unary,
     },
   }

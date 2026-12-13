@@ -188,39 +188,40 @@ func DeleteMessagingConnection(ctx context.Context, tx pgx.Tx, tenantID, id stri
 
 // MessagingLinkRow is one messaging_links row.
 type MessagingLinkRow struct {
-	ID                 string
-	TenantID           string
-	ConnectionID       string
-	PlatformUserID     string
-	PlatformDMRef      string
-	OrchiconUserID     string
-	RoleSnapshot       []string
-	DefaultProjectID   string
-	DefaultMode        string
-	DefaultModelRef    *string
-	FavouriteModelRefs []string
-	AlertPrefs         []byte // raw JSON object
-	QuietHoursStart    string
-	QuietHoursEnd      string
-	QuietHoursTZ       string
-	FullsendTTLSeconds int
-	RevokedAt          *time.Time
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
+	ID                  string
+	TenantID            string
+	ConnectionID        string
+	PlatformUserID      string
+	PlatformDMRef       string
+	PlatformDisplayName string
+	OrchiconUserID      string
+	RoleSnapshot        []string
+	DefaultProjectID    string
+	DefaultMode         string
+	DefaultModelRef     *string
+	FavouriteModelRefs  []string
+	AlertPrefs          []byte // raw JSON object
+	QuietHoursStart     string
+	QuietHoursEnd       string
+	QuietHoursTZ        string
+	FullsendTTLSeconds  int
+	RevokedAt           *time.Time
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
 }
 
 const messagingLinkCols = `id, tenant_id, connection_id, platform_user_id, platform_dm_ref,
-	orchicon_user_id, role_snapshot, default_project_id, default_mode, default_model_ref,
-	favourite_model_refs, alert_prefs, quiet_hours_start, quiet_hours_end, quiet_hours_tz,
-	fullsend_ttl_seconds, revoked_at, created_at, updated_at`
+	platform_display_name, orchicon_user_id, role_snapshot, default_project_id, default_mode,
+	default_model_ref, favourite_model_refs, alert_prefs, quiet_hours_start, quiet_hours_end,
+	quiet_hours_tz, fullsend_ttl_seconds, revoked_at, created_at, updated_at`
 
 func scanMessagingLink(scan func(dest ...any) error) (MessagingLinkRow, error) {
 	var r MessagingLinkRow
 	var roles, favs []byte
 	err := scan(&r.ID, &r.TenantID, &r.ConnectionID, &r.PlatformUserID, &r.PlatformDMRef,
-		&r.OrchiconUserID, &roles, &r.DefaultProjectID, &r.DefaultMode, &r.DefaultModelRef,
-		&favs, &r.AlertPrefs, &r.QuietHoursStart, &r.QuietHoursEnd, &r.QuietHoursTZ,
-		&r.FullsendTTLSeconds, &r.RevokedAt, &r.CreatedAt, &r.UpdatedAt)
+		&r.PlatformDisplayName, &r.OrchiconUserID, &roles, &r.DefaultProjectID, &r.DefaultMode,
+		&r.DefaultModelRef, &favs, &r.AlertPrefs, &r.QuietHoursStart, &r.QuietHoursEnd,
+		&r.QuietHoursTZ, &r.FullsendTTLSeconds, &r.RevokedAt, &r.CreatedAt, &r.UpdatedAt)
 	if err != nil {
 		return MessagingLinkRow{}, err
 	}
@@ -255,10 +256,10 @@ func CreateMessagingLink(ctx context.Context, tx pgx.Tx, tenantID string, row Me
 		alertPrefs = []byte(`{}`)
 	}
 	q := `INSERT INTO messaging_links (id, tenant_id, connection_id, platform_user_id, platform_dm_ref,
-			orchicon_user_id, role_snapshot, default_project_id, default_mode, default_model_ref,
-			favourite_model_refs, alert_prefs, quiet_hours_start, quiet_hours_end, quiet_hours_tz,
-			fullsend_ttl_seconds)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, COALESCE($16, 7200))
+			platform_display_name, orchicon_user_id, role_snapshot, default_project_id, default_mode,
+			default_model_ref, favourite_model_refs, alert_prefs, quiet_hours_start, quiet_hours_end,
+			quiet_hours_tz, fullsend_ttl_seconds)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, COALESCE($17, 7200))
 		RETURNING ` + messagingLinkCols
 	ttl := row.FullsendTTLSeconds
 	if ttl == 0 {
@@ -266,8 +267,9 @@ func CreateMessagingLink(ctx context.Context, tx pgx.Tx, tenantID string, row Me
 	}
 	got, err := scanMessagingLink(tx.QueryRow(ctx, q,
 		row.ID, tenantID, row.ConnectionID, row.PlatformUserID, row.PlatformDMRef,
-		row.OrchiconUserID, roles, row.DefaultProjectID, row.DefaultMode, row.DefaultModelRef,
-		favs, alertPrefs, row.QuietHoursStart, row.QuietHoursEnd, row.QuietHoursTZ, ttl).Scan)
+		row.PlatformDisplayName, row.OrchiconUserID, roles, row.DefaultProjectID, row.DefaultMode,
+		row.DefaultModelRef, favs, alertPrefs, row.QuietHoursStart, row.QuietHoursEnd, row.QuietHoursTZ,
+		ttl).Scan)
 	if err != nil {
 		return MessagingLinkRow{}, fmt.Errorf("db: create messaging link: %w", err)
 	}
@@ -565,6 +567,188 @@ func CreateMessagingPairingCode(ctx context.Context, tx pgx.Tx, tenantID string,
 		return fmt.Errorf("db: create messaging pairing code: %w", err)
 	}
 	return nil
+}
+
+// MessagingPairingCodeRow is one messaging_pairing_codes row.
+type MessagingPairingCodeRow struct {
+	ID             string
+	TenantID       string
+	ConnectionID   string
+	CodeHash       string
+	CodeSalt       string
+	OrchiconUserID string
+	ExpiresAt      time.Time
+	ConsumedAt     *time.Time
+	InvalidatedAt  *time.Time
+	ConsumedLinkID *string
+	CreatedAt      time.Time
+}
+
+const messagingPairingCodeCols = `id, tenant_id, connection_id, code_hash, code_salt, orchicon_user_id,
+	expires_at, consumed_at, invalidated_at, consumed_link_id, created_at`
+
+func scanMessagingPairingCode(scan func(dest ...any) error) (MessagingPairingCodeRow, error) {
+	var r MessagingPairingCodeRow
+	err := scan(&r.ID, &r.TenantID, &r.ConnectionID, &r.CodeHash, &r.CodeSalt, &r.OrchiconUserID,
+		&r.ExpiresAt, &r.ConsumedAt, &r.InvalidatedAt, &r.ConsumedLinkID, &r.CreatedAt)
+	if err != nil {
+		return MessagingPairingCodeRow{}, err
+	}
+	return r, nil
+}
+
+// InsertMessagingPairingCode inserts a salted pairing code row (the production writer, epic task
+// 2). Only the hash ever reaches the database.
+func InsertMessagingPairingCode(ctx context.Context, tx pgx.Tx, tenantID string, r MessagingPairingCodeRow) (MessagingPairingCodeRow, error) {
+	q := `INSERT INTO messaging_pairing_codes (id, tenant_id, connection_id, code_hash, code_salt,
+			orchicon_user_id, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		RETURNING ` + messagingPairingCodeCols
+	got, err := scanMessagingPairingCode(tx.QueryRow(ctx, q,
+		r.ID, tenantID, r.ConnectionID, r.CodeHash, r.CodeSalt, r.OrchiconUserID, r.ExpiresAt).Scan)
+	if err != nil {
+		return MessagingPairingCodeRow{}, fmt.Errorf("db: insert messaging pairing code: %w", err)
+	}
+	return got, nil
+}
+
+// InvalidateExcessMessagingPairingCodes keeps the newest `keep` active codes of
+// (connection, user) and stamps invalidated_at on the rest. Active = unconsumed, not
+// invalidated, unexpired. Returns the number invalidated.
+func InvalidateExcessMessagingPairingCodes(ctx context.Context, tx pgx.Tx, tenantID, connectionID, userID string, keep int) (int64, error) {
+	q := `UPDATE messaging_pairing_codes SET invalidated_at = now()
+		WHERE id IN (
+			SELECT id FROM messaging_pairing_codes
+			WHERE tenant_id = $1 AND connection_id = $2 AND orchicon_user_id = $3
+				AND consumed_at IS NULL AND invalidated_at IS NULL AND expires_at > now()
+			ORDER BY created_at DESC, id DESC
+			OFFSET $4
+		)`
+	tag, err := tx.Exec(ctx, q, tenantID, connectionID, userID, keep)
+	if err != nil {
+		return 0, fmt.Errorf("db: invalidate excess messaging pairing codes: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// ListActiveMessagingPairingCodesForUpdate returns the connection's active codes (unconsumed, not
+// invalidated, unexpired) with row locks held until the tx ends — the pairing handler verifies a
+// candidate code against this set.
+func ListActiveMessagingPairingCodesForUpdate(ctx context.Context, tx pgx.Tx, tenantID, connectionID string) ([]MessagingPairingCodeRow, error) {
+	q := `SELECT ` + messagingPairingCodeCols + ` FROM messaging_pairing_codes
+		WHERE tenant_id = $1 AND connection_id = $2
+			AND consumed_at IS NULL AND invalidated_at IS NULL AND expires_at > now()
+		ORDER BY created_at DESC, id DESC
+		FOR UPDATE`
+	rows, err := tx.Query(ctx, q, tenantID, connectionID)
+	if err != nil {
+		return nil, fmt.Errorf("db: list active messaging pairing codes: %w", err)
+	}
+	defer rows.Close()
+	var out []MessagingPairingCodeRow
+	for rows.Next() {
+		r, serr := scanMessagingPairingCode(rows.Scan)
+		if serr != nil {
+			return nil, serr
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("db: list active messaging pairing codes: %w", err)
+	}
+	return out, nil
+}
+
+// GetMessagingPairingCode loads one pairing code by id.
+func GetMessagingPairingCode(ctx context.Context, tx pgx.Tx, tenantID, id string) (MessagingPairingCodeRow, error) {
+	q := `SELECT ` + messagingPairingCodeCols + ` FROM messaging_pairing_codes WHERE tenant_id = $1 AND id = $2`
+	got, err := scanMessagingPairingCode(tx.QueryRow(ctx, q, tenantID, id).Scan)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return MessagingPairingCodeRow{}, ErrNotFound
+	}
+	if err != nil {
+		return MessagingPairingCodeRow{}, fmt.Errorf("db: get messaging pairing code: %w", err)
+	}
+	return got, nil
+}
+
+// ConsumeMessagingPairingCode stamps consumed_at + consumed_link_id on an otherwise-active code.
+// Zero rows means the code was consumed, invalidated or expired between list and consume (a lost
+// race) and is reported as ErrNotFound.
+func ConsumeMessagingPairingCode(ctx context.Context, tx pgx.Tx, tenantID, id, linkID string) error {
+	q := `UPDATE messaging_pairing_codes SET consumed_at = now(), consumed_link_id = $3
+		WHERE tenant_id = $1 AND id = $2
+			AND consumed_at IS NULL AND invalidated_at IS NULL AND expires_at > now()`
+	tag, err := tx.Exec(ctx, q, tenantID, id, linkID)
+	if err != nil {
+		return fmt.Errorf("db: consume messaging pairing code: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// GetActiveMessagingLinkByPlatformUser loads the connection's active (non-revoked) link for a
+// platform user. ErrNotFound when there is none — the gatekeeper's unknown-sender path.
+func GetActiveMessagingLinkByPlatformUser(ctx context.Context, tx pgx.Tx, tenantID, connectionID, platformUserID string) (MessagingLinkRow, error) {
+	q := `SELECT ` + messagingLinkCols + ` FROM messaging_links
+		WHERE tenant_id = $1 AND connection_id = $2 AND platform_user_id = $3 AND revoked_at IS NULL`
+	got, err := scanMessagingLink(tx.QueryRow(ctx, q, tenantID, connectionID, platformUserID).Scan)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return MessagingLinkRow{}, ErrNotFound
+	}
+	if err != nil {
+		return MessagingLinkRow{}, fmt.Errorf("db: get active messaging link: %w", err)
+	}
+	return got, nil
+}
+
+// UpsertMessagingLinkFromPairing inserts or refreshes the (connection, platform_user_id) link:
+// platform DM ref, display name, the code's creator as orchicon_user_id, the live role snapshot,
+// and revoked_at cleared (a re-pair revives a revoked link). When an existing link CHANGES owner,
+// its threads are deactivated in the same tx — a conversation must never silently switch owner.
+// Returns the link row and whether it was created by this call.
+func UpsertMessagingLinkFromPairing(ctx context.Context, tx pgx.Tx, tenantID string, row MessagingLinkRow) (MessagingLinkRow, bool, error) {
+	roles, err := json.Marshal(orEmptySlice(row.RoleSnapshot))
+	if err != nil {
+		return MessagingLinkRow{}, false, fmt.Errorf("db: marshal role_snapshot: %w", err)
+	}
+	// Lock the existing row so a concurrent re-pair cannot interleave.
+	var existingID, existingOwner string
+	exists := true
+	qe := `SELECT id, orchicon_user_id FROM messaging_links
+		WHERE tenant_id = $1 AND connection_id = $2 AND platform_user_id = $3 FOR UPDATE`
+	switch err := tx.QueryRow(ctx, qe, tenantID, row.ConnectionID, row.PlatformUserID).Scan(&existingID, &existingOwner); {
+	case errors.Is(err, pgx.ErrNoRows):
+		exists = false
+	case err != nil:
+		return MessagingLinkRow{}, false, fmt.Errorf("db: lock messaging link: %w", err)
+	}
+	if exists && existingOwner != row.OrchiconUserID {
+		if _, err := tx.Exec(ctx, `UPDATE messaging_threads SET active = false, updated_at = now()
+			WHERE tenant_id = $1 AND link_id = $2`, tenantID, existingID); err != nil {
+			return MessagingLinkRow{}, false, fmt.Errorf("db: deactivate messaging threads on re-pair: %w", err)
+		}
+	}
+	q := `INSERT INTO messaging_links (id, tenant_id, connection_id, platform_user_id, platform_dm_ref,
+			platform_display_name, orchicon_user_id, role_snapshot)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		ON CONFLICT (connection_id, platform_user_id) DO UPDATE SET
+			platform_dm_ref = EXCLUDED.platform_dm_ref,
+			platform_display_name = EXCLUDED.platform_display_name,
+			orchicon_user_id = EXCLUDED.orchicon_user_id,
+			role_snapshot = EXCLUDED.role_snapshot,
+			revoked_at = NULL,
+			updated_at = now()
+		RETURNING ` + messagingLinkCols
+	got, err := scanMessagingLink(tx.QueryRow(ctx, q,
+		row.ID, tenantID, row.ConnectionID, row.PlatformUserID, row.PlatformDMRef,
+		row.PlatformDisplayName, row.OrchiconUserID, roles).Scan)
+	if err != nil {
+		return MessagingLinkRow{}, false, fmt.Errorf("db: upsert messaging link from pairing: %w", err)
+	}
+	return got, exists, nil
 }
 
 // CreateMessagingDelivery inserts a delivery-queue row (the bridge's writer, epic task 3; exists

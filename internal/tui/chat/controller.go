@@ -1692,7 +1692,10 @@ func (c *Controller) ServerTimeSince(convID string) (int64, bool) {
 // errStreamStalled reports a stream that stopped sending anything.
 var errStreamStalled = errors.New("stream stalled: no event within the liveness timeout")
 
-func now() int64 { return time.Now().UnixMilli() }
+// now is a var so tests can pin the clock for boundary assertions (the liveness watchdog's
+// "exactly the timeout" case is otherwise a race: a tick between fixture and check moves the
+// boundary by a millisecond). Production code must never reassign it.
+var now = func() int64 { return time.Now().UnixMilli() }
 
 // markAuthFailure records that a transcript read was rejected as unauthenticated, which stops the
 // turn poll until the credential is replaced. ONLY 401 STOPS IT.

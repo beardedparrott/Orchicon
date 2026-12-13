@@ -395,6 +395,13 @@ export class MessagingLink extends Message<MessagingLink> {
    */
   updatedAt?: Timestamp;
 
+  /**
+   * Platform-side display name captured at pairing time (Messaging epic 2/11).
+   *
+   * @generated from field: string platform_display_name = 18;
+   */
+  platformDisplayName = "";
+
   constructor(data?: PartialMessage<MessagingLink>) {
     super();
     proto3.util.initPartial(data, this);
@@ -420,6 +427,7 @@ export class MessagingLink extends Message<MessagingLink> {
     { no: 15, name: "revoked_at", kind: "message", T: Timestamp },
     { no: 16, name: "created_at", kind: "message", T: Timestamp },
     { no: 17, name: "updated_at", kind: "message", T: Timestamp },
+    { no: 18, name: "platform_display_name", kind: "scalar", T: 9 /* ScalarType.STRING */ },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): MessagingLink {

@@ -99,6 +99,8 @@ func specificAction(resource, method string) string {
 		return "workflow:publish"
 	case resource == "policy" && method == "PublishPolicy":
 		return "policy:publish"
+	case resource == "messaging" && method == "CreatePairingCode":
+		return "messaging:pair"
 	}
 	return ""
 }

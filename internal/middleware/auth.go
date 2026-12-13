@@ -156,6 +156,14 @@ func (i *RBACInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFunc
 
 // check enforces the entitlement for a procedure.
 func (i *RBACInterceptor) check(ctx context.Context, procedure string) error {
+	return Authorize(ctx, procedure)
+}
+
+// Authorize enforces the entitlement for a procedure against the identity in ctx. It is THE
+// authorization path for RPCs; in-process callers acting for a user (the messaging bridge and
+// commands, Messaging epic 2/11) call it before invoking a service method directly, so a linked
+// chat user goes through exactly the same entitlement check as an RPC from that user.
+func Authorize(ctx context.Context, procedure string) error {
 	ident, ok := auth.FromContext(ctx)
 	if !ok {
 		return connect.NewError(connect.CodeUnauthenticated, errors.New("no authenticated identity"))

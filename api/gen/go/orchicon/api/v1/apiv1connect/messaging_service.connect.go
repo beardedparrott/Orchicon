@@ -57,6 +57,12 @@ const (
 	// MessagingServiceRevokeLinkProcedure is the fully-qualified name of the MessagingService's
 	// RevokeLink RPC.
 	MessagingServiceRevokeLinkProcedure = "/orchicon.api.v1.MessagingService/RevokeLink"
+	// MessagingServiceCreatePairingCodeProcedure is the fully-qualified name of the MessagingService's
+	// CreatePairingCode RPC.
+	MessagingServiceCreatePairingCodeProcedure = "/orchicon.api.v1.MessagingService/CreatePairingCode"
+	// MessagingServiceGetPairingStatusProcedure is the fully-qualified name of the MessagingService's
+	// GetPairingStatus RPC.
+	MessagingServiceGetPairingStatusProcedure = "/orchicon.api.v1.MessagingService/GetPairingStatus"
 )
 
 // MessagingServiceClient is a client for the orchicon.api.v1.MessagingService service.
@@ -69,6 +75,10 @@ type MessagingServiceClient interface {
 	ListLinks(context.Context, *connect.Request[v1.ListLinksRequest]) (*connect.Response[v1.ListLinksResponse], error)
 	UpdateLink(context.Context, *connect.Request[v1.UpdateLinkRequest]) (*connect.Response[v1.UpdateLinkResponse], error)
 	RevokeLink(context.Context, *connect.Request[v1.RevokeLinkRequest]) (*connect.Response[v1.RevokeLinkResponse], error)
+	// Pairing (Messaging epic 2/11). Clients: web + TUI pairing steps land in tasks 9/10 — they
+	// call CreatePairingCode and poll GetPairingStatus.
+	CreatePairingCode(context.Context, *connect.Request[v1.CreatePairingCodeRequest]) (*connect.Response[v1.CreatePairingCodeResponse], error)
+	GetPairingStatus(context.Context, *connect.Request[v1.GetPairingStatusRequest]) (*connect.Response[v1.GetPairingStatusResponse], error)
 }
 
 // NewMessagingServiceClient constructs a client for the orchicon.api.v1.MessagingService service.
@@ -130,6 +140,18 @@ func NewMessagingServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(messagingServiceMethods.ByName("RevokeLink")),
 			connect.WithClientOptions(opts...),
 		),
+		createPairingCode: connect.NewClient[v1.CreatePairingCodeRequest, v1.CreatePairingCodeResponse](
+			httpClient,
+			baseURL+MessagingServiceCreatePairingCodeProcedure,
+			connect.WithSchema(messagingServiceMethods.ByName("CreatePairingCode")),
+			connect.WithClientOptions(opts...),
+		),
+		getPairingStatus: connect.NewClient[v1.GetPairingStatusRequest, v1.GetPairingStatusResponse](
+			httpClient,
+			baseURL+MessagingServiceGetPairingStatusProcedure,
+			connect.WithSchema(messagingServiceMethods.ByName("GetPairingStatus")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -143,6 +165,8 @@ type messagingServiceClient struct {
 	listLinks           *connect.Client[v1.ListLinksRequest, v1.ListLinksResponse]
 	updateLink          *connect.Client[v1.UpdateLinkRequest, v1.UpdateLinkResponse]
 	revokeLink          *connect.Client[v1.RevokeLinkRequest, v1.RevokeLinkResponse]
+	createPairingCode   *connect.Client[v1.CreatePairingCodeRequest, v1.CreatePairingCodeResponse]
+	getPairingStatus    *connect.Client[v1.GetPairingStatusRequest, v1.GetPairingStatusResponse]
 }
 
 // ListConnections calls orchicon.api.v1.MessagingService.ListConnections.
@@ -185,6 +209,16 @@ func (c *messagingServiceClient) RevokeLink(ctx context.Context, req *connect.Re
 	return c.revokeLink.CallUnary(ctx, req)
 }
 
+// CreatePairingCode calls orchicon.api.v1.MessagingService.CreatePairingCode.
+func (c *messagingServiceClient) CreatePairingCode(ctx context.Context, req *connect.Request[v1.CreatePairingCodeRequest]) (*connect.Response[v1.CreatePairingCodeResponse], error) {
+	return c.createPairingCode.CallUnary(ctx, req)
+}
+
+// GetPairingStatus calls orchicon.api.v1.MessagingService.GetPairingStatus.
+func (c *messagingServiceClient) GetPairingStatus(ctx context.Context, req *connect.Request[v1.GetPairingStatusRequest]) (*connect.Response[v1.GetPairingStatusResponse], error) {
+	return c.getPairingStatus.CallUnary(ctx, req)
+}
+
 // MessagingServiceHandler is an implementation of the orchicon.api.v1.MessagingService service.
 type MessagingServiceHandler interface {
 	ListConnections(context.Context, *connect.Request[v1.ListConnectionsRequest]) (*connect.Response[v1.ListConnectionsResponse], error)
@@ -195,6 +229,10 @@ type MessagingServiceHandler interface {
 	ListLinks(context.Context, *connect.Request[v1.ListLinksRequest]) (*connect.Response[v1.ListLinksResponse], error)
 	UpdateLink(context.Context, *connect.Request[v1.UpdateLinkRequest]) (*connect.Response[v1.UpdateLinkResponse], error)
 	RevokeLink(context.Context, *connect.Request[v1.RevokeLinkRequest]) (*connect.Response[v1.RevokeLinkResponse], error)
+	// Pairing (Messaging epic 2/11). Clients: web + TUI pairing steps land in tasks 9/10 — they
+	// call CreatePairingCode and poll GetPairingStatus.
+	CreatePairingCode(context.Context, *connect.Request[v1.CreatePairingCodeRequest]) (*connect.Response[v1.CreatePairingCodeResponse], error)
+	GetPairingStatus(context.Context, *connect.Request[v1.GetPairingStatusRequest]) (*connect.Response[v1.GetPairingStatusResponse], error)
 }
 
 // NewMessagingServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -252,6 +290,18 @@ func NewMessagingServiceHandler(svc MessagingServiceHandler, opts ...connect.Han
 		connect.WithSchema(messagingServiceMethods.ByName("RevokeLink")),
 		connect.WithHandlerOptions(opts...),
 	)
+	messagingServiceCreatePairingCodeHandler := connect.NewUnaryHandler(
+		MessagingServiceCreatePairingCodeProcedure,
+		svc.CreatePairingCode,
+		connect.WithSchema(messagingServiceMethods.ByName("CreatePairingCode")),
+		connect.WithHandlerOptions(opts...),
+	)
+	messagingServiceGetPairingStatusHandler := connect.NewUnaryHandler(
+		MessagingServiceGetPairingStatusProcedure,
+		svc.GetPairingStatus,
+		connect.WithSchema(messagingServiceMethods.ByName("GetPairingStatus")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/orchicon.api.v1.MessagingService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case MessagingServiceListConnectionsProcedure:
@@ -270,6 +320,10 @@ func NewMessagingServiceHandler(svc MessagingServiceHandler, opts ...connect.Han
 			messagingServiceUpdateLinkHandler.ServeHTTP(w, r)
 		case MessagingServiceRevokeLinkProcedure:
 			messagingServiceRevokeLinkHandler.ServeHTTP(w, r)
+		case MessagingServiceCreatePairingCodeProcedure:
+			messagingServiceCreatePairingCodeHandler.ServeHTTP(w, r)
+		case MessagingServiceGetPairingStatusProcedure:
+			messagingServiceGetPairingStatusHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -309,4 +363,12 @@ func (UnimplementedMessagingServiceHandler) UpdateLink(context.Context, *connect
 
 func (UnimplementedMessagingServiceHandler) RevokeLink(context.Context, *connect.Request[v1.RevokeLinkRequest]) (*connect.Response[v1.RevokeLinkResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.MessagingService.RevokeLink is not implemented"))
+}
+
+func (UnimplementedMessagingServiceHandler) CreatePairingCode(context.Context, *connect.Request[v1.CreatePairingCodeRequest]) (*connect.Response[v1.CreatePairingCodeResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.MessagingService.CreatePairingCode is not implemented"))
+}
+
+func (UnimplementedMessagingServiceHandler) GetPairingStatus(context.Context, *connect.Request[v1.GetPairingStatusRequest]) (*connect.Response[v1.GetPairingStatusResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.MessagingService.GetPairingStatus is not implemented"))
 }

@@ -401,10 +401,17 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 	// registry is EMPTY until the connector tasks register slack/discord/telegram factories; an
 	// enabled connection of an unregistered kind reports state=error "no connector registered for
 	// kind …", which is the honest status (the `enabled` flag IS acted on: Sync starts/stops it).
-	msgMgr := channels.NewManager(channels.NewRegistry(), channels.ManagerOptions{
+	// The pairing gatekeeper is the FIRST stage of the inbound pipeline (task 2): unknown platform
+	// users get one private-bot reply per 24h and nothing else; linked users' events reach `next`
+	// acting as the pairing user with live entitlements. Task 3's bridge replaces `next`.
+	var msgMgr *channels.Manager
+	inbound := messaging.NewInbound(deps.Pool, auth.NewResolver(deps.Pool),
+		func(id string) (channels.Connector, bool) { return msgMgr.Connector(id) }, deps.Log)
+	msgMgr = channels.NewManager(channels.NewRegistry(), channels.ManagerOptions{
 		Log:      deps.Log,
-		SinkFor:  func(channels.ConnectionConfig) channels.Sink { return channels.LogSink(deps.Log) }, // bridge replaces in task 3
+		SinkFor:  func(cfg channels.ConnectionConfig) channels.Sink { return inbound.SinkFor(cfg, channels.LogSink(deps.Log)) },
 		OnStatus: messaging.PersistStatus(deps.Pool, deps.Log),
+		Commands: channels.BaseCommands(),
 	})
 	messagingSvc := messaging.New(deps.Pool, secrets.New(deps.Pool, deps.SecretsKEK), msgMgr, deps.Log)
 	mux.Handle(apiv1connect.NewMessagingServiceHandler(messagingSvc, interceptorOpt))

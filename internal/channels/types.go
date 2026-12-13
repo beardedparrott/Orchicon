@@ -65,6 +65,10 @@ type InboundEvent struct {
 	Kind         EventKind
 	// PlatformUserID is the platform-side sender id.
 	PlatformUserID string
+	// PlatformUserName is the sender's display name/handle on the platform. Optional —
+	// connectors fill it when the platform event carries one; the gatekeeper falls back to
+	// PlatformUserID.
+	PlatformUserName string
 	// ChatRef is the DM chat ref.
 	ChatRef string
 	// ChatKind MUST be set by the connector; anything but ChatDM is dropped by the shared DM

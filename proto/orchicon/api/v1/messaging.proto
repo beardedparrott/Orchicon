@@ -78,4 +78,6 @@ message MessagingLink {
   google.protobuf.Timestamp revoked_at = 15;
   google.protobuf.Timestamp created_at = 16;
   google.protobuf.Timestamp updated_at = 17;
+  // Platform-side display name captured at pairing time (Messaging epic 2/11).
+  string platform_display_name = 18;
 }
