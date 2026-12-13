@@ -343,7 +343,7 @@ func (in *Inbound) recordPairFailure(ctx context.Context, tenantID, connectionID
 		return
 	}
 	defer ttx.Rollback(ctx)
-	_ = audit.Record(ctx, ttx.Tx, audit.Entry{
+	if err := audit.Record(ctx, ttx.Tx, audit.Entry{
 		TenantID:   tenantID,
 		ActorType:  "system",
 		AuthMethod: "system",
@@ -351,7 +351,13 @@ func (in *Inbound) recordPairFailure(ctx context.Context, tenantID, connectionID
 		TargetType: "messaging_connection",
 		TargetID:   connectionID,
 		After:      after,
-	})
+	}); err != nil {
+		in.log.Warn("messaging: pair-failed audit failed", "connection", connectionID, "error", err)
+		return
+	}
+	if err := ttx.Commit(ctx); err != nil {
+		in.log.Warn("messaging: pair-failed audit commit failed", "connection", connectionID, "error", err)
+	}
 }
 
 // reply sends one outbound message to the event's chat; failures are logged, never fatal.
