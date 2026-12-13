@@ -134,12 +134,3 @@ func Has(granted []string, required Entitlement) bool {
 	}
 	return false
 }
- "*:action"
-		if strings.HasPrefix(g, "*:") {
-			if strings.HasSuffix(string(required), strings.TrimPrefix(g, "*")) {
-				return true
-			}
-		}
-	}
-	return false
-}
