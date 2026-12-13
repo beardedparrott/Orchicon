@@ -317,25 +317,37 @@ func TestBridgeDMHelloCreatesConversationAndPostsFinalReply(t *testing.T) {
 	}
 }
 
-// lastAssistantAfterOrZero is lastAssistantAfter without the fatal: "" id when not there yet.
+// lastAssistantAfterOrZero is lastAssistantOrZero restricted to rows after afterID: the zero row
+// when only a mid-turn partial (or nothing) is there yet.
 func lastAssistantAfterOrZero(t *testing.T, pool *db.Pool, convID, afterID string) db.MessageRow {
 	t.Helper()
 	msgs := listMessages(t, pool, convID)
 	for _, m := range msgs {
-		if m.Role == "assistant" && m.ID != afterID && strings.TrimSpace(m.Content) != "" {
+		if m.Role != "assistant" || m.ID == afterID || strings.TrimSpace(m.Content) == "" {
+			continue
+		}
+		var meta map[string]any
+		_ = json.Unmarshal(m.Metadata, &meta)
+		if isFinal, _ := meta["final"].(bool); isFinal {
 			return m
 		}
 	}
 	return db.MessageRow{}
 }
 
-// lastAssistantOrZero returns the conversation's newest non-empty assistant row, or the zero row
-// when the collector has not persisted one yet (the reply is asynchronous).
+// lastAssistantOrZero returns the conversation's newest FINALIZED assistant row (metadata carries
+// final=true), or the zero row while only a mid-turn partial exists — the partial has non-empty
+// content too, so "non-empty" alone is not enough to identify the durable reply.
 func lastAssistantOrZero(t *testing.T, pool *db.Pool, convID string) db.MessageRow {
 	t.Helper()
 	msgs := listMessages(t, pool, convID)
 	for _, m := range msgs {
-		if m.Role == "assistant" && strings.TrimSpace(m.Content) != "" {
+		if m.Role != "assistant" || strings.TrimSpace(m.Content) == "" {
+			continue
+		}
+		var meta map[string]any
+		_ = json.Unmarshal(m.Metadata, &meta)
+		if isFinal, _ := meta["final"].(bool); isFinal {
 			return m
 		}
 	}
