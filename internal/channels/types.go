@@ -39,8 +39,8 @@ type EventKind string
 const (
 	EventMessage EventKind = "message"
 	EventCommand EventKind = "command"
-	EventButton EventKind = "button"
-	EventFile   EventKind = "file"
+	EventButton  EventKind = "button"
+	EventFile    EventKind = "file"
 )
 
 // FileRef is a platform file handle — opaque to everything except the connector that issued it.
@@ -138,9 +138,9 @@ type CommandSpec struct {
 
 // Limits describes a connector's platform constraints.
 type Limits struct {
-	MaxTextLen        int
-	CanEdit           bool
-	SupportsThreads   bool
-	MaxButtonsPerMsg  int
-	MaxFileBytes      int64
+	MaxTextLen       int
+	CanEdit          bool
+	SupportsThreads  bool
+	MaxButtonsPerMsg int
+	MaxFileBytes     int64
 }

@@ -746,3 +746,33 @@ func (s *Service) RevokeLink(ctx context.Context, req *connect.Request[apiv1.Rev
 	}
 	return connect.NewResponse(&apiv1.RevokeLinkResponse{Link: linkView(row)}), nil
 }
+
+// PersistStatus returns a channels.Manager status hook that writes the connection's persisted
+// status row. The Manager calls it after every state transition; failures are logged, never fatal —
+// the runtime must not die because a status write failed.
+func PersistStatus(pool *db.Pool, log *slog.Logger) func(channels.Status) {
+	return func(st channels.Status) {
+		if pool == nil || st.TenantID == "" || st.ConnectionID == "" {
+			return
+		}
+		ctx := context.Background()
+		ttx, err := pool.BeginTenantTx(ctx, st.TenantID)
+		if err != nil {
+			log.Warn("messaging: persist status tx failed", "connection", st.ConnectionID, "error", err)
+			return
+		}
+		defer ttx.Rollback(ctx)
+		var lastEvent *time.Time
+		if !st.LastEventAt.IsZero() {
+			lastEvent = &st.LastEventAt
+		}
+		if err := db.UpdateMessagingConnectionStatus(ctx, ttx.Tx, st.TenantID, st.ConnectionID,
+			string(st.State), st.LastError, lastEvent); err != nil {
+			log.Warn("messaging: persist status failed", "connection", st.ConnectionID, "error", err)
+			return
+		}
+		if err := ttx.Commit(ctx); err != nil {
+			log.Warn("messaging: persist status commit failed", "connection", st.ConnectionID, "error", err)
+		}
+	}
+}

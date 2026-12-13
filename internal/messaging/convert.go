@@ -17,22 +17,22 @@ func connectionView(r db.MessagingConnectionRow) *apiv1.MessagingConnection {
 	for _, k := range sortedKeys(r.CredentialSecrets) {
 		c := r.CredentialSecrets[k]
 		refs = append(refs, &apiv1.MessagingCredentialRef{
-			Key:     k,
+			Key:      k,
 			SecretId: c.SecretID,
-			Owned:   c.Owned,
+			Owned:    c.Owned,
 		})
 	}
 	c := &apiv1.MessagingConnection{
-		Id:           r.ID,
-		TenantId:     r.TenantID,
-		Kind:         r.Kind,
-		DisplayName:  r.DisplayName,
-		Enabled:      r.Enabled,
-		Credentials:  refs,
-		Status:       r.Status,
-		LastError:    r.LastError,
-		CreatedAt:    timestamppb.New(r.CreatedAt),
-		UpdatedAt:    timestamppb.New(r.UpdatedAt),
+		Id:          r.ID,
+		TenantId:    r.TenantID,
+		Kind:        r.Kind,
+		DisplayName: r.DisplayName,
+		Enabled:     r.Enabled,
+		Credentials: refs,
+		Status:      r.Status,
+		LastError:   r.LastError,
+		CreatedAt:   timestamppb.New(r.CreatedAt),
+		UpdatedAt:   timestamppb.New(r.UpdatedAt),
 	}
 	if r.LastEventAt != nil {
 		c.LastEventAt = timestamppb.New(*r.LastEventAt)
@@ -80,9 +80,9 @@ func linkView(r db.MessagingLinkRow) *apiv1.MessagingLink {
 
 // connectionSnapshot is the audit view of a connection: keys and settings, NEVER values.
 type connectionSnapshot struct {
-	Kind          string   `json:"kind"`
-	DisplayName   string   `json:"display_name"`
-	Enabled       bool     `json:"enabled"`
+	Kind           string   `json:"kind"`
+	DisplayName    string   `json:"display_name"`
+	Enabled        bool     `json:"enabled"`
 	CredentialKeys []string `json:"credential_keys"`
 }
 
