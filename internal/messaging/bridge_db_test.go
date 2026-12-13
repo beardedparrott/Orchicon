@@ -1,0 +1,456 @@
+// bridge_db_test.go — DB-backed bridge tests (Messaging epic, task 3): AC2 (throttled live edits /
+// no edits when CanEdit=false), AC3 (dropped subscription → the poller delivers the final exactly
+// once), AC4 (dedupe), AC7 (Retry-After honoured, dead-letter after max attempts). Skipped unless
+// ORCHICON_TEST_DSN is set.
+package messaging
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"sync"
+	"testing"
+	"time"
+
+	connect "connectrpc.com/connect"
+
+	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
+	"github.com/beardedparrott/orchicon/internal/channels"
+	"github.com/beardedparrott/orchicon/internal/channels/channeltest"
+	"github.com/beardedparrott/orchicon/internal/db"
+	"github.com/beardedparrott/orchicon/internal/tenant"
+)
+
+func discardLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+// scriptEngine is a test-only TurnEngine: it scripts turns without the real turn engine.
+type scriptEngine struct {
+	pool *db.Pool
+
+	mu     sync.Mutex
+	starts int
+	// script for StartTurnForChannel
+	deltas   int
+	deltaGap time.Duration
+	final    string // when non-empty, the final row is written before the channel closes
+	stale    bool   // when true, the channel closes WITHOUT the final row (dropped subscription)
+	running  bool   // TurnRunning's answer
+	finalID  string // the assistant message id handed out
+}
+
+func (e *scriptEngine) CreateConversation(ctx context.Context, req *connect.Request[apiv1.CreateConversationRequest]) (*connect.Response[apiv1.CreateConversationResponse], error) {
+	tenantID := tenant.FromContext(ctx)
+	ttx, err := e.pool.BeginTenantTx(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer ttx.Rollback(ctx)
+	row, err := db.CreateConversation(ctx, ttx.Tx, db.ConversationRow{
+		ID: db.NewID(), TenantID: tenantID, ModelRef: req.Msg.ModelRef,
+		ProjectID: req.Msg.ProjectId, Mode: "brainstorm",
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := ttx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&apiv1.CreateConversationResponse{
+		Conversation: &apiv1.Conversation{Id: row.ID, TenantId: tenantID},
+	}), nil
+}
+
+func (e *scriptEngine) UpdateConversationTitle(ctx context.Context, req *connect.Request[apiv1.UpdateConversationTitleRequest]) (*connect.Response[apiv1.UpdateConversationTitleResponse], error) {
+	tenantID := tenant.FromContext(ctx)
+	ttx, err := e.pool.BeginTenantTx(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer ttx.Rollback(ctx)
+	if _, err := db.UpdateConversationTitle(ctx, ttx.Tx, tenantID, req.Msg.Id, req.Msg.Title); err != nil {
+		return nil, err
+	}
+	if err := ttx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&apiv1.UpdateConversationTitleResponse{}), nil
+}
+
+func (e *scriptEngine) StartTurnForChannel(ctx context.Context, convID, text string, atts []*apiv1.AttachmentInput) (string, bool, <-chan *apiv1.ChatStreamResponse, error) {
+	e.mu.Lock()
+	e.starts++
+	assistantID := db.NewID()
+	e.finalID = assistantID
+	e.running = true
+	deltas, gap, final, stale := e.deltas, e.deltaGap, e.final, e.stale
+	e.mu.Unlock()
+
+	out := make(chan *apiv1.ChatStreamResponse, 64)
+	go func() {
+		defer close(out)
+		for i := 0; i < deltas; i++ {
+			out <- &apiv1.ChatStreamResponse{Event: &apiv1.ChatStreamResponse_TextChunk{
+				TextChunk: &apiv1.TextChunk{Content: fmt.Sprintf("delta-%d ", i)},
+			}}
+			time.Sleep(gap)
+		}
+		if final != "" && !stale {
+			e.writeFinal(ctx, convID, assistantID, final)
+		}
+	}()
+	return assistantID, false, out, nil
+}
+
+func (e *scriptEngine) writeFinal(ctx context.Context, convID, assistantID, content string) {
+	tenantID := tenant.FromContext(ctx)
+	ttx, err := e.pool.BeginTenantTx(ctx, tenantID)
+	if err != nil {
+		return
+	}
+	defer ttx.Rollback(ctx)
+	_, _ = db.UpsertMessage(ctx, ttx.Tx, db.MessageRow{
+		ID: assistantID, TenantID: tenantID, ConversationID: convID, Role: "assistant",
+		Content:  content,
+		Metadata: []byte(`{"model_ref":"script","final":true}`),
+	})
+	_ = ttx.Commit(ctx)
+}
+
+func (e *scriptEngine) TurnRunning(convID string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.running
+}
+
+func (e *scriptEngine) setFinal(convID, content string) {
+	e.mu.Lock()
+	id := e.finalID
+	e.running = false
+	e.mu.Unlock()
+	e.writeFinal(context.Background(), convID, id, content)
+}
+
+func (e *scriptEngine) startCount() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.starts
+}
+
+// bridgeEnv is one bridge test world: the shared env plus a seeded link and a running bridge.
+type bridgeEnv struct {
+	env    *msgTestEnv
+	fake   *channeltest.FakeConnector
+	bridge *Bridge
+	engine *scriptEngine
+	linkID string
+	connID string
+}
+
+func newBridgeEnv(t *testing.T, limits channels.Limits) *bridgeEnv {
+	t.Helper()
+	env := newMsgTestEnv(t)
+	ctx := context.Background()
+
+	identity := env.seedIdentity(t, "bridge tester")
+	ttx, err := env.pool.BeginTenantTx(ctx, env.tenantID)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	defer ttx.Rollback(ctx)
+	link, err := db.CreateMessagingLink(ctx, ttx.Tx, env.tenantID, db.MessagingLinkRow{
+		ID: "lnk_" + db.NewID(), TenantID: env.tenantID, ConnectionID: env.connID,
+		PlatformUserID: "U1", PlatformDMRef: "D1", OrchiconUserID: identity,
+		DefaultMode: "",
+	})
+	if err != nil {
+		t.Fatalf("create link: %v", err)
+	}
+	if err := ttx.Commit(ctx); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	fake := channeltest.NewFakeConnector(limits)
+	engine := &scriptEngine{pool: env.pool, deltas: 1, deltaGap: time.Millisecond, final: "the reply"}
+	b := NewBridge(BridgeOptions{
+		Pool: env.pool, Engine: engine, Log: discardLog(),
+		Outbound:       func(string) (channels.Connector, bool) { return fake, true },
+		WorkerInterval: 20 * time.Millisecond,
+		PollInterval:   50 * time.Millisecond,
+		TenantsOnly:    []string{env.tenantID},
+	})
+	runCtx, cancel := context.WithCancel(ctx)
+	go b.Run(runCtx)
+	t.Cleanup(cancel)
+	return &bridgeEnv{env: env, fake: fake, bridge: b, engine: engine, linkID: link.ID, connID: env.connID}
+}
+
+// actingAs builds the gatekeeper's acting-as ctx for the seeded link.
+func (be *bridgeEnv) actingAs() context.Context {
+	ctx := be.env.asCaller("idn_x")
+	ctx = tenant.WithID(ctx, be.env.tenantID)
+	return WithLink(ctx, LinkInfo{
+		LinkID: be.linkID, ConnectionID: be.connID, PlatformUserID: "U1", ChatRef: "D1",
+	})
+}
+
+func (be *bridgeEnv) deliver(messageID, text string) {
+	if err := be.bridge.Deliver(be.actingAs(), channels.InboundEvent{
+		Kind: channels.EventMessage, ConnectionID: be.connID,
+		PlatformUserID: "U1", ChatRef: "D1", ChatKind: channels.ChatDM,
+		MessageID: messageID, Text: text,
+	}); err != nil {
+		panic(err)
+	}
+}
+
+func (be *bridgeEnv) sentTexts() []string {
+	var out []string
+	for _, m := range be.fake.Sent() {
+		out = append(out, m.Text)
+	}
+	return out
+}
+
+func (be *bridgeEnv) target() deliveryTarget {
+	return deliveryTarget{TenantID: be.env.tenantID, LinkID: be.linkID, ConnectionID: be.connID, ChatRef: "D1"}
+}
+
+// waitFor polls cond until true or the deadline; it fails the test on timeout.
+func waitFor(t *testing.T, what string, d time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := time.After(d)
+	for !cond() {
+		select {
+		case <-deadline:
+			t.Fatalf("timed out waiting for %s", what)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+func (be *bridgeEnv) deliveryRows(sourceMsgID string) []db.MessagingDeliveryRow {
+	ttx, err := be.env.pool.BeginTenantTx(context.Background(), be.env.tenantID)
+	if err != nil {
+		panic(err)
+	}
+	defer ttx.Rollback(context.Background())
+	q := `SELECT id, tenant_id, link_id, kind, payload, status, attempts, next_attempt_at,
+		last_error, platform_msg_ref, source_message_id, seq, created_at, updated_at
+		FROM messaging_deliveries
+		WHERE tenant_id = $1 AND source_message_id = $2 ORDER BY seq`
+	rows, err := ttx.Query(context.Background(), q, be.env.tenantID, sourceMsgID)
+	if err != nil {
+		panic(err)
+	}
+	defer rows.Close()
+	var out []db.MessagingDeliveryRow
+	for rows.Next() {
+		var r db.MessagingDeliveryRow
+		if err := rows.Scan(&r.ID, &r.TenantID, &r.LinkID, &r.Kind, &r.Payload, &r.Status,
+			&r.Attempts, &r.NextAttemptAt, &r.LastError, &r.PlatformMsgRef, &r.SourceMessageID,
+			&r.Seq, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			panic(err)
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// --- AC2: throttled live edits ---------------------------------------------------------------
+
+func TestBridgeLiveEditsThrottled(t *testing.T) {
+	be := newBridgeEnv(t, channels.Limits{MaxTextLen: 200, CanEdit: true, SupportsThreads: true})
+	be.engine.mu.Lock()
+	be.engine.deltas = 50
+	be.engine.deltaGap = 40 * time.Millisecond // 50 deltas over 2s
+	be.engine.final = "final answer"
+	be.engine.mu.Unlock()
+
+	be.deliver("m1", "stream please")
+
+	// Wait for the final replacement edit (the turn ran 2s; allow generous settling).
+	waitFor(t, "the final reply edit", 12*time.Second, func() bool {
+		edits := be.fake.Edits()
+		return len(edits) > 0 && edits[len(edits)-1].Msg.Text == "final answer"
+	})
+	// Let any stray trailing edit land, then assert the cap.
+	time.Sleep(300 * time.Millisecond)
+	edits := be.fake.Edits()
+	if len(edits) > 3 {
+		t.Fatalf("live edits = %d, want ≤ 3 (throttle 1.5s over a 2s stream)", len(edits))
+	}
+	if len(edits) == 0 || edits[len(edits)-1].Msg.Text != "final answer" {
+		t.Fatalf("the placeholder was not replaced by the final: %v", edits)
+	}
+}
+
+func TestBridgeNoEditWhenCannotEdit(t *testing.T) {
+	be := newBridgeEnv(t, channels.Limits{MaxTextLen: 200, CanEdit: false, SupportsThreads: true})
+	be.engine.mu.Lock()
+	be.engine.deltas = 50
+	be.engine.deltaGap = 40 * time.Millisecond
+	be.engine.final = "final answer"
+	be.engine.mu.Unlock()
+
+	be.deliver("m1", "stream please")
+
+	waitFor(t, "the single final post", 12*time.Second, func() bool {
+		return len(be.sentTexts()) >= 1
+	})
+	time.Sleep(300 * time.Millisecond)
+	if edits := be.fake.Edits(); len(edits) != 0 {
+		t.Fatalf("CanEdit=false produced %d edits, want 0", len(edits))
+	}
+	sent := be.sentTexts()
+	if len(sent) != 1 || sent[0] != "final answer" {
+		t.Fatalf("CanEdit=false sent = %v, want exactly one final post %q", sent, "final answer")
+	}
+}
+
+// --- AC3: dropped subscription → the poller delivers exactly once ------------------------------
+
+func TestBridgeDroppedSubscriptionPollerDeliversOnce(t *testing.T) {
+	be := newBridgeEnv(t, channels.Limits{MaxTextLen: 200, CanEdit: true, SupportsThreads: true})
+	be.engine.mu.Lock()
+	be.engine.deltas = 3
+	be.engine.deltaGap = 5 * time.Millisecond
+	be.engine.final = "late reply"
+	be.engine.stale = true // the channel closes WITHOUT the final row
+	be.engine.mu.Unlock()
+
+	be.deliver("m1", "hello")
+
+	// Find the conversation + assistant id the engine handed out.
+	waitFor(t, "the placeholder delivery", 5*time.Second, func() bool {
+		return len(be.sentTexts()) >= 1
+	})
+	var convID, assistantID string
+	ttx, _ := be.env.pool.BeginTenantTx(context.Background(), be.env.tenantID)
+	thread, err := db.GetActiveMessagingThread(context.Background(), ttx.Tx, be.env.tenantID, be.linkID, "")
+	if err != nil {
+		t.Fatalf("thread: %v", err)
+	}
+	convID = thread.ConversationID
+	_ = ttx.Rollback(context.Background())
+	be.engine.mu.Lock()
+	assistantID = be.engine.finalID
+	be.engine.mu.Unlock()
+
+	// The watcher's finalize found no final row → nothing delivered yet; the turn "is still running".
+	waitFor(t, "no premature final", 300*time.Millisecond, func() bool { return len(be.deliveryRows(assistantID)) == 0 })
+
+	// Now the turn finalizes out-of-band (exactly what a restart or a dropped subscription looks
+	// like from the bridge's side).
+	be.engine.setFinal(convID, "late reply")
+
+	// The poller delivers it — exactly once.
+	waitFor(t, "the poller to deliver the final", 10*time.Second, func() bool {
+		return len(be.deliveryRows(assistantID)) >= 1
+	})
+	rows := be.deliveryRows(assistantID)
+	if len(rows) != 1 || rows[0].Seq != 1 {
+		t.Fatalf("final deliveries = %d rows, want exactly 1 (seq=1): %+v", len(rows), rows)
+	}
+
+	// Manual re-polls (and a manual finalize) must not double-deliver: the unique index is the
+	// exactly-once guarantee.
+	be.bridge.pollOnce(context.Background())
+	be.bridge.finalize(context.Background(), be.target(), convID, assistantID)
+	time.Sleep(200 * time.Millisecond)
+	if rows := be.deliveryRows(assistantID); len(rows) != 1 {
+		t.Fatalf("after re-poll the final has %d delivery rows, want 1", len(rows))
+	}
+
+	// And the DM shows the reply (the placeholder was replaced by the final edit).
+	waitFor(t, "the final edit on the DM", 5*time.Second, func() bool {
+		edits := be.fake.Edits()
+		return len(edits) > 0 && edits[len(edits)-1].Msg.Text == "late reply"
+	})
+}
+
+// --- AC4: dedupe ------------------------------------------------------------------------------
+
+func TestBridgeDedupeSameMessageIDStartsOneTurn(t *testing.T) {
+	be := newBridgeEnv(t, channels.Limits{MaxTextLen: 200, CanEdit: true})
+	be.deliver("dup-1", "hello")
+	be.deliver("dup-1", "hello") // the same platform message id redelivered
+
+	if got := be.engine.startCount(); got != 1 {
+		t.Fatalf("turns started = %d, want 1 (the duplicate must be dropped)", got)
+	}
+	var seen int
+	ttx, _ := be.env.pool.BeginTenantTx(context.Background(), be.env.tenantID)
+	row := ttx.QueryRow(context.Background(),
+		`SELECT count(*) FROM messaging_inbound_seen WHERE tenant_id = $1 AND platform_message_id = 'dup-1'`,
+		be.env.tenantID)
+	_ = row.Scan(&seen)
+	_ = ttx.Rollback(context.Background())
+	if seen != 1 {
+		t.Fatalf("messaging_inbound_seen rows for dup-1 = %d, want 1", seen)
+	}
+}
+
+// --- AC7: delivery retries ----------------------------------------------------------------------
+
+func TestDeliveryRetryAfterHonoured(t *testing.T) {
+	be := newBridgeEnv(t, channels.Limits{MaxTextLen: 200, CanEdit: true})
+	be.fake.FailSends(&channels.RateLimitedError{RetryAfter: 2 * time.Second})
+
+	id, err := be.bridge.enqueueReply(context.Background(), be.target(), "hello", false)
+	if err != nil {
+		t.Fatalf("enqueue: %v", err)
+	}
+
+	// The first attempt fails immediately; the retry must wait ≥ Retry-After.
+	waitFor(t, "the first send attempt", 5*time.Second, func() bool { return len(be.fake.SendAttempts()) >= 1 })
+	waitFor(t, "the retry after Retry-After", 10*time.Second, func() bool { return len(be.fake.SendAttempts()) >= 2 })
+	attempts := be.fake.SendAttempts()
+	gap := attempts[1].Sub(attempts[0])
+	if gap < 2*time.Second-100*time.Millisecond {
+		t.Fatalf("retry gap = %v, want ≥ 2s (Retry-After)", gap)
+	}
+
+	// The row ends delivered.
+	waitFor(t, "the row to be delivered", 5*time.Second, func() bool {
+		ttx, _ := be.env.pool.BeginTenantTx(context.Background(), be.env.tenantID)
+		defer ttx.Rollback(context.Background())
+		r, err := db.GetMessagingDelivery(context.Background(), ttx.Tx, be.env.tenantID, id)
+		return err == nil && r.Status == "delivered"
+	})
+}
+
+func TestDeliveryDeadLetterAfterMaxAttempts(t *testing.T) {
+	be := newBridgeEnv(t, channels.Limits{MaxTextLen: 200, CanEdit: true})
+	be.bridge.opts.MaxAttempts = 3
+	be.bridge.opts.Backoff = func(int) time.Duration { return 10 * time.Millisecond }
+	be.fake.FailAllSends(errors.New("boom"))
+
+	id, err := be.bridge.enqueueReply(context.Background(), be.target(), "hello", false)
+	if err != nil {
+		t.Fatalf("enqueue: %v", err)
+	}
+
+	waitFor(t, "the row to dead-letter", 15*time.Second, func() bool {
+		ttx, _ := be.env.pool.BeginTenantTx(context.Background(), be.env.tenantID)
+		defer ttx.Rollback(context.Background())
+		r, err := db.GetMessagingDelivery(context.Background(), ttx.Tx, be.env.tenantID, id)
+		return err == nil && r.Status == "dead_letter" && r.Attempts == 3
+	})
+	if got := len(be.fake.SendAttempts()); got != 3 {
+		t.Fatalf("send attempts = %d, want 3 (MaxAttempts)", got)
+	}
+
+	// The dead-letter audit row exists.
+	var auditCount int
+	ttx, _ := be.env.pool.BeginTenantTx(context.Background(), be.env.tenantID)
+	row := ttx.QueryRow(context.Background(),
+		`SELECT count(*) FROM audit_events WHERE tenant_id = $1 AND action = 'messaging.delivery.dead_letter' AND target_id = $2`,
+		be.env.tenantID, id)
+	_ = row.Scan(&auditCount)
+	_ = ttx.Rollback(context.Background())
+	if auditCount != 1 {
+		t.Fatalf("dead-letter audit rows = %d, want 1", auditCount)
+	}
+}
