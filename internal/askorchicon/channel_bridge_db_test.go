@@ -233,9 +233,21 @@ func TestBridgeDMHelloCreatesConversationAndPostsFinalReply(t *testing.T) {
 		t.Errorf("conversation title = %q, want %q", conv.Title, "Slack DM: hello")
 	}
 
-	// The durable final: the persisted assistant message, delivered to the DM.
-	waitForMessage(t, f.pool, thread.ConversationID, assistantIDFor(t, f.pool, thread.ConversationID))
-	final := lastAssistant(t, f.pool, thread.ConversationID)
+	// The durable final: the persisted assistant message, delivered to the DM. Persistence is
+	// asynchronous (the collector finalizes after idle), so poll for the row.
+	deadlineF := time.After(15 * time.Second)
+	var final db.MessageRow
+	for {
+		final = lastAssistantOrZero(t, f.pool, thread.ConversationID)
+		if final.ID != "" {
+			break
+		}
+		select {
+		case <-deadlineF:
+			t.Fatal("no persisted assistant reply")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
 	if strings.TrimSpace(final.Content) != "Hello from the bridge" {
 		t.Fatalf("persisted reply = %q, want %q", final.Content, "Hello from the bridge")
 	}
@@ -246,12 +258,19 @@ func TestBridgeDMHelloCreatesConversationAndPostsFinalReply(t *testing.T) {
 	}
 
 	// The placeholder was replaced by the final (the last edit targets it) — the DM shows the reply.
-	edits := f.fake.Edits()
-	if len(edits) == 0 {
-		t.Fatal("no edits: the placeholder was never replaced by the final reply")
-	}
-	if got := edits[len(edits)-1].Msg.Text; got != final.Content {
-		t.Errorf("final edit text = %q, want the persisted reply %q", got, final.Content)
+	// Delivery is asynchronous (the worker loop ticks), so wait for the final edit.
+	deadline := time.After(15 * time.Second)
+	var edits []channeltest.Edited
+	for {
+		edits = f.fake.Edits()
+		if len(edits) > 0 && edits[len(edits)-1].Msg.Text == final.Content {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("the placeholder was never replaced by the final reply; edits = %d, sent = %v", len(edits), f.sentTexts())
+		case <-time.After(20 * time.Millisecond):
+		}
 	}
 
 	// AC8: the same conversation is visible in the web Ask view's list…
@@ -279,26 +298,40 @@ func TestBridgeDMHelloCreatesConversationAndPostsFinalReply(t *testing.T) {
 	waitForSend(t, client, 2)
 	client.sub.feed(busText("ses_1", "second reply"))
 	client.sub.feed(busIdle("ses_1"))
-	second := lastAssistantAfter(t, f.pool, thread.ConversationID, final.ID)
-	if second.ID == final.ID {
-		t.Fatal("the continued turn produced no new assistant message")
+	// The reply persists asynchronously after idle; wait for it.
+	deadline2 := time.After(15 * time.Second)
+	var second db.MessageRow
+	for {
+		second = lastAssistantAfterOrZero(t, f.pool, thread.ConversationID, final.ID)
+		if second.ID != "" {
+			break
+		}
+		select {
+		case <-deadline2:
+			t.Fatal("the continued turn produced no new assistant message")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	if strings.TrimSpace(second.Content) != "second reply" {
+		t.Errorf("continued reply = %q, want %q", second.Content, "second reply")
 	}
 }
 
-// assistantIDFor returns the conversation's newest assistant message id (the turn's acked row).
-func assistantIDFor(t *testing.T, pool *db.Pool, convID string) string {
+// lastAssistantAfterOrZero is lastAssistantAfter without the fatal: "" id when not there yet.
+func lastAssistantAfterOrZero(t *testing.T, pool *db.Pool, convID, afterID string) db.MessageRow {
 	t.Helper()
 	msgs := listMessages(t, pool, convID)
 	for _, m := range msgs {
-		if m.Role == "assistant" {
-			return m.ID
+		if m.Role == "assistant" && m.ID != afterID && strings.TrimSpace(m.Content) != "" {
+			return m
 		}
 	}
-	t.Fatalf("conversation %s has no assistant message yet", convID)
-	return ""
+	return db.MessageRow{}
 }
 
-func lastAssistant(t *testing.T, pool *db.Pool, convID string) db.MessageRow {
+// lastAssistantOrZero returns the conversation's newest non-empty assistant row, or the zero row
+// when the collector has not persisted one yet (the reply is asynchronous).
+func lastAssistantOrZero(t *testing.T, pool *db.Pool, convID string) db.MessageRow {
 	t.Helper()
 	msgs := listMessages(t, pool, convID)
 	for _, m := range msgs {
@@ -306,23 +339,7 @@ func lastAssistant(t *testing.T, pool *db.Pool, convID string) db.MessageRow {
 			return m
 		}
 	}
-	t.Fatalf("conversation %s has no assistant reply", convID)
 	return db.MessageRow{}
-}
-
-func lastAssistantAfter(t *testing.T, pool *db.Pool, convID, afterID string) db.MessageRow {
-	t.Helper()
-	msgs := listMessages(t, pool, convID)
-	var last db.MessageRow
-	for _, m := range msgs {
-		if m.Role == "assistant" && m.ID != afterID && strings.TrimSpace(m.Content) != "" {
-			last = m
-		}
-	}
-	if last.ID == "" {
-		t.Fatalf("no assistant message after %s in conversation %s", afterID, convID)
-	}
-	return last
 }
 
 // TestBridgeMidTurnMessageUsesFollowUpPath is AC5: a message sent while a turn is running goes

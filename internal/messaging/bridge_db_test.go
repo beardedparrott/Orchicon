@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -23,11 +24,17 @@ import (
 	"github.com/beardedparrott/orchicon/internal/tenant"
 )
 
-func discardLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+func discardLog() *slog.Logger {
+	if os.Getenv("BRIDGE_TEST_LOG") != "" {
+		return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	}
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
 
 // scriptEngine is a test-only TurnEngine: it scripts turns without the real turn engine.
 type scriptEngine struct {
-	pool *db.Pool
+	pool     *db.Pool
+	tenantID string
 
 	mu     sync.Mutex
 	starts int
@@ -105,17 +112,30 @@ func (e *scriptEngine) StartTurnForChannel(ctx context.Context, convID, text str
 
 func (e *scriptEngine) writeFinal(ctx context.Context, convID, assistantID, content string) {
 	tenantID := tenant.FromContext(ctx)
+	if os.Getenv("BRIDGE_DEBUG") != "" {
+		fmt.Fprintf(os.Stderr, "BRIDGE_DEBUG: writeFinal tenant=%q conv=%s assistant=%s\n", tenantID, convID, assistantID)
+	}
 	ttx, err := e.pool.BeginTenantTx(ctx, tenantID)
 	if err != nil {
+		if os.Getenv("BRIDGE_DEBUG") != "" {
+			fmt.Fprintf(os.Stderr, "BRIDGE_DEBUG: writeFinal begin err=%v\n", err)
+		}
 		return
 	}
 	defer ttx.Rollback(ctx)
-	_, _ = db.UpsertMessage(ctx, ttx.Tx, db.MessageRow{
+	if _, err := db.UpsertMessage(ctx, ttx.Tx, db.MessageRow{
 		ID: assistantID, TenantID: tenantID, ConversationID: convID, Role: "assistant",
-		Content:  content,
-		Metadata: []byte(`{"model_ref":"script","final":true}`),
-	})
-	_ = ttx.Commit(ctx)
+		Content:     content,
+		ToolCalls:   []byte("[]"),
+		ToolResults: []byte("[]"),
+		Attachments: []byte("[]"),
+		Metadata:    []byte(`{"model_ref":"script","final":true}`),
+	}); err != nil && os.Getenv("BRIDGE_DEBUG") != "" {
+		fmt.Fprintf(os.Stderr, "BRIDGE_DEBUG: writeFinal upsert err=%v\n", err)
+	}
+	if err := ttx.Commit(ctx); err != nil && os.Getenv("BRIDGE_DEBUG") != "" {
+		fmt.Fprintf(os.Stderr, "BRIDGE_DEBUG: writeFinal commit err=%v\n", err)
+	}
 }
 
 func (e *scriptEngine) TurnRunning(convID string) bool {
@@ -129,7 +149,8 @@ func (e *scriptEngine) setFinal(convID, content string) {
 	id := e.finalID
 	e.running = false
 	e.mu.Unlock()
-	e.writeFinal(context.Background(), convID, id, content)
+	ctx := tenant.WithID(context.Background(), e.tenantID)
+	e.writeFinal(ctx, convID, id, content)
 }
 
 func (e *scriptEngine) startCount() int {
@@ -172,7 +193,7 @@ func newBridgeEnv(t *testing.T, limits channels.Limits) *bridgeEnv {
 	}
 
 	fake := channeltest.NewFakeConnector(limits)
-	engine := &scriptEngine{pool: env.pool, deltas: 1, deltaGap: time.Millisecond, final: "the reply"}
+	engine := &scriptEngine{pool: env.pool, tenantID: env.tenantID, deltas: 1, deltaGap: time.Millisecond, final: "the reply"}
 	b := NewBridge(BridgeOptions{
 		Pool: env.pool, Engine: engine, Log: discardLog(),
 		Outbound:       func(string) (channels.Connector, bool) { return fake, true },
