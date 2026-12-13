@@ -775,3 +775,256 @@ func RecordMessagingInboundSeen(ctx context.Context, tx pgx.Tx, tenantID, connec
 	}
 	return nil
 }
+
+// --- Messaging epic, task 3 (bridge): threads, dedupe claim, delivery queue ------------
+
+// ClaimMessagingInboundSeen inserts the dedupe row and reports whether THIS call inserted it
+// (false = the platform message id was already seen; the bridge drops it silently). Same
+// ON CONFLICT DO NOTHING shape as RecordMessagingInboundSeen.
+func ClaimMessagingInboundSeen(ctx context.Context, tx pgx.Tx, tenantID, connectionID, platformMessageID string) (bool, error) {
+	q := `INSERT INTO messaging_inbound_seen (tenant_id, connection_id, platform_message_id)
+		VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`
+	tag, err := tx.Exec(ctx, q, tenantID, connectionID, platformMessageID)
+	if err != nil {
+		return false, fmt.Errorf("db: claim messaging inbound seen: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// GetActiveMessagingThread loads the active thread row for (link, thread ref). The DM root's ref
+// coalesces to ” so both shapes share one unique key. ErrNotFound when the thread does not exist.
+func GetActiveMessagingThread(ctx context.Context, tx pgx.Tx, tenantID, linkID, threadRef string) (MessagingThreadRow, error) {
+	q := `SELECT id, tenant_id, link_id, platform_thread_ref, conversation_id, active, created_at, updated_at
+		FROM messaging_threads
+		WHERE tenant_id = $1 AND link_id = $2 AND COALESCE(platform_thread_ref, '') = $3 AND active
+		ORDER BY created_at DESC LIMIT 1`
+	got, err := scanMessagingThread(tx.QueryRow(ctx, q, tenantID, linkID, threadRef).Scan)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return MessagingThreadRow{}, ErrNotFound
+	}
+	if err != nil {
+		return MessagingThreadRow{}, fmt.Errorf("db: get active messaging thread: %w", err)
+	}
+	return got, nil
+}
+
+// DeactivateMessagingThread deactivates the (link, thread ref)'s active rows — called before
+// creating a replacement thread so the unique active-key never collides. No-op when none exist.
+func DeactivateMessagingThread(ctx context.Context, tx pgx.Tx, tenantID, linkID, threadRef string) error {
+	q := `UPDATE messaging_threads SET active = false, updated_at = now()
+		WHERE tenant_id = $1 AND link_id = $2 AND COALESCE(platform_thread_ref, '') = $3 AND active`
+	if _, err := tx.Exec(ctx, q, tenantID, linkID, threadRef); err != nil {
+		return fmt.Errorf("db: deactivate messaging thread: %w", err)
+	}
+	return nil
+}
+
+// MessagingDeliveryRow is one messaging_deliveries row.
+type MessagingDeliveryRow struct {
+	ID              string
+	TenantID        string
+	LinkID          string
+	Kind            string
+	Payload         []byte
+	Status          string
+	Attempts        int
+	NextAttemptAt   *time.Time
+	LastError       string
+	PlatformMsgRef  []byte
+	SourceMessageID string
+	Seq             int
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+const messagingDeliveryCols = `id, tenant_id, link_id, kind, payload, status, attempts, next_attempt_at,
+	last_error, platform_msg_ref, source_message_id, seq, created_at, updated_at`
+
+func scanMessagingDelivery(scan func(dest ...any) error) (MessagingDeliveryRow, error) {
+	var r MessagingDeliveryRow
+	err := scan(&r.ID, &r.TenantID, &r.LinkID, &r.Kind, &r.Payload, &r.Status, &r.Attempts,
+		&r.NextAttemptAt, &r.LastError, &r.PlatformMsgRef, &r.SourceMessageID, &r.Seq,
+		&r.CreatedAt, &r.UpdatedAt)
+	return r, err
+}
+
+// InsertMessagingDelivery inserts a queue row, honouring the (link, source_message_id, seq) unique
+// index. It reports whether THIS call inserted it: false means the same final chunk already exists
+// (the live watcher and the poller race on seq=1; the loser's insert is a no-op).
+func InsertMessagingDelivery(ctx context.Context, tx pgx.Tx, tenantID string, r MessagingDeliveryRow) (bool, error) {
+	if len(r.Payload) == 0 {
+		r.Payload = []byte(`{}`)
+	}
+	q := `INSERT INTO messaging_deliveries (id, tenant_id, link_id, kind, payload, source_message_id, seq)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		ON CONFLICT DO NOTHING`
+	if _, err := tx.Exec(ctx, q, r.ID, tenantID, r.LinkID, r.Kind, r.Payload, r.SourceMessageID, r.Seq); err != nil {
+		return false, fmt.Errorf("db: insert messaging delivery: %w", err)
+	}
+	return true, nil
+}
+
+// GetMessagingDelivery loads one delivery row by id.
+func GetMessagingDelivery(ctx context.Context, tx pgx.Tx, tenantID, id string) (MessagingDeliveryRow, error) {
+	q := `SELECT ` + messagingDeliveryCols + ` FROM messaging_deliveries WHERE tenant_id = $1 AND id = $2`
+	got, err := scanMessagingDelivery(tx.QueryRow(ctx, q, tenantID, id).Scan)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return MessagingDeliveryRow{}, ErrNotFound
+	}
+	if err != nil {
+		return MessagingDeliveryRow{}, fmt.Errorf("db: get messaging delivery: %w", err)
+	}
+	return got, nil
+}
+
+// ListDueMessagingDeliveries returns the due rows for one tenant, in per-link creation order,
+// head-of-line: a row whose link has an EARLIER undelivered row still waiting for a retry is not
+// returned, so per-link order is preserved across retries.
+func ListDueMessagingDeliveries(ctx context.Context, tx pgx.Tx, tenantID string, limit int) ([]MessagingDeliveryRow, error) {
+	q := `SELECT d.id, d.tenant_id, d.link_id, d.kind, d.payload, d.status, d.attempts, d.next_attempt_at,
+		d.last_error, d.platform_msg_ref, d.source_message_id, d.seq, d.created_at, d.updated_at
+		FROM messaging_deliveries d
+		WHERE d.tenant_id = $1 AND d.status IN ('pending','retrying')
+		  AND (d.next_attempt_at IS NULL OR d.next_attempt_at <= now())
+		  AND NOT EXISTS (SELECT 1 FROM messaging_deliveries e
+			WHERE e.link_id = d.link_id AND e.status IN ('pending','retrying')
+			  AND (e.created_at, e.seq) < (d.created_at, d.seq)
+			  AND e.next_attempt_at > now())
+		ORDER BY d.created_at, d.seq LIMIT $2`
+	rows, err := tx.Query(ctx, q, tenantID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("db: list due messaging deliveries: %w", err)
+	}
+	defer rows.Close()
+	var out []MessagingDeliveryRow
+	for rows.Next() {
+		got, err := scanMessagingDelivery(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, got)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("db: list due messaging deliveries: %w", err)
+	}
+	return out, nil
+}
+
+// MarkMessagingDeliveryDelivered stamps the row delivered, recording the platform ref and an
+// optional note (e.g. "dropped: …" for a live edit that failed and will not be retried).
+func MarkMessagingDeliveryDelivered(ctx context.Context, tx pgx.Tx, tenantID, id string, ref []byte, note string) error {
+	q := `UPDATE messaging_deliveries SET status = 'delivered', platform_msg_ref = $3, last_error = $4, updated_at = now()
+		WHERE tenant_id = $1 AND id = $2`
+	if _, err := tx.Exec(ctx, q, tenantID, id, ref, note); err != nil {
+		return fmt.Errorf("db: mark messaging delivery delivered: %w", err)
+	}
+	return nil
+}
+
+// MarkMessagingDeliveryRetry schedules another attempt (exponential backoff or the platform's
+// Retry-After; the caller computes next).
+func MarkMessagingDeliveryRetry(ctx context.Context, tx pgx.Tx, tenantID, id string, attempts int, next time.Time, lastErr string) error {
+	q := `UPDATE messaging_deliveries SET status = 'retrying', attempts = $3, next_attempt_at = $4, last_error = $5, updated_at = now()
+		WHERE tenant_id = $1 AND id = $2`
+	if _, err := tx.Exec(ctx, q, tenantID, id, attempts, next, lastErr); err != nil {
+		return fmt.Errorf("db: mark messaging delivery retry: %w", err)
+	}
+	return nil
+}
+
+// MarkMessagingDeliveryDeadLetter stops retrying a permanently failing row.
+func MarkMessagingDeliveryDeadLetter(ctx context.Context, tx pgx.Tx, tenantID, id string, attempts int, lastErr string) error {
+	q := `UPDATE messaging_deliveries SET status = 'dead_letter', attempts = $3, last_error = $4, updated_at = now()
+		WHERE tenant_id = $1 AND id = $2`
+	if _, err := tx.Exec(ctx, q, tenantID, id, attempts, lastErr); err != nil {
+		return fmt.Errorf("db: mark messaging delivery dead letter: %w", err)
+	}
+	return nil
+}
+
+// CoalesceMessagingLiveEdit updates the PENDING live-edit row that targets the given placeholder
+// delivery, or inserts a fresh one when there is none yet. Live edits coalesce: only the newest
+// text of a streaming turn is ever in the queue.
+func CoalesceMessagingLiveEdit(ctx context.Context, tx pgx.Tx, tenantID, linkID, targetDeliveryID string, payload []byte) (string, error) {
+	q := `UPDATE messaging_deliveries SET payload = $3, updated_at = now()
+		WHERE tenant_id = $1 AND link_id = $2 AND kind = 'edit' AND status = 'pending'
+		  AND source_message_id = '' AND payload->>'target_delivery_id' = $4
+		  AND (payload->>'live')::boolean
+		RETURNING id`
+	var id string
+	err := tx.QueryRow(ctx, q, tenantID, linkID, payload, targetDeliveryID).Scan(&id)
+	if err == nil {
+		return id, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("db: coalesce messaging live edit: %w", err)
+	}
+	id = NewID()
+	iq := `INSERT INTO messaging_deliveries (id, tenant_id, link_id, kind, payload)
+		VALUES ($1, $2, $3, 'edit', $4)`
+	if _, err := tx.Exec(ctx, iq, id, tenantID, linkID, payload); err != nil {
+		return "", fmt.Errorf("db: insert messaging live edit: %w", err)
+	}
+	return id, nil
+}
+
+// SupersedeMessagingLiveEdits marks the pending live edits of a placeholder as delivered with the
+// "superseded" note: the final reply replaces them, so they are never sent.
+func SupersedeMessagingLiveEdits(ctx context.Context, tx pgx.Tx, tenantID, targetDeliveryID string) error {
+	q := `UPDATE messaging_deliveries SET status = 'delivered', last_error = 'superseded', updated_at = now()
+		WHERE tenant_id = $1 AND kind = 'edit' AND status = 'pending' AND source_message_id = ''
+		  AND payload->>'target_delivery_id' = $2`
+	if _, err := tx.Exec(ctx, q, tenantID, targetDeliveryID); err != nil {
+		return fmt.Errorf("db: supersede messaging live edits: %w", err)
+	}
+	return nil
+}
+
+// MessagingUndeliveredReply is one persisted final (or stale partial) assistant reply the bridge
+// still has to deliver.
+type MessagingUndeliveredReply struct {
+	ThreadID       string
+	LinkID         string
+	ConnectionID   string
+	ChatRef        string // the link's platform DM ref
+	ThreadRef      *string
+	ConversationID string
+	MessageID      string
+	Final          bool
+	CreatedAt      time.Time
+}
+
+// ListUndeliveredMessagingReplies returns final assistant messages created after their thread's
+// creation with no delivery row yet, plus stale partials (a turn interrupted by a restart — older
+// than staleBefore and never finalized) so NO reply is ever lost.
+func ListUndeliveredMessagingReplies(ctx context.Context, tx pgx.Tx, tenantID string, staleBefore time.Time, limit int) ([]MessagingUndeliveredReply, error) {
+	q := `SELECT t.id, t.link_id, l.connection_id, l.platform_dm_ref, t.platform_thread_ref, t.conversation_id,
+		m.id, COALESCE(m.metadata->>'final','') = 'true', m.created_at
+		FROM messaging_threads t
+		JOIN messaging_links l ON l.id = t.link_id AND l.tenant_id = t.tenant_id AND l.revoked_at IS NULL
+		JOIN ask_orchicon_messages m ON m.tenant_id = t.tenant_id AND m.conversation_id = t.conversation_id
+			AND m.role = 'assistant' AND m.created_at > t.created_at
+		WHERE t.tenant_id = $1 AND t.active
+		  AND (COALESCE(m.metadata->>'final','') = 'true' OR m.created_at < $2)
+		  AND NOT EXISTS (SELECT 1 FROM messaging_deliveries d
+			WHERE d.link_id = t.link_id AND d.source_message_id = m.id)
+		ORDER BY m.created_at LIMIT $3`
+	rows, err := tx.Query(ctx, q, tenantID, staleBefore, limit)
+	if err != nil {
+		return nil, fmt.Errorf("db: list undelivered messaging replies: %w", err)
+	}
+	defer rows.Close()
+	var out []MessagingUndeliveredReply
+	for rows.Next() {
+		var r MessagingUndeliveredReply
+		if err := rows.Scan(&r.ThreadID, &r.LinkID, &r.ConnectionID, &r.ChatRef, &r.ThreadRef,
+			&r.ConversationID, &r.MessageID, &r.Final, &r.CreatedAt); err != nil {
+			return nil, fmt.Errorf("db: scan undelivered messaging reply: %w", err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("db: list undelivered messaging replies: %w", err)
+	}
+	return out, nil
+}

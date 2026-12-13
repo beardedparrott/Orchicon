@@ -506,6 +506,30 @@ func MessageBelongsToConversation(ctx context.Context, tx pgx.Tx, tenantID, conv
 	return true, nil
 }
 
+// GetMessage loads one message row by id (the bridge reads the PERSISTED final reply from here
+// after a turn finalizes; Messaging epic 3/11). ErrNotFound when the message does not exist.
+func GetMessage(ctx context.Context, tx pgx.Tx, tenantID, conversationID, messageID string) (MessageRow, error) {
+	const q = `SELECT id, tenant_id, conversation_id, role, content, tool_calls, tool_results, attachments, metadata, reasoning, created_at
+		FROM ask_orchicon_messages
+		WHERE tenant_id = $1 AND conversation_id = $2 AND id = $3`
+	rows, err := tx.Query(ctx, q, tenantID, conversationID, messageID)
+	if err != nil {
+		return MessageRow{}, fmt.Errorf("db: get message: %w", err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return MessageRow{}, fmt.Errorf("db: get message: %w", err)
+		}
+		return MessageRow{}, ErrNotFound
+	}
+	got, err := scanMessage(rows)
+	if err != nil {
+		return MessageRow{}, fmt.Errorf("db: get message: %w", err)
+	}
+	return got, nil
+}
+
 // DeleteMessage deletes exactly ONE message row.
 func DeleteMessage(ctx context.Context, tx pgx.Tx, tenantID, conversationID, messageID string) (int64, error) {
 	const q = `DELETE FROM ask_orchicon_messages WHERE tenant_id = $1 AND conversation_id = $2 AND id = $3`
