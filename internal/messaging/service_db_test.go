@@ -91,8 +91,14 @@ func TestMessagingServiceHandler(t *testing.T) {
 		t.Fatalf("apply migrations: %v", err)
 	}
 
-	// Fresh tenant per run so audit/secrets state cannot collide with earlier runs.
+	// Fresh tenant per run so audit/secrets state cannot collide with earlier runs. tenant_secrets
+	// has an FK to tenants, so the tenant row must exist first.
 	tenantID := "tnt_msg_" + db.NewID()
+	if _, err := pool.Pool.Exec(ctx0,
+		`INSERT INTO tenants (id, slug, name, status) VALUES ($1,$2,$3,'active')`,
+		tenantID, tenantID, "Messaging test"); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
 	ctx := tenant.WithID(ctx0, tenantID)
 	ctx = auth.WithIdentity(ctx, auth.ResolvedIdentity{
 		IdentityID: "idn_test", TenantID: tenantID,
@@ -371,15 +377,3 @@ func TestMessagingServiceHandler(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
-
-func disabledStr(s string) *string { return &s }
-er, []byte(tok2)) {
-				t.Errorf("audit %s row leaks a credential value", tc.action)
-			}
-		}
-	}
-}
-
-func ptr[T any](v T) *T { return &v }
-
-func disabledStr(s string) *string { return &s }
