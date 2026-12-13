@@ -140,9 +140,9 @@ func TestMessagingServiceHandler(t *testing.T) {
 
 	// --- 1. Create (slack, two credential values, enabled) ---
 	created, err := svc.CreateConnection(ctx, connect.NewRequest(&apiv1.CreateConnectionRequest{
-		Kind:           "slack",
-		DisplayName:    "Test Slack",
-		Enabled:        true,
+		Kind:             "slack",
+		DisplayName:      "Test Slack",
+		Enabled:          true,
 		CredentialValues: map[string]string{"bot_token": tok, "app_token": tokA},
 	}))
 	if err != nil {
@@ -277,14 +277,14 @@ func TestMessagingServiceHandler(t *testing.T) {
 
 	modelRef := "orchicon/anthropic/claude"
 	upd, err := svc.UpdateLink(ctx, connect.NewRequest(&apiv1.UpdateLinkRequest{
-		Id:               link.ID,
-		DefaultModelRef:  &modelRef,
+		Id:              link.ID,
+		DefaultModelRef: &modelRef,
 		FavouriteModelRefs: &apiv1.FavouriteModelRefs{Refs: []string{
 			modelRef, "orchicon/openai/gpt-5",
 		}},
-		QuietHours:        &apiv1.MessagingQuietHours{Start: "22:00", End: "07:00", Tz: "UTC"},
+		QuietHours:         &apiv1.MessagingQuietHours{Start: "22:00", End: "07:00", Tz: "UTC"},
 		FullsendTtlSeconds: ptr(int32(3600)),
-		AlertPrefsJson:    ptr(`{"alerts":true}`),
+		AlertPrefsJson:     ptr(`{"alerts":true}`),
 	}))
 	if err != nil {
 		t.Fatalf("UpdateLink: %v", err)
