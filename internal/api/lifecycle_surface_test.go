@@ -18,8 +18,9 @@ import (
 // per-conversation MCP toggles behind the Scope popover — RPCs the operator drives from the UI, not
 // plane lifecycle controls) + the 8 MessagingService RPCs from the messaging epic 1/11
 // (ListConnections, CreateConnection, UpdateConnection, DeleteConnection, GetConnectionStatus,
-// ListLinks, UpdateLink, RevokeLink).
-const generatedProcedures = 259
+// ListLinks, UpdateLink, RevokeLink) + MessagingService.CreatePairingCode, GetPairingStatus
+// (messaging epic 2/11).
+const generatedProcedures = 261
 
 // lifecycleName matches a procedure or RPC that would put plane lifecycle control on the API.
 var lifecycleName = regexp.MustCompile(`(?i)(start|stop|restart|shutdown|lifecycle|status).*(plane|instance)|(plane|instance).*(start|stop|restart|shutdown|lifecycle)`)

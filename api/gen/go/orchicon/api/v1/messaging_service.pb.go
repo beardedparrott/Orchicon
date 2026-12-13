@@ -9,6 +9,7 @@ package apiv1
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -21,6 +22,225 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type CreatePairingCodeRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ConnectionId  string                 `protobuf:"bytes,1,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreatePairingCodeRequest) Reset() {
+	*x = CreatePairingCodeRequest{}
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreatePairingCodeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreatePairingCodeRequest) ProtoMessage() {}
+
+func (x *CreatePairingCodeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreatePairingCodeRequest.ProtoReflect.Descriptor instead.
+func (*CreatePairingCodeRequest) Descriptor() ([]byte, []int) {
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *CreatePairingCodeRequest) GetConnectionId() string {
+	if x != nil {
+		return x.ConnectionId
+	}
+	return ""
+}
+
+type CreatePairingCodeResponse struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	CodeId string                 `protobuf:"bytes,1,opt,name=code_id,json=codeId,proto3" json:"code_id,omitempty"`
+	// The plaintext code. Returned ONCE, here; only a salted hash is stored.
+	Code          string                 `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
+	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreatePairingCodeResponse) Reset() {
+	*x = CreatePairingCodeResponse{}
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreatePairingCodeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreatePairingCodeResponse) ProtoMessage() {}
+
+func (x *CreatePairingCodeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreatePairingCodeResponse.ProtoReflect.Descriptor instead.
+func (*CreatePairingCodeResponse) Descriptor() ([]byte, []int) {
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *CreatePairingCodeResponse) GetCodeId() string {
+	if x != nil {
+		return x.CodeId
+	}
+	return ""
+}
+
+func (x *CreatePairingCodeResponse) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *CreatePairingCodeResponse) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
+type GetPairingStatusRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	CodeId        string                 `protobuf:"bytes,1,opt,name=code_id,json=codeId,proto3" json:"code_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetPairingStatusRequest) Reset() {
+	*x = GetPairingStatusRequest{}
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetPairingStatusRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetPairingStatusRequest) ProtoMessage() {}
+
+func (x *GetPairingStatusRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetPairingStatusRequest.ProtoReflect.Descriptor instead.
+func (*GetPairingStatusRequest) Descriptor() ([]byte, []int) {
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *GetPairingStatusRequest) GetCodeId() string {
+	if x != nil {
+		return x.CodeId
+	}
+	return ""
+}
+
+type GetPairingStatusResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// pending | linked | expired (invalidated codes report expired).
+	State string `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
+	// Set when linked.
+	PlatformDisplayName string                 `protobuf:"bytes,2,opt,name=platform_display_name,json=platformDisplayName,proto3" json:"platform_display_name,omitempty"`
+	LinkId              string                 `protobuf:"bytes,3,opt,name=link_id,json=linkId,proto3" json:"link_id,omitempty"`
+	ExpiresAt           *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *GetPairingStatusResponse) Reset() {
+	*x = GetPairingStatusResponse{}
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetPairingStatusResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetPairingStatusResponse) ProtoMessage() {}
+
+func (x *GetPairingStatusResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetPairingStatusResponse.ProtoReflect.Descriptor instead.
+func (*GetPairingStatusResponse) Descriptor() ([]byte, []int) {
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *GetPairingStatusResponse) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *GetPairingStatusResponse) GetPlatformDisplayName() string {
+	if x != nil {
+		return x.PlatformDisplayName
+	}
+	return ""
+}
+
+func (x *GetPairingStatusResponse) GetLinkId() string {
+	if x != nil {
+		return x.LinkId
+	}
+	return ""
+}
+
+func (x *GetPairingStatusResponse) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
 type ListConnectionsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -29,7 +249,7 @@ type ListConnectionsRequest struct {
 
 func (x *ListConnectionsRequest) Reset() {
 	*x = ListConnectionsRequest{}
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[0]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -41,7 +261,7 @@ func (x *ListConnectionsRequest) String() string {
 func (*ListConnectionsRequest) ProtoMessage() {}
 
 func (x *ListConnectionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[0]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -54,7 +274,7 @@ func (x *ListConnectionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListConnectionsRequest.ProtoReflect.Descriptor instead.
 func (*ListConnectionsRequest) Descriptor() ([]byte, []int) {
-	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{0}
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{4}
 }
 
 type ListConnectionsResponse struct {
@@ -66,7 +286,7 @@ type ListConnectionsResponse struct {
 
 func (x *ListConnectionsResponse) Reset() {
 	*x = ListConnectionsResponse{}
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[1]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -78,7 +298,7 @@ func (x *ListConnectionsResponse) String() string {
 func (*ListConnectionsResponse) ProtoMessage() {}
 
 func (x *ListConnectionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[1]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -91,7 +311,7 @@ func (x *ListConnectionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListConnectionsResponse.ProtoReflect.Descriptor instead.
 func (*ListConnectionsResponse) Descriptor() ([]byte, []int) {
-	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{1}
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ListConnectionsResponse) GetConnections() []*MessagingConnection {
@@ -118,7 +338,7 @@ type CreateConnectionRequest struct {
 
 func (x *CreateConnectionRequest) Reset() {
 	*x = CreateConnectionRequest{}
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[2]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -130,7 +350,7 @@ func (x *CreateConnectionRequest) String() string {
 func (*CreateConnectionRequest) ProtoMessage() {}
 
 func (x *CreateConnectionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[2]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -143,7 +363,7 @@ func (x *CreateConnectionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateConnectionRequest.ProtoReflect.Descriptor instead.
 func (*CreateConnectionRequest) Descriptor() ([]byte, []int) {
-	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{2}
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *CreateConnectionRequest) GetKind() string {
@@ -190,7 +410,7 @@ type CreateConnectionResponse struct {
 
 func (x *CreateConnectionResponse) Reset() {
 	*x = CreateConnectionResponse{}
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[3]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -202,7 +422,7 @@ func (x *CreateConnectionResponse) String() string {
 func (*CreateConnectionResponse) ProtoMessage() {}
 
 func (x *CreateConnectionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[3]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -215,7 +435,7 @@ func (x *CreateConnectionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateConnectionResponse.ProtoReflect.Descriptor instead.
 func (*CreateConnectionResponse) Descriptor() ([]byte, []int) {
-	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{3}
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *CreateConnectionResponse) GetConnection() *MessagingConnection {
@@ -240,7 +460,7 @@ type UpdateConnectionRequest struct {
 
 func (x *UpdateConnectionRequest) Reset() {
 	*x = UpdateConnectionRequest{}
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[4]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -252,7 +472,7 @@ func (x *UpdateConnectionRequest) String() string {
 func (*UpdateConnectionRequest) ProtoMessage() {}
 
 func (x *UpdateConnectionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[4]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -265,7 +485,7 @@ func (x *UpdateConnectionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateConnectionRequest.ProtoReflect.Descriptor instead.
 func (*UpdateConnectionRequest) Descriptor() ([]byte, []int) {
-	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{4}
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *UpdateConnectionRequest) GetId() string {
@@ -312,7 +532,7 @@ type UpdateConnectionResponse struct {
 
 func (x *UpdateConnectionResponse) Reset() {
 	*x = UpdateConnectionResponse{}
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[5]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -324,7 +544,7 @@ func (x *UpdateConnectionResponse) String() string {
 func (*UpdateConnectionResponse) ProtoMessage() {}
 
 func (x *UpdateConnectionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[5]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -337,7 +557,7 @@ func (x *UpdateConnectionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateConnectionResponse.ProtoReflect.Descriptor instead.
 func (*UpdateConnectionResponse) Descriptor() ([]byte, []int) {
-	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{5}
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *UpdateConnectionResponse) GetConnection() *MessagingConnection {
@@ -356,7 +576,7 @@ type DeleteConnectionRequest struct {
 
 func (x *DeleteConnectionRequest) Reset() {
 	*x = DeleteConnectionRequest{}
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[6]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -368,7 +588,7 @@ func (x *DeleteConnectionRequest) String() string {
 func (*DeleteConnectionRequest) ProtoMessage() {}
 
 func (x *DeleteConnectionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[6]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -381,7 +601,7 @@ func (x *DeleteConnectionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteConnectionRequest.ProtoReflect.Descriptor instead.
 func (*DeleteConnectionRequest) Descriptor() ([]byte, []int) {
-	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{6}
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *DeleteConnectionRequest) GetId() string {
@@ -399,7 +619,7 @@ type DeleteConnectionResponse struct {
 
 func (x *DeleteConnectionResponse) Reset() {
 	*x = DeleteConnectionResponse{}
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[7]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -411,7 +631,7 @@ func (x *DeleteConnectionResponse) String() string {
 func (*DeleteConnectionResponse) ProtoMessage() {}
 
 func (x *DeleteConnectionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[7]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -424,7 +644,7 @@ func (x *DeleteConnectionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteConnectionResponse.ProtoReflect.Descriptor instead.
 func (*DeleteConnectionResponse) Descriptor() ([]byte, []int) {
-	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{7}
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{11}
 }
 
 type GetConnectionStatusRequest struct {
@@ -436,7 +656,7 @@ type GetConnectionStatusRequest struct {
 
 func (x *GetConnectionStatusRequest) Reset() {
 	*x = GetConnectionStatusRequest{}
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[8]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -448,7 +668,7 @@ func (x *GetConnectionStatusRequest) String() string {
 func (*GetConnectionStatusRequest) ProtoMessage() {}
 
 func (x *GetConnectionStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[8]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -461,7 +681,7 @@ func (x *GetConnectionStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetConnectionStatusRequest.ProtoReflect.Descriptor instead.
 func (*GetConnectionStatusRequest) Descriptor() ([]byte, []int) {
-	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{8}
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *GetConnectionStatusRequest) GetId() string {
@@ -480,7 +700,7 @@ type GetConnectionStatusResponse struct {
 
 func (x *GetConnectionStatusResponse) Reset() {
 	*x = GetConnectionStatusResponse{}
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[9]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -492,7 +712,7 @@ func (x *GetConnectionStatusResponse) String() string {
 func (*GetConnectionStatusResponse) ProtoMessage() {}
 
 func (x *GetConnectionStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[9]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -505,7 +725,7 @@ func (x *GetConnectionStatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetConnectionStatusResponse.ProtoReflect.Descriptor instead.
 func (*GetConnectionStatusResponse) Descriptor() ([]byte, []int) {
-	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{9}
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *GetConnectionStatusResponse) GetStatus() *MessagingConnectionStatus {
@@ -526,7 +746,7 @@ type ListLinksRequest struct {
 
 func (x *ListLinksRequest) Reset() {
 	*x = ListLinksRequest{}
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[10]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -538,7 +758,7 @@ func (x *ListLinksRequest) String() string {
 func (*ListLinksRequest) ProtoMessage() {}
 
 func (x *ListLinksRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[10]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -551,7 +771,7 @@ func (x *ListLinksRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListLinksRequest.ProtoReflect.Descriptor instead.
 func (*ListLinksRequest) Descriptor() ([]byte, []int) {
-	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{10}
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ListLinksRequest) GetConnectionId() string {
@@ -577,7 +797,7 @@ type ListLinksResponse struct {
 
 func (x *ListLinksResponse) Reset() {
 	*x = ListLinksResponse{}
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[11]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -589,7 +809,7 @@ func (x *ListLinksResponse) String() string {
 func (*ListLinksResponse) ProtoMessage() {}
 
 func (x *ListLinksResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[11]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -602,7 +822,7 @@ func (x *ListLinksResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListLinksResponse.ProtoReflect.Descriptor instead.
 func (*ListLinksResponse) Descriptor() ([]byte, []int) {
-	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{11}
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ListLinksResponse) GetLinks() []*MessagingLink {
@@ -623,7 +843,7 @@ type FavouriteModelRefs struct {
 
 func (x *FavouriteModelRefs) Reset() {
 	*x = FavouriteModelRefs{}
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[12]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -635,7 +855,7 @@ func (x *FavouriteModelRefs) String() string {
 func (*FavouriteModelRefs) ProtoMessage() {}
 
 func (x *FavouriteModelRefs) ProtoReflect() protoreflect.Message {
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[12]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -648,7 +868,7 @@ func (x *FavouriteModelRefs) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FavouriteModelRefs.ProtoReflect.Descriptor instead.
 func (*FavouriteModelRefs) Descriptor() ([]byte, []int) {
-	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{12}
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *FavouriteModelRefs) GetRefs() []string {
@@ -678,7 +898,7 @@ type UpdateLinkRequest struct {
 
 func (x *UpdateLinkRequest) Reset() {
 	*x = UpdateLinkRequest{}
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[13]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -690,7 +910,7 @@ func (x *UpdateLinkRequest) String() string {
 func (*UpdateLinkRequest) ProtoMessage() {}
 
 func (x *UpdateLinkRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[13]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -703,7 +923,7 @@ func (x *UpdateLinkRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateLinkRequest.ProtoReflect.Descriptor instead.
 func (*UpdateLinkRequest) Descriptor() ([]byte, []int) {
-	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{13}
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *UpdateLinkRequest) GetId() string {
@@ -771,7 +991,7 @@ type UpdateLinkResponse struct {
 
 func (x *UpdateLinkResponse) Reset() {
 	*x = UpdateLinkResponse{}
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[14]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -783,7 +1003,7 @@ func (x *UpdateLinkResponse) String() string {
 func (*UpdateLinkResponse) ProtoMessage() {}
 
 func (x *UpdateLinkResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[14]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -796,7 +1016,7 @@ func (x *UpdateLinkResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateLinkResponse.ProtoReflect.Descriptor instead.
 func (*UpdateLinkResponse) Descriptor() ([]byte, []int) {
-	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{14}
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *UpdateLinkResponse) GetLink() *MessagingLink {
@@ -815,7 +1035,7 @@ type RevokeLinkRequest struct {
 
 func (x *RevokeLinkRequest) Reset() {
 	*x = RevokeLinkRequest{}
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[15]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -827,7 +1047,7 @@ func (x *RevokeLinkRequest) String() string {
 func (*RevokeLinkRequest) ProtoMessage() {}
 
 func (x *RevokeLinkRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[15]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -840,7 +1060,7 @@ func (x *RevokeLinkRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeLinkRequest.ProtoReflect.Descriptor instead.
 func (*RevokeLinkRequest) Descriptor() ([]byte, []int) {
-	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{15}
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *RevokeLinkRequest) GetId() string {
@@ -859,7 +1079,7 @@ type RevokeLinkResponse struct {
 
 func (x *RevokeLinkResponse) Reset() {
 	*x = RevokeLinkResponse{}
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[16]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -871,7 +1091,7 @@ func (x *RevokeLinkResponse) String() string {
 func (*RevokeLinkResponse) ProtoMessage() {}
 
 func (x *RevokeLinkResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[16]
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -884,7 +1104,7 @@ func (x *RevokeLinkResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeLinkResponse.ProtoReflect.Descriptor instead.
 func (*RevokeLinkResponse) Descriptor() ([]byte, []int) {
-	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{16}
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *RevokeLinkResponse) GetLink() *MessagingLink {
@@ -898,7 +1118,22 @@ var File_orchicon_api_v1_messaging_service_proto protoreflect.FileDescriptor
 
 const file_orchicon_api_v1_messaging_service_proto_rawDesc = "" +
 	"\n" +
-	"'orchicon/api/v1/messaging_service.proto\x12\x0forchicon.api.v1\x1a\x1forchicon/api/v1/messaging.proto\"\x18\n" +
+	"'orchicon/api/v1/messaging_service.proto\x12\x0forchicon.api.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1forchicon/api/v1/messaging.proto\"?\n" +
+	"\x18CreatePairingCodeRequest\x12#\n" +
+	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\"\x83\x01\n" +
+	"\x19CreatePairingCodeResponse\x12\x17\n" +
+	"\acode_id\x18\x01 \x01(\tR\x06codeId\x12\x12\n" +
+	"\x04code\x18\x02 \x01(\tR\x04code\x129\n" +
+	"\n" +
+	"expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"2\n" +
+	"\x17GetPairingStatusRequest\x12\x17\n" +
+	"\acode_id\x18\x01 \x01(\tR\x06codeId\"\xb8\x01\n" +
+	"\x18GetPairingStatusResponse\x12\x14\n" +
+	"\x05state\x18\x01 \x01(\tR\x05state\x122\n" +
+	"\x15platform_display_name\x18\x02 \x01(\tR\x13platformDisplayName\x12\x17\n" +
+	"\alink_id\x18\x03 \x01(\tR\x06linkId\x129\n" +
+	"\n" +
+	"expires_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"\x18\n" +
 	"\x16ListConnectionsRequest\"a\n" +
 	"\x17ListConnectionsResponse\x12F\n" +
 	"\vconnections\x18\x01 \x03(\v2$.orchicon.api.v1.MessagingConnectionR\vconnections\"\xdb\x03\n" +
@@ -971,7 +1206,7 @@ const file_orchicon_api_v1_messaging_service_proto_rawDesc = "" +
 	"\x11RevokeLinkRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"H\n" +
 	"\x12RevokeLinkResponse\x122\n" +
-	"\x04link\x18\x01 \x01(\v2\x1e.orchicon.api.v1.MessagingLinkR\x04link2\xa7\x06\n" +
+	"\x04link\x18\x01 \x01(\v2\x1e.orchicon.api.v1.MessagingLinkR\x04link2\xfc\a\n" +
 	"\x10MessagingService\x12d\n" +
 	"\x0fListConnections\x12'.orchicon.api.v1.ListConnectionsRequest\x1a(.orchicon.api.v1.ListConnectionsResponse\x12g\n" +
 	"\x10CreateConnection\x12(.orchicon.api.v1.CreateConnectionRequest\x1a).orchicon.api.v1.CreateConnectionResponse\x12g\n" +
@@ -982,7 +1217,9 @@ const file_orchicon_api_v1_messaging_service_proto_rawDesc = "" +
 	"\n" +
 	"UpdateLink\x12\".orchicon.api.v1.UpdateLinkRequest\x1a#.orchicon.api.v1.UpdateLinkResponse\x12U\n" +
 	"\n" +
-	"RevokeLink\x12\".orchicon.api.v1.RevokeLinkRequest\x1a#.orchicon.api.v1.RevokeLinkResponseB\xcf\x01\n" +
+	"RevokeLink\x12\".orchicon.api.v1.RevokeLinkRequest\x1a#.orchicon.api.v1.RevokeLinkResponse\x12j\n" +
+	"\x11CreatePairingCode\x12).orchicon.api.v1.CreatePairingCodeRequest\x1a*.orchicon.api.v1.CreatePairingCodeResponse\x12g\n" +
+	"\x10GetPairingStatus\x12(.orchicon.api.v1.GetPairingStatusRequest\x1a).orchicon.api.v1.GetPairingStatusResponseB\xcf\x01\n" +
 	"\x13com.orchicon.api.v1B\x15MessagingServiceProtoP\x01ZCgithub.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1;apiv1\xa2\x02\x03OAX\xaa\x02\x0fOrchicon.Api.V1\xca\x02\x0fOrchicon\\Api\\V1\xe2\x02\x1bOrchicon\\Api\\V1\\GPBMetadata\xea\x02\x11Orchicon::Api::V1b\x06proto3"
 
 var (
@@ -997,69 +1234,80 @@ func file_orchicon_api_v1_messaging_service_proto_rawDescGZIP() []byte {
 	return file_orchicon_api_v1_messaging_service_proto_rawDescData
 }
 
-var file_orchicon_api_v1_messaging_service_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_orchicon_api_v1_messaging_service_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
 var file_orchicon_api_v1_messaging_service_proto_goTypes = []any{
-	(*ListConnectionsRequest)(nil),      // 0: orchicon.api.v1.ListConnectionsRequest
-	(*ListConnectionsResponse)(nil),     // 1: orchicon.api.v1.ListConnectionsResponse
-	(*CreateConnectionRequest)(nil),     // 2: orchicon.api.v1.CreateConnectionRequest
-	(*CreateConnectionResponse)(nil),    // 3: orchicon.api.v1.CreateConnectionResponse
-	(*UpdateConnectionRequest)(nil),     // 4: orchicon.api.v1.UpdateConnectionRequest
-	(*UpdateConnectionResponse)(nil),    // 5: orchicon.api.v1.UpdateConnectionResponse
-	(*DeleteConnectionRequest)(nil),     // 6: orchicon.api.v1.DeleteConnectionRequest
-	(*DeleteConnectionResponse)(nil),    // 7: orchicon.api.v1.DeleteConnectionResponse
-	(*GetConnectionStatusRequest)(nil),  // 8: orchicon.api.v1.GetConnectionStatusRequest
-	(*GetConnectionStatusResponse)(nil), // 9: orchicon.api.v1.GetConnectionStatusResponse
-	(*ListLinksRequest)(nil),            // 10: orchicon.api.v1.ListLinksRequest
-	(*ListLinksResponse)(nil),           // 11: orchicon.api.v1.ListLinksResponse
-	(*FavouriteModelRefs)(nil),          // 12: orchicon.api.v1.FavouriteModelRefs
-	(*UpdateLinkRequest)(nil),           // 13: orchicon.api.v1.UpdateLinkRequest
-	(*UpdateLinkResponse)(nil),          // 14: orchicon.api.v1.UpdateLinkResponse
-	(*RevokeLinkRequest)(nil),           // 15: orchicon.api.v1.RevokeLinkRequest
-	(*RevokeLinkResponse)(nil),          // 16: orchicon.api.v1.RevokeLinkResponse
-	nil,                                 // 17: orchicon.api.v1.CreateConnectionRequest.CredentialValuesEntry
-	nil,                                 // 18: orchicon.api.v1.CreateConnectionRequest.CredentialSecretIdsEntry
-	nil,                                 // 19: orchicon.api.v1.UpdateConnectionRequest.CredentialValuesEntry
-	nil,                                 // 20: orchicon.api.v1.UpdateConnectionRequest.CredentialSecretIdsEntry
-	(*MessagingConnection)(nil),         // 21: orchicon.api.v1.MessagingConnection
-	(*MessagingConnectionStatus)(nil),   // 22: orchicon.api.v1.MessagingConnectionStatus
-	(*MessagingLink)(nil),               // 23: orchicon.api.v1.MessagingLink
-	(*MessagingQuietHours)(nil),         // 24: orchicon.api.v1.MessagingQuietHours
+	(*CreatePairingCodeRequest)(nil),    // 0: orchicon.api.v1.CreatePairingCodeRequest
+	(*CreatePairingCodeResponse)(nil),   // 1: orchicon.api.v1.CreatePairingCodeResponse
+	(*GetPairingStatusRequest)(nil),     // 2: orchicon.api.v1.GetPairingStatusRequest
+	(*GetPairingStatusResponse)(nil),    // 3: orchicon.api.v1.GetPairingStatusResponse
+	(*ListConnectionsRequest)(nil),      // 4: orchicon.api.v1.ListConnectionsRequest
+	(*ListConnectionsResponse)(nil),     // 5: orchicon.api.v1.ListConnectionsResponse
+	(*CreateConnectionRequest)(nil),     // 6: orchicon.api.v1.CreateConnectionRequest
+	(*CreateConnectionResponse)(nil),    // 7: orchicon.api.v1.CreateConnectionResponse
+	(*UpdateConnectionRequest)(nil),     // 8: orchicon.api.v1.UpdateConnectionRequest
+	(*UpdateConnectionResponse)(nil),    // 9: orchicon.api.v1.UpdateConnectionResponse
+	(*DeleteConnectionRequest)(nil),     // 10: orchicon.api.v1.DeleteConnectionRequest
+	(*DeleteConnectionResponse)(nil),    // 11: orchicon.api.v1.DeleteConnectionResponse
+	(*GetConnectionStatusRequest)(nil),  // 12: orchicon.api.v1.GetConnectionStatusRequest
+	(*GetConnectionStatusResponse)(nil), // 13: orchicon.api.v1.GetConnectionStatusResponse
+	(*ListLinksRequest)(nil),            // 14: orchicon.api.v1.ListLinksRequest
+	(*ListLinksResponse)(nil),           // 15: orchicon.api.v1.ListLinksResponse
+	(*FavouriteModelRefs)(nil),          // 16: orchicon.api.v1.FavouriteModelRefs
+	(*UpdateLinkRequest)(nil),           // 17: orchicon.api.v1.UpdateLinkRequest
+	(*UpdateLinkResponse)(nil),          // 18: orchicon.api.v1.UpdateLinkResponse
+	(*RevokeLinkRequest)(nil),           // 19: orchicon.api.v1.RevokeLinkRequest
+	(*RevokeLinkResponse)(nil),          // 20: orchicon.api.v1.RevokeLinkResponse
+	nil,                                 // 21: orchicon.api.v1.CreateConnectionRequest.CredentialValuesEntry
+	nil,                                 // 22: orchicon.api.v1.CreateConnectionRequest.CredentialSecretIdsEntry
+	nil,                                 // 23: orchicon.api.v1.UpdateConnectionRequest.CredentialValuesEntry
+	nil,                                 // 24: orchicon.api.v1.UpdateConnectionRequest.CredentialSecretIdsEntry
+	(*timestamppb.Timestamp)(nil),       // 25: google.protobuf.Timestamp
+	(*MessagingConnection)(nil),         // 26: orchicon.api.v1.MessagingConnection
+	(*MessagingConnectionStatus)(nil),   // 27: orchicon.api.v1.MessagingConnectionStatus
+	(*MessagingLink)(nil),               // 28: orchicon.api.v1.MessagingLink
+	(*MessagingQuietHours)(nil),         // 29: orchicon.api.v1.MessagingQuietHours
 }
 var file_orchicon_api_v1_messaging_service_proto_depIdxs = []int32{
-	21, // 0: orchicon.api.v1.ListConnectionsResponse.connections:type_name -> orchicon.api.v1.MessagingConnection
-	17, // 1: orchicon.api.v1.CreateConnectionRequest.credential_values:type_name -> orchicon.api.v1.CreateConnectionRequest.CredentialValuesEntry
-	18, // 2: orchicon.api.v1.CreateConnectionRequest.credential_secret_ids:type_name -> orchicon.api.v1.CreateConnectionRequest.CredentialSecretIdsEntry
-	21, // 3: orchicon.api.v1.CreateConnectionResponse.connection:type_name -> orchicon.api.v1.MessagingConnection
-	19, // 4: orchicon.api.v1.UpdateConnectionRequest.credential_values:type_name -> orchicon.api.v1.UpdateConnectionRequest.CredentialValuesEntry
-	20, // 5: orchicon.api.v1.UpdateConnectionRequest.credential_secret_ids:type_name -> orchicon.api.v1.UpdateConnectionRequest.CredentialSecretIdsEntry
-	21, // 6: orchicon.api.v1.UpdateConnectionResponse.connection:type_name -> orchicon.api.v1.MessagingConnection
-	22, // 7: orchicon.api.v1.GetConnectionStatusResponse.status:type_name -> orchicon.api.v1.MessagingConnectionStatus
-	23, // 8: orchicon.api.v1.ListLinksResponse.links:type_name -> orchicon.api.v1.MessagingLink
-	12, // 9: orchicon.api.v1.UpdateLinkRequest.favourite_model_refs:type_name -> orchicon.api.v1.FavouriteModelRefs
-	24, // 10: orchicon.api.v1.UpdateLinkRequest.quiet_hours:type_name -> orchicon.api.v1.MessagingQuietHours
-	23, // 11: orchicon.api.v1.UpdateLinkResponse.link:type_name -> orchicon.api.v1.MessagingLink
-	23, // 12: orchicon.api.v1.RevokeLinkResponse.link:type_name -> orchicon.api.v1.MessagingLink
-	0,  // 13: orchicon.api.v1.MessagingService.ListConnections:input_type -> orchicon.api.v1.ListConnectionsRequest
-	2,  // 14: orchicon.api.v1.MessagingService.CreateConnection:input_type -> orchicon.api.v1.CreateConnectionRequest
-	4,  // 15: orchicon.api.v1.MessagingService.UpdateConnection:input_type -> orchicon.api.v1.UpdateConnectionRequest
-	6,  // 16: orchicon.api.v1.MessagingService.DeleteConnection:input_type -> orchicon.api.v1.DeleteConnectionRequest
-	8,  // 17: orchicon.api.v1.MessagingService.GetConnectionStatus:input_type -> orchicon.api.v1.GetConnectionStatusRequest
-	10, // 18: orchicon.api.v1.MessagingService.ListLinks:input_type -> orchicon.api.v1.ListLinksRequest
-	13, // 19: orchicon.api.v1.MessagingService.UpdateLink:input_type -> orchicon.api.v1.UpdateLinkRequest
-	15, // 20: orchicon.api.v1.MessagingService.RevokeLink:input_type -> orchicon.api.v1.RevokeLinkRequest
-	1,  // 21: orchicon.api.v1.MessagingService.ListConnections:output_type -> orchicon.api.v1.ListConnectionsResponse
-	3,  // 22: orchicon.api.v1.MessagingService.CreateConnection:output_type -> orchicon.api.v1.CreateConnectionResponse
-	5,  // 23: orchicon.api.v1.MessagingService.UpdateConnection:output_type -> orchicon.api.v1.UpdateConnectionResponse
-	7,  // 24: orchicon.api.v1.MessagingService.DeleteConnection:output_type -> orchicon.api.v1.DeleteConnectionResponse
-	9,  // 25: orchicon.api.v1.MessagingService.GetConnectionStatus:output_type -> orchicon.api.v1.GetConnectionStatusResponse
-	11, // 26: orchicon.api.v1.MessagingService.ListLinks:output_type -> orchicon.api.v1.ListLinksResponse
-	14, // 27: orchicon.api.v1.MessagingService.UpdateLink:output_type -> orchicon.api.v1.UpdateLinkResponse
-	16, // 28: orchicon.api.v1.MessagingService.RevokeLink:output_type -> orchicon.api.v1.RevokeLinkResponse
-	21, // [21:29] is the sub-list for method output_type
-	13, // [13:21] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	25, // 0: orchicon.api.v1.CreatePairingCodeResponse.expires_at:type_name -> google.protobuf.Timestamp
+	25, // 1: orchicon.api.v1.GetPairingStatusResponse.expires_at:type_name -> google.protobuf.Timestamp
+	26, // 2: orchicon.api.v1.ListConnectionsResponse.connections:type_name -> orchicon.api.v1.MessagingConnection
+	21, // 3: orchicon.api.v1.CreateConnectionRequest.credential_values:type_name -> orchicon.api.v1.CreateConnectionRequest.CredentialValuesEntry
+	22, // 4: orchicon.api.v1.CreateConnectionRequest.credential_secret_ids:type_name -> orchicon.api.v1.CreateConnectionRequest.CredentialSecretIdsEntry
+	26, // 5: orchicon.api.v1.CreateConnectionResponse.connection:type_name -> orchicon.api.v1.MessagingConnection
+	23, // 6: orchicon.api.v1.UpdateConnectionRequest.credential_values:type_name -> orchicon.api.v1.UpdateConnectionRequest.CredentialValuesEntry
+	24, // 7: orchicon.api.v1.UpdateConnectionRequest.credential_secret_ids:type_name -> orchicon.api.v1.UpdateConnectionRequest.CredentialSecretIdsEntry
+	26, // 8: orchicon.api.v1.UpdateConnectionResponse.connection:type_name -> orchicon.api.v1.MessagingConnection
+	27, // 9: orchicon.api.v1.GetConnectionStatusResponse.status:type_name -> orchicon.api.v1.MessagingConnectionStatus
+	28, // 10: orchicon.api.v1.ListLinksResponse.links:type_name -> orchicon.api.v1.MessagingLink
+	16, // 11: orchicon.api.v1.UpdateLinkRequest.favourite_model_refs:type_name -> orchicon.api.v1.FavouriteModelRefs
+	29, // 12: orchicon.api.v1.UpdateLinkRequest.quiet_hours:type_name -> orchicon.api.v1.MessagingQuietHours
+	28, // 13: orchicon.api.v1.UpdateLinkResponse.link:type_name -> orchicon.api.v1.MessagingLink
+	28, // 14: orchicon.api.v1.RevokeLinkResponse.link:type_name -> orchicon.api.v1.MessagingLink
+	4,  // 15: orchicon.api.v1.MessagingService.ListConnections:input_type -> orchicon.api.v1.ListConnectionsRequest
+	6,  // 16: orchicon.api.v1.MessagingService.CreateConnection:input_type -> orchicon.api.v1.CreateConnectionRequest
+	8,  // 17: orchicon.api.v1.MessagingService.UpdateConnection:input_type -> orchicon.api.v1.UpdateConnectionRequest
+	10, // 18: orchicon.api.v1.MessagingService.DeleteConnection:input_type -> orchicon.api.v1.DeleteConnectionRequest
+	12, // 19: orchicon.api.v1.MessagingService.GetConnectionStatus:input_type -> orchicon.api.v1.GetConnectionStatusRequest
+	14, // 20: orchicon.api.v1.MessagingService.ListLinks:input_type -> orchicon.api.v1.ListLinksRequest
+	17, // 21: orchicon.api.v1.MessagingService.UpdateLink:input_type -> orchicon.api.v1.UpdateLinkRequest
+	19, // 22: orchicon.api.v1.MessagingService.RevokeLink:input_type -> orchicon.api.v1.RevokeLinkRequest
+	0,  // 23: orchicon.api.v1.MessagingService.CreatePairingCode:input_type -> orchicon.api.v1.CreatePairingCodeRequest
+	2,  // 24: orchicon.api.v1.MessagingService.GetPairingStatus:input_type -> orchicon.api.v1.GetPairingStatusRequest
+	5,  // 25: orchicon.api.v1.MessagingService.ListConnections:output_type -> orchicon.api.v1.ListConnectionsResponse
+	7,  // 26: orchicon.api.v1.MessagingService.CreateConnection:output_type -> orchicon.api.v1.CreateConnectionResponse
+	9,  // 27: orchicon.api.v1.MessagingService.UpdateConnection:output_type -> orchicon.api.v1.UpdateConnectionResponse
+	11, // 28: orchicon.api.v1.MessagingService.DeleteConnection:output_type -> orchicon.api.v1.DeleteConnectionResponse
+	13, // 29: orchicon.api.v1.MessagingService.GetConnectionStatus:output_type -> orchicon.api.v1.GetConnectionStatusResponse
+	15, // 30: orchicon.api.v1.MessagingService.ListLinks:output_type -> orchicon.api.v1.ListLinksResponse
+	18, // 31: orchicon.api.v1.MessagingService.UpdateLink:output_type -> orchicon.api.v1.UpdateLinkResponse
+	20, // 32: orchicon.api.v1.MessagingService.RevokeLink:output_type -> orchicon.api.v1.RevokeLinkResponse
+	1,  // 33: orchicon.api.v1.MessagingService.CreatePairingCode:output_type -> orchicon.api.v1.CreatePairingCodeResponse
+	3,  // 34: orchicon.api.v1.MessagingService.GetPairingStatus:output_type -> orchicon.api.v1.GetPairingStatusResponse
+	25, // [25:35] is the sub-list for method output_type
+	15, // [15:25] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_orchicon_api_v1_messaging_service_proto_init() }
@@ -1068,15 +1316,15 @@ func file_orchicon_api_v1_messaging_service_proto_init() {
 		return
 	}
 	file_orchicon_api_v1_messaging_proto_init()
-	file_orchicon_api_v1_messaging_service_proto_msgTypes[4].OneofWrappers = []any{}
-	file_orchicon_api_v1_messaging_service_proto_msgTypes[13].OneofWrappers = []any{}
+	file_orchicon_api_v1_messaging_service_proto_msgTypes[8].OneofWrappers = []any{}
+	file_orchicon_api_v1_messaging_service_proto_msgTypes[17].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_orchicon_api_v1_messaging_service_proto_rawDesc), len(file_orchicon_api_v1_messaging_service_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   21,
+			NumMessages:   25,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

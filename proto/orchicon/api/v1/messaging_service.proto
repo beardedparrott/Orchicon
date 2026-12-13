@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package orchicon.api.v1;
 
+import "google/protobuf/timestamp.proto";
 import "orchicon/api/v1/messaging.proto";
 
 // MessagingService manages chat-platform connections and per-user links
@@ -16,6 +17,34 @@ service MessagingService {
   rpc ListLinks(ListLinksRequest) returns (ListLinksResponse);
   rpc UpdateLink(UpdateLinkRequest) returns (UpdateLinkResponse);
   rpc RevokeLink(RevokeLinkRequest) returns (RevokeLinkResponse);
+  // Pairing (Messaging epic 2/11). Clients: web + TUI pairing steps land in tasks 9/10 — they
+  // call CreatePairingCode and poll GetPairingStatus.
+  rpc CreatePairingCode(CreatePairingCodeRequest) returns (CreatePairingCodeResponse);
+  rpc GetPairingStatus(GetPairingStatusRequest) returns (GetPairingStatusResponse);
+}
+
+message CreatePairingCodeRequest {
+  string connection_id = 1;
+}
+
+message CreatePairingCodeResponse {
+  string code_id = 1;
+  // The plaintext code. Returned ONCE, here; only a salted hash is stored.
+  string code = 2;
+  google.protobuf.Timestamp expires_at = 3;
+}
+
+message GetPairingStatusRequest {
+  string code_id = 1;
+}
+
+message GetPairingStatusResponse {
+  // pending | linked | expired (invalidated codes report expired).
+  string state = 1;
+  // Set when linked.
+  string platform_display_name = 2;
+  string link_id = 3;
+  google.protobuf.Timestamp expires_at = 4;
 }
 
 message ListConnectionsRequest {}

@@ -4,8 +4,192 @@
 // @ts-nocheck
 
 import type { BinaryReadOptions, FieldList, JsonReadOptions, JsonValue, PartialMessage, PlainMessage } from "@bufbuild/protobuf";
-import { Message, proto3 } from "@bufbuild/protobuf";
+import { Message, proto3, Timestamp } from "@bufbuild/protobuf";
 import { MessagingConnection, MessagingConnectionStatus, MessagingLink, MessagingQuietHours } from "./messaging_pb.js";
+
+/**
+ * @generated from message orchicon.api.v1.CreatePairingCodeRequest
+ */
+export class CreatePairingCodeRequest extends Message<CreatePairingCodeRequest> {
+  /**
+   * @generated from field: string connection_id = 1;
+   */
+  connectionId = "";
+
+  constructor(data?: PartialMessage<CreatePairingCodeRequest>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.CreatePairingCodeRequest";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "connection_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): CreatePairingCodeRequest {
+    return new CreatePairingCodeRequest().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): CreatePairingCodeRequest {
+    return new CreatePairingCodeRequest().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): CreatePairingCodeRequest {
+    return new CreatePairingCodeRequest().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: CreatePairingCodeRequest | PlainMessage<CreatePairingCodeRequest> | undefined, b: CreatePairingCodeRequest | PlainMessage<CreatePairingCodeRequest> | undefined): boolean {
+    return proto3.util.equals(CreatePairingCodeRequest, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.CreatePairingCodeResponse
+ */
+export class CreatePairingCodeResponse extends Message<CreatePairingCodeResponse> {
+  /**
+   * @generated from field: string code_id = 1;
+   */
+  codeId = "";
+
+  /**
+   * The plaintext code. Returned ONCE, here; only a salted hash is stored.
+   *
+   * @generated from field: string code = 2;
+   */
+  code = "";
+
+  /**
+   * @generated from field: google.protobuf.Timestamp expires_at = 3;
+   */
+  expiresAt?: Timestamp;
+
+  constructor(data?: PartialMessage<CreatePairingCodeResponse>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.CreatePairingCodeResponse";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "code_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "code", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 3, name: "expires_at", kind: "message", T: Timestamp },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): CreatePairingCodeResponse {
+    return new CreatePairingCodeResponse().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): CreatePairingCodeResponse {
+    return new CreatePairingCodeResponse().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): CreatePairingCodeResponse {
+    return new CreatePairingCodeResponse().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: CreatePairingCodeResponse | PlainMessage<CreatePairingCodeResponse> | undefined, b: CreatePairingCodeResponse | PlainMessage<CreatePairingCodeResponse> | undefined): boolean {
+    return proto3.util.equals(CreatePairingCodeResponse, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.GetPairingStatusRequest
+ */
+export class GetPairingStatusRequest extends Message<GetPairingStatusRequest> {
+  /**
+   * @generated from field: string code_id = 1;
+   */
+  codeId = "";
+
+  constructor(data?: PartialMessage<GetPairingStatusRequest>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.GetPairingStatusRequest";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "code_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): GetPairingStatusRequest {
+    return new GetPairingStatusRequest().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): GetPairingStatusRequest {
+    return new GetPairingStatusRequest().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): GetPairingStatusRequest {
+    return new GetPairingStatusRequest().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: GetPairingStatusRequest | PlainMessage<GetPairingStatusRequest> | undefined, b: GetPairingStatusRequest | PlainMessage<GetPairingStatusRequest> | undefined): boolean {
+    return proto3.util.equals(GetPairingStatusRequest, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.GetPairingStatusResponse
+ */
+export class GetPairingStatusResponse extends Message<GetPairingStatusResponse> {
+  /**
+   * pending | linked | expired (invalidated codes report expired).
+   *
+   * @generated from field: string state = 1;
+   */
+  state = "";
+
+  /**
+   * Set when linked.
+   *
+   * @generated from field: string platform_display_name = 2;
+   */
+  platformDisplayName = "";
+
+  /**
+   * @generated from field: string link_id = 3;
+   */
+  linkId = "";
+
+  /**
+   * @generated from field: google.protobuf.Timestamp expires_at = 4;
+   */
+  expiresAt?: Timestamp;
+
+  constructor(data?: PartialMessage<GetPairingStatusResponse>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.GetPairingStatusResponse";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "state", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "platform_display_name", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 3, name: "link_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 4, name: "expires_at", kind: "message", T: Timestamp },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): GetPairingStatusResponse {
+    return new GetPairingStatusResponse().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): GetPairingStatusResponse {
+    return new GetPairingStatusResponse().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): GetPairingStatusResponse {
+    return new GetPairingStatusResponse().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: GetPairingStatusResponse | PlainMessage<GetPairingStatusResponse> | undefined, b: GetPairingStatusResponse | PlainMessage<GetPairingStatusResponse> | undefined): boolean {
+    return proto3.util.equals(GetPairingStatusResponse, a, b);
+  }
+}
 
 /**
  * @generated from message orchicon.api.v1.ListConnectionsRequest

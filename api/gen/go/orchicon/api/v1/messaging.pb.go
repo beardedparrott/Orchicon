@@ -397,8 +397,10 @@ type MessagingLink struct {
 	RevokedAt          *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=revoked_at,json=revokedAt,proto3" json:"revoked_at,omitempty"`
 	CreatedAt          *timestamppb.Timestamp `protobuf:"bytes,16,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	UpdatedAt          *timestamppb.Timestamp `protobuf:"bytes,17,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Platform-side display name captured at pairing time (Messaging epic 2/11).
+	PlatformDisplayName string `protobuf:"bytes,18,opt,name=platform_display_name,json=platformDisplayName,proto3" json:"platform_display_name,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *MessagingLink) Reset() {
@@ -550,6 +552,13 @@ func (x *MessagingLink) GetUpdatedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *MessagingLink) GetPlatformDisplayName() string {
+	if x != nil {
+		return x.PlatformDisplayName
+	}
+	return ""
+}
+
 var File_orchicon_api_v1_messaging_proto protoreflect.FileDescriptor
 
 const file_orchicon_api_v1_messaging_proto_rawDesc = "" +
@@ -587,7 +596,7 @@ const file_orchicon_api_v1_messaging_proto_rawDesc = "" +
 	"\x13MessagingQuietHours\x12\x14\n" +
 	"\x05start\x18\x01 \x01(\tR\x05start\x12\x10\n" +
 	"\x03end\x18\x02 \x01(\tR\x03end\x12\x0e\n" +
-	"\x02tz\x18\x03 \x01(\tR\x02tz\"\x85\x06\n" +
+	"\x02tz\x18\x03 \x01(\tR\x02tz\"\xb9\x06\n" +
 	"\rMessagingLink\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12#\n" +
@@ -610,7 +619,8 @@ const file_orchicon_api_v1_messaging_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\x10 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\x11 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAtB\xc8\x01\n" +
+	"updated_at\x18\x11 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x122\n" +
+	"\x15platform_display_name\x18\x12 \x01(\tR\x13platformDisplayNameB\xc8\x01\n" +
 	"\x13com.orchicon.api.v1B\x0eMessagingProtoP\x01ZCgithub.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1;apiv1\xa2\x02\x03OAX\xaa\x02\x0fOrchicon.Api.V1\xca\x02\x0fOrchicon\\Api\\V1\xe2\x02\x1bOrchicon\\Api\\V1\\GPBMetadata\xea\x02\x11Orchicon::Api::V1b\x06proto3"
 
 var (
