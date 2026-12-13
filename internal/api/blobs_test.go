@@ -266,3 +266,44 @@ func TestBlobAllowedRefUnit(t *testing.T) {
 		}
 	}
 }
+
+// TestBlobHandlerServesNonImageAsAttachment pins task 4/11 AC3 on the route turn-media URLs
+// actually hit (/api/v1/blobs/...): a stored PDF is served with its real Content-Type and, unlike
+// images, as a DOWNLOAD (Content-Disposition: attachment) so it never renders inline in the
+// operator's origin.
+func TestBlobHandlerServesNonImageAsAttachment(t *testing.T) {
+	mux, store := blobTestServer(t)
+	pdf := []byte("%PDF-1.4 fake")
+	ref := "ask_orchicon/tnt_a/conv1/msg1/report.pdf"
+	putBlob(t, store, ref, "application/pdf", pdf)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/blobs/"+ref, nil)
+	req = req.WithContext(blobTestCtx("tnt_a"))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body=%q)", rec.Code, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/pdf" {
+		t.Errorf("Content-Type = %q, want application/pdf", ct)
+	}
+	cd := rec.Header().Get("Content-Disposition")
+	if !strings.HasPrefix(cd, "attachment") || !strings.Contains(cd, "report.pdf") {
+		t.Errorf("Content-Disposition = %q, want attachment with filename=\"report.pdf\"", cd)
+	}
+	if got := rec.Body.String(); got != string(pdf) {
+		t.Errorf("body = %q, want the pdf bytes", got)
+	}
+
+	// Images stay INLINE: the existing PNG case must carry no disposition.
+	img := "ask_orchicon/tnt_a/conv1/msg1/inline.png"
+	putBlob(t, store, img, "image/png", []byte("\x89PNG\r\n\x1a\nx"))
+	req2 := httptest.NewRequest(http.MethodGet, "/api/v1/blobs/"+img, nil)
+	req2 = req2.WithContext(blobTestCtx("tnt_a"))
+	rec2 := httptest.NewRecorder()
+	mux.ServeHTTP(rec2, req2)
+	if cd2 := rec2.Header().Get("Content-Disposition"); cd2 != "" {
+		t.Errorf("an image got Content-Disposition %q, want none (inline <img>)", cd2)
+	}
+}

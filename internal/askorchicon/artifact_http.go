@@ -2,6 +2,7 @@ package askorchicon
 
 import (
 	"errors"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,9 +23,27 @@ var artifactExts = map[string]bool{
 	".mdx": true,
 }
 
+// artifactFileExts is the SECOND allowlist (task 4/11): FILE artefacts a turn or an operator wrote
+// into the conversation's Ask directory. They are served with their own Content-Type and, unlike
+// markdown, ALWAYS as a download (Content-Disposition: attachment) so nothing renders inline.
+var artifactFileExts = map[string]string{
+	".pdf":  "application/pdf",
+	".zip":  "application/zip",
+	".json": "application/json",
+	".log":  "text/plain; charset=utf-8",
+	".txt":  "text/plain; charset=utf-8",
+	".gz":   "application/gzip",
+	".tgz":  "application/gzip",
+	".tar":  "application/x-tar",
+}
+
 // maxArtifactBytes caps the artifact we are willing to read and stream back. An artifact markdown
 // file is a design/plan document, not a data dump, so 2 MiB is generous.
 const maxArtifactBytes = 2 << 20
+
+// maxFileArtifactBytes caps a FILE artefact. Larger than markdown: a log or a report is routinely
+// bigger than a plan document. Matches the mediatype file cap the rest of the pipeline uses.
+const maxFileArtifactBytes = 25 << 20
 
 // Sentinel errors for the filesystem core and handler. They map to HTTP statuses in
 // artifactHTTPStatus and carry NO filesystem path in their message — an error body must never echo
@@ -75,7 +94,7 @@ func openConversationArtifact(roots []string, convID, reqPath string) (*os.File,
 		return nil, nil, ErrArtifactBadPath
 	}
 	ext := strings.ToLower(filepath.Ext(reqPath))
-	if !artifactExts[ext] {
+	if !artifactExts[ext] && artifactFileExts[ext] == "" {
 		return nil, nil, ErrArtifactBadExt
 	}
 
@@ -110,7 +129,7 @@ func openConversationArtifact(roots []string, convID, reqPath string) (*os.File,
 		if !info.Mode().IsRegular() {
 			return nil, nil, ErrArtifactNotRegular
 		}
-		if info.Size() > maxArtifactBytes {
+		if info.Size() > artifactSizeCap(ext) {
 			return nil, nil, ErrArtifactTooLarge
 		}
 		f, err := os.Open(target)
@@ -216,7 +235,7 @@ func artifactErrMessage(err error) string {
 	case errors.Is(err, ErrArtifactBadPath):
 		return "invalid artifact path"
 	case errors.Is(err, ErrArtifactBadExt):
-		return "artifact must be a .md or .mdx file"
+		return "artifact must be a servable artifact type"
 	case errors.Is(err, ErrArtifactTraversal):
 		return "artifact not found"
 	case errors.Is(err, ErrArtifactNotFound):
@@ -303,8 +322,8 @@ func (s *Service) ArtifactHandler() http.Handler {
 			return
 		}
 
-		// 4. Extension allowlist: markdown artifacts only. Refused before any DB access.
-		if !artifactExts[strings.ToLower(filepath.Ext(reqPath))] {
+		// 4. Extension allowlist: markdown artifacts and file artefacts. Refused before any DB access.
+		if ext := strings.ToLower(filepath.Ext(reqPath)); !artifactExts[ext] && artifactFileExts[ext] == "" {
 			http.Error(w, artifactErrMessage(ErrArtifactBadExt), http.StatusUnsupportedMediaType)
 			return
 		}
@@ -345,16 +364,42 @@ func (s *Service) ArtifactHandler() http.Handler {
 		}
 		defer f.Close()
 
-		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-		// Artifacts are mutable (a turn may rewrite them), so they are private + no-cache and the
-		// browser revalidates rather than serving a stale copy.
-		w.Header().Set("Cache-Control", "private, no-cache")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		// A same-origin markdown document could carry script/link payloads; sandbox it so an
-		// artifact written by a model cannot execute in the operator's origin.
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
-		http.ServeContent(w, r, artifactContentPath(reqPath), info.ModTime(), f)
+		serveArtifactFile(w, r, reqPath, info, f)
 	})
+}
+
+// artifactSizeCap is the per-kind size limit: markdown stays at maxArtifactBytes, file artefacts
+// get the larger maxFileArtifactBytes.
+func artifactSizeCap(ext string) int64 {
+	if !artifactExts[ext] {
+		return maxFileArtifactBytes
+	}
+	return maxArtifactBytes
+}
+
+// serveArtifactFile writes the response headers for a resolved artifact and streams its body.
+//
+// Markdown keeps today's inline rendering (text/markdown, no disposition). FILE artefacts get their
+// mapped Content-Type and Content-Disposition: attachment (task 4/11 AC3), so a browser or the
+// desktop webview downloads them instead of rendering them inline in the operator's origin. Both
+// variants are private + no-cache, nosniff and CSP-sandboxed: artifacts are model/operator-written
+// and mutable.
+func serveArtifactFile(w http.ResponseWriter, r *http.Request, reqPath string, info os.FileInfo, f *os.File) {
+	ext := strings.ToLower(filepath.Ext(reqPath))
+	if ct, isFile := artifactFileExts[ext]; isFile {
+		w.Header().Set("Content-Type", ct)
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": artifactContentPath(reqPath)}))
+	} else {
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+	}
+	// Artifacts are mutable (a turn may rewrite them), so they are private + no-cache and the
+	// browser revalidates rather than serving a stale copy.
+	w.Header().Set("Cache-Control", "private, no-cache")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// A same-origin document could carry script/link payloads; sandbox it so an
+	// artifact written by a model cannot execute in the operator's origin.
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	http.ServeContent(w, r, artifactContentPath(reqPath), info.ModTime(), f)
 }
 
 // logArtifact records an artifact endpoint failure WITHOUT the request path (which could be an

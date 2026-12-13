@@ -91,6 +91,12 @@ func newBlobHandler(store blobstore.Store, log *slog.Logger) http.Handler {
 		head, _ := io.ReadAll(io.LimitReader(rc, 512))
 		contentType := contentTypeFor(ref, head)
 		w.Header().Set("Content-Type", contentType)
+		// Non-image blobs are DOWNLOADS, not inline documents (task 4/11): an <img> in the web chat
+		// only works because images stay inline; a served PDF/log must never render in the operator's
+		// origin, so it is offered as an attachment with the ref's base name.
+		if !strings.HasPrefix(contentType, "image/") {
+			w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": path.Base(ref)}))
+		}
 		// Blobs are immutable by construction (content-addressed refs), so a year of private
 		// caching is safe — and "private" keeps it out of shared caches.
 		w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")

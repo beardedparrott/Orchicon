@@ -135,8 +135,9 @@ func TestOpenConversationArtifactRefusals(t *testing.T) {
 		// Path validation.
 		{"path empty", "conv1", "", ErrArtifactBadPath},
 		{"path NUL", "conv1", "design\x00.md", ErrArtifactBadPath},
-		// Extension allowlist: markdown artifacts only.
-		{"ext txt", "conv1", "notes.txt", ErrArtifactBadExt},
+		// Extension allowlist: markdown + file artefacts only (task 4/11 widened the list: .txt is
+		// now served, so the refusal cases use a type on NEITHER list).
+		{"ext exe", "conv1", "payload.exe", ErrArtifactBadExt},
 		{"ext png", "conv1", "pic.png", ErrArtifactBadExt},
 		{"ext none", "conv1", "Makefile", ErrArtifactBadExt},
 	}
@@ -289,7 +290,7 @@ func TestArtifactHandlerValidationRefusals(t *testing.T) {
 		{"path traversal", authCtx("t1"), http.MethodGet, "/api/v1/ask/conversations/c1/artifact?path=../secret.md", http.StatusBadRequest},
 		{"path NUL", authCtx("t1"), http.MethodGet, "/api/v1/ask/conversations/c1/artifact?path=a%00.md", http.StatusBadRequest},
 		{"ext png", authCtx("t1"), http.MethodGet, "/api/v1/ask/conversations/c1/artifact?path=pic.png", http.StatusUnsupportedMediaType},
-		{"ext txt", authCtx("t1"), http.MethodGet, "/api/v1/ask/conversations/c1/artifact?path=notes.txt", http.StatusUnsupportedMediaType},
+		{"ext exe", authCtx("t1"), http.MethodGet, "/api/v1/ask/conversations/c1/artifact?path=payload.exe", http.StatusUnsupportedMediaType},
 		{"non-GET", authCtx("t1"), http.MethodPost, "/api/v1/ask/conversations/c1/artifact?path=a.md", http.StatusMethodNotAllowed},
 		{"valid md but no pool", authCtx("t1"), http.MethodGet, "/api/v1/ask/conversations/c1/artifact?path=a.md", http.StatusServiceUnavailable},
 	}
@@ -401,5 +402,69 @@ func TestArtifactHandlerServesAndIsolatesTenantsDB(t *testing.T) {
 		"/api/v1/ask/conversations/"+db.NewID()+"/artifact?path=plan.md")
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("missing conversation: status = %d, want 404", w.Code)
+	}
+}
+// --- task 4/11 AC3: file artefacts are served as downloads --------------------------
+
+// TestServeArtifactFilePDFIsADownload pins the response contract of the extracted serve core:
+// a stored PDF is served with its mapped Content-Type and Content-Disposition: attachment;
+// markdown keeps its inline rendering with NO disposition.
+func TestServeArtifactFilePDFIsADownload(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "conv1")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pdf := []byte("%PDF-1.4 fake report")
+	if err := os.WriteFile(filepath.Join(dir, "report.pdf"), pdf, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "design.md"), []byte("# plan\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	roots := []string{root}
+
+	f, info, err := openConversationArtifact(roots, "conv1", "report.pdf")
+	if err != nil {
+		t.Fatalf("open pdf: %v", err)
+	}
+	defer f.Close()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/ask/conversations/conv1/artifact?path=report.pdf", nil)
+	rec := httptest.NewRecorder()
+	serveArtifactFile(rec, req, "report.pdf", info, f)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/pdf" {
+		t.Errorf("Content-Type = %q, want application/pdf", ct)
+	}
+	cd := rec.Header().Get("Content-Disposition")
+	if !strings.HasPrefix(cd, "attachment") || !strings.Contains(cd, "report.pdf") {
+		t.Errorf("Content-Disposition = %q, want attachment with filename report.pdf", cd)
+	}
+	if got := rec.Body.String(); got != string(pdf) {
+		t.Errorf("body = %q, want the pdf bytes", got)
+	}
+
+	// Markdown stays inline: text/markdown and NO disposition.
+	md, mdInfo, err := openConversationArtifact(roots, "conv1", "design.md")
+	if err != nil {
+		t.Fatalf("open md: %v", err)
+	}
+	defer md.Close()
+	rec2 := httptest.NewRecorder()
+	serveArtifactFile(rec2, httptest.NewRequest(http.MethodGet, "/api/v1/ask/conversations/conv1/artifact?path=design.md", nil), "design.md", mdInfo, md)
+	if ct := rec2.Header().Get("Content-Type"); ct != "text/markdown; charset=utf-8" {
+		t.Errorf("markdown Content-Type = %q, want text/markdown; charset=utf-8", ct)
+	}
+	if cd := rec2.Header().Get("Content-Disposition"); cd != "" {
+		t.Errorf("markdown got Content-Disposition %q, want none", cd)
+	}
+
+	// A disallowed extension is still refused by the core.
+	if _, _, err := openConversationArtifact(roots, "conv1", "payload.exe"); !errors.Is(err, ErrArtifactBadExt) {
+		t.Errorf("payload.exe err = %v, want ErrArtifactBadExt", err)
 	}
 }
