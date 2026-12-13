@@ -2519,7 +2519,10 @@ func (s *Service) persistConversationReply(ctx context.Context, tenantID, convID
 	if s.pool == nil {
 		return
 	}
-	metadata := map[string]any{"model_ref": modelRef}
+	// final marks the terminal row. The messaging bridge's poller (internal/messaging/bridge_poller.go)
+	// delivers only rows carrying it, which reliably separates a finished reply from a mid-turn partial
+	// (upsertPartialMessage never writes the key). Additive JSON key — every existing client ignores it.
+	metadata := map[string]any{"model_ref": modelRef, "final": true}
 	if sid != "" {
 		metadata["session_id"] = sid
 	}
