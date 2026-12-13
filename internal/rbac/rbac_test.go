@@ -104,6 +104,8 @@ func TestEntitlementForReadAndWrite(t *testing.T) {
 		{"/orchicon.api.v1.MessagingService/ListConnections", "messaging:read"},
 		{"/orchicon.api.v1.MessagingService/CreateConnection", "messaging:write"},
 		{"/orchicon.api.v1.MessagingService/UpdateLink", "messaging:write"},
+		{"/orchicon.api.v1.MessagingService/CreatePairingCode", "messaging:pair"},
+		{"/orchicon.api.v1.MessagingService/GetPairingStatus", "messaging:read"},
 		{"/orchicon.api.v1.AskOrchiconService/CreateConversation", "ask:write"},
 		{"/orchicon.api.v1.AskOrchiconService/ListConversations", "ask:read"},
 	}

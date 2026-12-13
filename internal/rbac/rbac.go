@@ -99,6 +99,8 @@ func specificAction(resource, method string) string {
 		return "workflow:publish"
 	case resource == "policy" && method == "PublishPolicy":
 		return "policy:publish"
+	case resource == "messaging" && method == "CreatePairingCode":
+		return "messaging:pair"
 	}
 	return ""
 }
@@ -124,6 +126,15 @@ func Has(granted []string, required Entitlement) bool {
 			}
 		}
 		// Wildcard resource: "*:action"
+		if strings.HasPrefix(g, "*:") {
+			if strings.HasSuffix(string(required), strings.TrimPrefix(g, "*")) {
+				return true
+			}
+		}
+	}
+	return false
+}
+ "*:action"
 		if strings.HasPrefix(g, "*:") {
 			if strings.HasSuffix(string(required), strings.TrimPrefix(g, "*")) {
 				return true
