@@ -305,7 +305,7 @@ func textWithMarkers(it ChatItem) string {
 	}
 	sep := " "
 	for _, m := range it.Attachments {
-		if strings.HasPrefix(m, mediaMarkerPrefix) {
+		if strings.HasPrefix(m, mediaMarkerPrefix) || strings.HasPrefix(m, fileMarkerPrefix) {
 			sep = "\n"
 			break
 		}
@@ -319,6 +319,11 @@ func textWithMarkers(it ChatItem) string {
 
 // mediaMarkerPrefix is what identifies a marker as a media fallback line rather than a legacy echo tag.
 const mediaMarkerPrefix = "[media: "
+
+// fileMarkerPrefix opens a NON-IMAGE attachment's fallback line (task 4/11): a file artefact is
+// complete on its own — "📎 app.log (10.2 KB)" — so it carries no GUI hint. Images keep the
+// [media: …] line with its "view in Web/Desktop GUI" instruction.
+const fileMarkerPrefix = "📎 "
 
 // mediaMarkerSuffix is the instruction the fallback line ends with, and IT IS NOT OPTIONAL: a terminal that
 // cannot draw the media still has to tell the operator the media EXISTS and where it can be seen.
@@ -353,14 +358,33 @@ func mediaSize(n int64) string {
 // MIME, so a terminal printing the same three facts in the same order shows the operator the same
 // information about the same file. A name or MIME the server left empty is filled with a word rather than
 // printed as nothing, because "[media:  (, ?)]" reads as a bug rather than as an unlabelled file.
+//
+// NON-IMAGE attachments (task 4/11) render as a single self-sufficient line instead:
+//
+//	📎 app.log (10.2 KB)
+//
+// — a file artefact does not need the MIME or the GUI hint to be actionable; the operator can
+// fetch it from the web or desktop client.
 func MediaMarker(name, mime string, size int64) string {
 	if strings.TrimSpace(name) == "" {
 		name = "attachment"
+	}
+	if !isImageMIME(mime) {
+		return fileMarkerPrefix + name + " (" + mediaSize(size) + ")"
 	}
 	if strings.TrimSpace(mime) == "" {
 		mime = "unknown"
 	}
 	return mediaMarkerPrefix + name + " (" + mime + ", " + mediaSize(size) + ")" + mediaMarkerSuffix + "]"
+}
+
+// isImageMIME reports whether a mime names an image, on the media type alone (case-insensitive).
+func isImageMIME(mime string) bool {
+	m := strings.ToLower(strings.TrimSpace(mime))
+	if i := strings.IndexByte(m, ';'); i >= 0 {
+		m = strings.TrimSpace(m[:i])
+	}
+	return strings.HasPrefix(m, "image/")
 }
 
 // mediaMarkers turns a durable message's attachments into one fallback line each, in wire order.

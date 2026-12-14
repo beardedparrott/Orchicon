@@ -61,16 +61,48 @@ func TestMediaSizeUnits(t *testing.T) {
 }
 
 // A name or MIME the server left empty still reads as a sentence, not as a formatting bug.
+// (An EMPTY mime is not an image, so since task 4/11 it renders as the file line, not the
+// [media: …] line — the image fallback requires an image/* mime to be an image fallback.)
 func TestMediaMarkerFillsInMissingMetadata(t *testing.T) {
 	got := MediaMarker("", "", 0)
-	want := "[media: attachment (unknown, ?) — view in Web/Desktop GUI]"
+	want := "📎 attachment (?)"
 	if got != want {
 		t.Errorf("MediaMarker(\"\", \"\", 0) = %q\nwant                    %q", got, want)
+	}
+	// A named image with no size still keeps the image line's contract.
+	got = MediaMarker("cat.png", "image/png", 0)
+	if !strings.HasPrefix(got, mediaMarkerPrefix) || !strings.Contains(got, "?") {
+		t.Errorf("an unnamed-size image did not keep the media line: %q", got)
+	}
+}
+
+// Task 4/11 AC5: a NON-IMAGE attachment renders as a self-sufficient file line,
+//
+//	📎 name (size)
+//
+// not the [media: …] fallback — the file line is complete on its own.
+func TestMediaMarkerRendersNonImageAsFileLine(t *testing.T) {
+	cases := []struct {
+		name, mime string
+		size       int64
+		want       string
+	}{
+		{"app.log", "text/plain", 10_240, "📎 app.log (10.2 KB)"},
+		{"report.pdf", "application/pdf", 1_500_000, "📎 report.pdf (1.5 MB)"},
+		{"logs.zip", "application/zip", 999, "📎 logs.zip (999 B)"},
+		{"", "", 5, "📎 attachment (5 B)"},
+	}
+	for _, c := range cases {
+		if got := MediaMarker(c.name, c.mime, c.size); got != c.want {
+			t.Errorf("MediaMarker(%q, %q, %d) = %q, want %q", c.name, c.mime, c.size, got, c.want)
+		}
 	}
 }
 
 // EVERY TYPE gets a line, not only images: an audio note the operator scrolled past is still a file
-// they attached, and a silent row gives them no way to know that.
+// they attached, and a silent row gives them no way to know that. Since task 4/11 the line's SHAPE
+// depends on the type: images keep the [media: …] line (MIME + GUI hint), every other type renders
+// the self-sufficient 📎 name (size) file line.
 func TestMediaMarkersCoversEveryAttachmentType(t *testing.T) {
 	atts := []*apiv1.Attachment{
 		{Name: "cat.png", MimeType: "image/png", Size: 2048},
@@ -83,11 +115,20 @@ func TestMediaMarkersCoversEveryAttachmentType(t *testing.T) {
 		t.Fatalf("mediaMarkers returned %d lines for %d attachments — one was dropped: %+v", len(got), len(atts), got)
 	}
 	for i, line := range got {
-		if !strings.HasPrefix(line, "[media: ") {
-			t.Errorf("attachment %d (%s) did not render as a media line: %q", i, atts[i].GetName(), line)
-		}
-		if !strings.Contains(line, atts[i].GetMimeType()) {
-			t.Errorf("the line for %s does not name its MIME type: %q", atts[i].GetName(), line)
+		if strings.HasPrefix(atts[i].GetMimeType(), "image/") {
+			if !strings.HasPrefix(line, mediaMarkerPrefix) {
+				t.Errorf("attachment %d (%s) did not render as a media line: %q", i, atts[i].GetName(), line)
+			}
+			if !strings.Contains(line, atts[i].GetMimeType()) {
+				t.Errorf("the line for %s does not name its MIME type: %q", atts[i].GetName(), line)
+			}
+		} else {
+			if !strings.HasPrefix(line, fileMarkerPrefix) {
+				t.Errorf("attachment %d (%s) did not render as a file line: %q", i, atts[i].GetName(), line)
+			}
+			if !strings.Contains(line, atts[i].GetName()) {
+				t.Errorf("the file line for %s does not name the file: %q", atts[i].GetName(), line)
+			}
 		}
 	}
 	// In wire order, so the transcript matches the transcript in the browser.
