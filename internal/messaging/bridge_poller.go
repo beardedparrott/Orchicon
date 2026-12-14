@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/beardedparrott/orchicon/internal/db"
+	"github.com/beardedparrott/orchicon/internal/tenant"
 )
 
 // pollOnce delivers every reply the bridge still owes, across all tenants. Returns the number of
@@ -86,6 +87,9 @@ func (b *Bridge) pollTenant(ctx context.Context, tenantID string) (int, error) {
 		if inserted {
 			b.clearPlaceholder(r.ConversationID)
 			n++
+			// Task 5/11: promoted questions on the delivered row get their cards (idempotent via
+			// the (link, ask) unique index). The façade reads the tenant from ctx only.
+			b.postPersistedAsks(tenant.WithID(ctx, tenantID), target, r.ConversationID, r.MessageID)
 		}
 	}
 	return n, nil
