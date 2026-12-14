@@ -53,6 +53,8 @@ func (f *fakeRuntime) Stop(id string) {
 
 func (f *fakeRuntime) Status(string) (channels.Status, bool) { return channels.Status{}, false }
 
+func (f *fakeRuntime) Connector(string) (channels.Connector, bool) { return nil, false }
+
 func (f *fakeRuntime) last() (runtimeSync, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -57,11 +57,13 @@ type Connector struct {
 	opts     Options
 	log      *slog.Logger
 
-	mu       sync.Mutex
-	declared []channels.CommandSpec
-	taps     map[int]chan channels.InboundEvent
-	tapSeq   int
-	botUser  string // cached auth.test user id
+	mu        sync.Mutex
+	declared  []channels.CommandSpec
+	taps      map[int]chan channels.InboundEvent
+	tapSeq    int
+	botUser   string // cached auth.test user id
+	teamName  string // cached auth.test team name
+	teamID    string // cached auth.test team id
 }
 
 var _ channels.Connector = (*Connector)(nil)
@@ -239,8 +241,28 @@ func (c *Connector) BotUserID(ctx context.Context) (string, error) {
 	}
 	c.mu.Lock()
 	c.botUser = res.UserID
+	c.teamName = res.Team
+	c.teamID = res.TeamID
 	c.mu.Unlock()
 	return res.UserID, nil
+}
+
+// AuthTeam returns the bot's team name (and id), calling auth.test when not yet cached. It is the
+// self-test's "team" detail; never a token.
+func (c *Connector) AuthTeam(ctx context.Context) (name, id string, err error) {
+	c.mu.Lock()
+	name, id = c.teamName, c.teamID
+	c.mu.Unlock()
+	if name != "" && id != "" {
+		return name, id, nil
+	}
+	if _, uerr := c.BotUserID(ctx); uerr != nil {
+		return "", "", uerr
+	}
+	c.mu.Lock()
+	name, id = c.teamName, c.teamID
+	c.mu.Unlock()
+	return name, id, nil
 }
 
 // OpenIM opens (or resumes) the DM with a platform user and returns its channel id.

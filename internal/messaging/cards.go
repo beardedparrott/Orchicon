@@ -394,6 +394,14 @@ func (b *Bridge) handleButton(ctx context.Context, li LinkInfo, ev channels.Inbo
 	default:
 		req.Choice = apiv1.PermissionChoice(payload.Choice)
 	}
+	if strings.HasPrefix(card.AskID, "selftest-") {
+		// Synthetic self-test card (plan §5d): settle WITHOUT an engine call — no real ask exists
+		// behind it, and the engine would only report it unknown, reverting the claim.
+		line := outcomeLine(req.Choice, req.Answer, whoClicked(ev))
+		b.settleCardEdit(ctx, t, card, "settled", line)
+		b.recordCardAnswered(ctx, tenantID, card, line)
+		return nil
+	}
 	resp, rerr := b.opts.Engine.ReplyPermissionAsk(ctx, connect.NewRequest(req))
 	b.settleAfterReply(ctx, t, card, whoClicked(ev), req.Choice, req.Answer, resp, rerr)
 	return nil
