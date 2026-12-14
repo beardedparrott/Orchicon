@@ -170,3 +170,41 @@ describe("Overview › Ops Deck", () => {
     }
   });
 });
+
+// Messaging (epic 9/11) sits in Control between Adapters and Settings. Both clients see it:
+// it is NOT desktopOnly and NOT admin-gated — the entry itself is ordinary; the page renders a
+// read-only view for users without the messaging:write entitlement.
+describe("Control › Messaging", () => {
+  it("lists Messaging in Control in browser and desktop", () => {
+    for (const desktop of [false, true]) {
+      const control = visibleNavGroups(desktop).find((g) => g.label === "Control");
+      expect(control, `Control group must exist (desktop=${desktop})`).toBeTruthy();
+      const item = control?.items.find((it) => it.to === "/messaging");
+      expect(item, `Control must carry the Messaging entry (desktop=${desktop})`).toBeTruthy();
+      expect(item?.label).toBe("Messaging");
+      expect(item?.badge).toBe("NEW");
+      expect(item?.desktopOnly).toBeUndefined();
+      expect(item?.admin).toBeUndefined();
+      // Position: right after Adapters, before Settings.
+      const labels = control?.items.map((it) => it.label);
+      expect(labels?.indexOf("Messaging")).toBe(labels?.indexOf("Adapters")! + 1);
+      expect(labels?.indexOf("Messaging")).toBe(labels?.indexOf("Settings")! - 1);
+    }
+  });
+
+  it("resolves the breadcrumb Control › Messaging", () => {
+    for (const desktop of [false, true]) {
+      expect(getActiveDomain("/messaging", desktop)?.label).toBe("Control");
+      expect(getActiveItem("/messaging", desktop)?.label).toBe("Messaging");
+      expect(getBreadcrumbs("/messaging", desktop)).toEqual([
+        { label: "Control" },
+        { label: "Messaging", to: "/messaging" },
+      ]);
+    }
+  });
+
+  it("does not steal the Adapters entry's active state", () => {
+    expect(getActiveItem("/messaging", false)?.to).toBe("/messaging");
+    expect(getActiveItem("/adapters", false)?.to).toBe("/adapters");
+  });
+});
