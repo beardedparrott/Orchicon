@@ -144,6 +144,10 @@ type Bridge struct {
 
 	// signer signs the interactive cards' button payloads (task 5/11). Never nil after NewBridge.
 	signer *ButtonSigner
+
+	// sweepHook replaces the fullsend sweeper's tick action (tests only; nil in production,
+	// which runs SweepFullsendOnce). Exists so a test can assert Run starts the sweeper.
+	sweepHook func(ctx context.Context)
 }
 
 // Signer returns the bridge's button signer, for the later epic tasks (fullsend /fullsend on
@@ -197,10 +201,12 @@ func NewBridge(o BridgeOptions) *Bridge {
 	}
 }
 
-// Run starts the delivery worker and the durable-final poller, and blocks until ctx is done.
+// Run starts the delivery worker, the durable-final poller and the fullsend expiry sweeper,
+// and blocks until ctx is done.
 func (b *Bridge) Run(ctx context.Context) {
 	go b.workerLoop(ctx)
 	go b.pollerLoop(ctx)
+	go b.fullsendLoop(ctx)
 	<-ctx.Done()
 }
 

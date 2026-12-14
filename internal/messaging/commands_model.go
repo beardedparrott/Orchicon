@@ -483,7 +483,8 @@ func (b *Bridge) modelPage(ctx context.Context, c *cmdCtx, adapterKind, provider
 			b.renderModelPage(ctx, c, adapterKind, providerID, filter, page, models, degraded, currentRef, favSet)
 			return nil
 		}
-		b.reply(ctx, c, lookingUp)
+		// enqueueReply already queued the placeholder; editModelPage edits it in place —
+		// no second reply (that would leave a duplicate "Looking up models…" row).
 		go b.editModelPage(context.WithoutCancel(ctx), c, adapterKind, providerID, filter, page, placeholderID, currentRef, favSet, fetch)
 		return nil
 	}

@@ -280,6 +280,10 @@ func (b *Bridge) fullsendLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			if b.sweepHook != nil {
+				b.sweepHook(ctx)
+				continue
+			}
 			b.SweepFullsendOnce(ctx)
 		}
 	}

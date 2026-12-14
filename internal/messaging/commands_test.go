@@ -4,9 +4,11 @@
 package messaging
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/beardedparrott/orchicon/internal/modelcatalog"
 )
@@ -75,4 +77,26 @@ func TestDegradedWarning(t *testing.T) {
 	if degradedWarning != "⚠ List may be incomplete (live check failed, showing the built-in catalog)" {
 		t.Fatalf("degradedWarning = %q, want the pinned text", degradedWarning)
 	}
+}
+
+// TestBridgeRunStartsFullsendSweeper asserts Bridge.Run starts the fullsend expiry sweeper
+// (review finding: fullsend never expired in production because Run never launched fullsendLoop).
+func TestBridgeRunStartsFullsendSweeper(t *testing.T) {
+	b := NewBridge(BridgeOptions{
+		Log:                   discardLog(),
+		WorkerInterval:        time.Hour, // keep worker/poller quiet; only the sweeper must fire
+		PollInterval:          time.Hour,
+		FullsendSweepInterval: 10 * time.Millisecond,
+	})
+	fired := make(chan struct{}, 4)
+	b.sweepHook = func(ctx context.Context) { fired <- struct{}{} }
+	ctx, cancel := context.WithCancel(context.Background())
+	go b.Run(ctx)
+	select {
+	case <-fired:
+	case <-time.After(3 * time.Second):
+		cancel()
+		t.Fatal("Bridge.Run never fired the fullsend sweeper")
+	}
+	cancel()
 }
