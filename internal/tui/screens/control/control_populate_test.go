@@ -34,6 +34,8 @@ func TestControlSourcesPopulateFromFetchedMsg(t *testing.T) {
 		// The durable permission policy: a full CRUD surface (list/add/remove
 		// over the same plane RPCs the GUI's Permissions tab uses).
 		"permissions": false,
+		// Messaging (epic task 10): Slack setup wizard, tokens, pairing, defaults, self-test, status.
+		"messaging": false,
 	}
 	for _, s := range m.Base.SourcesForTest() {
 		if _, ok := want[s.Name]; !ok {

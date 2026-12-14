@@ -1510,6 +1510,16 @@ func (f *Form) View() string {
 			} else {
 				line = prefix + f.display(s)
 			}
+		case focused && s.Kind == KSecret:
+			// A SECRET IS NEVER RENDERED, not even while focused: the caret window would expose
+			// the value being typed (token forms: provider tokens, messaging credentials). The
+			// value lives only in Values (for the RPC); the operator sees the same mask the
+			// unfocused row shows, plus the hidden marker.
+			if f.Values[s.Name] != "" {
+				line = prefix + strings.Repeat("•", 8) + theme.HintText.Render("  (hidden)")
+			} else {
+				line = prefix
+			}
 		case focused && f.editable(s.Kind) && width > 0:
 			// An editable field shows a CARET and horizontally windows its value, so the character being edited
 			// is always on screen.

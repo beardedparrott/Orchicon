@@ -349,8 +349,8 @@ func (m *App) fileRailMouse(mo tea.MouseMsg) (bool, tea.Cmd) {
 	if mo.Action == tea.MouseActionPress && mo.Button == tea.MouseButtonLeft &&
 		!m.menuHit(mo.X, mo.Y) && m.fileRailDividerHit(mo.X, mo.Y) {
 		m.fileResizing = true
-		m.fileResizeMoved = false                  // a press is not yet a drag — see the release below
-		m.fileResizePrev = m.filePaneW             // the override to restore if it never becomes one
+		m.fileResizeMoved = false                                        // a press is not yet a drag — see the release below
+		m.fileResizePrev = m.filePaneW                                   // the override to restore if it never becomes one
 		m.setFilePaneW(m.clampFilePaneWidth(m.fileResizeWidthFor(mo.X))) // seed the override from the column the operator grabbed
 		return true, nil
 	}

@@ -22,8 +22,6 @@
 package tui
 
 import (
-	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -31,6 +29,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/beardedparrott/orchicon/internal/tui/screens/screenkit"
 	"github.com/beardedparrott/orchicon/internal/tui/theme"
 )
 
@@ -449,13 +448,10 @@ func (c *clipState) copyCmd(text string) tea.Cmd {
 	c.toast = clipToastText
 	c.toastSeq++
 	seq := c.toastSeq
+	// ONE clipboard write path (screenkit.ClipboardCmd) shared with every surface that cannot import
+	// this package — the OSC 52 sequence paints nothing, so it cannot disturb the renderer's frame.
 	return tea.Batch(
-		func() tea.Msg {
-			// Written straight to the terminal: OSC 52 is a control sequence that paints
-			// nothing, so it cannot disturb the frame the renderer is managing.
-			fmt.Fprint(os.Stdout, ansi.SetSystemClipboard(text))
-			return nil
-		},
+		screenkit.ClipboardCmd(text),
 		tea.Tick(clipToastDuration, func(time.Time) tea.Msg { return clipToastMsg{seq: seq} }),
 	)
 }
