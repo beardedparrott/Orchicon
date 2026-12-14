@@ -70,8 +70,8 @@ func TestValidateCredentials(t *testing.T) {
 			}
 
 			if tc.wantOK {
-				if res.TeamName != slacktest.TeamName || res.BotUserID != slacktest.BotUserID || !res.SocketOK {
-					t.Errorf("result missing identity/socket: team=%q bot=%q socketOK=%v", res.TeamName, res.BotUserID, res.SocketOK)
+				if res.TeamName != slacktest.TeamName || res.TeamID != slacktest.TeamID || res.BotUserID != slacktest.BotUserID || !res.SocketOK {
+					t.Errorf("result missing identity/socket: team=%q teamID=%q bot=%q socketOK=%v", res.TeamName, res.TeamID, res.BotUserID, res.SocketOK)
 				}
 			} else {
 				var failed *slack.CredentialCheck

@@ -36,6 +36,7 @@ type ValidateResult struct {
 	OK         bool
 	Checks     []CredentialCheck
 	TeamName   string
+	TeamID     string // auth.test team_id — needed by the web "Open DM in Slack" deep link
 	BotUserID  string
 	SocketOK   bool
 }
@@ -105,6 +106,7 @@ func Validate(ctx context.Context, o Options, appToken, botToken string) (Valida
 	res.Checks = append(res.Checks, CredentialCheck{Name: CheckAuthTest, OK: true,
 		Detail: "Bot token accepted by Slack."})
 	res.TeamName = auth.Team
+	res.TeamID = auth.TeamID
 	res.BotUserID = auth.UserID
 
 	// apps.connections.open (app token)

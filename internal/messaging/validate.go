@@ -60,6 +60,7 @@ func (s *Service) ValidateCredentials(ctx context.Context, req *connect.Request[
 	resp := &apiv1.ValidateCredentialsResponse{
 		Ok:        res.OK,
 		TeamName:  res.TeamName,
+		TeamId:    res.TeamID,
 		BotUserId: res.BotUserID,
 		SocketOk:  res.SocketOK,
 	}
