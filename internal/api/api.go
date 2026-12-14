@@ -432,6 +432,9 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 		Commands: commands.CommandSpecs(),
 	})
 	messagingSvc := messaging.New(deps.Pool, secrets.New(deps.Pool, deps.SecretsKEK), msgMgr, deps.Log)
+	// Epic 9/11: ListConnectorKinds reports availability from the registry (Discord/Telegram flip
+	// available in tasks 12-13 with no frontend change).
+	messagingSvc.SetConnectorKinds(msgReg.Kinds())
 	mux.Handle(apiv1connect.NewMessagingServiceHandler(messagingSvc, interceptorOpt))
 
 	// AskOrchiconService — conversational agent.

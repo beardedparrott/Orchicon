@@ -1027,6 +1027,83 @@ func MarkMessagingDeliveryDeadLetter(ctx context.Context, tx pgx.Tx, tenantID, i
 	return nil
 }
 
+// ListDeadLetterMessagingDeliveries returns the newest dead-lettered deliveries of one
+// connection (join through the link), for the status page "Recent delivery failures" table
+// (messaging epic 9/11). limit <= 0 means 50.
+func ListDeadLetterMessagingDeliveries(ctx context.Context, tx pgx.Tx, tenantID, connectionID string, limit int) ([]MessagingDeliveryRow, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	q := `SELECT d.id, d.tenant_id, d.link_id, d.kind, d.payload, d.status, d.attempts, d.next_attempt_at,
+		d.last_error, d.platform_msg_ref, d.source_message_id, d.seq, d.created_at, d.updated_at
+		FROM messaging_deliveries d
+		JOIN messaging_links l ON l.id = d.link_id
+		WHERE d.tenant_id = $1 AND l.connection_id = $2 AND d.status = 'dead_letter'
+		ORDER BY d.updated_at DESC LIMIT $3`
+	rows, err := tx.Query(ctx, q, tenantID, connectionID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("db: list dead letter messaging deliveries: %w", err)
+	}
+	defer rows.Close()
+	var out []MessagingDeliveryRow
+	for rows.Next() {
+		got, err := scanMessagingDelivery(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, got)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("db: list dead letter messaging deliveries: %w", err)
+	}
+	return out, nil
+}
+
+// RequeueMessagingDelivery moves one dead_letter row back to pending (attempts reset, next
+// attempt due immediately) so the worker loop picks it up again. ErrNotFound when the row is
+// missing or not dead_lettered.
+func RequeueMessagingDelivery(ctx context.Context, tx pgx.Tx, tenantID, id string) (MessagingDeliveryRow, error) {
+	q := `UPDATE messaging_deliveries SET status = 'pending', attempts = 0, next_attempt_at = NULL,
+		last_error = '', updated_at = now()
+		WHERE tenant_id = $1 AND id = $2 AND status = 'dead_letter'
+		RETURNING ` + messagingDeliveryCols
+	got, err := scanMessagingDelivery(tx.QueryRow(ctx, q, tenantID, id).Scan)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return MessagingDeliveryRow{}, ErrNotFound
+	}
+	if err != nil {
+		return MessagingDeliveryRow{}, fmt.Errorf("db: requeue messaging delivery: %w", err)
+	}
+	return got, nil
+}
+
+// ListActiveMessagingFullsendGrants returns the not-yet-expired fullsend grants whose link belongs
+// to the connection, earliest expiry first (messaging epic 9/11 status page chips).
+func ListActiveMessagingFullsendGrants(ctx context.Context, tx pgx.Tx, tenantID, connectionID string, now time.Time) ([]MessagingFullsendGrantRow, error) {
+	q := `SELECT g.id, g.tenant_id, g.conversation_id, g.link_id, g.expires_at, g.created_at
+		FROM messaging_fullsend_grants g
+		JOIN messaging_links l ON l.id = g.link_id
+		WHERE g.tenant_id = $1 AND l.connection_id = $2 AND g.expires_at > $3
+		ORDER BY g.expires_at`
+	rows, err := tx.Query(ctx, q, tenantID, connectionID, now)
+	if err != nil {
+		return nil, fmt.Errorf("db: list active messaging fullsend grants: %w", err)
+	}
+	defer rows.Close()
+	var out []MessagingFullsendGrantRow
+	for rows.Next() {
+		var r MessagingFullsendGrantRow
+		if err := rows.Scan(&r.ID, &r.TenantID, &r.ConversationID, &r.LinkID, &r.ExpiresAt, &r.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("db: list active messaging fullsend grants: %w", err)
+	}
+	return out, nil
+}
+
 // CoalesceMessagingLiveEdit updates the PENDING live-edit row that targets the given placeholder
 // delivery, or inserts a fresh one when there is none yet. Live edits coalesce: only the newest
 // text of a streaming turn is ever in the queue.

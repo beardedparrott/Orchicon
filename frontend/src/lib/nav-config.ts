@@ -22,6 +22,7 @@ import {
   UserCog,
   Server,
   Radar,
+  MessageSquare,
 } from "lucide-react";
 // `desktopOnly` marks an entry that exists ONLY in the Wails desktop shell.
 //
@@ -41,7 +42,7 @@ export const NAV_GROUPS: NavGroup[] = [
   { label: "Execution", items: [{ label: "Workers", to: "/workers", icon: Cpu, iconColor: "text-cyan-700 dark:text-cyan-400" },{ label: "Workflows", to: "/workflows", icon: GitMerge, iconColor: "text-sky-700 dark:text-sky-400" },{ label: "Executions", to: "/executions", icon: PlayCircle, iconColor: "text-emerald-700 dark:text-emerald-400" },{ label: "Schedules", to: "/schedules", icon: Calendar, iconColor: "text-violet-700 dark:text-violet-400" },{ label: "Recovery", to: "/recovery", icon: RotateCcw, iconColor: "text-rose-700 dark:text-rose-400" }]},
   { label: "Automation", items: [{ label: "Recurring Items", to: "/recurring-items", icon: Repeat, iconColor: "text-fuchsia-700 dark:text-fuchsia-400", badge: "NEW" },{ label: "Idea Cloud", to: "/idea-cloud", icon: Lightbulb, iconColor: "text-amber-600 dark:text-amber-400", badge: "NEW" }]},
   { label: "Enforcement", items: [{ label: "Approvals", to: "/approvals", icon: CircleCheck, iconColor: "text-emerald-700 dark:text-emerald-400" },{ label: "Policies", to: "/policies", icon: ShieldCheck, iconColor: "text-indigo-700 dark:text-indigo-400" }]},
-  { label: "Control", items: [{ label: "Webhooks", to: "/webhooks", icon: Webhook, iconColor: "text-cyan-700 dark:text-cyan-400" },{ label: "Adapters", to: "/adapters", icon: Plug, iconColor: "text-amber-700 dark:text-amber-400" },{ label: "Settings", to: "/settings", icon: SlidersHorizontal, iconColor: "text-slate-600 dark:text-slate-400" },{ label: "Manage Server", to: "/manage-server", icon: Server, iconColor: "text-cyan-700 dark:text-cyan-400", desktopOnly: true },{ label: "Admin", to: "/admin", icon: UserCog, iconColor: "text-rose-700 dark:text-rose-400", admin: true }]},
+  { label: "Control", items: [{ label: "Webhooks", to: "/webhooks", icon: Webhook, iconColor: "text-cyan-700 dark:text-cyan-400" },{ label: "Adapters", to: "/adapters", icon: Plug, iconColor: "text-amber-700 dark:text-amber-400" },{ label: "Messaging", to: "/messaging", icon: MessageSquare, iconColor: "text-violet-700 dark:text-violet-400", badge: "NEW" },{ label: "Settings", to: "/settings", icon: SlidersHorizontal, iconColor: "text-slate-600 dark:text-slate-400" },{ label: "Manage Server", to: "/manage-server", icon: Server, iconColor: "text-cyan-700 dark:text-cyan-400", desktopOnly: true },{ label: "Admin", to: "/admin", icon: UserCog, iconColor: "text-rose-700 dark:text-rose-400", admin: true }]},
 ];
 // THE ONLY WAY TO ENUMERATE THE NAV. `desktop` is the single desktop signal
 // (lib/desktop.ts:isDesktop). A consumer that iterates NAV_GROUPS directly is a

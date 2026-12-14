@@ -25,6 +25,7 @@ import (
 // Identity fixtures. These are the values the fake reports through auth.test and friends.
 const (
 	TeamName   = "Orchicon Test"
+	TeamID     = "TTEAM"
 	BotUserID  = "UBOT"
 	BotID      = "BBOT"
 	AppID      = "AAPP"
@@ -303,7 +304,7 @@ func (s *Server) handleAuthTest(w http.ResponseWriter, _ *http.Request, token st
 	}
 	writeOK(w, map[string]any{
 		"ok": true, "url": "https://orchicon.example.slack.com/", "team": TeamName,
-		"user": user, "team_id": "TTEAM", "user_id": userID, "bot_id": botID,
+		"user": user, "team_id": TeamID, "user_id": userID, "bot_id": botID,
 	})
 }
 

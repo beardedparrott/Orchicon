@@ -28,6 +28,12 @@ service MessagingService {
   rpc RunSelfTest(RunSelfTestRequest) returns (RunSelfTestResponse);
   // Manifest + pre-filled create-app link for the "Create Slack app" button (tasks 9/10).
   rpc GetSlackManifest(GetSlackManifestRequest) returns (GetSlackManifestResponse);
+  // Messaging epic 9/11. Clients: web (task 9); TUI lands in task 10.
+  rpc ListConnectorKinds(ListConnectorKindsRequest) returns (ListConnectorKindsResponse);
+  rpc GetMessagingAccess(GetMessagingAccessRequest) returns (GetMessagingAccessResponse);
+  rpc ListDeadLetterDeliveries(ListDeadLetterDeliveriesRequest) returns (ListDeadLetterDeliveriesResponse);
+  rpc RetryDelivery(RetryDeliveryRequest) returns (RetryDeliveryResponse);
+  rpc ListFullsendGrants(ListFullsendGrantsRequest) returns (ListFullsendGrantsResponse);
 }
 
 message CreatePairingCodeRequest {
@@ -167,6 +173,9 @@ message ValidateCredentialsResponse {
   string team_name = 3;
   string bot_user_id = 4;
   bool socket_ok = 5;
+  // Workspace id of the validated app (auth.test team_id). The "Open DM in Slack" deep link
+  // needs it: https://slack.com/app_redirect?team=<team_id>&channel=<bot_user_id>.
+  string team_id = 6;
 }
 
 message RunSelfTestRequest {
@@ -194,4 +203,71 @@ message GetSlackManifestRequest {}
 message GetSlackManifestResponse {
   string manifest_json = 1;
   string create_app_url = 2; // "" ⇒ UI falls back to Copy manifest
+}
+// --- Messaging epic 9/11 (web GUI) -------------------------------------------------
+
+message ListConnectorKindsRequest {}
+
+message ConnectorKind {
+  string kind = 1;         // slack | discord | telegram
+  string display_name = 2; // Slack | Discord | Telegram
+  bool available = 3;      // registered in the channels registry (Discord/Telegram flip in tasks 12-13)
+}
+
+message ListConnectorKindsResponse {
+  repeated ConnectorKind kinds = 1;
+}
+
+message GetMessagingAccessRequest {}
+
+message GetMessagingAccessResponse {
+  bool can_write = 1; // holds messaging:write (or admin)
+  bool can_pair = 2;  // holds messaging:pair (or admin)
+  bool is_admin = 3;
+}
+
+message ListDeadLetterDeliveriesRequest {
+  string connection_id = 1;
+  int32 limit = 2; // <=0 ⇒ 50, capped at 200
+}
+
+// MessagingDelivery is a delivery-row projection for the failures table. Payload bytes are
+// deliberately NOT included: they may contain user text.
+message MessagingDelivery {
+  string id = 1;
+  string link_id = 2;
+  string kind = 3;
+  string status = 4;
+  int32 attempts = 5;
+  string last_error = 6;
+  google.protobuf.Timestamp created_at = 7;
+  google.protobuf.Timestamp updated_at = 8;
+  string platform_display_name = 9; // of the owning link
+}
+
+message ListDeadLetterDeliveriesResponse {
+  repeated MessagingDelivery deliveries = 1;
+}
+
+message RetryDeliveryRequest {
+  string id = 1;
+}
+
+message RetryDeliveryResponse {
+  MessagingDelivery delivery = 1;
+}
+
+message ListFullsendGrantsRequest {
+  string connection_id = 1;
+}
+
+message MessagingFullsendGrant {
+  string conversation_id = 1;
+  string link_id = 2;
+  string platform_display_name = 3;
+  google.protobuf.Timestamp expires_at = 4;
+}
+
+message ListFullsendGrantsResponse {
+  repeated MessagingFullsendGrant grants = 1;
 }

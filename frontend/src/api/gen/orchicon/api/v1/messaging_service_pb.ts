@@ -1075,6 +1075,14 @@ export class ValidateCredentialsResponse extends Message<ValidateCredentialsResp
    */
   socketOk = false;
 
+  /**
+   * Workspace id of the validated app (auth.test team_id). The "Open DM in Slack" deep link
+   * needs it: https://slack.com/app_redirect?team=<team_id>&channel=<bot_user_id>.
+   *
+   * @generated from field: string team_id = 6;
+   */
+  teamId = "";
+
   constructor(data?: PartialMessage<ValidateCredentialsResponse>) {
     super();
     proto3.util.initPartial(data, this);
@@ -1088,6 +1096,7 @@ export class ValidateCredentialsResponse extends Message<ValidateCredentialsResp
     { no: 3, name: "team_name", kind: "scalar", T: 9 /* ScalarType.STRING */ },
     { no: 4, name: "bot_user_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
     { no: 5, name: "socket_ok", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+    { no: 6, name: "team_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): ValidateCredentialsResponse {
@@ -1335,6 +1344,588 @@ export class GetSlackManifestResponse extends Message<GetSlackManifestResponse> 
 
   static equals(a: GetSlackManifestResponse | PlainMessage<GetSlackManifestResponse> | undefined, b: GetSlackManifestResponse | PlainMessage<GetSlackManifestResponse> | undefined): boolean {
     return proto3.util.equals(GetSlackManifestResponse, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.ListConnectorKindsRequest
+ */
+export class ListConnectorKindsRequest extends Message<ListConnectorKindsRequest> {
+  constructor(data?: PartialMessage<ListConnectorKindsRequest>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.ListConnectorKindsRequest";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): ListConnectorKindsRequest {
+    return new ListConnectorKindsRequest().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): ListConnectorKindsRequest {
+    return new ListConnectorKindsRequest().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): ListConnectorKindsRequest {
+    return new ListConnectorKindsRequest().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: ListConnectorKindsRequest | PlainMessage<ListConnectorKindsRequest> | undefined, b: ListConnectorKindsRequest | PlainMessage<ListConnectorKindsRequest> | undefined): boolean {
+    return proto3.util.equals(ListConnectorKindsRequest, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.ConnectorKind
+ */
+export class ConnectorKind extends Message<ConnectorKind> {
+  /**
+   * slack | discord | telegram
+   *
+   * @generated from field: string kind = 1;
+   */
+  kind = "";
+
+  /**
+   * Slack | Discord | Telegram
+   *
+   * @generated from field: string display_name = 2;
+   */
+  displayName = "";
+
+  /**
+   * registered in the channels registry (Discord/Telegram flip in tasks 12-13)
+   *
+   * @generated from field: bool available = 3;
+   */
+  available = false;
+
+  constructor(data?: PartialMessage<ConnectorKind>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.ConnectorKind";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "kind", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "display_name", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 3, name: "available", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): ConnectorKind {
+    return new ConnectorKind().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): ConnectorKind {
+    return new ConnectorKind().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): ConnectorKind {
+    return new ConnectorKind().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: ConnectorKind | PlainMessage<ConnectorKind> | undefined, b: ConnectorKind | PlainMessage<ConnectorKind> | undefined): boolean {
+    return proto3.util.equals(ConnectorKind, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.ListConnectorKindsResponse
+ */
+export class ListConnectorKindsResponse extends Message<ListConnectorKindsResponse> {
+  /**
+   * @generated from field: repeated orchicon.api.v1.ConnectorKind kinds = 1;
+   */
+  kinds: ConnectorKind[] = [];
+
+  constructor(data?: PartialMessage<ListConnectorKindsResponse>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.ListConnectorKindsResponse";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "kinds", kind: "message", T: ConnectorKind, repeated: true },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): ListConnectorKindsResponse {
+    return new ListConnectorKindsResponse().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): ListConnectorKindsResponse {
+    return new ListConnectorKindsResponse().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): ListConnectorKindsResponse {
+    return new ListConnectorKindsResponse().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: ListConnectorKindsResponse | PlainMessage<ListConnectorKindsResponse> | undefined, b: ListConnectorKindsResponse | PlainMessage<ListConnectorKindsResponse> | undefined): boolean {
+    return proto3.util.equals(ListConnectorKindsResponse, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.GetMessagingAccessRequest
+ */
+export class GetMessagingAccessRequest extends Message<GetMessagingAccessRequest> {
+  constructor(data?: PartialMessage<GetMessagingAccessRequest>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.GetMessagingAccessRequest";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): GetMessagingAccessRequest {
+    return new GetMessagingAccessRequest().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): GetMessagingAccessRequest {
+    return new GetMessagingAccessRequest().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): GetMessagingAccessRequest {
+    return new GetMessagingAccessRequest().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: GetMessagingAccessRequest | PlainMessage<GetMessagingAccessRequest> | undefined, b: GetMessagingAccessRequest | PlainMessage<GetMessagingAccessRequest> | undefined): boolean {
+    return proto3.util.equals(GetMessagingAccessRequest, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.GetMessagingAccessResponse
+ */
+export class GetMessagingAccessResponse extends Message<GetMessagingAccessResponse> {
+  /**
+   * holds messaging:write (or admin)
+   *
+   * @generated from field: bool can_write = 1;
+   */
+  canWrite = false;
+
+  /**
+   * holds messaging:pair (or admin)
+   *
+   * @generated from field: bool can_pair = 2;
+   */
+  canPair = false;
+
+  /**
+   * @generated from field: bool is_admin = 3;
+   */
+  isAdmin = false;
+
+  constructor(data?: PartialMessage<GetMessagingAccessResponse>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.GetMessagingAccessResponse";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "can_write", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+    { no: 2, name: "can_pair", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+    { no: 3, name: "is_admin", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): GetMessagingAccessResponse {
+    return new GetMessagingAccessResponse().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): GetMessagingAccessResponse {
+    return new GetMessagingAccessResponse().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): GetMessagingAccessResponse {
+    return new GetMessagingAccessResponse().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: GetMessagingAccessResponse | PlainMessage<GetMessagingAccessResponse> | undefined, b: GetMessagingAccessResponse | PlainMessage<GetMessagingAccessResponse> | undefined): boolean {
+    return proto3.util.equals(GetMessagingAccessResponse, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.ListDeadLetterDeliveriesRequest
+ */
+export class ListDeadLetterDeliveriesRequest extends Message<ListDeadLetterDeliveriesRequest> {
+  /**
+   * @generated from field: string connection_id = 1;
+   */
+  connectionId = "";
+
+  /**
+   * <=0 ⇒ 50, capped at 200
+   *
+   * @generated from field: int32 limit = 2;
+   */
+  limit = 0;
+
+  constructor(data?: PartialMessage<ListDeadLetterDeliveriesRequest>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.ListDeadLetterDeliveriesRequest";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "connection_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "limit", kind: "scalar", T: 5 /* ScalarType.INT32 */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): ListDeadLetterDeliveriesRequest {
+    return new ListDeadLetterDeliveriesRequest().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): ListDeadLetterDeliveriesRequest {
+    return new ListDeadLetterDeliveriesRequest().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): ListDeadLetterDeliveriesRequest {
+    return new ListDeadLetterDeliveriesRequest().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: ListDeadLetterDeliveriesRequest | PlainMessage<ListDeadLetterDeliveriesRequest> | undefined, b: ListDeadLetterDeliveriesRequest | PlainMessage<ListDeadLetterDeliveriesRequest> | undefined): boolean {
+    return proto3.util.equals(ListDeadLetterDeliveriesRequest, a, b);
+  }
+}
+
+/**
+ * MessagingDelivery is a delivery-row projection for the failures table. Payload bytes are
+ * deliberately NOT included: they may contain user text.
+ *
+ * @generated from message orchicon.api.v1.MessagingDelivery
+ */
+export class MessagingDelivery extends Message<MessagingDelivery> {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id = "";
+
+  /**
+   * @generated from field: string link_id = 2;
+   */
+  linkId = "";
+
+  /**
+   * @generated from field: string kind = 3;
+   */
+  kind = "";
+
+  /**
+   * @generated from field: string status = 4;
+   */
+  status = "";
+
+  /**
+   * @generated from field: int32 attempts = 5;
+   */
+  attempts = 0;
+
+  /**
+   * @generated from field: string last_error = 6;
+   */
+  lastError = "";
+
+  /**
+   * @generated from field: google.protobuf.Timestamp created_at = 7;
+   */
+  createdAt?: Timestamp;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp updated_at = 8;
+   */
+  updatedAt?: Timestamp;
+
+  /**
+   * of the owning link
+   *
+   * @generated from field: string platform_display_name = 9;
+   */
+  platformDisplayName = "";
+
+  constructor(data?: PartialMessage<MessagingDelivery>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.MessagingDelivery";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "link_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 3, name: "kind", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 4, name: "status", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 5, name: "attempts", kind: "scalar", T: 5 /* ScalarType.INT32 */ },
+    { no: 6, name: "last_error", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 7, name: "created_at", kind: "message", T: Timestamp },
+    { no: 8, name: "updated_at", kind: "message", T: Timestamp },
+    { no: 9, name: "platform_display_name", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): MessagingDelivery {
+    return new MessagingDelivery().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): MessagingDelivery {
+    return new MessagingDelivery().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): MessagingDelivery {
+    return new MessagingDelivery().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: MessagingDelivery | PlainMessage<MessagingDelivery> | undefined, b: MessagingDelivery | PlainMessage<MessagingDelivery> | undefined): boolean {
+    return proto3.util.equals(MessagingDelivery, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.ListDeadLetterDeliveriesResponse
+ */
+export class ListDeadLetterDeliveriesResponse extends Message<ListDeadLetterDeliveriesResponse> {
+  /**
+   * @generated from field: repeated orchicon.api.v1.MessagingDelivery deliveries = 1;
+   */
+  deliveries: MessagingDelivery[] = [];
+
+  constructor(data?: PartialMessage<ListDeadLetterDeliveriesResponse>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.ListDeadLetterDeliveriesResponse";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "deliveries", kind: "message", T: MessagingDelivery, repeated: true },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): ListDeadLetterDeliveriesResponse {
+    return new ListDeadLetterDeliveriesResponse().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): ListDeadLetterDeliveriesResponse {
+    return new ListDeadLetterDeliveriesResponse().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): ListDeadLetterDeliveriesResponse {
+    return new ListDeadLetterDeliveriesResponse().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: ListDeadLetterDeliveriesResponse | PlainMessage<ListDeadLetterDeliveriesResponse> | undefined, b: ListDeadLetterDeliveriesResponse | PlainMessage<ListDeadLetterDeliveriesResponse> | undefined): boolean {
+    return proto3.util.equals(ListDeadLetterDeliveriesResponse, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.RetryDeliveryRequest
+ */
+export class RetryDeliveryRequest extends Message<RetryDeliveryRequest> {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id = "";
+
+  constructor(data?: PartialMessage<RetryDeliveryRequest>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.RetryDeliveryRequest";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): RetryDeliveryRequest {
+    return new RetryDeliveryRequest().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): RetryDeliveryRequest {
+    return new RetryDeliveryRequest().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): RetryDeliveryRequest {
+    return new RetryDeliveryRequest().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: RetryDeliveryRequest | PlainMessage<RetryDeliveryRequest> | undefined, b: RetryDeliveryRequest | PlainMessage<RetryDeliveryRequest> | undefined): boolean {
+    return proto3.util.equals(RetryDeliveryRequest, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.RetryDeliveryResponse
+ */
+export class RetryDeliveryResponse extends Message<RetryDeliveryResponse> {
+  /**
+   * @generated from field: orchicon.api.v1.MessagingDelivery delivery = 1;
+   */
+  delivery?: MessagingDelivery;
+
+  constructor(data?: PartialMessage<RetryDeliveryResponse>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.RetryDeliveryResponse";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "delivery", kind: "message", T: MessagingDelivery },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): RetryDeliveryResponse {
+    return new RetryDeliveryResponse().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): RetryDeliveryResponse {
+    return new RetryDeliveryResponse().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): RetryDeliveryResponse {
+    return new RetryDeliveryResponse().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: RetryDeliveryResponse | PlainMessage<RetryDeliveryResponse> | undefined, b: RetryDeliveryResponse | PlainMessage<RetryDeliveryResponse> | undefined): boolean {
+    return proto3.util.equals(RetryDeliveryResponse, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.ListFullsendGrantsRequest
+ */
+export class ListFullsendGrantsRequest extends Message<ListFullsendGrantsRequest> {
+  /**
+   * @generated from field: string connection_id = 1;
+   */
+  connectionId = "";
+
+  constructor(data?: PartialMessage<ListFullsendGrantsRequest>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.ListFullsendGrantsRequest";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "connection_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): ListFullsendGrantsRequest {
+    return new ListFullsendGrantsRequest().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): ListFullsendGrantsRequest {
+    return new ListFullsendGrantsRequest().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): ListFullsendGrantsRequest {
+    return new ListFullsendGrantsRequest().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: ListFullsendGrantsRequest | PlainMessage<ListFullsendGrantsRequest> | undefined, b: ListFullsendGrantsRequest | PlainMessage<ListFullsendGrantsRequest> | undefined): boolean {
+    return proto3.util.equals(ListFullsendGrantsRequest, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.MessagingFullsendGrant
+ */
+export class MessagingFullsendGrant extends Message<MessagingFullsendGrant> {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId = "";
+
+  /**
+   * @generated from field: string link_id = 2;
+   */
+  linkId = "";
+
+  /**
+   * @generated from field: string platform_display_name = 3;
+   */
+  platformDisplayName = "";
+
+  /**
+   * @generated from field: google.protobuf.Timestamp expires_at = 4;
+   */
+  expiresAt?: Timestamp;
+
+  constructor(data?: PartialMessage<MessagingFullsendGrant>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.MessagingFullsendGrant";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "conversation_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "link_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 3, name: "platform_display_name", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 4, name: "expires_at", kind: "message", T: Timestamp },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): MessagingFullsendGrant {
+    return new MessagingFullsendGrant().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): MessagingFullsendGrant {
+    return new MessagingFullsendGrant().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): MessagingFullsendGrant {
+    return new MessagingFullsendGrant().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: MessagingFullsendGrant | PlainMessage<MessagingFullsendGrant> | undefined, b: MessagingFullsendGrant | PlainMessage<MessagingFullsendGrant> | undefined): boolean {
+    return proto3.util.equals(MessagingFullsendGrant, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.ListFullsendGrantsResponse
+ */
+export class ListFullsendGrantsResponse extends Message<ListFullsendGrantsResponse> {
+  /**
+   * @generated from field: repeated orchicon.api.v1.MessagingFullsendGrant grants = 1;
+   */
+  grants: MessagingFullsendGrant[] = [];
+
+  constructor(data?: PartialMessage<ListFullsendGrantsResponse>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.ListFullsendGrantsResponse";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "grants", kind: "message", T: MessagingFullsendGrant, repeated: true },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): ListFullsendGrantsResponse {
+    return new ListFullsendGrantsResponse().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): ListFullsendGrantsResponse {
+    return new ListFullsendGrantsResponse().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): ListFullsendGrantsResponse {
+    return new ListFullsendGrantsResponse().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: ListFullsendGrantsResponse | PlainMessage<ListFullsendGrantsResponse> | undefined, b: ListFullsendGrantsResponse | PlainMessage<ListFullsendGrantsResponse> | undefined): boolean {
+    return proto3.util.equals(ListFullsendGrantsResponse, a, b);
   }
 }
 
