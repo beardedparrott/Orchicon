@@ -136,7 +136,7 @@ export function PairingStep({
                 </span>
               )}
             </div>
-            <p className="text-sm text-muted-foreground">
+            <p className="text-sm text-muted-foreground" data-testid="pairing-instruction">
               Send <code className="font-mono">/link {code}</code>
             </p>
             <p className="text-xs text-muted-foreground" data-testid="pairing-countdown">
