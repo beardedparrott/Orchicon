@@ -6,10 +6,7 @@
 import { useState } from "react";
 
 import { useUpdateConnection } from "@/api/messaging";
-import type {
-  GetPairingStatusResponse,
-  ValidateCredentialsResponse,
-} from "@/api/gen/orchicon/api/v1/messaging_service_pb";
+import type { ValidateCredentialsResponse } from "@/api/gen/orchicon/api/v1/messaging_service_pb";
 import type { MessagingLink } from "@/api/gen/orchicon/api/v1/messaging_pb";
 import { CreateAppStep } from "./CreateAppStep";
 import { DefaultsForm } from "./DefaultsForm";
@@ -66,7 +63,7 @@ export function SlackSetup({
     // its Next button rather than being jumped forward.
   };
 
-  const onLinked = (_status: GetPairingStatusResponse) => {
+  const onLinked = () => {
     setStep(4);
   };
 

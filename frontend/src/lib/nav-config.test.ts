@@ -186,9 +186,9 @@ describe("Control › Messaging", () => {
       expect(item?.desktopOnly).toBeUndefined();
       expect(item?.admin).toBeUndefined();
       // Position: right after Adapters, before Settings.
-      const labels = control?.items.map((it) => it.label);
-      expect(labels?.indexOf("Messaging")).toBe(labels?.indexOf("Adapters")! + 1);
-      expect(labels?.indexOf("Messaging")).toBe(labels?.indexOf("Settings")! - 1);
+      const labels = control?.items.map((it) => it.label) ?? [];
+      expect(labels.indexOf("Messaging")).toBe(labels.indexOf("Adapters") + 1);
+      expect(labels.indexOf("Messaging")).toBe(labels.indexOf("Settings") - 1);
     }
   });
 

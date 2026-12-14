@@ -11,7 +11,7 @@ const createPairingCode = vi.fn();
 
 vi.mock("@/api/messaging", () => ({
   useCreatePairingCode: () => ({ mutateAsync: createPairingCode, isPending: false }),
-  usePairingStatus: (_codeId: string | undefined, _enabled: boolean) => ({ data: pairingStatus.data }),
+  usePairingStatus: () => ({ data: pairingStatus.data }),
 }));
 
 import { PairingStep } from "./PairingStep";
