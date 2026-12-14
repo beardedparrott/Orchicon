@@ -1968,3 +1968,14 @@ func (b *Base) Loading() bool {
 	}
 	return false
 }
+
+// SourceLoading reports whether one named pane is fetching. The Table itself draws no loading text,
+// so screens that want an explicit "Loading…" state read this and set the pane's Empty message.
+func (b *Base) SourceLoading(name string) bool {
+	for _, s := range b.sources {
+		if s.name == name {
+			return s.table.Loading
+		}
+	}
+	return false
+}

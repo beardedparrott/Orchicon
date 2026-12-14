@@ -11,6 +11,7 @@
 //	adapters   list + detail (capabilities) + local enable/disable toggle
 //	settings   view all + edit/save (model refs validated before submit)
 //	admin      admin-gated surface with an EXPLICIT permission state
+//	messaging  Slack setup wizard · tokens (write-only) · pairing · defaults · self-test · status
 //
 // Secrets are names/metadata only — a secret VALUE is never fetched,
 // rendered, or stored by the TUI (`GetSecret` is never called; the value is
@@ -108,6 +109,16 @@ type Model struct {
 	// adapterDisabled is the LOCAL dispatch toggle for a registered adapter.
 	adapterDisabled map[string]bool
 
+	// --- Messaging pane (messaging.go / messaging_setup.go) -----------------
+	msgConns  map[string]*apiv1.MessagingConnection
+	msgOrder  []string                          // connection ids in fetch order (deterministic "first slack conn" lookup)
+	msgLinks  map[string][]*apiv1.MessagingLink // by connection id, non-revoked only
+	msgDead   map[string][]*apiv1.MessagingDelivery
+	msgAccess *apiv1.GetMessagingAccessResponse // nil = not yet known
+	msgDenied string                            // non-empty = read-only reason
+	msgWiz    *messagingWizard                  // nil = no setup in progress
+	copyClip  func(text string) tea.Cmd
+
 	// rpc* are the write/read thunks. They are fields so tests can assert the
 	// exact RPC payload without a live plane.
 	rpcAdminProbe                  func(ctx context.Context) error
@@ -130,6 +141,24 @@ type Model struct {
 	rpcCreateSecret                func(ctx context.Context, r *apiv1.CreateSecretRequest) error
 	rpcUpdateSecret                func(ctx context.Context, r *apiv1.UpdateSecretRequest) error
 	rpcDeleteSecret                func(ctx context.Context, id string) error
+	// Messaging (messaging.go).
+	rpcMsgListConnections  func(ctx context.Context) ([]*apiv1.MessagingConnection, error)
+	rpcMsgListLinks        func(ctx context.Context, connID string) ([]*apiv1.MessagingLink, error)
+	rpcMsgAccess           func(ctx context.Context) (*apiv1.GetMessagingAccessResponse, error)
+	rpcMsgStatus           func(ctx context.Context, id string) (*apiv1.MessagingConnectionStatus, error)
+	rpcMsgDeadLetters      func(ctx context.Context, connID string) ([]*apiv1.MessagingDelivery, error)
+	rpcMsgFullsend         func(ctx context.Context, connID string) ([]*apiv1.MessagingFullsendGrant, error)
+	rpcMsgManifest         func(ctx context.Context) (*apiv1.GetSlackManifestResponse, error)
+	rpcMsgValidate         func(ctx context.Context, r *apiv1.ValidateCredentialsRequest) (*apiv1.ValidateCredentialsResponse, error)
+	rpcMsgCreateConnection func(ctx context.Context, r *apiv1.CreateConnectionRequest) (*apiv1.MessagingConnection, error)
+	rpcMsgUpdateConnection func(ctx context.Context, r *apiv1.UpdateConnectionRequest) (*apiv1.MessagingConnection, error)
+	rpcMsgDeleteConnection func(ctx context.Context, id string) error
+	rpcMsgCreatePairing    func(ctx context.Context, connID string) (*apiv1.CreatePairingCodeResponse, error)
+	rpcMsgPairingStatus    func(ctx context.Context, codeID string) (*apiv1.GetPairingStatusResponse, error)
+	rpcMsgUpdateLink       func(ctx context.Context, r *apiv1.UpdateLinkRequest) (*apiv1.MessagingLink, error)
+	rpcMsgRevokeLink       func(ctx context.Context, id string) error
+	rpcMsgRetryDelivery    func(ctx context.Context, id string) error
+	rpcMsgSelfTest         func(ctx context.Context, r *apiv1.RunSelfTestRequest) (*apiv1.RunSelfTestResponse, error)
 
 	// Model-picker loads (model_picker.go).
 	rpcModelKinds     func(ctx context.Context) ([]string, []string, error)
@@ -166,6 +195,10 @@ func New(cl *client.Clients, reg *subs.Registry, opts ...Option) *Model {
 	// Permissions is the DURABLE operator policy (the deny/accept YAML on the control plane), NOT a
 	// session grant: it is instance state the operator writes once, so it belongs beside Settings.
 	m.AddSource("permissions", "Permissions", m.fetchPermissions)
+	// Messaging is the chat-platform surface (epic task 10): Slack setup wizard, tokens (write-only),
+	// pairing, defaults, self-test and status — GUI parity, terminal edition.
+	m.AddSource(messagingSourceName, "Messaging", m.fetchMessaging)
+	m.SetSourceEmpty(messagingSourceName, msgEmptyText)
 	for _, opt := range opts {
 		opt(m)
 	}
@@ -376,6 +409,9 @@ func New(cl *client.Clients, reg *subs.Registry, opts ...Option) *Model {
 	m.rpcModelKinds = m.defaultModelKinds
 	m.rpcModelProviders = m.defaultModelProviders
 	m.rpcModelModels = m.defaultModelModels
+	// Messaging (messaging.go): one clipboard write path + the RPC thunk defaults.
+	m.copyClip = screenkit.ClipboardCmd
+	m.initMessagingRPCs()
 	return m
 }
 
@@ -757,6 +793,9 @@ func (m *Model) detail(ctx context.Context, src, id string) (string, []kit2.Fiel
 	// stopped, which is exactly when an operator needs it.
 	if src == serversSourceName {
 		return id + " — server on this machine", m.serversDetail(id), "", nil
+	}
+	if src == messagingSourceName {
+		return m.messagingDetail(ctx, id)
 	}
 	switch src {
 	case "workers":
@@ -1899,7 +1938,14 @@ func (m *Model) Update(msg tea.Msg) (screenkit.Screen, tea.Cmd) {
 		m.SetSize(msg.Width, msg.Height)
 		return m, nil
 	case mutate.Result:
-		return m, m.HandleMutation(msg)
+		return m, tea.Batch(m.HandleMutation(msg), m.onMessagingMutation(msg))
+
+	case msgManifestMsg:
+		return m, m.onManifest(msg)
+	case msgPairTickMsg:
+		return m, m.onPairTick(msg)
+	case msgPairStatusMsg:
+		return m, m.onPairStatus(msg)
 	}
 
 	// The MODEL PICKER is a modal layered ABOVE the form that opened it: while it is up it owns every
