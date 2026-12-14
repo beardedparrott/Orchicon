@@ -175,6 +175,10 @@ func (s *Server) SendEnvelope(typ string, payload any) string {
 	if len(live) == 0 {
 		s.queued = append(s.queued, env)
 		s.mu.Unlock()
+		// Wait for a connection to come up and flush the queue, then settle the ack so the
+		// caller never races the fake's reader at teardown.
+		s.waitLiveConn(2 * time.Second)
+		s.settleAck(envID, 800*time.Millisecond)
 		return envID
 	}
 	s.delivered[envID] = true
@@ -182,7 +186,48 @@ func (s *Server) SendEnvelope(typ string, payload any) string {
 	for _, c := range live {
 		s.writeToConn(c, env)
 	}
+	s.settleAck(envID, 800*time.Millisecond)
 	return envID
+}
+
+// settleAck blocks briefly until the connector has acked envID. Acks are sent before dispatch,
+// so by the time an injected event reaches the Sink the ack is already on the wire; this just
+// gives the fake's reader the moment to record it, making post-run ack sweeps deterministic.
+func (s *Server) settleAck(envID string, timeout time.Duration) {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		s.mu.Lock()
+		found := false
+		for _, a := range s.acks {
+			if a.EnvelopeID == envID {
+				found = true
+				break
+			}
+		}
+		cond := s.acksCond
+		s.mu.Unlock()
+		if found {
+			return
+		}
+		select {
+		case <-cond:
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+// waitLiveConn blocks until at least one websocket connection exists or timeout elapses.
+func (s *Server) waitLiveConn(timeout time.Duration) {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		s.mu.Lock()
+		n := len(s.conns)
+		s.mu.Unlock()
+		if n > 0 {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // SendDisconnect sends a disconnect envelope and drops the connection after 50 ms, the way
