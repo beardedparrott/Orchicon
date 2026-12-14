@@ -142,19 +142,21 @@ func TestBridgeFinalUploadsFilesAfterText(t *testing.T) {
 		t.Errorf("second upload = %v, want logs.zip application/zip", uploads[1].Name)
 	}
 
-	// ORDER: every upload happened after the reply text (the edit of the placeholder).
+	// ORDER: every upload happened after the reply text. The reply text is the placeholder SEND
+	// followed by the EDITS that replace it; the only SEND allowed after an upload is the
+	// over-limit 📎 link line, which is itself a text fallback, not the reply.
 	log := be.fake.CallLog()
-	firstUpload, lastText := -1, -1
+	firstUpload, lastEdit := -1, -1
 	for i, e := range log {
 		if strings.HasPrefix(e, "upload:") && firstUpload < 0 {
 			firstUpload = i
 		}
-		if e == "edit" || e == "send" {
-			lastText = i
+		if e == "edit" {
+			lastEdit = i
 		}
 	}
-	if firstUpload < 0 || firstUpload < lastText {
-		t.Errorf("uploads were not after the text: call log %v", log)
+	if firstUpload < 0 || firstUpload <= lastEdit {
+		t.Errorf("uploads were not after the reply text: call log %v", log)
 	}
 
 	// The over-limit file was replaced by the 📎 console deep link line (the link carries the
