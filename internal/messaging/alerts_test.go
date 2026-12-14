@@ -32,7 +32,9 @@ func testAlertCtx(t *testing.T, withLink bool) context.Context {
 }
 
 func TestHandleButtonRoutesAlert(t *testing.T) {
-	b := NewBridge(BridgeOptions{})
+	// The bridge signs/verifies with ITS key: build it with the test signer's key so the payload
+	// signed below verifies. (An ephemeral per-process key would reject every click.)
+	b := NewBridge(BridgeOptions{ButtonKey: testSigner.key})
 	stub := &stubAlertHandler{}
 	b.SetAlertActions(stub)
 
