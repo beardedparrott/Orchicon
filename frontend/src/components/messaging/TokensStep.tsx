@@ -18,7 +18,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { validateTokenPrefix } from "./setupState";
 
-const BOT_TOKEN = "BOT_TOKEN_SENTINEL"; // tests import nothing; kept for readability of comments
 
 export function TokensStep({
   connectionId,
@@ -70,7 +69,7 @@ export function TokensStep({
       setBotToken("");
       setSaved(true);
       setRotateMode(false);
-      onSaved({ ...res, teamId: res.teamId });
+      onSaved(res);
       void conn;
     } else {
       onValidationError?.("Slack rejected one or more checks — see the details below.");
