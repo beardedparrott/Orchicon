@@ -153,6 +153,10 @@ func renderQuestionCard(signer *ButtonSigner, linkID string, ask *apiv1.Permissi
 	if ask.GetAllowOther() {
 		card.Body += "\n\n_" + AllowOtherHint + "_"
 	}
+	if overflow {
+		// The numbered list in the body is the answer path; no buttons.
+		return card, nil
+	}
 	for i, label := range labels {
 		payload, err := signer.Sign(ButtonPayload{
 			Action: ButtonActionAsk, LinkID: linkID, ConvID: ask.GetConversationId(),

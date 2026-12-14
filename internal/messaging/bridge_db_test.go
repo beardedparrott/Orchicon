@@ -56,6 +56,61 @@ type scriptEngine struct {
 	lastConvID string
 	// finalAttachments is the attachments JSON written with the final row (task 4/11); empty → [].
 	finalAttachments []byte
+
+	// --- task 5/11 interactive cards scripting -------------------------------------------
+	// askEvents are emitted on the turn's channel before the deltas (a permission ask / question /
+	// resolved event); holdOpen keeps the channel open until the test closes it, so a "live" ask
+	// can be answered before the turn ends.
+	askEvents      []*apiv1.ChatStreamResponse
+	holdOpen       chan struct{}
+	replyResp      *apiv1.ReplyPermissionAskResponse // default {Applied:true}
+	replyErr       error
+	pending        []*apiv1.PermissionAsk // ListPendingAsks script
+	persistedAsks  []*apiv1.PermissionAsk
+	persistedDescs [][]string
+
+	muReply sync.Mutex
+	replies []*apiv1.ReplyPermissionAskRequest
+}
+
+func (e *scriptEngine) ReplyPermissionAsk(ctx context.Context, req *connect.Request[apiv1.ReplyPermissionAskRequest]) (*connect.Response[apiv1.ReplyPermissionAskResponse], error) {
+	e.muReply.Lock()
+	e.replies = append(e.replies, req.Msg)
+	e.muReply.Unlock()
+	if e.replyErr != nil {
+		return nil, e.replyErr
+	}
+	resp := e.replyResp
+	if resp == nil {
+		resp = &apiv1.ReplyPermissionAskResponse{Applied: true}
+	}
+	// Build a fresh response instead of copying the scripted one (a protobuf message contains a
+	// lock; a shallow copy trips vet).
+	out := &apiv1.ReplyPermissionAskResponse{
+		Applied: resp.GetApplied(), Expired: resp.GetExpired(), Detail: resp.GetDetail(),
+		AssistantMessageId: resp.GetAssistantMessageId(),
+	}
+	if out.AssistantMessageId == "promote" {
+		// Simulate the promoted continuation: a NEW turn whose final row is written now.
+		newID := db.NewID()
+		e.writeFinal(ctx, req.Msg.ConversationId, newID, "the follow-up reply")
+		out.AssistantMessageId = newID
+	}
+	return connect.NewResponse(out), nil
+}
+
+func (e *scriptEngine) replyCount() int {
+	e.muReply.Lock()
+	defer e.muReply.Unlock()
+	return len(e.replies)
+}
+
+func (e *scriptEngine) ListPendingAsks(ctx context.Context, req *connect.Request[apiv1.ListPendingAsksRequest]) (*connect.Response[apiv1.ListPendingAsksResponse], error) {
+	return connect.NewResponse(&apiv1.ListPendingAsksResponse{Asks: e.pending}), nil
+}
+
+func (e *scriptEngine) OpenAsksForMessage(ctx context.Context, convID, msgID string) ([]*apiv1.PermissionAsk, [][]string, error) {
+	return e.persistedAsks, e.persistedDescs, nil
 }
 
 func (e *scriptEngine) CreateConversation(ctx context.Context, req *connect.Request[apiv1.CreateConversationRequest]) (*connect.Response[apiv1.CreateConversationResponse], error) {
@@ -111,6 +166,9 @@ func (e *scriptEngine) StartTurnForChannel(ctx context.Context, convID, text str
 	out := make(chan *apiv1.ChatStreamResponse, 64)
 	go func() {
 		defer close(out)
+		for _, ev := range e.askEvents {
+			out <- ev
+		}
 		for i := 0; i < deltas; i++ {
 			out <- &apiv1.ChatStreamResponse{Event: &apiv1.ChatStreamResponse_TextChunk{
 				TextChunk: &apiv1.TextChunk{Content: fmt.Sprintf("delta-%d ", i)},
@@ -119,6 +177,11 @@ func (e *scriptEngine) StartTurnForChannel(ctx context.Context, convID, text str
 		}
 		if final != "" && !stale {
 			e.writeFinal(ctx, convID, assistantID, final)
+		}
+		if e.holdOpen != nil {
+			// Keep the channel open until the test closes holdOpen, so a "live" ask can be
+			// answered before the turn ends. The final row (if any) was already written.
+			<-e.holdOpen
 		}
 	}()
 	return assistantID, false, out, nil
