@@ -8,13 +8,19 @@
 package messaging
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"strings"
 
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
+	"github.com/beardedparrott/orchicon/internal/blobstore"
 	"github.com/beardedparrott/orchicon/internal/channels"
+	"github.com/beardedparrott/orchicon/internal/db"
 )
 
 // inboundFileCap is the per-file inbound ceiling: the smaller of the platform's own file limit and
@@ -105,4 +111,122 @@ func (b *Bridge) ingestFiles(ctx context.Context, li LinkInfo, ev channels.Inbou
 		atts = append(atts, input)
 	}
 	return atts
+}
+
+// --- Part C: outbound files (agent → platform) ---------------------------------------
+
+// FileLinkPrefix opens the "too large to send here" line; tests pin it.
+const FileLinkPrefix = "📎 "
+
+// blobURLPrefix is the HTTP route turn-media attachments reference; the outbound queue stores the
+// ref WITHOUT it.
+const blobURLPrefix = "/api/v1/blobs/"
+
+// finalFiles extracts the OUTBOUND file attachments of a final reply row: the entries of the row's
+// attachments JSON that point at a stored blob. User-row inputs carry no url and never reach here.
+func finalFiles(msg db.MessageRow, convID string) []filePayload {
+	if len(msg.Attachments) == 0 {
+		return nil
+	}
+	var items []*apiv1.Attachment
+	if err := json.Unmarshal(msg.Attachments, &items); err != nil {
+		return nil
+	}
+	var out []filePayload
+	for _, it := range items {
+		if it == nil || !strings.HasPrefix(it.Url, blobURLPrefix) {
+			continue
+		}
+		out = append(out, filePayload{
+			Name:     it.Name,
+			MimeType: it.MimeType,
+			BlobRef:  strings.TrimPrefix(it.Url, blobURLPrefix),
+			ConvID:   convID,
+			Size:     it.Size,
+		})
+	}
+	return out
+}
+
+// sendFile delivers one "file" delivery row. A file the platform cannot take (over its limit, no
+// blob store, missing blob) degrades to a text line with a console deep link — the operator still
+// learns the artefact exists and where it lives. A missing blob is never retried; a transient store
+// error is (returned, so the queue backs off).
+func (b *Bridge) sendFile(ctx context.Context, c channels.Connector, row db.MessagingDeliveryRow, payload deliveryPayload) error {
+	f := payload.File
+	if f == nil {
+		return b.markDelivered(ctx, row, channels.PlatformMsgRef{}, "dropped: file row with no file")
+	}
+	max := c.Limits().MaxFileBytes
+	if b.opts.Blobs == nil || (max > 0 && f.Size > max) {
+		ref, err := c.Send(ctx, channels.OutMsg{ChatRef: payload.ChatRef, ThreadRef: payload.ThreadRef, Text: b.fileTooLargeLine(*f)})
+		if err != nil {
+			return err
+		}
+		return b.markDelivered(ctx, row, ref, "file over limit: link sent")
+	}
+	var rc io.ReadCloser
+	var err error
+	if max > 0 {
+		rc, err = b.opts.Blobs.Get(ctx, f.BlobRef)
+		if err == nil {
+			data, rerr := io.ReadAll(io.LimitReader(rc, max+1))
+			rc.Close()
+			if rerr != nil {
+				return rerr
+			}
+			if int64(len(data)) > max {
+				ref, serr := c.Send(ctx, channels.OutMsg{ChatRef: payload.ChatRef, ThreadRef: payload.ThreadRef, Text: b.fileTooLargeLine(*f)})
+				if serr != nil {
+					return serr
+				}
+				return b.markDelivered(ctx, row, ref, "file over limit: link sent")
+			}
+			if err := c.UploadFile(ctx, payload.ChatRef, f.Name, f.MimeType, bytes.NewReader(data)); err != nil {
+				return err
+			}
+			return b.markDelivered(ctx, row, channels.PlatformMsgRef{ChatRef: payload.ChatRef})
+		}
+	} else {
+		rc, err = b.opts.Blobs.Get(ctx, f.BlobRef)
+	}
+	if err != nil {
+		if errors.Is(err, blobstore.ErrNotFound) {
+			// The blob is gone: never retry a missing blob — link the console instead.
+			ref, serr := c.Send(ctx, channels.OutMsg{ChatRef: payload.ChatRef, ThreadRef: payload.ThreadRef, Text: b.fileTooLargeLine(*f)})
+			if serr != nil {
+				return serr
+			}
+			return b.markDelivered(ctx, row, ref, "file blob missing: link sent")
+		}
+		return err // transient store error: let the queue back off
+	}
+	defer rc.Close()
+	if err := c.UploadFile(ctx, payload.ChatRef, f.Name, f.MimeType, rc); err != nil {
+		return err
+	}
+	return b.markDelivered(ctx, row, channels.PlatformMsgRef{ChatRef: payload.ChatRef})
+}
+
+// fileTooLargeLine is the text fallback when a file cannot be uploaded here.
+func (b *Bridge) fileTooLargeLine(f filePayload) string {
+	return fmt.Sprintf("%s%s (%s) is too large to send here — open it in Orchicon: %s",
+		FileLinkPrefix, f.Name, humanBytes(f.Size), b.consoleLink(f.ConvID))
+}
+
+// consoleLink is the deep link into the console's Ask view for a conversation.
+func (b *Bridge) consoleLink(convID string) string {
+	return strings.TrimRight(b.opts.ConsoleBaseURL, "/") + "/ask-orchicon?conversationId=" + url.QueryEscape(convID)
+}
+
+// humanBytes renders a size the way the web chat does (B / KB / MB).
+func humanBytes(n int64) string {
+	switch {
+	case n < 1000:
+		return fmt.Sprintf("%d B", n)
+	case n < 1_000_000:
+		return fmt.Sprintf("%.1f KB", float64(n)/1000)
+	default:
+		return fmt.Sprintf("%.1f MB", float64(n)/1_000_000)
+	}
 }

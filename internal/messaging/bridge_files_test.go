@@ -17,10 +17,10 @@ func TestInboundFileCap(t *testing.T) {
 		maxFile int64
 		want    int64
 	}{
-		{0, maxInboundFileBytes},              // platform silent → 50MB cap binds
-		{-1, maxInboundFileBytes},             // negative → same
-		{1 << 20, 1 << 20},                    // platform stricter → platform binds
-		{200 << 20, maxInboundFileBytes},      // platform looser → attachment cap binds
+		{0, maxInboundFileBytes},         // platform silent → 50MB cap binds
+		{-1, maxInboundFileBytes},        // negative → same
+		{1 << 20, 1 << 20},               // platform stricter → platform binds
+		{200 << 20, maxInboundFileBytes}, // platform looser → attachment cap binds
 	}
 	for _, c := range cases {
 		if got := inboundFileCap(channels.Limits{MaxFileBytes: c.maxFile}); got != c.want {

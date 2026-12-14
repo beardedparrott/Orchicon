@@ -33,6 +33,19 @@ type deliveryPayload struct {
 	TargetDeliveryID string `json:"target_delivery_id,omitempty"`
 	Live             bool   `json:"live,omitempty"`
 	Placeholder      bool   `json:"placeholder,omitempty"`
+	// File rides a "file" kind row (task 4/11): the outbound bytes are read from the blob store at
+	// send time, never inlined into the queue.
+	File *filePayload `json:"file,omitempty"`
+}
+
+// filePayload is one outbound file artefact. BlobRef is the store key WITHOUT the
+// /api/v1/blobs/ prefix; ConvID builds the console deep link when the file cannot be sent.
+type filePayload struct {
+	Name     string `json:"name"`
+	MimeType string `json:"mime_type"`
+	BlobRef  string `json:"blob_ref"`
+	ConvID   string `json:"conv_id"`
+	Size     int64  `json:"size"`
 }
 
 // backoffDuration mirrors internal/webhook/dispatcher.go's backoffDuration (2^attempt seconds,
@@ -83,7 +96,7 @@ func (b *Bridge) enqueueLiveEdit(ctx context.Context, t deliveryTarget, placehol
 // chunk inserts first with ON CONFLICT DO NOTHING; when the row already exists (the live watcher
 // and the poller raced), the tx rolls back and false is returned — the loser is a no-op, so the
 // final is delivered exactly once. The remaining chunks follow as seq=2..n.
-func (b *Bridge) enqueueFinal(ctx context.Context, t deliveryTarget, sourceMsgID string, chunks []string, placeholderID string) (bool, error) {
+func (b *Bridge) enqueueFinal(ctx context.Context, t deliveryTarget, sourceMsgID string, chunks []string, files []filePayload, placeholderID string) (bool, error) {
 	if len(chunks) == 0 {
 		chunks = []string{noticeNoReply}
 	}
@@ -112,6 +125,18 @@ func (b *Bridge) enqueueFinal(ctx context.Context, t deliveryTarget, sourceMsgID
 		if _, _, err := b.insertDeliveryTx(ctx, ttx, t, "reply", deliveryPayload{
 			ConnectionID: t.ConnectionID, ChatRef: t.ChatRef, ThreadRef: t.ThreadRef, Text: chunk,
 		}, sourceMsgID, i+2); err != nil {
+			return false, err
+		}
+	}
+	// Outbound files (task 4/11) ride the SAME tx, sequenced AFTER every text chunk: the queue
+	// orders by (created_at, seq), so files always follow the reply and stay exactly-once with it.
+	for i, f := range files {
+		if _, _, err := b.insertDeliveryTx(ctx, ttx, t, "file", deliveryPayload{
+			ConnectionID: t.ConnectionID, ChatRef: t.ChatRef, ThreadRef: t.ThreadRef,
+			File: &filePayload{
+				Name: f.Name, MimeType: f.MimeType, BlobRef: f.BlobRef, ConvID: f.ConvID, Size: f.Size,
+			},
+		}, sourceMsgID, len(chunks)+1+i); err != nil {
 			return false, err
 		}
 	}
@@ -272,6 +297,8 @@ func (b *Bridge) sendRow(ctx context.Context, row db.MessagingDeliveryRow) error
 		}
 	case "edit":
 		sendErr = b.sendEdit(ctx, c, conv, maxLen, row, payload)
+	case "file":
+		sendErr = b.sendFile(ctx, c, row, payload)
 	default:
 		sendErr = b.markDelivered(ctx, row, channels.PlatformMsgRef{}, "dropped: unknown kind "+row.Kind)
 	}

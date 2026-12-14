@@ -404,6 +404,7 @@ func TestArtifactHandlerServesAndIsolatesTenantsDB(t *testing.T) {
 		t.Fatalf("missing conversation: status = %d, want 404", w.Code)
 	}
 }
+
 // --- task 4/11 AC3: file artefacts are served as downloads --------------------------
 
 // TestServeArtifactFilePDFIsADownload pins the response contract of the extracted serve core:

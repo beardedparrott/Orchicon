@@ -393,7 +393,10 @@ func New(cfg config.Config, log *slog.Logger, logWriter *logging.RotatingWriter)
 		AdapterChatKinds:  dispatcher.ChatKinds,
 		Dispatcher:        dispatcher,
 		BlobStore:         blobs,
-		PostgresDSN:       cfg.PostgresDSN,
+		// Task 4/11: the public console origin for links the messaging bridge sends to chat
+		// platforms. The pinned OP issuer wins when configured; else the plane's own origin.
+		ConsoleBaseURL: consoleBaseURL(cfg),
+		PostgresDSN:    cfg.PostgresDSN,
 		// The permission policy file the settings service reads and writes (and that Boot already checked)
 		// — one path, resolved once from config, so the API and the enforcement seams cannot disagree.
 		PermissionPolicyPath: cfg.PermissionPolicyPath,
@@ -1423,4 +1426,13 @@ func orchiconRegistryResolver(deps *api.Dependencies, pool *db.Pool, kek []byte,
 		reg := svc.Registry()
 		return reg.Get(ctx, tenantID, providerID)
 	})
+}
+
+// consoleBaseURL is the public origin the messaging bridge builds deep links from (task 4/11):
+// the pinned OP issuer when configured, else the plane's own origin derived from HTTP_ADDR.
+func consoleBaseURL(cfg config.Config) string {
+	if s := strings.TrimSpace(cfg.Auth.OPIssuer); s != "" {
+		return s
+	}
+	return cfg.Auth.PlaneURL
 }
