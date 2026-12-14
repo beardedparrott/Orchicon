@@ -84,6 +84,18 @@ export function TokensStep({
           <CardDescription>Tokens are stored as tenant secrets and never shown again.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
+          {result ? (
+            <ul className="space-y-1" aria-label="Validation checks" data-testid="validation-checks">
+              {result.checks.map((c) => (
+                <li key={c.name} className="flex items-start gap-2 text-sm">
+                  <span aria-hidden className={c.ok ? "text-emerald-600" : "text-destructive"}>
+                    {c.ok ? "✓" : "✗"}
+                  </span>
+                  <span className="font-medium">{c.name}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
           <TokenSavedRow label="App-Level Token" testId="app-token-saved" />
           <TokenSavedRow label="Bot User OAuth Token" testId="bot-token-saved" />
           {!readOnly ? (
