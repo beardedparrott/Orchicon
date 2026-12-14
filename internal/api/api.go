@@ -21,7 +21,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/category"
 	"github.com/beardedparrott/orchicon/internal/channels"
 	"github.com/beardedparrott/orchicon/internal/channels/commands"
-	"github.com/beardedparrott/orchicon/internal/modelcatalog"
+	"github.com/beardedparrott/orchicon/internal/channels/notifier"
 	"github.com/beardedparrott/orchicon/internal/claude"
 	"github.com/beardedparrott/orchicon/internal/config"
 	"github.com/beardedparrott/orchicon/internal/containerengine"
@@ -32,6 +32,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/mcpsettings"
 	"github.com/beardedparrott/orchicon/internal/messaging"
 	"github.com/beardedparrott/orchicon/internal/middleware"
+	"github.com/beardedparrott/orchicon/internal/modelcatalog"
 	"github.com/beardedparrott/orchicon/internal/opencode"
 	"github.com/beardedparrott/orchicon/internal/policy"
 	"github.com/beardedparrott/orchicon/internal/project"
@@ -554,6 +555,31 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 		Runs:      workflowSvc,
 	})
 	go msgBridge.Run(context.Background())
+
+	// Messaging epic task 7/11: proactive alerts. A second, independent subscriber on
+	// orchicon.events.> (the webhook dispatcher is untouched). Nil Subscriber ⇒ Run warns and
+	// returns. Alert button clicks route back through msgBridge.SetAlertActions.
+	msgNotifier := notifier.New(notifier.Options{
+		Sub: deps.Subscriber, Store: notifier.NewPGStore(deps.Pool), Sender: msgBridge,
+		Enricher:       notifier.NewDBEnricher(deps.Pool),
+		Authz:          notifier.NewEntitlementAuthorizer(auth.NewResolver(deps.Pool)),
+		Signer:         msgBridge.Signer(),
+		ConsoleBaseURL: deps.ConsoleBaseURL,
+		Log:            deps.Log,
+		Actions: notifier.ActionDeps{
+			Turns:     msgBridge,
+			WorkItems: workItemSvc,
+			Workflows: workflowSvc,
+			Ents:      auth.NewResolver(deps.Pool),
+			Pool:      deps.Pool,
+		},
+	})
+	msgBridge.SetAlertActions(msgNotifier)
+	go func() {
+		if err := msgNotifier.Run(context.Background()); err != nil {
+			deps.Log.Warn("messaging notifier: run stopped", "error", err)
+		}
+	}()
 
 	// ANY future UI surface that finds itself unable to send a credential must satisfy that constraint
 	// the same way — read through the authenticated client.
