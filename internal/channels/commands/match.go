@@ -77,7 +77,8 @@ func Match(q string, cs []Candidate) (best *Candidate, suggestions []Candidate) 
 		}
 	}
 	if len(pref) > 1 || len(sub) > 1 {
-		return nil, topSuggestions(q, append(pref, sub...))
+		// Ambiguity: the plausible hits themselves are the "Did you mean" list.
+		return nil, dedupe(append(pref, sub...))
 	}
 	if len(sub) == 1 {
 		return &sub[0], nil
@@ -127,6 +128,24 @@ func topSuggestions(q string, cs []Candidate) []Candidate {
 		}
 		seen[key] = true
 		out = append(out, h.c)
+		if len(out) == 3 {
+			break
+		}
+	}
+	return out
+}
+
+// dedupe keeps candidates unique (by id+name), order-preserving, capped at 3.
+func dedupe(cs []Candidate) []Candidate {
+	out := make([]Candidate, 0, 3)
+	seen := map[string]bool{}
+	for _, c := range cs {
+		key := c.ID + "\x00" + c.Name
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, c)
 		if len(out) == 3 {
 			break
 		}
