@@ -276,7 +276,7 @@ func TestPage(t *testing.T) {
 	if _, page, _ = commands.Page(items, 0, 15); page != 1 {
 		t.Fatalf("clamp low: page=%d", page)
 	}
-	if slice, page, pages = commands.Page(nil, 1, 15); slice != nil || page != 1 || pages != 0 {
+	if slice, page, pages = commands.Page([]int(nil), 1, 15); slice != nil || page != 1 || pages != 0 {
 		t.Fatalf("empty: %v %d %d", slice, page, pages)
 	}
 }
