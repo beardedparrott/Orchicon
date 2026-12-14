@@ -238,6 +238,11 @@ export function usePairingStatus(codeId: string | undefined, enabled = true) {
   });
 }
 
+// retryDelivery requeues one dead-lettered delivery and wakes the delivery worker (AC6).
+export async function retryDelivery(id: string) {
+  return (await messagingClient.retryDelivery({ id })).delivery;
+}
+
 export function useRunSelfTest() {
   return useMutation({
     mutationFn: async (input: { connectionId: string; includeUserSteps: boolean; linkId?: string }) =>
