@@ -901,11 +901,12 @@ func (m *Model) onMessagingMutation(res mutate.Result) tea.Cmd {
 	switch res.Name {
 	case msgMutSaveTokens:
 		if res.Err != nil {
-			// Failure WITH checks: keep the form open and show the per-check results in the panel.
-			if out != nil && out.validate != nil {
-				if f := m.activeForm(); f != nil {
-					f.Note = renderChecks(out.validate.GetChecks())
-				}
+			// Failure WITH checks: show the per-check results (the inline editor host has already
+			// closed the form on submit — a dialog is the surface that can still say why).
+			if out != nil && out.validate != nil && len(out.validate.GetChecks()) > 0 {
+				m.Open = kit2.NewDialog("Slack rejected the tokens", renderChecks(out.validate.GetChecks())+
+					"\n\n←/→ choose · enter select · esc close", "close")
+				m.OnDialog = func(choice string) tea.Cmd { return nil }
 			}
 			return nil
 		}
@@ -980,8 +981,11 @@ func (m *Model) cacheLink(l *apiv1.MessagingLink) {
 func (m *Model) openTokensSavedDialog() {
 	w := m.msgWiz
 	body := ""
+	if w.out != nil && w.out.validate != nil && len(w.out.validate.GetChecks()) > 0 {
+		body += renderChecks(w.out.validate.GetChecks()) + "\n"
+	}
 	if w.tokensSaved {
-		body = "app token  •••• saved\nbot token  •••• saved"
+		body += "app token  •••• saved\nbot token  •••• saved"
 	}
 	body += "\n\n←/→ choose · enter select · esc close"
 	m.Open = kit2.NewDialog("Set up Slack — 2/5 Tokens saved", body, "next", "close")
