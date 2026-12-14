@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package orchicon.api.v1;
 
+import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 import "orchicon/api/v1/messaging.proto";
 
@@ -21,6 +22,12 @@ service MessagingService {
   // call CreatePairingCode and poll GetPairingStatus.
   rpc CreatePairingCode(CreatePairingCodeRequest) returns (CreatePairingCodeResponse);
   rpc GetPairingStatus(GetPairingStatusRequest) returns (GetPairingStatusResponse);
+  // Messaging epic 8/11. Clients: web + TUI surfaces land in tasks 9/10 (token fields call
+  // ValidateCredentials; self-test buttons call RunSelfTest) — deliberately not wired here.
+  rpc ValidateCredentials(ValidateCredentialsRequest) returns (ValidateCredentialsResponse);
+  rpc RunSelfTest(RunSelfTestRequest) returns (RunSelfTestResponse);
+  // Manifest + pre-filled create-app link for the "Create Slack app" button (tasks 9/10).
+  rpc GetSlackManifest(GetSlackManifestRequest) returns (GetSlackManifestResponse);
 }
 
 message CreatePairingCodeRequest {
@@ -138,4 +145,53 @@ message RevokeLinkRequest {
 
 message RevokeLinkResponse {
   MessagingLink link = 1;
+}
+
+message ValidateCredentialsRequest {
+  string kind = 1; // only "slack" is implemented; others → InvalidArgument
+  string app_token = 2; // WRITE-ONLY, never echoed
+  string bot_token = 3; // WRITE-ONLY, never echoed
+  // Optional: validate stored credentials instead of pasted ones (empty pasted field ⇒ use stored).
+  string connection_id = 4;
+}
+
+message CredentialCheck {
+  string name = 1; // "app_token.format" | "bot_token.format" | "auth.test" | "apps.connections.open"
+  bool ok = 2;
+  string detail = 3; // plain English; never contains token text
+}
+
+message ValidateCredentialsResponse {
+  bool ok = 1; // all checks ok
+  repeated CredentialCheck checks = 2;
+  string team_name = 3;
+  string bot_user_id = 4;
+  bool socket_ok = 5;
+}
+
+message RunSelfTestRequest {
+  string connection_id = 1;
+  bool include_user_steps = 2;
+  // Platform user to DM in the basic steps. Empty ⇒ the caller's own active link on this connection.
+  string link_id = 3;
+}
+
+message SelfTestStep {
+  string step = 1;
+  bool ok = 2;
+  string detail = 3;
+  google.protobuf.Duration duration = 4;
+  bool skipped = 5;
+}
+
+message RunSelfTestResponse {
+  bool ok = 1;
+  repeated SelfTestStep steps = 2;
+}
+
+message GetSlackManifestRequest {}
+
+message GetSlackManifestResponse {
+  string manifest_json = 1;
+  string create_app_url = 2; // "" ⇒ UI falls back to Copy manifest
 }

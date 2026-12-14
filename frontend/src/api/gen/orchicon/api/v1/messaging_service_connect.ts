@@ -3,7 +3,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-import { CreateConnectionRequest, CreateConnectionResponse, CreatePairingCodeRequest, CreatePairingCodeResponse, DeleteConnectionRequest, DeleteConnectionResponse, GetConnectionStatusRequest, GetConnectionStatusResponse, GetPairingStatusRequest, GetPairingStatusResponse, ListConnectionsRequest, ListConnectionsResponse, ListLinksRequest, ListLinksResponse, RevokeLinkRequest, RevokeLinkResponse, UpdateConnectionRequest, UpdateConnectionResponse, UpdateLinkRequest, UpdateLinkResponse } from "./messaging_service_pb.js";
+import { CreateConnectionRequest, CreateConnectionResponse, CreatePairingCodeRequest, CreatePairingCodeResponse, DeleteConnectionRequest, DeleteConnectionResponse, GetConnectionStatusRequest, GetConnectionStatusResponse, GetPairingStatusRequest, GetPairingStatusResponse, GetSlackManifestRequest, GetSlackManifestResponse, ListConnectionsRequest, ListConnectionsResponse, ListLinksRequest, ListLinksResponse, RevokeLinkRequest, RevokeLinkResponse, RunSelfTestRequest, RunSelfTestResponse, UpdateConnectionRequest, UpdateConnectionResponse, UpdateLinkRequest, UpdateLinkResponse, ValidateCredentialsRequest, ValidateCredentialsResponse } from "./messaging_service_pb.js";
 import { MethodKind } from "@bufbuild/protobuf";
 
 /**
@@ -107,6 +107,38 @@ export const MessagingService = {
       name: "GetPairingStatus",
       I: GetPairingStatusRequest,
       O: GetPairingStatusResponse,
+      kind: MethodKind.Unary,
+    },
+    /**
+     * Messaging epic 8/11. Clients: web + TUI surfaces land in tasks 9/10 (token fields call
+     * ValidateCredentials; self-test buttons call RunSelfTest) — deliberately not wired here.
+     *
+     * @generated from rpc orchicon.api.v1.MessagingService.ValidateCredentials
+     */
+    validateCredentials: {
+      name: "ValidateCredentials",
+      I: ValidateCredentialsRequest,
+      O: ValidateCredentialsResponse,
+      kind: MethodKind.Unary,
+    },
+    /**
+     * @generated from rpc orchicon.api.v1.MessagingService.RunSelfTest
+     */
+    runSelfTest: {
+      name: "RunSelfTest",
+      I: RunSelfTestRequest,
+      O: RunSelfTestResponse,
+      kind: MethodKind.Unary,
+    },
+    /**
+     * Manifest + pre-filled create-app link for the "Create Slack app" button (tasks 9/10).
+     *
+     * @generated from rpc orchicon.api.v1.MessagingService.GetSlackManifest
+     */
+    getSlackManifest: {
+      name: "GetSlackManifest",
+      I: GetSlackManifestRequest,
+      O: GetSlackManifestResponse,
       kind: MethodKind.Unary,
     },
   }

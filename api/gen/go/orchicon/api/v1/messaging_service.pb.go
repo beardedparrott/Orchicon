@@ -9,6 +9,7 @@ package apiv1
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	durationpb "google.golang.org/protobuf/types/known/durationpb"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
@@ -1114,11 +1115,493 @@ func (x *RevokeLinkResponse) GetLink() *MessagingLink {
 	return nil
 }
 
+type ValidateCredentialsRequest struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Kind     string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`                         // only "slack" is implemented; others → InvalidArgument
+	AppToken string                 `protobuf:"bytes,2,opt,name=app_token,json=appToken,proto3" json:"app_token,omitempty"` // WRITE-ONLY, never echoed
+	BotToken string                 `protobuf:"bytes,3,opt,name=bot_token,json=botToken,proto3" json:"bot_token,omitempty"` // WRITE-ONLY, never echoed
+	// Optional: validate stored credentials instead of pasted ones (empty pasted field ⇒ use stored).
+	ConnectionId  string `protobuf:"bytes,4,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ValidateCredentialsRequest) Reset() {
+	*x = ValidateCredentialsRequest{}
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ValidateCredentialsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ValidateCredentialsRequest) ProtoMessage() {}
+
+func (x *ValidateCredentialsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ValidateCredentialsRequest.ProtoReflect.Descriptor instead.
+func (*ValidateCredentialsRequest) Descriptor() ([]byte, []int) {
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *ValidateCredentialsRequest) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *ValidateCredentialsRequest) GetAppToken() string {
+	if x != nil {
+		return x.AppToken
+	}
+	return ""
+}
+
+func (x *ValidateCredentialsRequest) GetBotToken() string {
+	if x != nil {
+		return x.BotToken
+	}
+	return ""
+}
+
+func (x *ValidateCredentialsRequest) GetConnectionId() string {
+	if x != nil {
+		return x.ConnectionId
+	}
+	return ""
+}
+
+type CredentialCheck struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"` // "app_token.format" | "bot_token.format" | "auth.test" | "apps.connections.open"
+	Ok            bool                   `protobuf:"varint,2,opt,name=ok,proto3" json:"ok,omitempty"`
+	Detail        string                 `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"` // plain English; never contains token text
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CredentialCheck) Reset() {
+	*x = CredentialCheck{}
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CredentialCheck) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CredentialCheck) ProtoMessage() {}
+
+func (x *CredentialCheck) ProtoReflect() protoreflect.Message {
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CredentialCheck.ProtoReflect.Descriptor instead.
+func (*CredentialCheck) Descriptor() ([]byte, []int) {
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *CredentialCheck) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *CredentialCheck) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *CredentialCheck) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
+}
+
+type ValidateCredentialsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ok            bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"` // all checks ok
+	Checks        []*CredentialCheck     `protobuf:"bytes,2,rep,name=checks,proto3" json:"checks,omitempty"`
+	TeamName      string                 `protobuf:"bytes,3,opt,name=team_name,json=teamName,proto3" json:"team_name,omitempty"`
+	BotUserId     string                 `protobuf:"bytes,4,opt,name=bot_user_id,json=botUserId,proto3" json:"bot_user_id,omitempty"`
+	SocketOk      bool                   `protobuf:"varint,5,opt,name=socket_ok,json=socketOk,proto3" json:"socket_ok,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ValidateCredentialsResponse) Reset() {
+	*x = ValidateCredentialsResponse{}
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ValidateCredentialsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ValidateCredentialsResponse) ProtoMessage() {}
+
+func (x *ValidateCredentialsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ValidateCredentialsResponse.ProtoReflect.Descriptor instead.
+func (*ValidateCredentialsResponse) Descriptor() ([]byte, []int) {
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *ValidateCredentialsResponse) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *ValidateCredentialsResponse) GetChecks() []*CredentialCheck {
+	if x != nil {
+		return x.Checks
+	}
+	return nil
+}
+
+func (x *ValidateCredentialsResponse) GetTeamName() string {
+	if x != nil {
+		return x.TeamName
+	}
+	return ""
+}
+
+func (x *ValidateCredentialsResponse) GetBotUserId() string {
+	if x != nil {
+		return x.BotUserId
+	}
+	return ""
+}
+
+func (x *ValidateCredentialsResponse) GetSocketOk() bool {
+	if x != nil {
+		return x.SocketOk
+	}
+	return false
+}
+
+type RunSelfTestRequest struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	ConnectionId     string                 `protobuf:"bytes,1,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
+	IncludeUserSteps bool                   `protobuf:"varint,2,opt,name=include_user_steps,json=includeUserSteps,proto3" json:"include_user_steps,omitempty"`
+	// Platform user to DM in the basic steps. Empty ⇒ the caller's own active link on this connection.
+	LinkId        string `protobuf:"bytes,3,opt,name=link_id,json=linkId,proto3" json:"link_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RunSelfTestRequest) Reset() {
+	*x = RunSelfTestRequest{}
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RunSelfTestRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RunSelfTestRequest) ProtoMessage() {}
+
+func (x *RunSelfTestRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RunSelfTestRequest.ProtoReflect.Descriptor instead.
+func (*RunSelfTestRequest) Descriptor() ([]byte, []int) {
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *RunSelfTestRequest) GetConnectionId() string {
+	if x != nil {
+		return x.ConnectionId
+	}
+	return ""
+}
+
+func (x *RunSelfTestRequest) GetIncludeUserSteps() bool {
+	if x != nil {
+		return x.IncludeUserSteps
+	}
+	return false
+}
+
+func (x *RunSelfTestRequest) GetLinkId() string {
+	if x != nil {
+		return x.LinkId
+	}
+	return ""
+}
+
+type SelfTestStep struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Step          string                 `protobuf:"bytes,1,opt,name=step,proto3" json:"step,omitempty"`
+	Ok            bool                   `protobuf:"varint,2,opt,name=ok,proto3" json:"ok,omitempty"`
+	Detail        string                 `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
+	Duration      *durationpb.Duration   `protobuf:"bytes,4,opt,name=duration,proto3" json:"duration,omitempty"`
+	Skipped       bool                   `protobuf:"varint,5,opt,name=skipped,proto3" json:"skipped,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SelfTestStep) Reset() {
+	*x = SelfTestStep{}
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SelfTestStep) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SelfTestStep) ProtoMessage() {}
+
+func (x *SelfTestStep) ProtoReflect() protoreflect.Message {
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SelfTestStep.ProtoReflect.Descriptor instead.
+func (*SelfTestStep) Descriptor() ([]byte, []int) {
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *SelfTestStep) GetStep() string {
+	if x != nil {
+		return x.Step
+	}
+	return ""
+}
+
+func (x *SelfTestStep) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *SelfTestStep) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
+}
+
+func (x *SelfTestStep) GetDuration() *durationpb.Duration {
+	if x != nil {
+		return x.Duration
+	}
+	return nil
+}
+
+func (x *SelfTestStep) GetSkipped() bool {
+	if x != nil {
+		return x.Skipped
+	}
+	return false
+}
+
+type RunSelfTestResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ok            bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	Steps         []*SelfTestStep        `protobuf:"bytes,2,rep,name=steps,proto3" json:"steps,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RunSelfTestResponse) Reset() {
+	*x = RunSelfTestResponse{}
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RunSelfTestResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RunSelfTestResponse) ProtoMessage() {}
+
+func (x *RunSelfTestResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RunSelfTestResponse.ProtoReflect.Descriptor instead.
+func (*RunSelfTestResponse) Descriptor() ([]byte, []int) {
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *RunSelfTestResponse) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *RunSelfTestResponse) GetSteps() []*SelfTestStep {
+	if x != nil {
+		return x.Steps
+	}
+	return nil
+}
+
+type GetSlackManifestRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetSlackManifestRequest) Reset() {
+	*x = GetSlackManifestRequest{}
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetSlackManifestRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetSlackManifestRequest) ProtoMessage() {}
+
+func (x *GetSlackManifestRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetSlackManifestRequest.ProtoReflect.Descriptor instead.
+func (*GetSlackManifestRequest) Descriptor() ([]byte, []int) {
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{27}
+}
+
+type GetSlackManifestResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ManifestJson  string                 `protobuf:"bytes,1,opt,name=manifest_json,json=manifestJson,proto3" json:"manifest_json,omitempty"`
+	CreateAppUrl  string                 `protobuf:"bytes,2,opt,name=create_app_url,json=createAppUrl,proto3" json:"create_app_url,omitempty"` // "" ⇒ UI falls back to Copy manifest
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetSlackManifestResponse) Reset() {
+	*x = GetSlackManifestResponse{}
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetSlackManifestResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetSlackManifestResponse) ProtoMessage() {}
+
+func (x *GetSlackManifestResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_orchicon_api_v1_messaging_service_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetSlackManifestResponse.ProtoReflect.Descriptor instead.
+func (*GetSlackManifestResponse) Descriptor() ([]byte, []int) {
+	return file_orchicon_api_v1_messaging_service_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *GetSlackManifestResponse) GetManifestJson() string {
+	if x != nil {
+		return x.ManifestJson
+	}
+	return ""
+}
+
+func (x *GetSlackManifestResponse) GetCreateAppUrl() string {
+	if x != nil {
+		return x.CreateAppUrl
+	}
+	return ""
+}
+
 var File_orchicon_api_v1_messaging_service_proto protoreflect.FileDescriptor
 
 const file_orchicon_api_v1_messaging_service_proto_rawDesc = "" +
 	"\n" +
-	"'orchicon/api/v1/messaging_service.proto\x12\x0forchicon.api.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1forchicon/api/v1/messaging.proto\"?\n" +
+	"'orchicon/api/v1/messaging_service.proto\x12\x0forchicon.api.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1forchicon/api/v1/messaging.proto\"?\n" +
 	"\x18CreatePairingCodeRequest\x12#\n" +
 	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\"\x83\x01\n" +
 	"\x19CreatePairingCodeResponse\x12\x17\n" +
@@ -1206,7 +1689,40 @@ const file_orchicon_api_v1_messaging_service_proto_rawDesc = "" +
 	"\x11RevokeLinkRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"H\n" +
 	"\x12RevokeLinkResponse\x122\n" +
-	"\x04link\x18\x01 \x01(\v2\x1e.orchicon.api.v1.MessagingLinkR\x04link2\xfc\a\n" +
+	"\x04link\x18\x01 \x01(\v2\x1e.orchicon.api.v1.MessagingLinkR\x04link\"\x8f\x01\n" +
+	"\x1aValidateCredentialsRequest\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x1b\n" +
+	"\tapp_token\x18\x02 \x01(\tR\bappToken\x12\x1b\n" +
+	"\tbot_token\x18\x03 \x01(\tR\bbotToken\x12#\n" +
+	"\rconnection_id\x18\x04 \x01(\tR\fconnectionId\"M\n" +
+	"\x0fCredentialCheck\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x0e\n" +
+	"\x02ok\x18\x02 \x01(\bR\x02ok\x12\x16\n" +
+	"\x06detail\x18\x03 \x01(\tR\x06detail\"\xc1\x01\n" +
+	"\x1bValidateCredentialsResponse\x12\x0e\n" +
+	"\x02ok\x18\x01 \x01(\bR\x02ok\x128\n" +
+	"\x06checks\x18\x02 \x03(\v2 .orchicon.api.v1.CredentialCheckR\x06checks\x12\x1b\n" +
+	"\tteam_name\x18\x03 \x01(\tR\bteamName\x12\x1e\n" +
+	"\vbot_user_id\x18\x04 \x01(\tR\tbotUserId\x12\x1b\n" +
+	"\tsocket_ok\x18\x05 \x01(\bR\bsocketOk\"\x80\x01\n" +
+	"\x12RunSelfTestRequest\x12#\n" +
+	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\x12,\n" +
+	"\x12include_user_steps\x18\x02 \x01(\bR\x10includeUserSteps\x12\x17\n" +
+	"\alink_id\x18\x03 \x01(\tR\x06linkId\"\x9b\x01\n" +
+	"\fSelfTestStep\x12\x12\n" +
+	"\x04step\x18\x01 \x01(\tR\x04step\x12\x0e\n" +
+	"\x02ok\x18\x02 \x01(\bR\x02ok\x12\x16\n" +
+	"\x06detail\x18\x03 \x01(\tR\x06detail\x125\n" +
+	"\bduration\x18\x04 \x01(\v2\x19.google.protobuf.DurationR\bduration\x12\x18\n" +
+	"\askipped\x18\x05 \x01(\bR\askipped\"Z\n" +
+	"\x13RunSelfTestResponse\x12\x0e\n" +
+	"\x02ok\x18\x01 \x01(\bR\x02ok\x123\n" +
+	"\x05steps\x18\x02 \x03(\v2\x1d.orchicon.api.v1.SelfTestStepR\x05steps\"\x19\n" +
+	"\x17GetSlackManifestRequest\"e\n" +
+	"\x18GetSlackManifestResponse\x12#\n" +
+	"\rmanifest_json\x18\x01 \x01(\tR\fmanifestJson\x12$\n" +
+	"\x0ecreate_app_url\x18\x02 \x01(\tR\fcreateAppUrl2\xb1\n" +
+	"\n" +
 	"\x10MessagingService\x12d\n" +
 	"\x0fListConnections\x12'.orchicon.api.v1.ListConnectionsRequest\x1a(.orchicon.api.v1.ListConnectionsResponse\x12g\n" +
 	"\x10CreateConnection\x12(.orchicon.api.v1.CreateConnectionRequest\x1a).orchicon.api.v1.CreateConnectionResponse\x12g\n" +
@@ -1219,7 +1735,10 @@ const file_orchicon_api_v1_messaging_service_proto_rawDesc = "" +
 	"\n" +
 	"RevokeLink\x12\".orchicon.api.v1.RevokeLinkRequest\x1a#.orchicon.api.v1.RevokeLinkResponse\x12j\n" +
 	"\x11CreatePairingCode\x12).orchicon.api.v1.CreatePairingCodeRequest\x1a*.orchicon.api.v1.CreatePairingCodeResponse\x12g\n" +
-	"\x10GetPairingStatus\x12(.orchicon.api.v1.GetPairingStatusRequest\x1a).orchicon.api.v1.GetPairingStatusResponseB\xcf\x01\n" +
+	"\x10GetPairingStatus\x12(.orchicon.api.v1.GetPairingStatusRequest\x1a).orchicon.api.v1.GetPairingStatusResponse\x12p\n" +
+	"\x13ValidateCredentials\x12+.orchicon.api.v1.ValidateCredentialsRequest\x1a,.orchicon.api.v1.ValidateCredentialsResponse\x12X\n" +
+	"\vRunSelfTest\x12#.orchicon.api.v1.RunSelfTestRequest\x1a$.orchicon.api.v1.RunSelfTestResponse\x12g\n" +
+	"\x10GetSlackManifest\x12(.orchicon.api.v1.GetSlackManifestRequest\x1a).orchicon.api.v1.GetSlackManifestResponseB\xcf\x01\n" +
 	"\x13com.orchicon.api.v1B\x15MessagingServiceProtoP\x01ZCgithub.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1;apiv1\xa2\x02\x03OAX\xaa\x02\x0fOrchicon.Api.V1\xca\x02\x0fOrchicon\\Api\\V1\xe2\x02\x1bOrchicon\\Api\\V1\\GPBMetadata\xea\x02\x11Orchicon::Api::V1b\x06proto3"
 
 var (
@@ -1234,7 +1753,7 @@ func file_orchicon_api_v1_messaging_service_proto_rawDescGZIP() []byte {
 	return file_orchicon_api_v1_messaging_service_proto_rawDescData
 }
 
-var file_orchicon_api_v1_messaging_service_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
+var file_orchicon_api_v1_messaging_service_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
 var file_orchicon_api_v1_messaging_service_proto_goTypes = []any{
 	(*CreatePairingCodeRequest)(nil),    // 0: orchicon.api.v1.CreatePairingCodeRequest
 	(*CreatePairingCodeResponse)(nil),   // 1: orchicon.api.v1.CreatePairingCodeResponse
@@ -1257,57 +1776,75 @@ var file_orchicon_api_v1_messaging_service_proto_goTypes = []any{
 	(*UpdateLinkResponse)(nil),          // 18: orchicon.api.v1.UpdateLinkResponse
 	(*RevokeLinkRequest)(nil),           // 19: orchicon.api.v1.RevokeLinkRequest
 	(*RevokeLinkResponse)(nil),          // 20: orchicon.api.v1.RevokeLinkResponse
-	nil,                                 // 21: orchicon.api.v1.CreateConnectionRequest.CredentialValuesEntry
-	nil,                                 // 22: orchicon.api.v1.CreateConnectionRequest.CredentialSecretIdsEntry
-	nil,                                 // 23: orchicon.api.v1.UpdateConnectionRequest.CredentialValuesEntry
-	nil,                                 // 24: orchicon.api.v1.UpdateConnectionRequest.CredentialSecretIdsEntry
-	(*timestamppb.Timestamp)(nil),       // 25: google.protobuf.Timestamp
-	(*MessagingConnection)(nil),         // 26: orchicon.api.v1.MessagingConnection
-	(*MessagingConnectionStatus)(nil),   // 27: orchicon.api.v1.MessagingConnectionStatus
-	(*MessagingLink)(nil),               // 28: orchicon.api.v1.MessagingLink
-	(*MessagingQuietHours)(nil),         // 29: orchicon.api.v1.MessagingQuietHours
+	(*ValidateCredentialsRequest)(nil),  // 21: orchicon.api.v1.ValidateCredentialsRequest
+	(*CredentialCheck)(nil),             // 22: orchicon.api.v1.CredentialCheck
+	(*ValidateCredentialsResponse)(nil), // 23: orchicon.api.v1.ValidateCredentialsResponse
+	(*RunSelfTestRequest)(nil),          // 24: orchicon.api.v1.RunSelfTestRequest
+	(*SelfTestStep)(nil),                // 25: orchicon.api.v1.SelfTestStep
+	(*RunSelfTestResponse)(nil),         // 26: orchicon.api.v1.RunSelfTestResponse
+	(*GetSlackManifestRequest)(nil),     // 27: orchicon.api.v1.GetSlackManifestRequest
+	(*GetSlackManifestResponse)(nil),    // 28: orchicon.api.v1.GetSlackManifestResponse
+	nil,                                 // 29: orchicon.api.v1.CreateConnectionRequest.CredentialValuesEntry
+	nil,                                 // 30: orchicon.api.v1.CreateConnectionRequest.CredentialSecretIdsEntry
+	nil,                                 // 31: orchicon.api.v1.UpdateConnectionRequest.CredentialValuesEntry
+	nil,                                 // 32: orchicon.api.v1.UpdateConnectionRequest.CredentialSecretIdsEntry
+	(*timestamppb.Timestamp)(nil),       // 33: google.protobuf.Timestamp
+	(*MessagingConnection)(nil),         // 34: orchicon.api.v1.MessagingConnection
+	(*MessagingConnectionStatus)(nil),   // 35: orchicon.api.v1.MessagingConnectionStatus
+	(*MessagingLink)(nil),               // 36: orchicon.api.v1.MessagingLink
+	(*MessagingQuietHours)(nil),         // 37: orchicon.api.v1.MessagingQuietHours
+	(*durationpb.Duration)(nil),         // 38: google.protobuf.Duration
 }
 var file_orchicon_api_v1_messaging_service_proto_depIdxs = []int32{
-	25, // 0: orchicon.api.v1.CreatePairingCodeResponse.expires_at:type_name -> google.protobuf.Timestamp
-	25, // 1: orchicon.api.v1.GetPairingStatusResponse.expires_at:type_name -> google.protobuf.Timestamp
-	26, // 2: orchicon.api.v1.ListConnectionsResponse.connections:type_name -> orchicon.api.v1.MessagingConnection
-	21, // 3: orchicon.api.v1.CreateConnectionRequest.credential_values:type_name -> orchicon.api.v1.CreateConnectionRequest.CredentialValuesEntry
-	22, // 4: orchicon.api.v1.CreateConnectionRequest.credential_secret_ids:type_name -> orchicon.api.v1.CreateConnectionRequest.CredentialSecretIdsEntry
-	26, // 5: orchicon.api.v1.CreateConnectionResponse.connection:type_name -> orchicon.api.v1.MessagingConnection
-	23, // 6: orchicon.api.v1.UpdateConnectionRequest.credential_values:type_name -> orchicon.api.v1.UpdateConnectionRequest.CredentialValuesEntry
-	24, // 7: orchicon.api.v1.UpdateConnectionRequest.credential_secret_ids:type_name -> orchicon.api.v1.UpdateConnectionRequest.CredentialSecretIdsEntry
-	26, // 8: orchicon.api.v1.UpdateConnectionResponse.connection:type_name -> orchicon.api.v1.MessagingConnection
-	27, // 9: orchicon.api.v1.GetConnectionStatusResponse.status:type_name -> orchicon.api.v1.MessagingConnectionStatus
-	28, // 10: orchicon.api.v1.ListLinksResponse.links:type_name -> orchicon.api.v1.MessagingLink
+	33, // 0: orchicon.api.v1.CreatePairingCodeResponse.expires_at:type_name -> google.protobuf.Timestamp
+	33, // 1: orchicon.api.v1.GetPairingStatusResponse.expires_at:type_name -> google.protobuf.Timestamp
+	34, // 2: orchicon.api.v1.ListConnectionsResponse.connections:type_name -> orchicon.api.v1.MessagingConnection
+	29, // 3: orchicon.api.v1.CreateConnectionRequest.credential_values:type_name -> orchicon.api.v1.CreateConnectionRequest.CredentialValuesEntry
+	30, // 4: orchicon.api.v1.CreateConnectionRequest.credential_secret_ids:type_name -> orchicon.api.v1.CreateConnectionRequest.CredentialSecretIdsEntry
+	34, // 5: orchicon.api.v1.CreateConnectionResponse.connection:type_name -> orchicon.api.v1.MessagingConnection
+	31, // 6: orchicon.api.v1.UpdateConnectionRequest.credential_values:type_name -> orchicon.api.v1.UpdateConnectionRequest.CredentialValuesEntry
+	32, // 7: orchicon.api.v1.UpdateConnectionRequest.credential_secret_ids:type_name -> orchicon.api.v1.UpdateConnectionRequest.CredentialSecretIdsEntry
+	34, // 8: orchicon.api.v1.UpdateConnectionResponse.connection:type_name -> orchicon.api.v1.MessagingConnection
+	35, // 9: orchicon.api.v1.GetConnectionStatusResponse.status:type_name -> orchicon.api.v1.MessagingConnectionStatus
+	36, // 10: orchicon.api.v1.ListLinksResponse.links:type_name -> orchicon.api.v1.MessagingLink
 	16, // 11: orchicon.api.v1.UpdateLinkRequest.favourite_model_refs:type_name -> orchicon.api.v1.FavouriteModelRefs
-	29, // 12: orchicon.api.v1.UpdateLinkRequest.quiet_hours:type_name -> orchicon.api.v1.MessagingQuietHours
-	28, // 13: orchicon.api.v1.UpdateLinkResponse.link:type_name -> orchicon.api.v1.MessagingLink
-	28, // 14: orchicon.api.v1.RevokeLinkResponse.link:type_name -> orchicon.api.v1.MessagingLink
-	4,  // 15: orchicon.api.v1.MessagingService.ListConnections:input_type -> orchicon.api.v1.ListConnectionsRequest
-	6,  // 16: orchicon.api.v1.MessagingService.CreateConnection:input_type -> orchicon.api.v1.CreateConnectionRequest
-	8,  // 17: orchicon.api.v1.MessagingService.UpdateConnection:input_type -> orchicon.api.v1.UpdateConnectionRequest
-	10, // 18: orchicon.api.v1.MessagingService.DeleteConnection:input_type -> orchicon.api.v1.DeleteConnectionRequest
-	12, // 19: orchicon.api.v1.MessagingService.GetConnectionStatus:input_type -> orchicon.api.v1.GetConnectionStatusRequest
-	14, // 20: orchicon.api.v1.MessagingService.ListLinks:input_type -> orchicon.api.v1.ListLinksRequest
-	17, // 21: orchicon.api.v1.MessagingService.UpdateLink:input_type -> orchicon.api.v1.UpdateLinkRequest
-	19, // 22: orchicon.api.v1.MessagingService.RevokeLink:input_type -> orchicon.api.v1.RevokeLinkRequest
-	0,  // 23: orchicon.api.v1.MessagingService.CreatePairingCode:input_type -> orchicon.api.v1.CreatePairingCodeRequest
-	2,  // 24: orchicon.api.v1.MessagingService.GetPairingStatus:input_type -> orchicon.api.v1.GetPairingStatusRequest
-	5,  // 25: orchicon.api.v1.MessagingService.ListConnections:output_type -> orchicon.api.v1.ListConnectionsResponse
-	7,  // 26: orchicon.api.v1.MessagingService.CreateConnection:output_type -> orchicon.api.v1.CreateConnectionResponse
-	9,  // 27: orchicon.api.v1.MessagingService.UpdateConnection:output_type -> orchicon.api.v1.UpdateConnectionResponse
-	11, // 28: orchicon.api.v1.MessagingService.DeleteConnection:output_type -> orchicon.api.v1.DeleteConnectionResponse
-	13, // 29: orchicon.api.v1.MessagingService.GetConnectionStatus:output_type -> orchicon.api.v1.GetConnectionStatusResponse
-	15, // 30: orchicon.api.v1.MessagingService.ListLinks:output_type -> orchicon.api.v1.ListLinksResponse
-	18, // 31: orchicon.api.v1.MessagingService.UpdateLink:output_type -> orchicon.api.v1.UpdateLinkResponse
-	20, // 32: orchicon.api.v1.MessagingService.RevokeLink:output_type -> orchicon.api.v1.RevokeLinkResponse
-	1,  // 33: orchicon.api.v1.MessagingService.CreatePairingCode:output_type -> orchicon.api.v1.CreatePairingCodeResponse
-	3,  // 34: orchicon.api.v1.MessagingService.GetPairingStatus:output_type -> orchicon.api.v1.GetPairingStatusResponse
-	25, // [25:35] is the sub-list for method output_type
-	15, // [15:25] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	37, // 12: orchicon.api.v1.UpdateLinkRequest.quiet_hours:type_name -> orchicon.api.v1.MessagingQuietHours
+	36, // 13: orchicon.api.v1.UpdateLinkResponse.link:type_name -> orchicon.api.v1.MessagingLink
+	36, // 14: orchicon.api.v1.RevokeLinkResponse.link:type_name -> orchicon.api.v1.MessagingLink
+	22, // 15: orchicon.api.v1.ValidateCredentialsResponse.checks:type_name -> orchicon.api.v1.CredentialCheck
+	38, // 16: orchicon.api.v1.SelfTestStep.duration:type_name -> google.protobuf.Duration
+	25, // 17: orchicon.api.v1.RunSelfTestResponse.steps:type_name -> orchicon.api.v1.SelfTestStep
+	4,  // 18: orchicon.api.v1.MessagingService.ListConnections:input_type -> orchicon.api.v1.ListConnectionsRequest
+	6,  // 19: orchicon.api.v1.MessagingService.CreateConnection:input_type -> orchicon.api.v1.CreateConnectionRequest
+	8,  // 20: orchicon.api.v1.MessagingService.UpdateConnection:input_type -> orchicon.api.v1.UpdateConnectionRequest
+	10, // 21: orchicon.api.v1.MessagingService.DeleteConnection:input_type -> orchicon.api.v1.DeleteConnectionRequest
+	12, // 22: orchicon.api.v1.MessagingService.GetConnectionStatus:input_type -> orchicon.api.v1.GetConnectionStatusRequest
+	14, // 23: orchicon.api.v1.MessagingService.ListLinks:input_type -> orchicon.api.v1.ListLinksRequest
+	17, // 24: orchicon.api.v1.MessagingService.UpdateLink:input_type -> orchicon.api.v1.UpdateLinkRequest
+	19, // 25: orchicon.api.v1.MessagingService.RevokeLink:input_type -> orchicon.api.v1.RevokeLinkRequest
+	0,  // 26: orchicon.api.v1.MessagingService.CreatePairingCode:input_type -> orchicon.api.v1.CreatePairingCodeRequest
+	2,  // 27: orchicon.api.v1.MessagingService.GetPairingStatus:input_type -> orchicon.api.v1.GetPairingStatusRequest
+	21, // 28: orchicon.api.v1.MessagingService.ValidateCredentials:input_type -> orchicon.api.v1.ValidateCredentialsRequest
+	24, // 29: orchicon.api.v1.MessagingService.RunSelfTest:input_type -> orchicon.api.v1.RunSelfTestRequest
+	27, // 30: orchicon.api.v1.MessagingService.GetSlackManifest:input_type -> orchicon.api.v1.GetSlackManifestRequest
+	5,  // 31: orchicon.api.v1.MessagingService.ListConnections:output_type -> orchicon.api.v1.ListConnectionsResponse
+	7,  // 32: orchicon.api.v1.MessagingService.CreateConnection:output_type -> orchicon.api.v1.CreateConnectionResponse
+	9,  // 33: orchicon.api.v1.MessagingService.UpdateConnection:output_type -> orchicon.api.v1.UpdateConnectionResponse
+	11, // 34: orchicon.api.v1.MessagingService.DeleteConnection:output_type -> orchicon.api.v1.DeleteConnectionResponse
+	13, // 35: orchicon.api.v1.MessagingService.GetConnectionStatus:output_type -> orchicon.api.v1.GetConnectionStatusResponse
+	15, // 36: orchicon.api.v1.MessagingService.ListLinks:output_type -> orchicon.api.v1.ListLinksResponse
+	18, // 37: orchicon.api.v1.MessagingService.UpdateLink:output_type -> orchicon.api.v1.UpdateLinkResponse
+	20, // 38: orchicon.api.v1.MessagingService.RevokeLink:output_type -> orchicon.api.v1.RevokeLinkResponse
+	1,  // 39: orchicon.api.v1.MessagingService.CreatePairingCode:output_type -> orchicon.api.v1.CreatePairingCodeResponse
+	3,  // 40: orchicon.api.v1.MessagingService.GetPairingStatus:output_type -> orchicon.api.v1.GetPairingStatusResponse
+	23, // 41: orchicon.api.v1.MessagingService.ValidateCredentials:output_type -> orchicon.api.v1.ValidateCredentialsResponse
+	26, // 42: orchicon.api.v1.MessagingService.RunSelfTest:output_type -> orchicon.api.v1.RunSelfTestResponse
+	28, // 43: orchicon.api.v1.MessagingService.GetSlackManifest:output_type -> orchicon.api.v1.GetSlackManifestResponse
+	31, // [31:44] is the sub-list for method output_type
+	18, // [18:31] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_orchicon_api_v1_messaging_service_proto_init() }
@@ -1324,7 +1861,7 @@ func file_orchicon_api_v1_messaging_service_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_orchicon_api_v1_messaging_service_proto_rawDesc), len(file_orchicon_api_v1_messaging_service_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   25,
+			NumMessages:   33,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -4,7 +4,7 @@
 // @ts-nocheck
 
 import type { BinaryReadOptions, FieldList, JsonReadOptions, JsonValue, PartialMessage, PlainMessage } from "@bufbuild/protobuf";
-import { Message, proto3, Timestamp } from "@bufbuild/protobuf";
+import { Duration, Message, proto3, Timestamp } from "@bufbuild/protobuf";
 import { MessagingConnection, MessagingConnectionStatus, MessagingLink, MessagingQuietHours } from "./messaging_pb.js";
 
 /**
@@ -925,6 +925,416 @@ export class RevokeLinkResponse extends Message<RevokeLinkResponse> {
 
   static equals(a: RevokeLinkResponse | PlainMessage<RevokeLinkResponse> | undefined, b: RevokeLinkResponse | PlainMessage<RevokeLinkResponse> | undefined): boolean {
     return proto3.util.equals(RevokeLinkResponse, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.ValidateCredentialsRequest
+ */
+export class ValidateCredentialsRequest extends Message<ValidateCredentialsRequest> {
+  /**
+   * only "slack" is implemented; others → InvalidArgument
+   *
+   * @generated from field: string kind = 1;
+   */
+  kind = "";
+
+  /**
+   * WRITE-ONLY, never echoed
+   *
+   * @generated from field: string app_token = 2;
+   */
+  appToken = "";
+
+  /**
+   * WRITE-ONLY, never echoed
+   *
+   * @generated from field: string bot_token = 3;
+   */
+  botToken = "";
+
+  /**
+   * Optional: validate stored credentials instead of pasted ones (empty pasted field ⇒ use stored).
+   *
+   * @generated from field: string connection_id = 4;
+   */
+  connectionId = "";
+
+  constructor(data?: PartialMessage<ValidateCredentialsRequest>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.ValidateCredentialsRequest";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "kind", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "app_token", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 3, name: "bot_token", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 4, name: "connection_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): ValidateCredentialsRequest {
+    return new ValidateCredentialsRequest().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): ValidateCredentialsRequest {
+    return new ValidateCredentialsRequest().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): ValidateCredentialsRequest {
+    return new ValidateCredentialsRequest().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: ValidateCredentialsRequest | PlainMessage<ValidateCredentialsRequest> | undefined, b: ValidateCredentialsRequest | PlainMessage<ValidateCredentialsRequest> | undefined): boolean {
+    return proto3.util.equals(ValidateCredentialsRequest, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.CredentialCheck
+ */
+export class CredentialCheck extends Message<CredentialCheck> {
+  /**
+   * "app_token.format" | "bot_token.format" | "auth.test" | "apps.connections.open"
+   *
+   * @generated from field: string name = 1;
+   */
+  name = "";
+
+  /**
+   * @generated from field: bool ok = 2;
+   */
+  ok = false;
+
+  /**
+   * plain English; never contains token text
+   *
+   * @generated from field: string detail = 3;
+   */
+  detail = "";
+
+  constructor(data?: PartialMessage<CredentialCheck>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.CredentialCheck";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "name", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "ok", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+    { no: 3, name: "detail", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): CredentialCheck {
+    return new CredentialCheck().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): CredentialCheck {
+    return new CredentialCheck().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): CredentialCheck {
+    return new CredentialCheck().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: CredentialCheck | PlainMessage<CredentialCheck> | undefined, b: CredentialCheck | PlainMessage<CredentialCheck> | undefined): boolean {
+    return proto3.util.equals(CredentialCheck, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.ValidateCredentialsResponse
+ */
+export class ValidateCredentialsResponse extends Message<ValidateCredentialsResponse> {
+  /**
+   * all checks ok
+   *
+   * @generated from field: bool ok = 1;
+   */
+  ok = false;
+
+  /**
+   * @generated from field: repeated orchicon.api.v1.CredentialCheck checks = 2;
+   */
+  checks: CredentialCheck[] = [];
+
+  /**
+   * @generated from field: string team_name = 3;
+   */
+  teamName = "";
+
+  /**
+   * @generated from field: string bot_user_id = 4;
+   */
+  botUserId = "";
+
+  /**
+   * @generated from field: bool socket_ok = 5;
+   */
+  socketOk = false;
+
+  constructor(data?: PartialMessage<ValidateCredentialsResponse>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.ValidateCredentialsResponse";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "ok", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+    { no: 2, name: "checks", kind: "message", T: CredentialCheck, repeated: true },
+    { no: 3, name: "team_name", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 4, name: "bot_user_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 5, name: "socket_ok", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): ValidateCredentialsResponse {
+    return new ValidateCredentialsResponse().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): ValidateCredentialsResponse {
+    return new ValidateCredentialsResponse().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): ValidateCredentialsResponse {
+    return new ValidateCredentialsResponse().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: ValidateCredentialsResponse | PlainMessage<ValidateCredentialsResponse> | undefined, b: ValidateCredentialsResponse | PlainMessage<ValidateCredentialsResponse> | undefined): boolean {
+    return proto3.util.equals(ValidateCredentialsResponse, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.RunSelfTestRequest
+ */
+export class RunSelfTestRequest extends Message<RunSelfTestRequest> {
+  /**
+   * @generated from field: string connection_id = 1;
+   */
+  connectionId = "";
+
+  /**
+   * @generated from field: bool include_user_steps = 2;
+   */
+  includeUserSteps = false;
+
+  /**
+   * Platform user to DM in the basic steps. Empty ⇒ the caller's own active link on this connection.
+   *
+   * @generated from field: string link_id = 3;
+   */
+  linkId = "";
+
+  constructor(data?: PartialMessage<RunSelfTestRequest>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.RunSelfTestRequest";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "connection_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "include_user_steps", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+    { no: 3, name: "link_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): RunSelfTestRequest {
+    return new RunSelfTestRequest().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): RunSelfTestRequest {
+    return new RunSelfTestRequest().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): RunSelfTestRequest {
+    return new RunSelfTestRequest().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: RunSelfTestRequest | PlainMessage<RunSelfTestRequest> | undefined, b: RunSelfTestRequest | PlainMessage<RunSelfTestRequest> | undefined): boolean {
+    return proto3.util.equals(RunSelfTestRequest, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.SelfTestStep
+ */
+export class SelfTestStep extends Message<SelfTestStep> {
+  /**
+   * @generated from field: string step = 1;
+   */
+  step = "";
+
+  /**
+   * @generated from field: bool ok = 2;
+   */
+  ok = false;
+
+  /**
+   * @generated from field: string detail = 3;
+   */
+  detail = "";
+
+  /**
+   * @generated from field: google.protobuf.Duration duration = 4;
+   */
+  duration?: Duration;
+
+  /**
+   * @generated from field: bool skipped = 5;
+   */
+  skipped = false;
+
+  constructor(data?: PartialMessage<SelfTestStep>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.SelfTestStep";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "step", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "ok", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+    { no: 3, name: "detail", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 4, name: "duration", kind: "message", T: Duration },
+    { no: 5, name: "skipped", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): SelfTestStep {
+    return new SelfTestStep().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): SelfTestStep {
+    return new SelfTestStep().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): SelfTestStep {
+    return new SelfTestStep().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: SelfTestStep | PlainMessage<SelfTestStep> | undefined, b: SelfTestStep | PlainMessage<SelfTestStep> | undefined): boolean {
+    return proto3.util.equals(SelfTestStep, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.RunSelfTestResponse
+ */
+export class RunSelfTestResponse extends Message<RunSelfTestResponse> {
+  /**
+   * @generated from field: bool ok = 1;
+   */
+  ok = false;
+
+  /**
+   * @generated from field: repeated orchicon.api.v1.SelfTestStep steps = 2;
+   */
+  steps: SelfTestStep[] = [];
+
+  constructor(data?: PartialMessage<RunSelfTestResponse>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.RunSelfTestResponse";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "ok", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+    { no: 2, name: "steps", kind: "message", T: SelfTestStep, repeated: true },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): RunSelfTestResponse {
+    return new RunSelfTestResponse().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): RunSelfTestResponse {
+    return new RunSelfTestResponse().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): RunSelfTestResponse {
+    return new RunSelfTestResponse().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: RunSelfTestResponse | PlainMessage<RunSelfTestResponse> | undefined, b: RunSelfTestResponse | PlainMessage<RunSelfTestResponse> | undefined): boolean {
+    return proto3.util.equals(RunSelfTestResponse, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.GetSlackManifestRequest
+ */
+export class GetSlackManifestRequest extends Message<GetSlackManifestRequest> {
+  constructor(data?: PartialMessage<GetSlackManifestRequest>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.GetSlackManifestRequest";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): GetSlackManifestRequest {
+    return new GetSlackManifestRequest().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): GetSlackManifestRequest {
+    return new GetSlackManifestRequest().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): GetSlackManifestRequest {
+    return new GetSlackManifestRequest().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: GetSlackManifestRequest | PlainMessage<GetSlackManifestRequest> | undefined, b: GetSlackManifestRequest | PlainMessage<GetSlackManifestRequest> | undefined): boolean {
+    return proto3.util.equals(GetSlackManifestRequest, a, b);
+  }
+}
+
+/**
+ * @generated from message orchicon.api.v1.GetSlackManifestResponse
+ */
+export class GetSlackManifestResponse extends Message<GetSlackManifestResponse> {
+  /**
+   * @generated from field: string manifest_json = 1;
+   */
+  manifestJson = "";
+
+  /**
+   * "" ⇒ UI falls back to Copy manifest
+   *
+   * @generated from field: string create_app_url = 2;
+   */
+  createAppUrl = "";
+
+  constructor(data?: PartialMessage<GetSlackManifestResponse>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "orchicon.api.v1.GetSlackManifestResponse";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "manifest_json", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "create_app_url", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): GetSlackManifestResponse {
+    return new GetSlackManifestResponse().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): GetSlackManifestResponse {
+    return new GetSlackManifestResponse().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): GetSlackManifestResponse {
+    return new GetSlackManifestResponse().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: GetSlackManifestResponse | PlainMessage<GetSlackManifestResponse> | undefined, b: GetSlackManifestResponse | PlainMessage<GetSlackManifestResponse> | undefined): boolean {
+    return proto3.util.equals(GetSlackManifestResponse, a, b);
   }
 }
 
