@@ -5,6 +5,7 @@
 package messaging
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	connect "connectrpc.com/connect"
 
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
+	"github.com/beardedparrott/orchicon/internal/blobstore"
 	"github.com/beardedparrott/orchicon/internal/channels"
 	"github.com/beardedparrott/orchicon/internal/channels/channeltest"
 	"github.com/beardedparrott/orchicon/internal/db"
@@ -45,6 +47,12 @@ type scriptEngine struct {
 	stale    bool   // when true, the channel closes WITHOUT the final row (dropped subscription)
 	running  bool   // TurnRunning's answer
 	finalID  string // the assistant message id handed out
+
+	// task 4/11 recording: what the last turn start carried, and the blob store StoreChannelAttachment
+	// writes into so a test can prove the inbound bytes landed.
+	blobs    blobstore.Store
+	lastText string
+	lastAtts []*apiv1.AttachmentInput
 }
 
 func (e *scriptEngine) CreateConversation(ctx context.Context, req *connect.Request[apiv1.CreateConversationRequest]) (*connect.Response[apiv1.CreateConversationResponse], error) {
@@ -88,6 +96,8 @@ func (e *scriptEngine) UpdateConversationTitle(ctx context.Context, req *connect
 func (e *scriptEngine) StartTurnForChannel(ctx context.Context, convID, text string, atts []*apiv1.AttachmentInput) (string, bool, <-chan *apiv1.ChatStreamResponse, error) {
 	e.mu.Lock()
 	e.starts++
+	e.lastText = text
+	e.lastAtts = atts
 	assistantID := db.NewID()
 	e.finalID = assistantID
 	e.running = true
@@ -144,6 +154,31 @@ func (e *scriptEngine) TurnRunning(convID string) bool {
 	return e.running
 }
 
+// StoreChannelAttachment implements the task 4/11 TurnEngine method: the inbound bytes are stored
+// under the same ref scheme the real service uses, into the test blob store.
+func (e *scriptEngine) StoreChannelAttachment(ctx context.Context, convID, name, mime string, data []byte) (*apiv1.AttachmentInput, string, error) {
+	tenantID := tenant.FromContext(ctx)
+	if e.blobs == nil {
+		return nil, "", errors.New("scriptEngine: no blob store")
+	}
+	ref := fmt.Sprintf("ask_orchicon/%s/%s/%s", tenantID, convID, name)
+	blob, err := e.blobs.Put(ctx, ref, mime, bytes.NewReader(data))
+	if err != nil {
+		return nil, "", err
+	}
+	if blob.Ref == "" {
+		blob.Ref = ref
+	}
+	return &apiv1.AttachmentInput{Name: name, MimeType: mime, Data: data}, blob.Ref, nil
+}
+
+// lastStart returns what the most recent StartTurnForChannel carried.
+func (e *scriptEngine) lastStart() (string, []*apiv1.AttachmentInput) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.lastText, e.lastAtts
+}
+
 func (e *scriptEngine) setFinal(convID, content string) {
 	e.mu.Lock()
 	id := e.finalID
@@ -194,12 +229,18 @@ func newBridgeEnv(t *testing.T, limits channels.Limits) *bridgeEnv {
 
 	fake := channeltest.NewFakeConnector(limits)
 	engine := &scriptEngine{pool: env.pool, tenantID: env.tenantID, deltas: 1, deltaGap: time.Millisecond, final: "the reply"}
+	store, err := blobstore.NewLocalStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("blob store: %v", err)
+	}
+	engine.blobs = store
 	b := NewBridge(BridgeOptions{
 		Pool: env.pool, Engine: engine, Log: discardLog(),
 		Outbound:       func(string) (channels.Connector, bool) { return fake, true },
 		WorkerInterval: 20 * time.Millisecond,
 		PollInterval:   50 * time.Millisecond,
 		TenantsOnly:    []string{env.tenantID},
+		Blobs:          store,
 	})
 	runCtx, cancel := context.WithCancel(ctx)
 	go b.Run(runCtx)

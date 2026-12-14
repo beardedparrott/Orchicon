@@ -25,6 +25,7 @@ import (
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
 	apiv1connect "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1/apiv1connect"
 	"github.com/beardedparrott/orchicon/internal/audit"
+	"github.com/beardedparrott/orchicon/internal/blobstore"
 	"github.com/beardedparrott/orchicon/internal/channels"
 	"github.com/beardedparrott/orchicon/internal/db"
 	"github.com/beardedparrott/orchicon/internal/middleware"
@@ -40,6 +41,16 @@ const (
 	noticeNoReply   = "(no reply text)"
 	interruptedNote = "\n\n⚠️ The turn was interrupted."
 	stoppedNote     = "\n\n⏹ Stopped."
+
+	// NoticeFileFailedFmt is the per-file warning when an inbound file is too large or its download
+	// fails (task 4/11). The rest of the event still starts its turn.
+	NoticeFileFailedFmt = "⚠️ %s was too large or could not be downloaded"
+	// DefaultAttachmentText is the turn text when a file-only message carries no words: a file with
+	// no text still needs SOMETHING to start a turn (StartTurnForChannel refuses empty text).
+	DefaultAttachmentText = "(attached file)"
+	// maxInboundFileBytes mirrors askorchicon.MaxAttachmentBytes. It is NOT imported because the
+	// messaging package must not depend on askorchicon (dependency direction, plan §1.1).
+	maxInboundFileBytes = 50 << 20
 )
 
 // defaultBridgeMaxTextLen is the chunk cap used when no live connector is known (the plan: zero
@@ -53,6 +64,9 @@ type TurnEngine interface {
 	UpdateConversationTitle(context.Context, *connect.Request[apiv1.UpdateConversationTitleRequest]) (*connect.Response[apiv1.UpdateConversationTitleResponse], error)
 	StartTurnForChannel(ctx context.Context, convID, text string, atts []*apiv1.AttachmentInput) (assistantMsgID string, queued bool, events <-chan *apiv1.ChatStreamResponse, err error)
 	TurnRunning(convID string) bool
+	// StoreChannelAttachment stores one inbound platform file and returns the AttachmentInput the
+	// turn start carries plus the blob ref (task 4/11; *askorchicon.Service satisfies it).
+	StoreChannelAttachment(ctx context.Context, convID, name, mime string, data []byte) (*apiv1.AttachmentInput, string, error)
 }
 
 // BridgeOptions carries everything NewBridge needs. Zero durations fall back to the defaults.
@@ -78,6 +92,12 @@ type BridgeOptions struct {
 	// Production leaves it nil (the durable ListTenants scan); tests pin it to their own tenant
 	// so concurrent tests on a shared database cannot cross-deliver each other's rows.
 	TenantsOnly []string
+	// Blobs is the blob store the OUTBOUND file delivery reads its bytes from (task 4/11). nil means
+	// every outgoing file degrades to the console deep link.
+	Blobs blobstore.Store
+	// ConsoleBaseURL is the public origin of the console, used to build the deep link in the
+	// "too large to send here" line (task 4/11). Empty → the link is the bare path.
+	ConsoleBaseURL string
 }
 
 // Bridge is the conversation bridge. One instance per process.
@@ -150,8 +170,10 @@ func (b *Bridge) Deliver(ctx context.Context, ev channels.InboundEvent) error {
 		b.log.Debug("messaging bridge: dropping event with no link/tenant context", "connection", ev.ConnectionID)
 		return nil
 	}
-	// Decision 17: only EventMessage with text. Commands/files/buttons are tasks 4/5/6.
-	if ev.Kind != channels.EventMessage || strings.TrimSpace(ev.Text) == "" {
+	// Task 4/11: a message starts a turn when it carries text OR files. Commands/buttons are tasks
+	// 5/6. An event with neither is still dropped.
+	hasFiles := len(ev.Files) > 0
+	if (ev.Kind != channels.EventMessage && ev.Kind != channels.EventFile) || (strings.TrimSpace(ev.Text) == "" && !hasFiles) {
 		b.log.Debug("messaging bridge: dropping non-message event", "kind", ev.Kind, "connection", ev.ConnectionID)
 		return nil
 	}
@@ -232,7 +254,13 @@ func (b *Bridge) Deliver(ctx context.Context, ev channels.InboundEvent) error {
 	case terr == nil:
 		convID = thread.ConversationID
 	case errors.Is(terr, db.ErrNotFound):
-		if convID, terr = b.NewConversation(ctx, link, threadRef, ev.Text); terr != nil {
+		// A file-only message has no words to title the conversation with; the title falls back to
+		// the default attachment text so the conversation still gets a name.
+		firstText := ev.Text
+		if strings.TrimSpace(firstText) == "" {
+			firstText = DefaultAttachmentText
+		}
+		if convID, terr = b.NewConversation(ctx, link, threadRef, firstText); terr != nil {
 			b.log.Warn("messaging bridge: conversation create failed", "link", link.ID, "error", terr)
 			b.enqueueNotice(ctx, li, ev, FailPrefix+shortReason(terr.Error()))
 			return nil
@@ -242,8 +270,20 @@ func (b *Bridge) Deliver(ctx context.Context, ev channels.InboundEvent) error {
 		return nil
 	}
 
+	// Inbound files (task 4/11): download + store each, warning on the DM per failure and
+	// continuing with the rest. A file-only message starts the turn with the default text.
+	atts := b.ingestFiles(ctx, li, ev, convID, limits)
+	text := ev.Text
+	if strings.TrimSpace(text) == "" {
+		if len(atts) == 0 {
+			// Every file failed and there is no text: nothing to say to the turn engine.
+			return nil
+		}
+		text = DefaultAttachmentText
+	}
+
 	// Start (or join) the turn — the SAME entry point the web's mid-turn send uses.
-	assistantID, queued, events, serr := b.opts.Engine.StartTurnForChannel(ctx, convID, ev.Text, nil)
+	assistantID, queued, events, serr := b.opts.Engine.StartTurnForChannel(ctx, convID, text, atts)
 	if serr != nil {
 		b.log.Warn("messaging bridge: turn start failed", "conversation", convID, "error", serr)
 		b.enqueueNotice(ctx, li, ev, FailPrefix+shortReason(serr.Error()))
