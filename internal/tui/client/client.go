@@ -133,7 +133,7 @@ type Clients struct {
 	FileEdits  apiv1connect.FileEditServiceClient
 	Providers  apiv1connect.ProviderServiceClient
 	Webhooks   apiv1connect.WebhookServiceClient
-	// Messaging: consumed by the Messaging screen (epic task 10); no TUI surface in task 1 by design.
+	// Messaging: consumed by Control → Messaging (internal/tui/screens/control/messaging.go).
 	Messaging  apiv1connect.MessagingServiceClient
 	Adapters   apiv1connect.RuntimeAdapterServiceClient
 	Categories apiv1connect.CategoryServiceClient
@@ -219,7 +219,7 @@ func NewWithHTTPClient(opts Options, httpClient *http.Client) *Clients {
 	c.FileEdits = newClient(apiv1connect.NewFileEditServiceClient, httpClient, base, opts2)
 	c.Providers = newClient(apiv1connect.NewProviderServiceClient, httpClient, base, opts2)
 	c.Webhooks = newClient(apiv1connect.NewWebhookServiceClient, httpClient, base, opts2)
-	// Messaging: consumed by the Messaging screen (epic task 10); no TUI surface in task 1 by design.
+	// Messaging: consumed by Control → Messaging (internal/tui/screens/control/messaging.go).
 	c.Messaging = newClient(apiv1connect.NewMessagingServiceClient, httpClient, base, opts2)
 	c.Categories = newClient(apiv1connect.NewCategoryServiceClient, httpClient, base, opts2)
 	c.Adapters = newClient(apiv1connect.NewRuntimeAdapterServiceClient, httpClient, base, opts2)
