@@ -28,6 +28,10 @@ type EventMsg struct {
 	Subject string
 	Seq     uint64
 	Data    []byte
+	// MsgID is the JetStream Nats-Msg-Id header, which the outbox relay sets to the outbox
+	// event_id (relay.go:tick publishes with msgID = row.EventID). Consumers use it as the
+	// redelivery dedupe key. "" when the header is absent (non-outbox publishers).
+	MsgID string
 }
 
 // SubjectFor returns the NATS subject for an event. Events are
@@ -137,6 +141,9 @@ func (s *NATSSubscriber) Subscribe(ctx context.Context, filter string, fromSeq u
 			Subject: msg.Subject(),
 			Seq:     meta.Sequence.Stream,
 			Data:    msg.Data(),
+		}
+		if h := msg.Headers(); h != nil {
+			em.MsgID = h.Get(jetstream.MsgIDHeader)
 		}
 		select {
 		case ch <- em:

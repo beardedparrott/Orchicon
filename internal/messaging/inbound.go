@@ -164,7 +164,13 @@ func (in *Inbound) gatekeep(ctx context.Context, ev channels.InboundEvent, key s
 // EVERY event (the role snapshot on the link is display-only). The ctx shape is EXACTLY the
 // middleware's: auth.WithIdentity + tenant.WithID.
 func (in *Inbound) actingAs(ctx context.Context, tenantID string, link db.MessagingLinkRow) (context.Context, db.IdentityRow, error) {
-	ttx, err := in.pool.BeginTenantTx(ctx, tenantID)
+	return ActingAs(ctx, in.pool, in.ents, tenantID, link)
+}
+
+// ActingAs is the exported form of actingAs (Messaging epic, task 7/11): the notifier builds the
+// same acting-as context to check a linked user's entitlements and to run action RPCs for them.
+func ActingAs(ctx context.Context, pool *db.Pool, ents EntitlementResolver, tenantID string, link db.MessagingLinkRow) (context.Context, db.IdentityRow, error) {
+	ttx, err := pool.BeginTenantTx(ctx, tenantID)
 	if err != nil {
 		return nil, db.IdentityRow{}, err
 	}
@@ -176,20 +182,20 @@ func (in *Inbound) actingAs(ctx context.Context, tenantID string, link db.Messag
 	if err := ttx.Commit(ctx); err != nil {
 		return nil, db.IdentityRow{}, err
 	}
-	ents, isAdmin, err := in.ents.ResolveIdentity(ctx, tenantID, link.OrchiconUserID)
+	resolved, isAdmin, err := ents.ResolveIdentity(ctx, tenantID, link.OrchiconUserID)
 	if err != nil {
 		return nil, db.IdentityRow{}, err
 	}
 	// db.ListIdentityEntitlements flags isAdmin for a role named "admin" WITHOUT adding "*", so
 	// append it: rbac.Has and ResolvedIdentity.HasEntitlement must agree.
-	if isAdmin && !containsStar(ents) {
-		ents = append(append([]string{}, ents...), "*")
+	if isAdmin && !containsStar(resolved) {
+		resolved = append(append([]string{}, resolved...), "*")
 	}
 	actx := auth.WithIdentity(ctx, auth.ResolvedIdentity{
 		IdentityID:   link.OrchiconUserID,
 		TenantID:     tenantID,
 		Subject:      ident.Subject,
-		Entitlements: ents,
+		Entitlements: resolved,
 		IsAdmin:      isAdmin,
 		AuthMethod:   "messaging",
 	})

@@ -36,6 +36,11 @@ const ButtonActionCommand = "cmd"
 // the issue time in unix seconds. NOT typeable as text.
 const ButtonActionFullsendConfirm = "fullsend_confirm"
 
+// ButtonActionAlert rides a proactive-alert message's buttons (task 7). Extra carries
+// "<verb>:<id>" (verbs: followup, open, diagnose, retry, ideas, promote, approval) and is routed
+// to the AlertActionHandler the bridge carries (SetAlertActions); it never re-dispatches as text.
+const ButtonActionAlert = "alert"
+
 // ButtonPayload is the signed content of a chat button. Option is 1-based (0 = none) so
 // omitempty never hides "option 0"; Choice carries an apiv1.PermissionChoice (question answers
 // leave it at UNSPECIFIED=0).

@@ -29,8 +29,8 @@ import (
 	"github.com/beardedparrott/orchicon/internal/channels"
 	"github.com/beardedparrott/orchicon/internal/channels/commands"
 	"github.com/beardedparrott/orchicon/internal/db"
-	"github.com/beardedparrott/orchicon/internal/modelcatalog"
 	"github.com/beardedparrott/orchicon/internal/middleware"
+	"github.com/beardedparrott/orchicon/internal/modelcatalog"
 	"github.com/beardedparrott/orchicon/internal/tenant"
 )
 
@@ -148,6 +148,18 @@ type Bridge struct {
 	// sweepHook replaces the fullsend sweeper's tick action (tests only; nil in production,
 	// which runs SweepFullsendOnce). Exists so a test can assert Run starts the sweeper.
 	sweepHook func(ctx context.Context)
+
+	// alertActions handles ButtonActionAlert clicks (task 7/11); set by SetAlertActions after
+	// construction (the notifier imports messaging, not the reverse).
+	alertActions AlertActionHandler
+}
+
+// SetAlertActions installs the proactive-alert button handler (task 7/11). The notifier package
+// satisfies AlertActionHandler; messaging never imports notifier (no cycle).
+func (b *Bridge) SetAlertActions(h AlertActionHandler) {
+	b.mu.Lock()
+	b.alertActions = h
+	b.mu.Unlock()
 }
 
 // Signer returns the bridge's button signer, for the later epic tasks (fullsend /fullsend on
@@ -351,19 +363,26 @@ func (b *Bridge) Deliver(ctx context.Context, ev channels.InboundEvent) error {
 	}
 
 	// Start (or join) the turn — the SAME entry point the web's mid-turn send uses.
+	return b.startTurn(ctx, li, tenantID, link, ev.ChatRef, threadRef, convID, text, atts, limits)
+}
+
+// startTurn is the shared turn tail of Deliver and StartSeededConversation (task 7/11): one code
+// path so an alert's follow-up turn behaves exactly like a typed message (placeholder, watcher,
+// queued/failure notices). It ALWAYS returns nil; failures are announced on the DM.
+func (b *Bridge) startTurn(ctx context.Context, li LinkInfo, tenantID string, link db.MessagingLinkRow, chatRef, threadRef, convID, text string, atts []*apiv1.AttachmentInput, limits channels.Limits) error {
 	assistantID, queued, events, serr := b.opts.Engine.StartTurnForChannel(ctx, convID, text, atts)
 	if serr != nil {
 		b.log.Warn("messaging bridge: turn start failed", "conversation", convID, "error", serr)
-		b.enqueueNotice(ctx, li, ev, FailPrefix+shortReason(serr.Error()))
+		b.enqueueNotice(ctx, li, channels.InboundEvent{ConnectionID: li.ConnectionID, ChatRef: chatRef}, FailPrefix+shortReason(serr.Error()))
 		return nil
 	}
 	if queued {
 		// The existing follow-up path answered it; the poller mirrors the reply (decision 9).
-		b.enqueueNotice(ctx, li, ev, NoticeQueued)
+		b.enqueueNotice(ctx, li, channels.InboundEvent{ConnectionID: li.ConnectionID, ChatRef: chatRef}, NoticeQueued)
 		return nil
 	}
 
-	target := b.target(tenantID, link, ev.ChatRef, threadRef)
+	target := b.target(tenantID, link, chatRef, threadRef)
 	if limits.CanEdit {
 		if phID, perr := b.enqueueReply(ctx, target, NoticeThinking, true); perr != nil {
 			b.log.Warn("messaging bridge: placeholder enqueue failed", "conversation", convID, "error", perr)
@@ -372,8 +391,7 @@ func (b *Bridge) Deliver(ctx context.Context, ev channels.InboundEvent) error {
 		}
 	}
 	b.setWatching(convID, assistantID)
-	// Everything past here runs in a goroutine: Deliver must never block the connector loop on a
-	// long turn.
+	// Everything past here runs in a goroutine: the caller must never block on a long turn.
 	go b.watch(context.WithoutCancel(ctx), target, convID, assistantID, limits, events)
 	return nil
 }
