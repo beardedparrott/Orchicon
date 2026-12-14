@@ -17,6 +17,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/audit"
 	"github.com/beardedparrott/orchicon/internal/auth"
 	"github.com/beardedparrott/orchicon/internal/channels"
+	"github.com/beardedparrott/orchicon/internal/channels/slack"
 	"github.com/beardedparrott/orchicon/internal/db"
 	"github.com/beardedparrott/orchicon/internal/secrets"
 	"github.com/beardedparrott/orchicon/internal/tenant"
@@ -39,6 +40,9 @@ type Runtime interface {
 	Sync(ctx context.Context, cfg channels.ConnectionConfig, enabled bool)
 	Stop(id string)
 	Status(id string) (channels.Status, bool)
+	// Connector returns the live connector for a connection when the Manager has it running
+	// (self-test asserts against the real *slack.Connector). False when not started.
+	Connector(id string) (channels.Connector, bool)
 }
 
 // Service implements apiv1connect.MessagingServiceHandler.
@@ -48,7 +52,19 @@ type Service struct {
 	secrets Secrets
 	rt      Runtime
 	log     *slog.Logger
+	// slackOpts configures the Slack connector used by ValidateCredentials (API URL override in
+	// tests; default in production). Installed via SetSlackOptions.
+	slackOpts slack.Options
+	// bridge is the messaging bridge RunSelfTest posts alerts and the permission card through.
+	// Installed via SetBridge; nil makes the user self-test steps report "bridge not wired".
+	bridge SelfTestBridge
 }
+
+// SetSlackOptions installs the Slack connector options used by ValidateCredentials.
+func (s *Service) SetSlackOptions(o slack.Options) { s.slackOpts = o }
+
+// SetBridge installs the bridge RunSelfTest drives for the fake alert and permission card.
+func (s *Service) SetBridge(b SelfTestBridge) { s.bridge = b }
 
 var _ apiv1connect.MessagingServiceHandler = (*Service)(nil)
 
@@ -158,25 +174,11 @@ func (s *Service) syncRuntime(ctx context.Context, tenantID string, row db.Messa
 	if s.rt == nil {
 		return
 	}
-	ids := make([]string, 0, len(row.CredentialSecrets))
-	for _, c := range row.CredentialSecrets {
-		ids = append(ids, c.SecretID)
-	}
-	creds := map[string]string{}
-	if len(ids) > 0 {
-		byName, err := s.secrets.DecryptForInjection(ctx, tenantID, ids)
-		if err != nil {
-			s.log.Warn("messaging: credential resolution failed for connection sync",
-				"connection", row.ID, "error", err)
-		} else {
-			for k := range row.CredentialSecrets {
-				// DecryptForInjection returns name -> value; find the value for this key's secret.
-				name := secretName(row.Kind, row.ID, k)
-				if v, ok := byName[name]; ok {
-					creds[k] = v
-				}
-			}
-		}
+	creds, err := s.resolveCredentials(ctx, tenantID, row)
+	if err != nil {
+		s.log.Warn("messaging: credential resolution failed for connection sync",
+			"connection", row.ID, "error", err)
+		creds = map[string]string{}
 	}
 	cfg := channels.ConnectionConfig{
 		ID:          row.ID,
@@ -186,6 +188,31 @@ func (s *Service) syncRuntime(ctx context.Context, tenantID string, row db.Messa
 		Credentials: creds,
 	}
 	s.rt.Sync(ctx, cfg, row.Enabled)
+}
+
+// resolveCredentials decrypts a connection's credential secrets into a key→value map. The values
+// are used to drive the runtime and self-test and are never logged or returned by any RPC.
+func (s *Service) resolveCredentials(ctx context.Context, tenantID string, row db.MessagingConnectionRow) (map[string]string, error) {
+	ids := make([]string, 0, len(row.CredentialSecrets))
+	for _, c := range row.CredentialSecrets {
+		ids = append(ids, c.SecretID)
+	}
+	creds := map[string]string{}
+	if len(ids) == 0 {
+		return creds, nil
+	}
+	byName, err := s.secrets.DecryptForInjection(ctx, tenantID, ids)
+	if err != nil {
+		return nil, err
+	}
+	for k := range row.CredentialSecrets {
+		// DecryptForInjection returns name -> value; find the value for this key's secret.
+		name := secretName(row.Kind, row.ID, k)
+		if v, ok := byName[name]; ok {
+			creds[k] = v
+		}
+	}
+	return creds, nil
 }
 
 // --- RPCs ------------------------------------------------------------------------

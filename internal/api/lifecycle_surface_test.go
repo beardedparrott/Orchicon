@@ -20,7 +20,7 @@ import (
 // (ListConnections, CreateConnection, UpdateConnection, DeleteConnection, GetConnectionStatus,
 // ListLinks, UpdateLink, RevokeLink) + MessagingService.CreatePairingCode, GetPairingStatus
 // (messaging epic 2/11).
-const generatedProcedures = 261
+const generatedProcedures = 264
 
 // lifecycleName matches a procedure or RPC that would put plane lifecycle control on the API.
 var lifecycleName = regexp.MustCompile(`(?i)(start|stop|restart|shutdown|lifecycle|status).*(plane|instance)|(plane|instance).*(start|stop|restart|shutdown|lifecycle)`)

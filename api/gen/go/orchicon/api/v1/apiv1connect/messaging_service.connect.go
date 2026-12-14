@@ -63,6 +63,15 @@ const (
 	// MessagingServiceGetPairingStatusProcedure is the fully-qualified name of the MessagingService's
 	// GetPairingStatus RPC.
 	MessagingServiceGetPairingStatusProcedure = "/orchicon.api.v1.MessagingService/GetPairingStatus"
+	// MessagingServiceValidateCredentialsProcedure is the fully-qualified name of the
+	// MessagingService's ValidateCredentials RPC.
+	MessagingServiceValidateCredentialsProcedure = "/orchicon.api.v1.MessagingService/ValidateCredentials"
+	// MessagingServiceRunSelfTestProcedure is the fully-qualified name of the MessagingService's
+	// RunSelfTest RPC.
+	MessagingServiceRunSelfTestProcedure = "/orchicon.api.v1.MessagingService/RunSelfTest"
+	// MessagingServiceGetSlackManifestProcedure is the fully-qualified name of the MessagingService's
+	// GetSlackManifest RPC.
+	MessagingServiceGetSlackManifestProcedure = "/orchicon.api.v1.MessagingService/GetSlackManifest"
 )
 
 // MessagingServiceClient is a client for the orchicon.api.v1.MessagingService service.
@@ -79,6 +88,12 @@ type MessagingServiceClient interface {
 	// call CreatePairingCode and poll GetPairingStatus.
 	CreatePairingCode(context.Context, *connect.Request[v1.CreatePairingCodeRequest]) (*connect.Response[v1.CreatePairingCodeResponse], error)
 	GetPairingStatus(context.Context, *connect.Request[v1.GetPairingStatusRequest]) (*connect.Response[v1.GetPairingStatusResponse], error)
+	// Messaging epic 8/11. Clients: web + TUI surfaces land in tasks 9/10 (token fields call
+	// ValidateCredentials; self-test buttons call RunSelfTest) — deliberately not wired here.
+	ValidateCredentials(context.Context, *connect.Request[v1.ValidateCredentialsRequest]) (*connect.Response[v1.ValidateCredentialsResponse], error)
+	RunSelfTest(context.Context, *connect.Request[v1.RunSelfTestRequest]) (*connect.Response[v1.RunSelfTestResponse], error)
+	// Manifest + pre-filled create-app link for the "Create Slack app" button (tasks 9/10).
+	GetSlackManifest(context.Context, *connect.Request[v1.GetSlackManifestRequest]) (*connect.Response[v1.GetSlackManifestResponse], error)
 }
 
 // NewMessagingServiceClient constructs a client for the orchicon.api.v1.MessagingService service.
@@ -152,6 +167,24 @@ func NewMessagingServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(messagingServiceMethods.ByName("GetPairingStatus")),
 			connect.WithClientOptions(opts...),
 		),
+		validateCredentials: connect.NewClient[v1.ValidateCredentialsRequest, v1.ValidateCredentialsResponse](
+			httpClient,
+			baseURL+MessagingServiceValidateCredentialsProcedure,
+			connect.WithSchema(messagingServiceMethods.ByName("ValidateCredentials")),
+			connect.WithClientOptions(opts...),
+		),
+		runSelfTest: connect.NewClient[v1.RunSelfTestRequest, v1.RunSelfTestResponse](
+			httpClient,
+			baseURL+MessagingServiceRunSelfTestProcedure,
+			connect.WithSchema(messagingServiceMethods.ByName("RunSelfTest")),
+			connect.WithClientOptions(opts...),
+		),
+		getSlackManifest: connect.NewClient[v1.GetSlackManifestRequest, v1.GetSlackManifestResponse](
+			httpClient,
+			baseURL+MessagingServiceGetSlackManifestProcedure,
+			connect.WithSchema(messagingServiceMethods.ByName("GetSlackManifest")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -167,6 +200,9 @@ type messagingServiceClient struct {
 	revokeLink          *connect.Client[v1.RevokeLinkRequest, v1.RevokeLinkResponse]
 	createPairingCode   *connect.Client[v1.CreatePairingCodeRequest, v1.CreatePairingCodeResponse]
 	getPairingStatus    *connect.Client[v1.GetPairingStatusRequest, v1.GetPairingStatusResponse]
+	validateCredentials *connect.Client[v1.ValidateCredentialsRequest, v1.ValidateCredentialsResponse]
+	runSelfTest         *connect.Client[v1.RunSelfTestRequest, v1.RunSelfTestResponse]
+	getSlackManifest    *connect.Client[v1.GetSlackManifestRequest, v1.GetSlackManifestResponse]
 }
 
 // ListConnections calls orchicon.api.v1.MessagingService.ListConnections.
@@ -219,6 +255,21 @@ func (c *messagingServiceClient) GetPairingStatus(ctx context.Context, req *conn
 	return c.getPairingStatus.CallUnary(ctx, req)
 }
 
+// ValidateCredentials calls orchicon.api.v1.MessagingService.ValidateCredentials.
+func (c *messagingServiceClient) ValidateCredentials(ctx context.Context, req *connect.Request[v1.ValidateCredentialsRequest]) (*connect.Response[v1.ValidateCredentialsResponse], error) {
+	return c.validateCredentials.CallUnary(ctx, req)
+}
+
+// RunSelfTest calls orchicon.api.v1.MessagingService.RunSelfTest.
+func (c *messagingServiceClient) RunSelfTest(ctx context.Context, req *connect.Request[v1.RunSelfTestRequest]) (*connect.Response[v1.RunSelfTestResponse], error) {
+	return c.runSelfTest.CallUnary(ctx, req)
+}
+
+// GetSlackManifest calls orchicon.api.v1.MessagingService.GetSlackManifest.
+func (c *messagingServiceClient) GetSlackManifest(ctx context.Context, req *connect.Request[v1.GetSlackManifestRequest]) (*connect.Response[v1.GetSlackManifestResponse], error) {
+	return c.getSlackManifest.CallUnary(ctx, req)
+}
+
 // MessagingServiceHandler is an implementation of the orchicon.api.v1.MessagingService service.
 type MessagingServiceHandler interface {
 	ListConnections(context.Context, *connect.Request[v1.ListConnectionsRequest]) (*connect.Response[v1.ListConnectionsResponse], error)
@@ -233,6 +284,12 @@ type MessagingServiceHandler interface {
 	// call CreatePairingCode and poll GetPairingStatus.
 	CreatePairingCode(context.Context, *connect.Request[v1.CreatePairingCodeRequest]) (*connect.Response[v1.CreatePairingCodeResponse], error)
 	GetPairingStatus(context.Context, *connect.Request[v1.GetPairingStatusRequest]) (*connect.Response[v1.GetPairingStatusResponse], error)
+	// Messaging epic 8/11. Clients: web + TUI surfaces land in tasks 9/10 (token fields call
+	// ValidateCredentials; self-test buttons call RunSelfTest) — deliberately not wired here.
+	ValidateCredentials(context.Context, *connect.Request[v1.ValidateCredentialsRequest]) (*connect.Response[v1.ValidateCredentialsResponse], error)
+	RunSelfTest(context.Context, *connect.Request[v1.RunSelfTestRequest]) (*connect.Response[v1.RunSelfTestResponse], error)
+	// Manifest + pre-filled create-app link for the "Create Slack app" button (tasks 9/10).
+	GetSlackManifest(context.Context, *connect.Request[v1.GetSlackManifestRequest]) (*connect.Response[v1.GetSlackManifestResponse], error)
 }
 
 // NewMessagingServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -302,6 +359,24 @@ func NewMessagingServiceHandler(svc MessagingServiceHandler, opts ...connect.Han
 		connect.WithSchema(messagingServiceMethods.ByName("GetPairingStatus")),
 		connect.WithHandlerOptions(opts...),
 	)
+	messagingServiceValidateCredentialsHandler := connect.NewUnaryHandler(
+		MessagingServiceValidateCredentialsProcedure,
+		svc.ValidateCredentials,
+		connect.WithSchema(messagingServiceMethods.ByName("ValidateCredentials")),
+		connect.WithHandlerOptions(opts...),
+	)
+	messagingServiceRunSelfTestHandler := connect.NewUnaryHandler(
+		MessagingServiceRunSelfTestProcedure,
+		svc.RunSelfTest,
+		connect.WithSchema(messagingServiceMethods.ByName("RunSelfTest")),
+		connect.WithHandlerOptions(opts...),
+	)
+	messagingServiceGetSlackManifestHandler := connect.NewUnaryHandler(
+		MessagingServiceGetSlackManifestProcedure,
+		svc.GetSlackManifest,
+		connect.WithSchema(messagingServiceMethods.ByName("GetSlackManifest")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/orchicon.api.v1.MessagingService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case MessagingServiceListConnectionsProcedure:
@@ -324,6 +399,12 @@ func NewMessagingServiceHandler(svc MessagingServiceHandler, opts ...connect.Han
 			messagingServiceCreatePairingCodeHandler.ServeHTTP(w, r)
 		case MessagingServiceGetPairingStatusProcedure:
 			messagingServiceGetPairingStatusHandler.ServeHTTP(w, r)
+		case MessagingServiceValidateCredentialsProcedure:
+			messagingServiceValidateCredentialsHandler.ServeHTTP(w, r)
+		case MessagingServiceRunSelfTestProcedure:
+			messagingServiceRunSelfTestHandler.ServeHTTP(w, r)
+		case MessagingServiceGetSlackManifestProcedure:
+			messagingServiceGetSlackManifestHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -371,4 +452,16 @@ func (UnimplementedMessagingServiceHandler) CreatePairingCode(context.Context, *
 
 func (UnimplementedMessagingServiceHandler) GetPairingStatus(context.Context, *connect.Request[v1.GetPairingStatusRequest]) (*connect.Response[v1.GetPairingStatusResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.MessagingService.GetPairingStatus is not implemented"))
+}
+
+func (UnimplementedMessagingServiceHandler) ValidateCredentials(context.Context, *connect.Request[v1.ValidateCredentialsRequest]) (*connect.Response[v1.ValidateCredentialsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.MessagingService.ValidateCredentials is not implemented"))
+}
+
+func (UnimplementedMessagingServiceHandler) RunSelfTest(context.Context, *connect.Request[v1.RunSelfTestRequest]) (*connect.Response[v1.RunSelfTestResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.MessagingService.RunSelfTest is not implemented"))
+}
+
+func (UnimplementedMessagingServiceHandler) GetSlackManifest(context.Context, *connect.Request[v1.GetSlackManifestRequest]) (*connect.Response[v1.GetSlackManifestResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.MessagingService.GetSlackManifest is not implemented"))
 }

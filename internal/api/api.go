@@ -20,6 +20,7 @@ import (
 	"github.com/beardedparrott/orchicon/internal/blobstore"
 	"github.com/beardedparrott/orchicon/internal/category"
 	"github.com/beardedparrott/orchicon/internal/channels"
+	"github.com/beardedparrott/orchicon/internal/channels/slack"
 	"github.com/beardedparrott/orchicon/internal/channels/commands"
 	"github.com/beardedparrott/orchicon/internal/channels/notifier"
 	"github.com/beardedparrott/orchicon/internal/claude"
@@ -415,7 +416,10 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 	var msgBridge *messaging.Bridge
 	inbound := messaging.NewInbound(deps.Pool, auth.NewResolver(deps.Pool),
 		func(id string) (channels.Connector, bool) { return msgMgr.Connector(id) }, deps.Log)
-	msgMgr = channels.NewManager(channels.NewRegistry(), channels.ManagerOptions{
+	msgReg := channels.NewRegistry()
+	// Messaging epic task 8/11: the Slack connector (Socket Mode inbound, Web API outbound).
+	msgReg.Register(channels.KindSlack, slack.NewFactory(slack.Options{Log: deps.Log}))
+	msgMgr = channels.NewManager(msgReg, channels.ManagerOptions{
 		Log: deps.Log,
 		SinkFor: func(cfg channels.ConnectionConfig) channels.Sink {
 			var next channels.Sink = channels.LogSink(deps.Log)
@@ -555,6 +559,10 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 		Runs:      workflowSvc,
 	})
 	go msgBridge.Run(context.Background())
+	// Task 8/11: the messaging service drives the real Slack connector for ValidateCredentials and
+	// RunSelfTest, and posts the self-test permission card / alerts through the bridge.
+	messagingSvc.SetSlackOptions(slack.Options{Log: deps.Log})
+	messagingSvc.SetBridge(msgBridge)
 
 	// Messaging epic task 7/11: proactive alerts. A second, independent subscriber on
 	// orchicon.events.> (the webhook dispatcher is untouched). Nil Subscriber ⇒ Run warns and
