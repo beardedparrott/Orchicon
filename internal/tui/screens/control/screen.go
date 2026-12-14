@@ -1999,6 +1999,10 @@ func (m *Model) Update(msg tea.Msg) (screenkit.Screen, tea.Cmd) {
 		if k, ok := msg.(tea.KeyMsg); ok {
 			switch k.String() {
 			case "n":
+				// Messaging's `n` runs the SETUP WIZARD, not a plain create form.
+				if m.ActiveSourceName() == messagingSourceName {
+					return m, m.startMessagingSetup()
+				}
 				if f := m.newFormForSource(); f != nil {
 					m.Base.BeginDetailEdit(f.Title, f)
 					return m, nil
@@ -2037,6 +2041,7 @@ func (m *Model) secretFormForSource() *kit2.Form {
 
 func (m *Model) View() string {
 	m.refreshActionBar()
+	m.syncMessagingEmpty()
 
 	// Nine Control sources render ONE pane at a time (focused source +
 	// detail) — a nine-across grid truncates every cell to a few runes.
@@ -2046,7 +2051,17 @@ func (m *Model) View() string {
 		box := formBox(m.form, m.w, m.h)
 		out = kit2.Center(kit2.FitLines(out, m.w, m.h), box, m.w, m.h)
 	} else if m.Open != nil {
-		box := m.Open.Box(min(60, m.w-4), 9)
+		// The dialog box is sized to its BODY: the wizard's multi-line bodies (create-app, pairing
+		// countdown, self-test report) must fit, while the existing 1–3 line confirms keep the
+		// compact nine rows.
+		dh := strings.Count(m.Open.Body, "\n") + 6
+		if dh < 9 {
+			dh = 9
+		}
+		if m.h > 0 && dh > m.h-2 {
+			dh = m.h - 2
+		}
+		box := m.Open.Box(min(60, m.w-4), dh)
 		out = kit2.Center(kit2.FitLines(out, m.w, m.h), box, m.w, m.h)
 	}
 	// The model picker is spliced LAST so it layers ABOVE the form that opened it.
