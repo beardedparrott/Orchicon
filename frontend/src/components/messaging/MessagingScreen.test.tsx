@@ -60,7 +60,7 @@ beforeEach(() => {
 
 describe("AC7 — states", () => {
   it("loading shows the skeleton", () => {
-    mockKinds = { isPending: true, error: null };
+    mockKinds = { isPending: true, error: null, refetch: vi.fn() };
     mockAccess = { isPending: true, error: null, refetch: vi.fn() };
     mockConnections = { isPending: true, error: null, refetch: vi.fn() };
     render(<MessagingScreen />);
