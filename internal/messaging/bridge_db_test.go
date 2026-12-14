@@ -50,9 +50,11 @@ type scriptEngine struct {
 
 	// task 4/11 recording: what the last turn start carried, and the blob store StoreChannelAttachment
 	// writes into so a test can prove the inbound bytes landed.
-	blobs    blobstore.Store
-	lastText string
-	lastAtts []*apiv1.AttachmentInput
+	blobs       blobstore.Store
+	lastText    string
+	lastAtts    []*apiv1.AttachmentInput
+	lastConvID  string
+	startCount_ int
 }
 
 func (e *scriptEngine) CreateConversation(ctx context.Context, req *connect.Request[apiv1.CreateConversationRequest]) (*connect.Response[apiv1.CreateConversationResponse], error) {
@@ -96,6 +98,7 @@ func (e *scriptEngine) UpdateConversationTitle(ctx context.Context, req *connect
 func (e *scriptEngine) StartTurnForChannel(ctx context.Context, convID, text string, atts []*apiv1.AttachmentInput) (string, bool, <-chan *apiv1.ChatStreamResponse, error) {
 	e.mu.Lock()
 	e.starts++
+	e.lastConvID = convID
 	e.lastText = text
 	e.lastAtts = atts
 	assistantID := db.NewID()
@@ -179,6 +182,13 @@ func (e *scriptEngine) lastStart() (string, []*apiv1.AttachmentInput) {
 	return e.lastText, e.lastAtts
 }
 
+// lastConv returns the conversation the most recent turn start targeted.
+func (e *scriptEngine) lastConv() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.lastConvID
+}
+
 func (e *scriptEngine) setFinal(convID, content string) {
 	e.mu.Lock()
 	id := e.finalID
@@ -202,6 +212,7 @@ type bridgeEnv struct {
 	engine *scriptEngine
 	linkID string
 	connID string
+	blobs  blobstore.Store
 }
 
 func newBridgeEnv(t *testing.T, limits channels.Limits) *bridgeEnv {
@@ -245,7 +256,7 @@ func newBridgeEnv(t *testing.T, limits channels.Limits) *bridgeEnv {
 	runCtx, cancel := context.WithCancel(ctx)
 	go b.Run(runCtx)
 	t.Cleanup(cancel)
-	return &bridgeEnv{env: env, fake: fake, bridge: b, engine: engine, linkID: link.ID, connID: env.connID}
+	return &bridgeEnv{env: env, fake: fake, bridge: b, engine: engine, linkID: link.ID, connID: env.connID, blobs: store}
 }
 
 // actingAs builds the gatekeeper's acting-as ctx for the seeded link.
