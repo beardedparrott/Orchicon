@@ -1113,3 +1113,52 @@ func ListUndeliveredMessagingReplies(ctx context.Context, tx pgx.Tx, tenantID st
 	}
 	return out, nil
 }
+
+// FindMessagingLinkByPlatformUser loads the (connection, platform_user_id) link whether or not
+// it is revoked. ErrNotFound when there is none. Used by the self-test cleanup, which must see
+// links revoked by an earlier run too (plan §5e).
+func FindMessagingLinkByPlatformUser(ctx context.Context, tx pgx.Tx, tenantID, connectionID, platformUserID string) (MessagingLinkRow, error) {
+	q := `SELECT ` + messagingLinkCols + ` FROM messaging_links
+		WHERE tenant_id = $1 AND connection_id = $2 AND platform_user_id = $3`
+	got, err := scanMessagingLink(tx.QueryRow(ctx, q, tenantID, connectionID, platformUserID).Scan)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return MessagingLinkRow{}, ErrNotFound
+	}
+	if err != nil {
+		return MessagingLinkRow{}, fmt.Errorf("db: find messaging link by platform user: %w", err)
+	}
+	return got, nil
+}
+
+// ListMessagingThreadConversationIDs returns every conversation id referenced by the link's
+// threads, active or revoked (self-test cleanup deletes them all; plan §5e).
+func ListMessagingThreadConversationIDs(ctx context.Context, tx pgx.Tx, tenantID, linkID string) ([]string, error) {
+	rows, err := tx.Query(ctx, `SELECT DISTINCT conversation_id FROM messaging_threads
+		WHERE tenant_id = $1 AND link_id = $2`, tenantID, linkID)
+	if err != nil {
+		return nil, fmt.Errorf("db: list messaging thread conversation ids: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("db: scan messaging thread conversation id: %w", err)
+		}
+		out = append(out, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("db: iterate messaging thread conversation ids: %w", err)
+	}
+	return out, nil
+}
+
+// DeleteMessagingLink removes a messaging_links row; its messaging_threads cascade (FK
+// ON DELETE CASCADE) so callers must still delete the referenced conversations. Idempotent.
+func DeleteMessagingLink(ctx context.Context, tx pgx.Tx, tenantID, id string) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM messaging_links WHERE tenant_id = $1 AND id = $2`,
+		tenantID, id); err != nil {
+		return fmt.Errorf("db: delete messaging link: %w", err)
+	}
+	return nil
+}
