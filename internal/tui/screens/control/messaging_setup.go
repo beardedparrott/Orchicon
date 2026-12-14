@@ -303,13 +303,13 @@ func (m *Model) openTokensForm(connID string) {
 // --- step 3: pairing (Dialog + poll) ----------------------------------------------------------------
 
 // startPairingFor is the `p` action: pair another account on an existing connection.
-func (m *Model) startPairingFor(connID string) {
+func (m *Model) startPairingFor(connID string) tea.Cmd {
 	m.ensureWiz(connID, msgStepPair)
 	if m.msgAccess == nil || !m.msgAccess.GetCanPair() {
 		m.Fail("pairing needs messaging:pair")
-		return
+		return nil
 	}
-	m.startPairing()
+	return m.startPairing()
 }
 
 // startPairing asks the server for a code and opens the pairing dialog. There is NO WatchPairing
@@ -820,15 +820,15 @@ func (m *Model) openSelfTestChoiceDialog(connID string, fromWizard bool) {
 }
 
 // runSelfTestMsg runs the BASIC self-test (no user steps) through the executor; the report dialog
-// opens when the Result lands.
-func (m *Model) runSelfTestMsg(connID string, includeUser bool) {
+// opens when the Result lands. It returns the mutation cmd so the UI thunk can dispatch it.
+func (m *Model) runSelfTestMsg(connID string, includeUser bool) tea.Cmd {
 	w := m.ensureWiz(connID, msgStepTest)
 	out := w.out
 	if out == nil {
 		out = &msgWizOut{}
 		w.out = out
 	}
-	_ = m.Mutate(mutate.Request{
+	return m.Mutate(mutate.Request{
 		Name: msgMutSelfTest, Source: messagingSourceName,
 		Do: func(ctx context.Context) error {
 			resp, err := m.rpcMsgSelfTest(ctx, &apiv1.RunSelfTestRequest{

@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	tea "github.com/charmbracelet/bubbletea"
 
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
 	"github.com/beardedparrott/orchicon/internal/tui/screens/kit2"
@@ -548,7 +549,7 @@ func (m *Model) messagingActions(item kit2.Item) []kit2.Action {
 
 	// T — rotate tokens (the setup form's step 2, reused).
 	acts = append(acts, kit2.Action{Label: "rotate tokens", Key: "T", Source: messagingSourceName,
-		Do: func(ctx context.Context) error { m.openTokensForm(id); return nil }})
+		UI: func() tea.Cmd { m.openTokensForm(id); return nil }})
 
 	// t — enable/disable. Optimistic Meta swap; rollback refreshes.
 	enabled := c.GetEnabled()
@@ -570,7 +571,7 @@ func (m *Model) messagingActions(item kit2.Item) []kit2.Action {
 	// p — pairing code (only when the credential may pair).
 	if m.msgAccess != nil && m.msgAccess.GetCanPair() && c.GetKind() == "slack" {
 		acts = append(acts, kit2.Action{Label: "generate pairing code", Key: "p", Source: messagingSourceName,
-			Do: func(ctx context.Context) error { m.startPairingFor(id); return nil }})
+			UI: func() tea.Cmd { return m.startPairingFor(id) }})
 	}
 
 	// d — edit defaults (needs at least one active link).
@@ -581,7 +582,7 @@ func (m *Model) messagingActions(item kit2.Item) []kit2.Action {
 			multi = true
 		}
 		acts = append(acts, kit2.Action{Label: "edit defaults", Key: "d", Source: messagingSourceName,
-			Do: func(ctx context.Context) error {
+			UI: func() tea.Cmd {
 				m.openDefaultsForm(id, target.GetId(), multi)
 				return nil
 			}})
@@ -589,11 +590,11 @@ func (m *Model) messagingActions(item kit2.Item) []kit2.Action {
 
 	// m — send test message (basic self-test, no user steps).
 	acts = append(acts, kit2.Action{Label: "send test message", Key: "m", Source: messagingSourceName,
-		Do: func(ctx context.Context) error { m.runSelfTestMsg(id, false); return nil }})
+		UI: func() tea.Cmd { return m.runSelfTestMsg(id, false) }})
 
 	// M — full self-test (needs the masked test-user token form).
 	acts = append(acts, kit2.Action{Label: "run full self-test", Key: "M", Source: messagingSourceName,
-		Do: func(ctx context.Context) error { m.openTestTokenForm(id); return nil }})
+		UI: func() tea.Cmd { m.openTestTokenForm(id); return nil }})
 
 	// R — retry the OLDEST dead-lettered delivery (only when some are cached).
 	if dls := m.msgDead[id]; len(dls) > 0 {
