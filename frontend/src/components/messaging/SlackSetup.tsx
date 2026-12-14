@@ -62,7 +62,8 @@ export function SlackSetup({
   const onTokensSaved = (res: ValidateCredentialsResponse) => {
     if (res.teamId) setTeamId(res.teamId);
     if (res.botUserId) setBotUserId(res.botUserId);
-    setStep(3);
+    // The saved view (✓ checks + "•••• saved") stays on screen; the operator advances with
+    // its Next button rather than being jumped forward.
   };
 
   const onLinked = (_status: GetPairingStatusResponse) => {
@@ -80,6 +81,7 @@ export function SlackSetup({
           connectionId={connectionId}
           alreadySaved={tokensAlreadySaved}
           onSaved={onTokensSaved}
+          onNext={() => setStep(3)}
           readOnly={readOnly}
         />
       ) : step === 3 ? (

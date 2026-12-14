@@ -23,6 +23,7 @@ export function TokensStep({
   connectionId,
   alreadySaved,
   onSaved,
+  onNext,
   onValidationError,
   readOnly = false,
 }: {
@@ -30,7 +31,9 @@ export function TokensStep({
   /** The connection already stores both tokens ⇒ show "•••• saved" (rotate starts from Replace). */
   alreadySaved: boolean;
   onSaved: (result: ValidateCredentialsResponse) => void;
-  /** Surfaces the validated team/bot ids upward for the pairing step's deep link. */
+  /** Present in the saved view: advances the wizard to the pairing step. */
+  onNext?: () => void;
+  /** Surfaces validation failures upward. */
   onValidationError?: (message: string) => void;
   readOnly?: boolean;
 }) {
@@ -98,19 +101,28 @@ export function TokensStep({
           ) : null}
           <TokenSavedRow label="App-Level Token" testId="app-token-saved" />
           <TokenSavedRow label="Bot User OAuth Token" testId="bot-token-saved" />
-          {!readOnly ? (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setRotateMode(true);
-                setSaved(false);
-                setResult(undefined);
-              }}
-            >
-              Rotate tokens
-            </Button>
-          ) : null}
+          <div className="flex items-center justify-between">
+            {!readOnly ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setRotateMode(true);
+                  setSaved(false);
+                  setResult(undefined);
+                }}
+              >
+                Rotate tokens
+              </Button>
+            ) : (
+              <span />
+            )}
+            {onNext && !readOnly ? (
+              <Button onClick={onNext} data-testid="tokens-next">
+                Next
+              </Button>
+            ) : null}
+          </div>
         </CardContent>
       </Card>
     );
