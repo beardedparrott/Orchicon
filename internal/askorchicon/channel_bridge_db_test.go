@@ -124,6 +124,9 @@ func newBridgeFixture(t *testing.T) *bridgeFixture {
 		WorkerInterval: 20 * time.Millisecond,
 		PollInterval:   100 * time.Millisecond,
 		TenantsOnly:    []string{"tnt_dev"},
+		// Task 5/11: a fixed test key so the cards' signed buttons verify in tests (the production
+		// wiring derives it from the secrets KEK).
+		ButtonKey: []byte("askorchicon-channel-bridge-test-key"),
 	})
 	runCtx, cancel := context.WithCancel(context.Background())
 	go bridge.Run(runCtx)

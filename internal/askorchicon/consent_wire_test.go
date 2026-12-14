@@ -119,17 +119,21 @@ func waitForAsk(t *testing.T, s *Service, convID, askID string) {
 }
 
 // askBusEvents feeds the real two-event shape an MCP/host-suite ask arrives as.
-func mcpAskBusEvents() []opencode.BusEvent {
+func mcpAskBusEvents() []opencode.BusEvent { return mcpAskBusEventsFor("ses_live") }
+
+// mcpAskBusEventsFor is mcpAskBusEvents for a specific session: the bridge fixture's turn runs on
+// its own session id ("ses_1"), and the ask must be registered against THAT session.
+func mcpAskBusEventsFor(sessionID string) []opencode.BusEvent {
 	return []opencode.BusEvent{
 		{Type: "message.part.updated", Properties: map[string]any{
-			"sessionID": "ses_live",
+			"sessionID": sessionID,
 			"part": map[string]any{
 				"type": "tool", "tool": "orchicon_write", "callID": "call_1",
 				"state": map[string]any{"status": "running", "input": map[string]any{"filePath": "/p/sibling/notes.md"}},
 			},
 		}},
 		{Type: "permission.asked", Properties: map[string]any{
-			"sessionID": "ses_live", "id": "perm_1", "permission": "orchicon_write",
+			"sessionID": sessionID, "id": "perm_1", "permission": "orchicon_write",
 			"patterns": []any{"*"}, "metadata": map[string]any{},
 			"tool": map[string]any{"messageID": "msg_1", "callID": "call_1"},
 		}},
