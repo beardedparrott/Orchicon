@@ -67,7 +67,10 @@ func newSelfTestEnv(t *testing.T, withUserToken bool) *selfTestEnv {
 	engine := &scriptEngine{pool: env.pool, tenantID: env.tenantID, deltas: 1, deltaGap: time.Millisecond, final: "the reply"}
 	engine.blobs = store
 
-	ctl := &fakeControl{}
+	// The self-test needs the Use click to PERSIST (fakeControl.setConversationModel writes
+	// through the real db layer when pool/tenantID are set), so the user.model_turn step can
+	// read the selected model back and prove the turn after Use recorded usage on it.
+	ctl := &fakeControl{pool: env.pool, tenantID: env.tenantID}
 	cat := modelcatalog.New(cmdFakeGW{}, cmdFakeProv{}, modelcatalog.Options{})
 	projs := &fakeProjects{projects: []*apiv1.Project{{Id: "proj_alpha", Name: "Bridge Alpha"}}}
 
@@ -272,10 +275,40 @@ func TestRunSelfTestUserSteps(t *testing.T) {
 	assertSelfTestReport(t, resp.Msg, []string{
 		"connect", "auth.test", "dm", "button_card",
 		"user.auth", "user.cleanup_before", "user.link", "user.text", "user.project",
-		"user.mode", "user.model", "user.image", "user.file", "user.permission",
+		"user.mode", "user.model", "user.model_turn", "user.image", "user.file", "user.permission",
 		"user.alert", "user.cleanup",
 	})
 	assertNoSecret(t, resp.Msg, slacktest.BotToken, slacktest.AppToken, slacktest.UserToken)
+
+	// AC4: the turn after Use recorded usage against the selected model. The Use click set the
+	// conversation's model_ref to the link default (claude/anthropic/claude-x); the scripted
+	// engine's turn then wrote a usage_records row carrying that model, and the purge deliberately
+	// leaves usage rows in place (only session_id survives the conversation's deletion), so the
+	// row must still be queryable after the run.
+	var usageModel, usageProvider string
+	waitFor(t, "the post-Use usage row", 5*time.Second, func() bool {
+		ttx, terr := st.pool.BeginTenantTx(context.Background(), st.tenantID)
+		if terr != nil {
+			return false
+		}
+		defer ttx.Rollback(context.Background())
+		rows, rerr := db.ListUsageRecords(context.Background(), ttx.Tx, db.ListUsageRecordsFilter{
+			TenantID: st.tenantID, PageSize: 50,
+		})
+		if rerr != nil {
+			return false
+		}
+		for _, r := range rows {
+			if r.Model == "claude-x" {
+				usageModel, usageProvider = r.Model, r.Provider
+				return true
+			}
+		}
+		return false
+	})
+	if usageModel != "claude-x" || usageProvider != "anthropic" {
+		t.Errorf("post-Use usage row = %s/%s, want anthropic/claude-x", usageProvider, usageModel)
+	}
 
 	// The test user's link is gone.
 	ttx, err := st.pool.BeginTenantTx(context.Background(), st.tenantID)

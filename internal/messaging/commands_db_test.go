@@ -25,6 +25,11 @@ type fakeControl struct {
 	mu         sync.Mutex
 	setProject []string
 	setModel   []string
+	// When pool/tenantID are set (the self-test env), SetConversationModel PERSISTS the ref
+	// through the real db layer, mirroring *askorchicon.Service — the self-test's
+	// user.model_turn step reads the conversation's model back from the database.
+	pool     *db.Pool
+	tenantID string
 }
 
 func (f *fakeControl) GetConversation(context.Context, *connect.Request[apiv1.GetConversationRequest]) (*connect.Response[apiv1.GetConversationResponse], error) {
@@ -36,10 +41,23 @@ func (f *fakeControl) ListConversations(context.Context, *connect.Request[apiv1.
 func (f *fakeControl) SetConversationMode(context.Context, *connect.Request[apiv1.SetConversationModeRequest]) (*connect.Response[apiv1.SetConversationModeResponse], error) {
 	return connect.NewResponse(&apiv1.SetConversationModeResponse{}), nil
 }
-func (f *fakeControl) SetConversationModel(_ context.Context, req *connect.Request[apiv1.SetConversationModelRequest]) (*connect.Response[apiv1.SetConversationModelResponse], error) {
+func (f *fakeControl) SetConversationModel(ctx context.Context, req *connect.Request[apiv1.SetConversationModelRequest]) (*connect.Response[apiv1.SetConversationModelResponse], error) {
 	f.mu.Lock()
 	f.setModel = append(f.setModel, req.Msg.GetModelRef())
 	f.mu.Unlock()
+	if f.pool != nil && f.tenantID != "" {
+		ttx, err := f.pool.BeginTenantTx(ctx, f.tenantID)
+		if err != nil {
+			return nil, err
+		}
+		defer ttx.Rollback(ctx)
+		if _, err := db.UpdateConversationModel(ctx, ttx.Tx, f.tenantID, req.Msg.GetId(), req.Msg.GetModelRef()); err != nil {
+			return nil, err
+		}
+		if err := ttx.Commit(ctx); err != nil {
+			return nil, err
+		}
+	}
 	return connect.NewResponse(&apiv1.SetConversationModelResponse{}), nil
 }
 func (f *fakeControl) SetConversationProject(_ context.Context, req *connect.Request[apiv1.SetConversationProjectRequest]) (*connect.Response[apiv1.SetConversationProjectResponse], error) {

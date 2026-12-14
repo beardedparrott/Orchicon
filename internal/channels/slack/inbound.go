@@ -131,9 +131,15 @@ func interactionToEvent(ic slackapi.InteractionCallback) (*channels.InboundEvent
 	if payload == "" {
 		return nil, false
 	}
+	// ThreadRef must match what messageToEvent produces for the SAME message, or a button click
+	// lands in a phantom thread and creates a SEPARATE conversation: messageToEvent sets
+	// ThreadRef only when ThreadTimeStamp is present AND differs from the root ts, so a root
+	// (DM) message carries "". A click on a root message must therefore carry "" too — falling
+	// back to MessageTs (the clicked message's ts) strands every root click, including the
+	// self-test's simulated clicks, in their own thread.
 	thread := ic.Message.ThreadTimestamp
-	if thread == "" {
-		thread = ic.MessageTs
+	if thread == ic.MessageTs {
+		thread = ""
 	}
 	return &channels.InboundEvent{
 		Kind:           channels.EventButton,

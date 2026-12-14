@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -213,6 +214,20 @@ func (e *scriptEngine) writeFinal(ctx context.Context, convID, assistantID, cont
 		Metadata:    []byte(`{"model_ref":"script","final":true}`),
 	}); err != nil && os.Getenv("BRIDGE_DEBUG") != "" {
 		fmt.Fprintf(os.Stderr, "BRIDGE_DEBUG: writeFinal upsert err=%v\n", err)
+	}
+	// Record usage for the turn, mirroring what the real recorder does (aigateway recorder.go):
+	// one row per turn, attributed to the conversation via session_id and to the model the
+	// conversation resolves to. The self-test's user.model_turn step reads this row back.
+	if conv, err := db.GetConversation(ctx, ttx.Tx, tenantID, convID); err == nil && conv.ModelRef != "" {
+		if parts := strings.Split(conv.ModelRef, "/"); len(parts) >= 3 {
+			if _, err := db.CreateUsageRecord(ctx, ttx.Tx, db.UsageRecordRow{
+				ID: db.NewID(), TenantID: tenantID, SessionID: convID,
+				AdapterKind: parts[0], Provider: parts[1], Model: parts[2],
+				PromptTokens: 10, CompletionTokens: 5,
+			}); err != nil && os.Getenv("BRIDGE_DEBUG") != "" {
+				fmt.Fprintf(os.Stderr, "BRIDGE_DEBUG: writeFinal usage err=%v\n", err)
+			}
+		}
 	}
 	if err := ttx.Commit(ctx); err != nil && os.Getenv("BRIDGE_DEBUG") != "" {
 		fmt.Fprintf(os.Stderr, "BRIDGE_DEBUG: writeFinal commit err=%v\n", err)

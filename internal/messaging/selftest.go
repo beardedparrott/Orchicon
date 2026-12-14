@@ -442,6 +442,86 @@ func (r *selfTestRunner) runUserSteps(ctx context.Context) {
 		return "model Use clicked (click simulated: Slack has no user click API)", nil
 	})
 
+	// user.model_turn (Messaging 11/11, AC4): the turn AFTER the Use click must run on the
+	// selected model and its usage must be recorded against it. This is the step that makes
+	// "the turn after Use recorded usage against the selected model ref" provable: it reports
+	// the conversation id and the model ref in its detail, and reads the usage rows back.
+	r.run("user.model_turn", selfTestStepTimeout*3, func(ctx context.Context) (string, error) {
+		start := time.Now()
+		convID, err := r.testConvID(ctx)
+		if err != nil {
+			return "no test conversation", err
+		}
+		ttx, terr := r.svc.pool.BeginTenantTx(ctx, r.tenantID)
+		if terr != nil {
+			return "could not read the conversation", terr
+		}
+		conv, gerr := db.GetConversation(ctx, ttx.Tx, r.tenantID, convID)
+		_ = ttx.Rollback(ctx)
+		if gerr != nil {
+			return "could not read the conversation", gerr
+		}
+		want := conv.ModelRef
+		if want == "" && r.testLink.DefaultModelRef != nil {
+			want = *r.testLink.DefaultModelRef
+		}
+		if want == "" {
+			return "", errors.New("Use did not set a model on the conversation")
+		}
+		after, err := r.testUser.Post(ctx, r.dmID, "Reply with the single word: ok")
+		if err != nil {
+			return "could not send the turn after Use", err
+		}
+		if _, err := r.testUser.WaitForBotReply(ctx, r.dmID, after, r.botUserID, func(m slackapi.Message) bool {
+			// The FINAL reply: the same predicate as user.text (not the bridge's placeholder).
+			t := strings.TrimSpace(m.Text)
+			return t != "" && !strings.Contains(t, NoticeThinking)
+		}); err != nil {
+			return "the turn after Use got no final reply", err
+		}
+		// The usage row is written by the recorder just after the final message lands, so poll.
+		// Both session ids are queried: the conversation id and the conversation's session id
+		// (the two ids the Ask delete path de-links).
+		var matched *db.UsageRecordRow
+		var seen []string
+		if err := pollUntil(ctx, 300*time.Millisecond, selfTestStepTimeout, func() (bool, error) {
+			for _, sid := range []string{convID, conv.SessionID} {
+				if sid == "" {
+					continue
+				}
+				ttx, terr := r.svc.pool.BeginTenantTx(ctx, r.tenantID)
+				if terr != nil {
+					return false, terr
+				}
+				rows, rerr := db.ListUsageRecords(ctx, ttx.Tx, db.ListUsageRecordsFilter{
+					TenantID: r.tenantID, SessionID: sid, StartTime: start, PageSize: 20,
+				})
+				_ = ttx.Rollback(ctx)
+				if rerr != nil {
+					return false, rerr
+				}
+				for i := range rows {
+					if usageMatchesModel(want, rows[i].Provider, rows[i].Model) {
+						matched = &rows[i]
+						return true, nil
+					}
+					seen = append(seen, rows[i].Provider+"/"+rows[i].Model)
+				}
+			}
+			return false, nil
+		}); err != nil {
+			return "", err
+		}
+		if matched == nil {
+			if len(seen) > 0 {
+				return "usage recorded on " + seen[len(seen)-1], errors.New("expected "+want)
+			}
+			return "", errors.New("the turn after Use recorded no usage")
+		}
+		return fmt.Sprintf("turn after Use recorded usage on %s (conversation %s, %d prompt / %d completion tokens)",
+			want, convID, matched.PromptTokens, matched.CompletionTokens), nil
+	})
+
 	r.run("user.image", selfTestStepTimeout, func(ctx context.Context) (string, error) {
 		if r.conn == nil {
 			return "no live connector", errors.New("no live connector")
@@ -694,6 +774,22 @@ func pollUntil(ctx context.Context, interval, budget time.Duration, fn func() (b
 		case <-ticker.C:
 		}
 	}
+}
+
+// usageMatchesModel reports whether a usage row's provider/model corresponds to the selected
+// model ref. A ref is adapter/provider/model; a usage row stores provider and model WITHOUT the
+// adapter kind, so the match is on the trailing two segments (or the bare model id as a last
+// resort, for refs whose provider segment differs from the recorded one).
+func usageMatchesModel(ref, provider, model string) bool {
+	if ref == "" || provider == "" || model == "" {
+		return false
+	}
+	if strings.HasSuffix(ref, "/"+provider+"/"+model) {
+		return true
+	}
+	parts := strings.Split(ref, "/")
+	last := parts[len(parts)-1]
+	return last != "" && last == model
 }
 
 func truncateSelfTest(s string, n int) string {
