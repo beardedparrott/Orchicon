@@ -652,13 +652,12 @@ func (m *Model) setConnEnabledLocally(id string, enabled bool) {
 		word = "connected"
 	}
 	m.MutateRow(messagingSourceName, id, func(r *kit2.Row) {
-		if i := strings.Index(r.Meta, " · "); i >= 0 {
-			r.Meta = r.Meta[:i] + " · " + word + r.Meta[i+len(" · unknown"):]
-			// Rebuild deterministically instead: kind · word · N linked
-			parts := strings.SplitN(r.Meta, " · ", 3)
-			if len(parts) == 3 {
-				r.Meta = parts[0] + " · " + word + " · " + parts[2]
-			}
+		// Rebuild the status word IN PLACE: Meta is "kind · status · rest" where rest is "N linked"
+		// (optionally followed by " · setup incomplete"). Replace ONLY the middle segment — a
+		// fixed-length slice of the previous word corrupts it whenever the status isn't "unknown".
+		parts := strings.SplitN(r.Meta, " · ", 3)
+		if len(parts) == 3 {
+			r.Meta = parts[0] + " · " + word + " · " + parts[2]
 		}
 	})
 }

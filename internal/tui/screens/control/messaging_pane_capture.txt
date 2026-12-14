@@ -4,7 +4,7 @@
 │                                                                    ││  name Slack — Acme                                                │ 
 │                                                                    ││  enabled yes                                                      │ 
 │                                                                    ││  status connected (yes live)                                      │ 
-│                                                                    ││  last event 2026-12-14 04:55 CST                                  │ 
+│                                                                    ││  last event 2026-09-18 14:30 UTC                                  │ 
 │                                                                    ││  last error —                                                     │ 
 │                                                                    ││  setup complete                                                   │ 
 │                                                                    ││  linked accounts @ada (link-ada)                                  │ 

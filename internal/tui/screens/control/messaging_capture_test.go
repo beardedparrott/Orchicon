@@ -1,27 +1,48 @@
 package control
 
 // messaging_capture_test.go — AC8: the render capture of the Messaging pane with one connected
-// Slack connection. The artifact is written into the package directory (committed) so the reviewer
-// and QA see exactly what the operator sees.
+// Slack connection. The artifact is committed (messaging_pane_capture.txt) so the reviewer and QA
+// see exactly what the operator sees.
+//
+// The capture is compared, NEVER rewritten, on an ordinary `go test` run: a test that writes into a
+// git-tracked file on every run dirties the worktree and makes the gate red for reasons that have
+// nothing to do with the change under test. Refresh it deliberately with -update (the pattern the
+// project's other goldens use — internal/tui/md/golden_test.go):
+//
+//	go test ./internal/tui/screens/control -update -run TestMessagingPaneCapture
 
 import (
+	"context"
+	"flag"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"context"
-
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
 	"github.com/beardedparrott/orchicon/internal/tui/screens/kit2"
 )
 
-// TestMessagingPaneCapture renders the pane with one connected Slack connection and saves the
-// frame as the run's evidence artifact.
+// captureUpdate regenerates messaging_pane_capture.txt. Off by default: see the file header.
+var captureUpdate = flag.Bool("update", false, "regenerate internal/tui/screens/control/messaging_pane_capture.txt")
+
+const capturePath = "messaging_pane_capture.txt"
+
+// The capture must be byte-reproducible, so NOTHING in it is allowed to come from the wall clock or
+// the host's zone: a fixed instant, rendered in UTC.
+var captureEventAt = time.Date(2026, 9, 18, 14, 30, 0, 0, time.UTC)
+
+// TestMessagingPaneCapture renders the pane with one connected Slack connection and asserts the
+// frame equals the committed artifact.
 func TestMessagingPaneCapture(t *testing.T) {
+	// time.Local drives screenkit.FmtTime's local rendering, so pin it (and restore it): without
+	// this the artifact differs per host and cannot be a golden.
+	prevLocal := time.Local
+	time.Local = time.UTC
+	t.Cleanup(func() { time.Local = prevLocal })
+
 	link := &apiv1.MessagingLink{
 		Id: "link-ada", ConnectionId: "conn1", PlatformUserId: "U123",
 		PlatformDisplayName: "ada", DefaultMode: "brainstorm",
@@ -31,14 +52,14 @@ func TestMessagingPaneCapture(t *testing.T) {
 		Credentials: []*apiv1.MessagingCredentialRef{
 			{Key: "app_token", SecretId: "sec1"}, {Key: "bot_token", SecretId: "sec2"},
 		},
-		LastEventAt: timestamppb.New(time.Now().Add(-2 * time.Minute)),
+		LastEventAt: timestamppb.New(captureEventAt),
 	}
 	m, _, _ := newMessagingModel(t, msgStubs{
 		conns: []*apiv1.MessagingConnection{conn},
 		links: map[string][]*apiv1.MessagingLink{"conn1": {link}},
 		status: &apiv1.MessagingConnectionStatus{
 			ConnectionId: "conn1", State: "connected", Live: true,
-			LastEventAt: timestamppb.New(time.Now().Add(-2 * time.Minute)),
+			LastEventAt: timestamppb.New(captureEventAt),
 		},
 		fullsend: []*apiv1.MessagingFullsendGrant{
 			{ConversationId: "D0ALS2C9M2G", LinkId: "link-ada", PlatformDisplayName: "ada"},
@@ -77,13 +98,19 @@ func TestMessagingPaneCapture(t *testing.T) {
 		t.Fatalf("the detail pane is missing its status fields in:\n%s", stripped)
 	}
 
-	out, err := os.Create(filepath.Join("messaging_pane_capture.txt"))
+	if *captureUpdate {
+		if err := os.WriteFile(capturePath, []byte(frame), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("capture regenerated: internal/tui/screens/control/%s", capturePath)
+		return
+	}
+	want, err := os.ReadFile(capturePath)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("capture artifact %s is missing — regenerate with `go test ./internal/tui/screens/control -update -run TestMessagingPaneCapture`: %v", capturePath, err)
 	}
-	defer out.Close()
-	if _, err := out.WriteString(frame); err != nil {
-		t.Fatal(err)
+	if string(want) != frame {
+		t.Errorf("the Messaging pane capture changed — review the rendering change, then refresh with:\n" +
+			"  go test ./internal/tui/screens/control -update -run TestMessagingPaneCapture")
 	}
-	t.Logf("capture written: internal/tui/screens/control/messaging_pane_capture.txt")
 }

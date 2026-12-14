@@ -805,8 +805,9 @@ func (m *Model) openSelfTestChoiceDialog(connID string, fromWizard bool) {
 	m.OnDialog = func(choice string) tea.Cmd {
 		switch choice {
 		case "send test message":
-			m.runSelfTestMsg(connID, false)
-			return nil
+			// The mutation cmd MUST be returned: dropping it leaves the wizard on the dialog while
+			// RunSelfTest never runs, so the ✓/✗ report dialog never opens.
+			return m.runSelfTestMsg(connID, false)
 		case "full self-test":
 			m.openTestTokenForm(connID)
 			return nil
@@ -910,6 +911,16 @@ func (m *Model) onMessagingMutation(res mutate.Result) tea.Cmd {
 		}
 		if out.conn == nil {
 			return nil
+		}
+		// Cache the server's connection (plan D7). m.msgConns is filled by fetchMessaging only, so a
+		// connection CREATED in this session is absent from it — and the pairing step's
+		// maybeEnableConnection looks the conn up there, which would make the enable a no-op right
+		// after creating a Slack connection.
+		if id := out.conn.GetId(); id != "" {
+			if _, ok := m.msgConns[id]; !ok {
+				m.msgOrder = append(m.msgOrder, id)
+			}
+			m.msgConns[id] = out.conn
 		}
 		w.connID = out.conn.GetId()
 		w.tokensSaved = true
