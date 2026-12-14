@@ -283,6 +283,23 @@ func orEmptySlice(s []string) []string {
 	return s
 }
 
+// GetMessagingThreadByConversation finds the ACTIVE thread row bound to a conversation (the
+// fullsend expiry notice needs the thread ref to reply into). ErrNotFound when none.
+func GetMessagingThreadByConversation(ctx context.Context, tx pgx.Tx, tenantID, conversationID string) (MessagingThreadRow, error) {
+	q := `SELECT id, tenant_id, link_id, platform_thread_ref, conversation_id, active, created_at, updated_at
+		FROM messaging_threads
+		WHERE tenant_id = $1 AND conversation_id = $2 AND active
+		ORDER BY updated_at DESC LIMIT 1`
+	r, err := scanMessagingThread(tx.QueryRow(ctx, q, tenantID, conversationID).Scan)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return MessagingThreadRow{}, ErrNotFound
+	}
+	if err != nil {
+		return MessagingThreadRow{}, fmt.Errorf("db: get messaging thread by conversation: %w", err)
+	}
+	return r, nil
+}
+
 // GetMessagingLink loads one link by id.
 func GetMessagingLink(ctx context.Context, tx pgx.Tx, tenantID, id string) (MessagingLinkRow, error) {
 	q := `SELECT ` + messagingLinkCols + ` FROM messaging_links WHERE tenant_id = $1 AND id = $2`

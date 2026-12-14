@@ -204,6 +204,9 @@ func (b *Bridge) Run(ctx context.Context) {
 	<-ctx.Done()
 }
 
+// now is the bridge's clock (test-injectable via BridgeOptions.Now).
+func (b *Bridge) now() time.Time { return b.opts.Now() }
+
 // Deliver implements channels.Sink: one inbound event from a linked user. It ALWAYS returns nil
 // except on ctx cancellation — a returned error makes the connector drop the session.
 func (b *Bridge) Deliver(ctx context.Context, ev channels.InboundEvent) error {
