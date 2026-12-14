@@ -28,6 +28,14 @@ const buttonSigningLabel = "orchicon/messaging/button-signing/v1"
 // define their own actions and reuse Sign/Verify.
 const ButtonActionAsk = "ask"
 
+// ButtonActionCommand is a slash-command button (task 6): Extra carries a canonical command line
+// ("mode iteration", "model use <ref>", ...) re-dispatched through the same handler as typed text.
+const ButtonActionCommand = "cmd"
+
+// ButtonActionFullsendConfirm confirms a /fullsend on (task 6). ConvID is the conversation, Extra
+// the issue time in unix seconds. NOT typeable as text.
+const ButtonActionFullsendConfirm = "fullsend_confirm"
+
 // ButtonPayload is the signed content of a chat button. Option is 1-based (0 = none) so
 // omitempty never hides "option 0"; Choice carries an apiv1.PermissionChoice (question answers
 // leave it at UNSPECIFIED=0).

@@ -27,7 +27,9 @@ import (
 	"github.com/beardedparrott/orchicon/internal/audit"
 	"github.com/beardedparrott/orchicon/internal/blobstore"
 	"github.com/beardedparrott/orchicon/internal/channels"
+	"github.com/beardedparrott/orchicon/internal/channels/commands"
 	"github.com/beardedparrott/orchicon/internal/db"
+	"github.com/beardedparrott/orchicon/internal/modelcatalog"
 	"github.com/beardedparrott/orchicon/internal/middleware"
 	"github.com/beardedparrott/orchicon/internal/tenant"
 )
@@ -111,6 +113,18 @@ type BridgeOptions struct {
 	// DeriveButtonKey(deps.SecretsKEK); nil makes NewBridge derive an ephemeral per-process key
 	// and log a Warn (buttons posted before a restart will be rejected — fail-safe).
 	ButtonKey []byte
+	// Slash commands (task 6/11). Control is the conversation-RPC surface (/mode, /model, /stop,
+	// /fullsend); Catalog the server-side model catalog; Projects/WorkItems/Runs the list RPCs
+	// for /project, /items, /runs. Nil ⇒ that command replies "not available on this server".
+	Control   ConversationControl
+	Catalog   *modelcatalog.Catalog
+	Projects  ProjectLister
+	WorkItems WorkItemLister
+	Runs      RunLister
+	// Now overrides the clock for the fullsend expiry sweeper (tests). Default time.Now.
+	Now func() time.Time
+	// FullsendSweepInterval is the fullsend expiry sweeper's cadence (default 30s).
+	FullsendSweepInterval time.Duration
 }
 
 // Bridge is the conversation bridge. One instance per process.
@@ -155,6 +169,12 @@ func NewBridge(o BridgeOptions) *Bridge {
 	}
 	if o.MaxAttempts <= 0 {
 		o.MaxAttempts = 8
+	}
+	if o.FullsendSweepInterval <= 0 {
+		o.FullsendSweepInterval = 30 * time.Second
+	}
+	if o.Now == nil {
+		o.Now = time.Now
 	}
 	if o.Backoff == nil {
 		o.Backoff = backoffDuration
@@ -204,6 +224,23 @@ func (b *Bridge) Deliver(ctx context.Context, ev channels.InboundEvent) error {
 		b.noteTenant(tenantID)
 		return b.handleButton(ctx, li, ev)
 	}
+	// Task 6/11: a slash command is handled by Go code, never by the model — deterministic,
+	// instant and free. Caught BEFORE the message-kind filter so a command never starts a turn.
+	if inv, isCmd := commands.Parse(ev); isCmd {
+		b.noteTenant(tenantID)
+		if !b.claimInbound(ctx, tenantID, ev) {
+			return nil
+		}
+		return b.handleCommand(ctx, li, ev, inv)
+	}
+	if name, isSlash := commands.Unknown(ev); isSlash {
+		b.noteTenant(tenantID)
+		if !b.claimInbound(ctx, tenantID, ev) {
+			return nil
+		}
+		b.enqueueNotice(ctx, li, ev, "Unknown command /"+name+" — send /help")
+		return nil
+	}
 	// Task 4/11: a message starts a turn when it carries text OR files. Commands/buttons are tasks
 	// 5/6. An event with neither is still dropped.
 	hasFiles := len(ev.Files) > 0
@@ -214,29 +251,8 @@ func (b *Bridge) Deliver(ctx context.Context, ev channels.InboundEvent) error {
 	b.noteTenant(tenantID)
 
 	// Dedupe: claim the platform message id FIRST. A redelivery is dropped silently.
-	if ev.MessageID != "" {
-		ttx, err := b.opts.Pool.BeginTenantTx(ctx, tenantID)
-		if err != nil {
-			b.log.Warn("messaging bridge: dedupe tx failed", "connection", ev.ConnectionID, "error", err)
-			return nil // fail closed: no double turn
-		}
-		claimed, err := db.ClaimMessagingInboundSeen(ctx, ttx.Tx, tenantID, ev.ConnectionID, ev.MessageID)
-		if err != nil {
-			_ = ttx.Rollback(ctx)
-			b.log.Warn("messaging bridge: dedupe claim failed", "connection", ev.ConnectionID, "error", err)
-			return nil
-		}
-		if !claimed {
-			_ = ttx.Rollback(ctx)
-			b.log.Debug("messaging bridge: duplicate platform message dropped",
-				"connection", ev.ConnectionID, "platform_message", ev.MessageID)
-			return nil
-		}
-		if err := ttx.Commit(ctx); err != nil {
-			_ = ttx.Rollback(ctx)
-			b.log.Warn("messaging bridge: dedupe commit failed", "connection", ev.ConnectionID, "error", err)
-			return nil
-		}
+	if !b.claimInbound(ctx, tenantID, ev) {
+		return nil
 	}
 
 	// The linked user goes through exactly the same entitlement check as an RPC from that user.
@@ -484,6 +500,39 @@ func (b *Bridge) noteTenant(tenantID string) {
 	b.mu.Lock()
 	b.tenants[tenantID] = struct{}{}
 	b.mu.Unlock()
+}
+
+// claimInbound claims the platform message id in messaging_inbound_seen. Returns false (event
+// dropped) when the id is absent (no claim needed), already claimed, or the DB failed — fail
+// closed, never a double turn. Shared by the message path and the slash-command path so a
+// redelivered /new cannot create two conversations.
+func (b *Bridge) claimInbound(ctx context.Context, tenantID string, ev channels.InboundEvent) bool {
+	if ev.MessageID == "" {
+		return true
+	}
+	ttx, err := b.opts.Pool.BeginTenantTx(ctx, tenantID)
+	if err != nil {
+		b.log.Warn("messaging bridge: dedupe tx failed", "connection", ev.ConnectionID, "error", err)
+		return false // fail closed
+	}
+	claimed, err := db.ClaimMessagingInboundSeen(ctx, ttx.Tx, tenantID, ev.ConnectionID, ev.MessageID)
+	if err != nil {
+		_ = ttx.Rollback(ctx)
+		b.log.Warn("messaging bridge: dedupe claim failed", "connection", ev.ConnectionID, "error", err)
+		return false
+	}
+	if !claimed {
+		_ = ttx.Rollback(ctx)
+		b.log.Debug("messaging bridge: duplicate platform message dropped",
+			"connection", ev.ConnectionID, "platform_message", ev.MessageID)
+		return false
+	}
+	if err := ttx.Commit(ctx); err != nil {
+		_ = ttx.Rollback(ctx)
+		b.log.Warn("messaging bridge: dedupe commit failed", "connection", ev.ConnectionID, "error", err)
+		return false
+	}
+	return true
 }
 
 // modeToProto maps a DB mode text value (askmode constants) to the proto enum; unknown → the
