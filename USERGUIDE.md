@@ -2115,6 +2115,48 @@ field), agy is launched with `--disable-telemetry`.
 - **Usage and cost** are reported per turn like any other adapter. Plan-quota usage (the personal
   sign-in) is labelled as included in the plan; API-key usage is priced normally.
 
+### 11.2.1 Messaging (Slack)
+
+**Where:** Control → Messaging (`/messaging`) in the web UI
+
+**Purpose.** Set up a messaging channel — talk to Orchicon from Slack, Discord or Telegram DMs.
+Discord and Telegram show **Coming soon** until their connectors land (tasks 12–13); today the
+platform list is driven by the server (`ListConnectorKinds`), not a hard-coded flag.
+
+**The guided Slack setup (~3 minutes, no environment variables).** The wizard is resumable: a
+half-finished setup persists as a *disabled* connection and you resume where you left off.
+
+1. **Create the app.** *Create Slack app* opens Slack with the manifest pre-filled; *Copy
+   manifest* copies the JSON (shown pretty-printed in a collapsible block) for
+   *Create New App → From a manifest*. Follow: Pick your workspace → Create → Install to
+   workspace.
+2. **Paste tokens.** Two write-only fields — App-Level Token (`xapp-`) and Bot User OAuth
+   Token (`xoxb-`) — with inline prefix validation as you type. *Save & check* runs
+   `ValidateCredentials` and shows ✓/✗ per check. On success the connection is created/updated,
+   the tokens are stored as tenant secrets, the fields show **•••• saved**, and the plaintext is
+   never displayed again. (Rotate tokens re-enters this step from the status page.)
+3. **Link your account.** *Generate code* shows a 6-digit code with a copy button, an expiry
+   countdown and an *Open DM in Slack* deep link. Send `/link 123456` to Orchicon in Slack DMs;
+   the live pairing status flips to **✅ Linked as @name**. An expired code offers Regenerate.
+4. **Defaults.** Default project, default mode (3-option segmented control), default model and a
+   favourites shortlist (≤ 10) — both via the shared model picker — an alerts preset (Important
+   only / Everything / Off) with per-class toggles, quiet hours (start/end + IANA timezone,
+   defaulting to your browser's zone), and the fullsend time limit (default 2 h; 30 m/1 h/2 h/4 h/8 h).
+   All saved through one `UpdateLink` call.
+5. **Test.** *Send test message* runs the basic self-test; the **Advanced → Automated self-test**
+   section adds a write-only Slack test-user token (`xoxp-`) and *Run full self-test*
+   (`include_user_steps=true`). The report renders as a checklist with durations and failure details.
+
+**Status page.** Once linked, the connection shows a status pill (connected / reconnecting /
+error + last error + last event time, polled every 10 s), an enable/disable switch, Rotate tokens,
+and Delete connection (both destructive actions require confirmation). The **Linked accounts**
+table lists platform name, Orchicon user and linked date with Revoke (confirm). **Fullsend** shows
+an "on until HH:MM" chip per active conversation. **Recent delivery failures** lists dead-lettered
+deliveries with Retry. Edit defaults reopens the step-4 form.
+
+**Permissions.** Users without the `messaging:write` entitlement see a read-only view with an
+explanation; pairing additionally needs `messaging:pair`. Admins bypass both.
+
 ### 11.3 Settings
 
 **Where:** top bar → **Control** → **Settings**
