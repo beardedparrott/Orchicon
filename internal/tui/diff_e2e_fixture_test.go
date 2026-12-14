@@ -233,10 +233,10 @@ func diffE2EPlane(t *testing.T, fe *diffE2EFileEditService) string {
 // actually show. fg/bg record the SGR foreground/background active when each cell was written, so
 // tests can assert highlighting and the absence of unpainted holes at the cell level.
 type screen struct {
-	cols, rows int
-	grid       [][]rune
-	fg, bg     [][]string
-	curR, curC int
+	cols, rows   int
+	grid         [][]rune
+	fg, bg       [][]string
+	curR, curC   int
 	curFG, curBG string
 }
 

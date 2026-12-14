@@ -24,7 +24,7 @@ type Action struct {
 	// Screens with async continuations keyed on the mutation (the Messaging wizard) set it so an
 	// action-driven write and a form-driven write of the same operation are indistinguishable
 	// downstream.
-	Name    string
+	Name string
 	// UI, when set, runs the action on the UI goroutine INSTEAD of the mutation executor: it is for
 	// actions that open a form or a wizard (model state the executor's goroutine must not touch).
 	UI      func() tea.Cmd

@@ -25,7 +25,6 @@ func observeFileRail(t *testing.T, s *ptySession, cols, rows int) *screen {
 	return fr
 }
 
-
 // railGripColumn returns the COLUMN of the file rail's resize grip — the rail's left-most cell, the
 // one the shell's divider hit-test claims. This is the rail's rendered left edge: it moves RIGHT when
 // the rail narrows and LEFT when it widens, so it is the measurement a resize assertion must use.

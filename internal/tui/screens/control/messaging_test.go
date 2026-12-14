@@ -15,6 +15,7 @@ import (
 
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
 	"github.com/beardedparrott/orchicon/internal/tui/screens/kit2"
+	"github.com/beardedparrott/orchicon/internal/tui/screens/screenkit"
 )
 
 // msgRec records every stubbed messaging RPC call for payload assertions.
@@ -162,6 +163,17 @@ func runResult(t *testing.T, m *Model, cmd tea.Cmd) tea.Cmd {
 	return deliver(t, m, res)
 }
 
+// landMessaging drives the pane's own fetch through the thunks and lands the rows. Refresh may
+// return nil (kit2 refreshItems skips a no-op), so the test harness loads directly.
+func landMessaging(t *testing.T, m *Model) {
+	t.Helper()
+	items, _, err := m.fetchMessaging(context.Background(), "")
+	if err != nil {
+		t.Fatalf("fetchMessaging: %v", err)
+	}
+	m.LoadItems(messagingSourceName, items, "")
+}
+
 // viewStrips is View() with ANSI styling removed (content assertions).
 func viewStrips(m *Model) string {
 	return ansi.Strip(m.View())
@@ -183,6 +195,30 @@ func TestMessagingSourceDeclared(t *testing.T) {
 	if !found {
 		t.Fatal("Sources() has no messaging source — nav.go derives the menu from it, so the " +
 			"Control → Messaging entry and /messaging would not exist")
+	}
+}
+
+// AC1: the source is selectable and its declaration carries the title the nav derives from.
+func TestMessagingSourceDerivesNav(t *testing.T) {
+	m := New(nil, nil)
+	var meta *screenkit.SourceMeta
+	srcs := m.Base.Sources()
+	for i := range srcs {
+		if srcs[i].Name == messagingSourceName {
+			meta = &srcs[i]
+		}
+	}
+	if meta == nil {
+		t.Fatal("the messaging source is not declared - nav.go cannot derive /messaging from it")
+	}
+	if meta.Title != "Messaging" {
+		t.Fatalf("source title = %q, want Messaging", meta.Title)
+	}
+	if !m.SelectSource(messagingSourceName) {
+		t.Fatal("the messaging source is not selectable")
+	}
+	if got := m.ActiveSourceName(); got != messagingSourceName {
+		t.Fatalf("active source = %q", got)
 	}
 }
 

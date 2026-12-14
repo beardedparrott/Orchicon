@@ -1261,6 +1261,9 @@ func (m *Model) actionsForSelection() []kit2.Action {
 	case serversSourceName:
 		return m.serversActions(item)
 
+	case messagingSourceName:
+		return m.messagingActions(item)
+
 	case "secrets":
 		id, name := item.ID, item.Title
 		return []kit2.Action{{
@@ -1350,10 +1353,19 @@ func (m *Model) openActionsDialog(a kit2.Action) tea.Cmd {
 	return m.runAction(a)
 }
 
-// runAction hands the action to the mutation executor.
+// runAction hands the action to the mutation executor — or, for an action that opens a form or a
+// wizard (kit2.Action.UI), runs it on the UI goroutine instead: model state the executor's
+// goroutine must never touch.
 func (m *Model) runAction(a kit2.Action) tea.Cmd {
+	if a.UI != nil {
+		return a.UI()
+	}
+	name := a.Label
+	if a.Name != "" {
+		name = a.Name
+	}
 	return m.Mutate(mutate.Request{
-		Name: a.Label, Source: a.Source,
+		Name: name, Source: a.Source,
 		Apply: a.Apply, Rollback: a.Rollback, Do: a.Do,
 	})
 }
