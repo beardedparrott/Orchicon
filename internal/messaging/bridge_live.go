@@ -226,10 +226,22 @@ func (b *Bridge) watch(ctx context.Context, target deliveryTarget, convID, assis
 		b.mu.Unlock()
 	}
 	if !live || placeholderID == "" {
-		// No placeholder (CanEdit=false, or the enqueue failed): drain so the turn finishes, no edits.
-		for range events {
+		// No placeholder (CanEdit=false, or the enqueue failed): drain so the turn finishes, no
+		// edits. The turn stream still carries the ask events (task 5/11 cards) and the sweep
+		// catches one the non-blocking channel dropped.
+		ticker := time.NewTicker(b.opts.PollInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case resp, ok := <-events:
+				if !ok {
+					return
+				}
+				b.onAskEvent(ctx, target, convID, resp)
+			case <-ticker.C:
+				b.sweepPendingAsks(ctx, target, convID)
+			}
 		}
-		return
 	}
 
 	liveText := func() string {
@@ -267,6 +279,8 @@ func (b *Bridge) watch(ctx context.Context, target deliveryTarget, convID, assis
 	}
 
 	draining := true
+	sweep := time.NewTicker(b.opts.PollInterval)
+	defer sweep.Stop()
 	for draining {
 		select {
 		case resp, ok := <-events:
@@ -279,8 +293,12 @@ func (b *Bridge) watch(ctx context.Context, target deliveryTarget, convID, assis
 				text.WriteString(e.TextChunk.GetContent())
 			case *apiv1.ChatStreamResponse_ToolCallStart:
 				tally.add(cleanToolName(e.ToolCallStart.GetFunctionName()))
+			case *apiv1.ChatStreamResponse_PermissionAsk, *apiv1.ChatStreamResponse_PermissionAskResolved:
+				// Task 5/11: an ask event posts/settles its card (a permission ask BLOCKS the
+				// turn — the card must go out from inside the drain loop, never after it).
+				b.onAskEvent(ctx, target, convID, resp)
 			default:
-				// Reasoning, heartbeats, permission asks, errors: ignored for live progress.
+				// Reasoning, heartbeats, errors: ignored for live progress.
 			}
 			if th.allow() {
 				push()
@@ -297,7 +315,23 @@ func (b *Bridge) watch(ctx context.Context, target deliveryTarget, convID, assis
 			th.touch()
 			push()
 			stopTrailing()
+		case <-sweep.C:
+			// The safety net: an ask the non-blocking channel dropped still gets its card.
+			b.sweepPendingAsks(ctx, target, convID)
 		}
+	}
+}
+
+// onAskEvent handles the two ask events of a turn stream: a PermissionAsk posts its card, a
+// PermissionAskResolved settles it (answered in the console, granted by fullsend, expired).
+func (b *Bridge) onAskEvent(ctx context.Context, target deliveryTarget, convID string, resp *apiv1.ChatStreamResponse) {
+	switch e := resp.GetEvent().(type) {
+	case *apiv1.ChatStreamResponse_PermissionAsk:
+		if _, err := b.postAskCard(ctx, target, convID, e.PermissionAsk, nil); err != nil {
+			b.log.Debug("messaging bridge: stream card post failed", "ask", e.PermissionAsk.GetAskId(), "error", err)
+		}
+	case *apiv1.ChatStreamResponse_PermissionAskResolved:
+		b.settleFromResolved(ctx, target, convID, e.PermissionAskResolved)
 	}
 }
 
@@ -332,6 +366,11 @@ func (b *Bridge) finalize(ctx context.Context, target deliveryTarget, convID, as
 	if inserted {
 		b.clearPlaceholder(convID)
 	}
+	// Task 5/11: promoted (MCP-served) questions live on the persisted row — card them now
+	// (idempotent against the sweep and the stream via the (link, ask) unique index). It runs
+	// AFTER the tx above ends: its own DB work must not run inside this tx, and finalize has no
+	// long-lived borrow of the caller's ctx beyond this call.
+	b.postPersistedAsks(ctx, target, convID, assistantID)
 }
 
 func (b *Bridge) throttleFor(convID string) *liveEditThrottle {

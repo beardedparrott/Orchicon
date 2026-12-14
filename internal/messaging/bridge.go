@@ -67,6 +67,15 @@ type TurnEngine interface {
 	// StoreChannelAttachment stores one inbound platform file and returns the AttachmentInput the
 	// turn start carries plus the blob ref (task 4/11; *askorchicon.Service satisfies it).
 	StoreChannelAttachment(ctx context.Context, convID, name, mime string, data []byte) (*apiv1.AttachmentInput, string, error)
+	// ReplyPermissionAsk answers a permission ask or clarifying question (task 5/11; the RPC
+	// method *askorchicon.Service already exposes).
+	ReplyPermissionAsk(context.Context, *connect.Request[apiv1.ReplyPermissionAskRequest]) (*connect.Response[apiv1.ReplyPermissionAskResponse], error)
+	// ListPendingAsks returns the conversation's still-open asks — the sweep that catches an ask
+	// the turn stream's non-blocking channel dropped (task 5/11).
+	ListPendingAsks(context.Context, *connect.Request[apiv1.ListPendingAsksRequest]) (*connect.Response[apiv1.ListPendingAsksResponse], error)
+	// OpenAsksForMessage returns the UNANSWERED promoted question cards on one persisted assistant
+	// row, in the PermissionAsk shape, plus each option's description (same index; "" when none).
+	OpenAsksForMessage(ctx context.Context, convID, msgID string) ([]*apiv1.PermissionAsk, [][]string, error)
 }
 
 // BridgeOptions carries everything NewBridge needs. Zero durations fall back to the defaults.
@@ -98,6 +107,10 @@ type BridgeOptions struct {
 	// ConsoleBaseURL is the public origin of the console, used to build the deep link in the
 	// "too large to send here" line (task 4/11). Empty → the link is the bare path.
 	ConsoleBaseURL string
+	// ButtonKey is the HMAC key for signed chat buttons (task 5/11). Derive it with
+	// DeriveButtonKey(deps.SecretsKEK); nil makes NewBridge derive an ephemeral per-process key
+	// and log a Warn (buttons posted before a restart will be rejected — fail-safe).
+	ButtonKey []byte
 }
 
 // Bridge is the conversation bridge. One instance per process.
@@ -114,7 +127,14 @@ type Bridge struct {
 
 	// throttles is one live-edit throttle per conversation (keyed by convID).
 	throttles map[string]*liveEditThrottle
+
+	// signer signs the interactive cards' button payloads (task 5/11). Never nil after NewBridge.
+	signer *ButtonSigner
 }
+
+// Signer returns the bridge's button signer, for the later epic tasks (fullsend /fullsend on
+// confirmation, alert action buttons) that reuse the same signed-payload mechanism.
+func (b *Bridge) Signer() *ButtonSigner { return b.signer }
 
 // NewBridge builds the bridge. Engine and Pool are required.
 func NewBridge(o BridgeOptions) *Bridge {
@@ -139,6 +159,12 @@ func NewBridge(o BridgeOptions) *Bridge {
 	if o.Backoff == nil {
 		o.Backoff = backoffDuration
 	}
+	key := o.ButtonKey
+	if len(key) == 0 {
+		// No KEK: derive an ephemeral per-process key. Buttons posted before a restart will be
+		// rejected — the fail-safe direction, never unsigned. The caller (api.go) Warns.
+		key, _ = DeriveButtonKey(nil)
+	}
 	return &Bridge{
 		opts:         o,
 		log:          o.Log,
@@ -147,6 +173,7 @@ func NewBridge(o BridgeOptions) *Bridge {
 		placeholders: map[string]string{},
 		tenants:      map[string]struct{}{},
 		throttles:    map[string]*liveEditThrottle{},
+		signer:       NewButtonSigner(key),
 	}
 }
 
@@ -169,6 +196,13 @@ func (b *Bridge) Deliver(ctx context.Context, ev channels.InboundEvent) error {
 		// Fail closed: no acting-as context, nothing we can do with this event.
 		b.log.Debug("messaging bridge: dropping event with no link/tenant context", "connection", ev.ConnectionID)
 		return nil
+	}
+	// Task 5/11: a button click never touches the inbound-seen dedupe — the card's conditional
+	// state claim (open → answering) is the idempotency key, and platforms reuse click ids.
+	// It is handled BEFORE the message/file kind filter.
+	if ev.Kind == channels.EventButton {
+		b.noteTenant(tenantID)
+		return b.handleButton(ctx, li, ev)
 	}
 	// Task 4/11: a message starts a turn when it carries text OR files. Commands/buttons are tasks
 	// 5/6. An event with neither is still dropped.
@@ -268,6 +302,15 @@ func (b *Bridge) Deliver(ctx context.Context, ev channels.InboundEvent) error {
 	default:
 		b.log.Warn("messaging bridge: thread lookup failed", "error", terr)
 		return nil
+	}
+
+	// Task 5/11: a free-text reply to an OPEN card answers the card instead of starting a turn —
+	// a threaded reply on the card's own message, or the next DM message while a question card is
+	// open. The inbound-seen claim above already ran, so a redelivered answer is dropped.
+	if strings.TrimSpace(ev.Text) != "" && !hasFiles {
+		if b.answerByText(ctx, li, ev, link, convID, threadRef) {
+			return nil
+		}
 	}
 
 	// Inbound files (task 4/11): download + store each, warning on the DM per failure and

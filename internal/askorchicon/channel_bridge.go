@@ -8,6 +8,7 @@ package askorchicon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -132,4 +133,82 @@ func (s *Service) StoreChannelAttachment(ctx context.Context, convID, name, mime
 		ref = fmt.Sprintf("ask_orchicon/%s/%s/%s", tenantID, convID, storedName)
 	}
 	return &apiv1.AttachmentInput{Name: storedName, MimeType: mime, Data: data}, ref, nil
+}
+
+// OpenAsksForMessage returns the promoted ask_user cards on one persisted assistant row that are
+// still awaiting an answer, in the PermissionAsk shape (+ per-option descriptions, same index;
+// "" when an option has none). It mirrors the clients' card detection (isAskToolName on the call,
+// IsAwaitingAnswer — or no result — on the result) so the DM and the console agree on which
+// cards are open. The messaging bridge reaches it through its TurnEngine interface, so this
+// package stays the only reader of the ledger's internal shapes.
+func (s *Service) OpenAsksForMessage(ctx context.Context, convID, msgID string) ([]*apiv1.PermissionAsk, [][]string, error) {
+	tenantID, err := requireTenant(ctx)
+	if err != nil {
+		return nil, nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if s.pool == nil {
+		return nil, nil, nil
+	}
+	ttx, err := s.pool.BeginTenantTx(ctx, tenantID)
+	if err != nil {
+		return nil, nil, connect.NewError(connect.CodeInternal, err)
+	}
+	defer ttx.Rollback(ctx)
+	row, err := db.GetMessage(ctx, ttx.Tx, tenantID, convID, msgID)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return nil, nil, nil
+		}
+		return nil, nil, connect.NewError(connect.CodeInternal, err)
+	}
+	return openAsksFromRow(row, convID)
+}
+
+// openAsksFromRow is the pure half: the row's ledger parsed into awaiting question cards.
+func openAsksFromRow(row db.MessageRow, convID string) ([]*apiv1.PermissionAsk, [][]string, error) {
+	var calls []toolCallEntry
+	if err := json.Unmarshal(row.ToolCalls, &calls); err != nil || len(calls) == 0 {
+		return nil, nil, nil
+	}
+	results := map[string]string{}
+	var rs []toolResultEntry
+	if err := json.Unmarshal(row.ToolResults, &rs); err == nil {
+		for _, r := range rs {
+			results[r.ToolCallID] = r.Output
+		}
+	}
+	var (
+		asks  []*apiv1.PermissionAsk
+		descs [][]string
+	)
+	for _, c := range calls {
+		if !isAskToolName(c.FunctionName) {
+			continue
+		}
+		// A promoted ask is OPEN when its result is the awaiting marker, empty, or absent — the
+		// same reading findPromotedAsk uses, so the DM and the reply endpoint agree.
+		out, has := results[c.ID]
+		if has && !IsAwaitingAnswer(out) && strings.TrimSpace(out) != "" {
+			continue
+		}
+		question, opts, allowOther, perr := parseAskUserArgs([]byte(c.Arguments))
+		if perr != nil {
+			continue // an unreadable ask is not a card
+		}
+		labels := make([]string, 0, len(opts))
+		d := make([]string, 0, len(opts))
+		for _, o := range opts {
+			labels = append(labels, o.Label)
+			d = append(d, o.Description)
+		}
+		asks = append(asks, &apiv1.PermissionAsk{
+			AskId:          c.ID,
+			ConversationId: convID,
+			Question:       question,
+			Options:        labels,
+			AllowOther:     allowOther,
+		})
+		descs = append(descs, d)
+	}
+	return asks, descs, nil
 }

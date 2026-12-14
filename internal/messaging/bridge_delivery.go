@@ -36,6 +36,9 @@ type deliveryPayload struct {
 	// File rides a "file" kind row (task 4/11): the outbound bytes are read from the blob store at
 	// send time, never inlined into the queue.
 	File *filePayload `json:"file,omitempty"`
+	// Buttons ride a "reply" row (task 5/11 interactive cards): a card's signed buttons travel
+	// with the text. Edits NEVER carry buttons, so settling a card by edit removes them.
+	Buttons []channels.Button `json:"buttons,omitempty"`
 }
 
 // filePayload is one outbound file artefact. BlobRef is the store key WITHOUT the
@@ -284,12 +287,20 @@ func (b *Bridge) sendRow(ctx context.Context, row db.MessagingDeliveryRow) error
 	switch row.Kind {
 	case "reply", "alert":
 		text := payload.Text
-		if chunks := channels.SplitText(conv.Convert(text), maxLen); len(chunks) > 1 {
+		converted := conv.Convert(text)
+		if len(payload.Buttons) > 0 {
+			// A card rides as ONE message: the buttons attach to the last chunk, so an
+			// overflowing body is truncated rather than split — splitting would leave the text
+			// and its buttons apart.
+			if chunks := channels.SplitText(converted, maxLen); len(chunks) > 1 {
+				text = truncateRunes(converted, maxLen)
+			}
+		} else if chunks := channels.SplitText(converted, maxLen); len(chunks) > 1 {
 			// The queue already chunks finals; a notice that still overflows is split here so the
 			// platform limit is never violated (each piece becomes its own Send, recorded as one).
 			text = chunks[0]
 		}
-		ref, err := c.Send(ctx, channels.OutMsg{ChatRef: payload.ChatRef, ThreadRef: payload.ThreadRef, Text: text})
+		ref, err := c.Send(ctx, channels.OutMsg{ChatRef: payload.ChatRef, ThreadRef: payload.ThreadRef, Text: text, Buttons: payload.Buttons})
 		if err == nil {
 			sendErr = b.markDelivered(ctx, row, ref)
 		} else {
