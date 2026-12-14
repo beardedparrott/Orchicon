@@ -19,8 +19,10 @@ import (
 // plane lifecycle controls) + the 8 MessagingService RPCs from the messaging epic 1/11
 // (ListConnections, CreateConnection, UpdateConnection, DeleteConnection, GetConnectionStatus,
 // ListLinks, UpdateLink, RevokeLink) + MessagingService.CreatePairingCode, GetPairingStatus
-// (messaging epic 2/11).
-const generatedProcedures = 264
+// (messaging epic 2/11) + the 5 MessagingService RPCs from messaging epic 9/11
+// (ListConnectorKinds, GetMessagingAccess, ListDeadLetterDeliveries, RetryDelivery,
+// ListFullsendGrants — the Control → Messaging GUI's status surface, read/write only).
+const generatedProcedures = 269
 
 // lifecycleName matches a procedure or RPC that would put plane lifecycle control on the API.
 var lifecycleName = regexp.MustCompile(`(?i)(start|stop|restart|shutdown|lifecycle|status).*(plane|instance)|(plane|instance).*(start|stop|restart|shutdown|lifecycle)`)
