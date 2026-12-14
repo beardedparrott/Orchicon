@@ -27,6 +27,16 @@ import (
 // Every envelope is ACKED FIRST (Slack's 3 s deadline), then dispatched to a worker goroutine
 // that calls the Sink — a slow bridge never delays an ack (plan D3).
 func (c *Connector) Start(ctx context.Context, sink channels.Sink) error {
+	// Publish the sink so SimulateBlockAction can deliver simulated clicks through it.
+	c.sinkMu.Lock()
+	c.sink = sink
+	c.sinkMu.Unlock()
+	defer func() {
+		c.sinkMu.Lock()
+		c.sink = nil
+		c.sinkMu.Unlock()
+	}()
+
 	// Observe every websocket dial: a SECOND dial inside one Start means slack-go already
 	// auto-reconnected after a drop. We do not want that — the Manager owns reconnects
 	// (Restarts counter, backoff, status), so we cancel the run and return errDisconnected.
@@ -257,6 +267,16 @@ func (c *Connector) SimulateBlockAction(ctx context.Context, userID, channelID, 
 		return fmt.Errorf("slack: simulated action produced no event")
 	}
 	c.fanout(*ev)
+	// Deliver through the Manager-supplied sink too: a simulated click must travel the same
+	// path as a real one (gatekeeper → bridge), not just appear on the taps.
+	c.sinkMu.Lock()
+	s := c.sink
+	c.sinkMu.Unlock()
+	if s != nil {
+		if err := s.Deliver(ctx, *ev); err != nil {
+			return fmt.Errorf("slack: simulated action delivery failed: %w", err)
+		}
+	}
 	return nil
 }
 

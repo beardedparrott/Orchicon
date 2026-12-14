@@ -64,6 +64,12 @@ type Connector struct {
 	botUser   string // cached auth.test user id
 	teamName  string // cached auth.test team name
 	teamID    string // cached auth.test team id
+
+	// sinkMu guards sink: the Manager-supplied sink Start is running with (nil when not
+	// running). SimulateBlockAction delivers through it so a simulated click travels the SAME
+	// path as a real one (gatekeeper → bridge), not just the taps.
+	sinkMu sync.Mutex
+	sink   channels.Sink
 }
 
 var _ channels.Connector = (*Connector)(nil)

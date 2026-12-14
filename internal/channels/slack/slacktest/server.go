@@ -482,14 +482,27 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, map[string]any{"ok": true})
 }
 
-func (s *Server) handleCompleteUpload(w http.ResponseWriter, _ *http.Request, _ string, form url.Values, _ map[string]any) {
+func (s *Server) handleCompleteUpload(w http.ResponseWriter, _ *http.Request, token string, form url.Values, _ map[string]any) {
+	// slack-go sends either channel_id (Channel) or channels (Channels, comma-separated); the
+	// self-test's user-side upload uses Channels.
 	channel := form.Get("channel_id")
+	if channel == "" {
+		if cs := form.Get("channels"); cs != "" {
+			channel = strings.SplitN(cs, ",", 2)[0]
+		}
+	}
+	isBot := strings.HasPrefix(token, "xoxb-")
 	var files []struct {
 		ID    string `json:"id"`
 		Title string `json:"title"`
 	}
 	_ = json.Unmarshal([]byte(form.Get("files")), &files)
 	s.mu.Lock()
+	type emitted struct {
+		id, name, mime, ts string
+		size                int64
+	}
+	var share []emitted
 	for _, f := range files {
 		rec := s.files[f.ID]
 		name := f.Title
@@ -501,18 +514,46 @@ func (s *Server) handleCompleteUpload(w http.ResponseWriter, _ *http.Request, _ 
 			data = rec.data
 		}
 		s.uploads = append(s.uploads, CompletedUpload{ChatRef: channel, Name: name, MIME: mime, Data: data})
-		// The uploaded file becomes visible in the channel history as a file message.
+		// The uploaded file becomes visible in the channel history as a file message owned by the
+		// uploader (a user upload is the user's, a bot upload the bot's — as on real Slack).
 		if channel != "" {
 			s.seq++
 			ts := fmt.Sprintf("1700000000.%06d", s.seq)
-			s.messages[channel] = append(s.messages[channel], &Message{
+			m := &Message{
 				TS:    ts,
-				BotID: BotID,
 				Files: []FileMeta{{ID: f.ID, Name: name, MIME: mime, Size: int64(len(data))}},
-			})
+			}
+			if isBot {
+				m.BotID = BotID
+			} else {
+				m.User = TestUserID
+			}
+			s.messages[channel] = append(s.messages[channel], m)
+			if !isBot {
+				share = append(share, emitted{id: f.ID, name: name, mime: mime, ts: ts, size: int64(len(data))})
+			}
 		}
 	}
 	s.mu.Unlock()
+	// Real Slack emits a file_share message event for a user's upload; the connector's
+	// EventFile path (and the self-test's image step) depends on it.
+	if !isBot && channel != "" {
+		for _, e := range share {
+			fm := map[string]any{"id": e.id, "name": e.name, "mimetype": e.mime, "size": e.size}
+			s.SendEnvelope("events_api", map[string]any{
+				"type": "event_callback",
+				"event": map[string]any{
+					"type": "message", "channel_type": "im", "channel": channel,
+					"user": TestUserID, "text": "", "ts": e.ts, "subtype": "file_share",
+					"files": []map[string]any{fm},
+					"message": map[string]any{
+						"type": "message", "ts": e.ts,
+						"files": []map[string]any{fm},
+					},
+				},
+			})
+		}
+	}
 	writeOK(w, map[string]any{"ok": true, "files": files})
 }
 

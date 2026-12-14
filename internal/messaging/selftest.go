@@ -443,11 +443,18 @@ func (r *selfTestRunner) runUserSteps(ctx context.Context) {
 	})
 
 	r.run("user.image", selfTestStepTimeout, func(ctx context.Context) (string, error) {
+		if r.conn == nil {
+			return "no live connector", errors.New("no live connector")
+		}
+		// ARM THE TAP BEFORE THE UPLOAD: fanout is non-blocking, so a tap armed after the
+		// event was dispatched would miss it.
+		ch, unsub := r.conn.Tap()
+		defer unsub()
 		fileID, err := r.testUser.UploadImage(ctx, r.dmID, "selftest.png", tinyPNG)
 		if err != nil {
 			return "could not upload the image", err
 		}
-		if err := r.waitTapFile(ctx, fileID); err != nil {
+		if err := waitTapFileCh(ctx, ch, fileID, r.testUser.UserID()); err != nil {
 			return "the bot never received the image", err
 		}
 		return "image uploaded and received by the bot", nil
@@ -614,18 +621,14 @@ func (r *selfTestRunner) getActiveTestLink(ctx context.Context) (db.MessagingLin
 	return db.GetActiveMessagingLinkByPlatformUser(ctx, ttx.Tx, r.tenantID, r.connID, r.testUser.UserID())
 }
 
-// waitTapFile watches the connector's inbound tap for an EventFile from the test user carrying
-// fileID (the image step's "the bot received it" proof).
-func (r *selfTestRunner) waitTapFile(ctx context.Context, fileID string) error {
-	if r.conn == nil {
-		return errors.New("no live connector")
-	}
-	ch, unsub := r.conn.Tap()
-	defer unsub()
+// waitTapFileCh watches an armed connector tap for an EventFile from the test user carrying
+// fileID (the image step's "the bot received it" proof). The tap is armed by the caller BEFORE
+// the upload, because fanout is non-blocking.
+func waitTapFileCh(ctx context.Context, ch <-chan channels.InboundEvent, fileID, userID string) error {
 	for {
 		select {
 		case ev := <-ch:
-			if ev.Kind == channels.EventFile && ev.PlatformUserID == r.testUser.UserID() {
+			if ev.Kind == channels.EventFile && ev.PlatformUserID == userID {
 				for _, f := range ev.Files {
 					if f.ID == fileID {
 						return nil

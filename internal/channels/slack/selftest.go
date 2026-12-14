@@ -125,7 +125,9 @@ func (u *UserClient) WaitForBotReply(ctx context.Context, channelID, afterTS, bo
 			return slackapi.Message{}, err
 		}
 		for _, m := range msgs {
-			if m.BotID != botUserID && m.User != botUserID {
+			// A bot's history messages carry bot_id, never the U… id auth.test reports, so any
+			// bot message counts; user == botUserID also matches a non-bot sender shaped like one.
+			if m.BotID == "" && m.User != botUserID {
 				continue
 			}
 			if match == nil || match(m) {
