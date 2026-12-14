@@ -525,6 +525,13 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 	// reach the DM through the durable delivery queue. *askorchicon.Service satisfies
 	// messaging.TurnEngine (asserted in the askorchicon tests). Same lifetime pattern as the
 	// runtime-image reconciler above.
+	// Task 5/11: interactive cards' buttons are HMAC-signed with a key derived from the secrets
+	// KEK, so they survive restarts. No KEK → a per-process key and a Warn (buttons posted before
+	// a restart will be rejected — the fail-safe direction, never unsigned).
+	btnKey, btnEphemeral := messaging.DeriveButtonKey(deps.SecretsKEK)
+	if btnEphemeral {
+		deps.Log.Warn("messaging: no secrets KEK — chat button signatures use a per-process key; buttons posted before a restart will be rejected")
+	}
 	msgBridge = messaging.NewBridge(messaging.BridgeOptions{
 		Pool:     deps.Pool,
 		Engine:   askSvc,
@@ -534,6 +541,7 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 		// media writes to, and degrades to the console deep link built from ConsoleBaseURL.
 		Blobs:          deps.BlobStore,
 		ConsoleBaseURL: deps.ConsoleBaseURL,
+		ButtonKey:      btnKey,
 	})
 	go msgBridge.Run(context.Background())
 

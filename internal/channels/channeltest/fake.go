@@ -87,6 +87,9 @@ type FakeConnector struct {
 	files   map[string]fakeFile
 	cmds    []channels.CommandSpec
 	nextID  int
+	// nextClick makes every ClickButton event unique: platforms reuse click ids and the old
+	// "click-<len(payload)>" collided between same-length payloads.
+	nextClick int
 
 	// Failure injection (Messaging epic, task 3 — delivery retry/dead-letter tests). sendErrs is
 	// consumed one entry per Send attempt BEFORE recording (a nil entry = succeed); sendErrAll is
@@ -321,14 +324,26 @@ func (f *FakeConnector) Commands() []channels.CommandSpec {
 	return append([]channels.CommandSpec(nil), f.cmds...)
 }
 
-// ClickButton implements Platform: emits an EventButton with the button's payload, in a DM.
+// ClickButton implements Platform: emits an EventButton with the button's payload, in a DM, as
+// the default platform user.
 func (f *FakeConnector) ClickButton(chatRef string, b channels.Button) {
+	f.ClickButtonAs(chatRef, "platform-user-1", b)
+}
+
+// ClickButtonAs emits an EventButton as the given platform user — the "a different user clicks
+// someone else's card" test path. Not on the Platform interface (other connectors' contract
+// tests would have to implement it); tests that hold a *FakeConnector use it directly.
+func (f *FakeConnector) ClickButtonAs(chatRef, platformUserID string, b channels.Button) {
+	f.mu.Lock()
+	f.nextClick++
+	msgID := fmt.Sprintf("click-%d", f.nextClick)
+	f.mu.Unlock()
 	f.inbound <- channels.InboundEvent{
 		Kind:           channels.EventButton,
-		PlatformUserID: "platform-user-1",
+		PlatformUserID: platformUserID,
 		ChatRef:        chatRef,
 		ChatKind:       channels.ChatDM,
-		MessageID:      fmt.Sprintf("click-%d", len(b.Payload)),
+		MessageID:      msgID,
 		ButtonPayload:  b.Payload,
 	}
 }
