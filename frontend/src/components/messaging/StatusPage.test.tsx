@@ -13,7 +13,7 @@ const deleteConnection = vi.fn();
 const revokeLink = vi.fn();
 const retryDelivery = vi.fn();
 
-const linksData: {
+let linksData: {
   id: string;
   platformDisplayName: string;
   orchiconUserId: string;
@@ -50,9 +50,8 @@ vi.mock("@/api/messaging", () => ({
   useUpdateConnection: () => ({ mutateAsync: updateConnection, isPending: false }),
   useDeleteConnection: () => ({ mutateAsync: deleteConnection, isPending: false }),
   useRevokeLink: () => ({ mutateAsync: revokeLink, isPending: false }),
-  retryDelivery,
+  retryDelivery: (...args: unknown[]) => retryDelivery(...args),
   useRunSelfTest: () => ({ mutateAsync: vi.fn(), isPending: false }),
-  useUpdateConnection_: vi.fn(),
 }));
 
 vi.mock("./SelfTestStep", () => ({
@@ -65,6 +64,10 @@ beforeEach(() => {
   cleanup();
   vi.clearAllMocks();
   statusData = { state: "connected" };
+  linksData = [{ id: "link-1", platformDisplayName: "alice", orchiconUserId: "me" }];
+  // The component chains .then() on these, so they must resolve.
+  deleteConnection.mockResolvedValue(undefined);
+  revokeLink.mockResolvedValue(undefined);
 });
 
 function renderPage(readOnly = false) {
