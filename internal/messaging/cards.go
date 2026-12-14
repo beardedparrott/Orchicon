@@ -314,6 +314,11 @@ func (b *Bridge) handleButton(ctx context.Context, li LinkInfo, ev channels.Inbo
 		b.recordCardRejection(ctx, tenantFromCtx(ctx), li.LinkID, "", "bad_signature")
 		return nil
 	}
+	if payload.Action == ButtonActionCommand || payload.Action == ButtonActionFullsendConfirm {
+		// Task 6/11: a command button re-dispatches through the same handler as typed text
+		// (one code path, one authorization). Verified + link/user-checked below.
+		return b.handleCommandButton(ctx, li, ev, payload)
+	}
 	if payload.Action != ButtonActionAsk || strings.TrimSpace(payload.AskID) == "" {
 		b.recordCardRejection(ctx, tenantFromCtx(ctx), li.LinkID, payload.AskID, "unknown_card")
 		return nil

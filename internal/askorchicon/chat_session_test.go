@@ -13,6 +13,7 @@ import (
 	"time"
 
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
+	"github.com/beardedparrott/orchicon/internal/askmode"
 	"github.com/beardedparrott/orchicon/internal/opencode"
 	"github.com/beardedparrott/orchicon/internal/scheduler"
 )
@@ -72,7 +73,10 @@ type fakeSessionClient struct {
 	createTitles []string
 	createErr    error
 	sendCalls    []sentMessage
-	sendParts    [][]scheduler.ChatAttachment // one entry per SendTurnMessageWithAttachments call
+	// sendModes captures askmode.ModeFromContext at every SendTurnMessage call (task 6/11 AC2):
+	// the mode stamped on the turn's context must be the conversation's mode.
+	sendModes []string
+	sendParts [][]scheduler.ChatAttachment // one entry per SendTurnMessageWithAttachments call
 	sendErrs     []error                      // consumed in order; nil when exhausted
 	sendCall     int
 	// sendGate, when non-nil, makes SendMessage block until the channel is closed.
@@ -152,6 +156,7 @@ func (f *fakeSessionClient) CreateConversationSession(ctx context.Context, conve
 func (f *fakeSessionClient) SendTurnMessage(ctx context.Context, conversationID, sessionID, system, modelRef, text string) error {
 	f.mu.Lock()
 	f.sendCalls = append(f.sendCalls, sentMessage{sessionID, system, modelRef, text})
+	f.sendModes = append(f.sendModes, askmode.ModeFromContext(ctx))
 	if f.sendCall < len(f.sendErrs) {
 		err := f.sendErrs[f.sendCall]
 		f.sendCall++

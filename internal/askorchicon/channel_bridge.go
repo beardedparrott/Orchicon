@@ -212,3 +212,32 @@ func openAsksFromRow(row db.MessageRow, convID string) ([]*apiv1.PermissionAsk, 
 	}
 	return asks, descs, nil
 }
+
+// ResolveConversationModel exposes the three-step model resolution (conversation > messaging_link
+// > tenant_default) to the messaging bridge's /status and /model commands (Messaging epic, task 6).
+// The bridge lives in another package and cannot call the unexported resolveConversationModel.
+func (s *Service) ResolveConversationModel(ctx context.Context, convID string) (ref, source string, err error) {
+	tenantID, err := requireTenant(ctx)
+	if err != nil {
+		return "", "", connect.NewError(connect.CodeInternal, err)
+	}
+	if convID == "" {
+		return "", "", connect.NewError(connect.CodeInvalidArgument, errEmptyChannelConv)
+	}
+	if s.pool == nil {
+		return "", "", connect.NewError(connect.CodeInternal, errors.New("no pool"))
+	}
+	ttx, err := s.pool.BeginTenantTx(ctx, tenantID)
+	if err != nil {
+		return "", "", connect.NewError(connect.CodeInternal, err)
+	}
+	defer ttx.Rollback(ctx)
+	row, err := db.GetConversation(ctx, ttx.Tx, tenantID, convID)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return "", "", connect.NewError(connect.CodeNotFound, errors.New("conversation not found"))
+		}
+		return "", "", connect.NewError(connect.CodeInternal, err)
+	}
+	return resolveConversationModel(ctx, ttx.Tx, tenantID, convID, row.ModelRef)
+}

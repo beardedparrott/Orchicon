@@ -20,6 +20,8 @@ import (
 	"github.com/beardedparrott/orchicon/internal/blobstore"
 	"github.com/beardedparrott/orchicon/internal/category"
 	"github.com/beardedparrott/orchicon/internal/channels"
+	"github.com/beardedparrott/orchicon/internal/channels/commands"
+	"github.com/beardedparrott/orchicon/internal/modelcatalog"
 	"github.com/beardedparrott/orchicon/internal/claude"
 	"github.com/beardedparrott/orchicon/internal/config"
 	"github.com/beardedparrott/orchicon/internal/containerengine"
@@ -422,7 +424,7 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 			return inbound.SinkFor(cfg, next)
 		},
 		OnStatus: messaging.PersistStatus(deps.Pool, deps.Log),
-		Commands: channels.BaseCommands(),
+		Commands: commands.CommandSpecs(),
 	})
 	messagingSvc := messaging.New(deps.Pool, secrets.New(deps.Pool, deps.SecretsKEK), msgMgr, deps.Log)
 	mux.Handle(apiv1connect.NewMessagingServiceHandler(messagingSvc, interceptorOpt))
@@ -542,6 +544,14 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 		Blobs:          deps.BlobStore,
 		ConsoleBaseURL: deps.ConsoleBaseURL,
 		ButtonKey:      btnKey,
+		// Task 6/11: the slash-command router. askSvc is the conversation-RPC surface (Control);
+		// the model catalog branches like modelpick (the parity test binds the two). Nil services
+		// make their command reply "not available on this server" — never a silent no-op.
+		Control:   askSvc,
+		Catalog:   modelcatalog.New(aiGatewaySvc, providerSvc, modelcatalog.Options{}),
+		Projects:  projSvc,
+		WorkItems: workItemSvc,
+		Runs:      workflowSvc,
 	})
 	go msgBridge.Run(context.Background())
 

@@ -119,7 +119,7 @@ func newBridgeFixture(t *testing.T) *bridgeFixture {
 
 	fake := channeltest.NewFakeConnector(channeltest.DefaultLimits)
 	bridge := messaging.NewBridge(messaging.BridgeOptions{
-		Pool: pool, Engine: svc, Log: slog.Default(),
+		Pool: pool, Engine: svc, Control: svc, Log: slog.Default(),
 		Outbound:       func(string) (channels.Connector, bool) { return fake, true },
 		WorkerInterval: 20 * time.Millisecond,
 		PollInterval:   100 * time.Millisecond,

@@ -283,6 +283,23 @@ func orEmptySlice(s []string) []string {
 	return s
 }
 
+// GetMessagingThreadByConversation finds the ACTIVE thread row bound to a conversation (the
+// fullsend expiry notice needs the thread ref to reply into). ErrNotFound when none.
+func GetMessagingThreadByConversation(ctx context.Context, tx pgx.Tx, tenantID, conversationID string) (MessagingThreadRow, error) {
+	q := `SELECT id, tenant_id, link_id, platform_thread_ref, conversation_id, active, created_at, updated_at
+		FROM messaging_threads
+		WHERE tenant_id = $1 AND conversation_id = $2 AND active
+		ORDER BY updated_at DESC LIMIT 1`
+	r, err := scanMessagingThread(tx.QueryRow(ctx, q, tenantID, conversationID).Scan)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return MessagingThreadRow{}, ErrNotFound
+	}
+	if err != nil {
+		return MessagingThreadRow{}, fmt.Errorf("db: get messaging thread by conversation: %w", err)
+	}
+	return r, nil
+}
+
 // GetMessagingLink loads one link by id.
 func GetMessagingLink(ctx context.Context, tx pgx.Tx, tenantID, id string) (MessagingLinkRow, error) {
 	q := `SELECT ` + messagingLinkCols + ` FROM messaging_links WHERE tenant_id = $1 AND id = $2`
@@ -554,6 +571,70 @@ func DeleteExpiredMessagingFullsendGrants(ctx context.Context, tx pgx.Tx, now ti
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("db: delete expired messaging fullsend grants: %w", err)
+	}
+	return out, nil
+}
+
+// GetMessagingFullsendGrant loads the fullsend grant for one conversation. ErrNotFound when the
+// conversation has no grant.
+func GetMessagingFullsendGrant(ctx context.Context, tx pgx.Tx, tenantID, conversationID string) (MessagingFullsendGrantRow, error) {
+	q := `SELECT id, tenant_id, conversation_id, link_id, expires_at, created_at
+		FROM messaging_fullsend_grants WHERE tenant_id = $1 AND conversation_id = $2`
+	var r MessagingFullsendGrantRow
+	err := tx.QueryRow(ctx, q, tenantID, conversationID).Scan(&r.ID, &r.TenantID, &r.ConversationID, &r.LinkID, &r.ExpiresAt, &r.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return MessagingFullsendGrantRow{}, ErrNotFound
+	}
+	if err != nil {
+		return MessagingFullsendGrantRow{}, fmt.Errorf("db: get messaging fullsend grant: %w", err)
+	}
+	return r, nil
+}
+
+// DeleteMessagingFullsendGrant removes the grant for one conversation ("/fullsend off"). No-op
+// when the conversation has no grant.
+func DeleteMessagingFullsendGrant(ctx context.Context, tx pgx.Tx, tenantID, conversationID string) error {
+	q := `DELETE FROM messaging_fullsend_grants WHERE tenant_id = $1 AND conversation_id = $2`
+	if _, err := tx.Exec(ctx, q, tenantID, conversationID); err != nil {
+		return fmt.Errorf("db: delete messaging fullsend grant: %w", err)
+	}
+	return nil
+}
+
+// RecentThreadConversation is one of this link's conversations, newest first — the /resume list
+// and the /project "recent use" ranking.
+type RecentThreadConversation struct {
+	ConversationID string
+	ProjectID      string
+	Title          string
+	UpdatedAt      time.Time
+}
+
+// ListRecentMessagingThreadConversations returns up to limit conversations of this link's active
+// threads, ordered by the most recent activity.
+func ListRecentMessagingThreadConversations(ctx context.Context, tx pgx.Tx, tenantID, linkID string, limit int) ([]RecentThreadConversation, error) {
+	q := `SELECT c.id, c.project_id, c.title, max(c.updated_at) AS updated_at
+		FROM messaging_threads t
+		JOIN ask_orchicon_conversations c ON c.tenant_id = t.tenant_id AND c.id = t.conversation_id
+		WHERE t.tenant_id = $1 AND t.link_id = $2 AND t.active
+		GROUP BY c.id, c.project_id, c.title
+		ORDER BY max(c.updated_at) DESC
+		LIMIT $3`
+	rows, err := tx.Query(ctx, q, tenantID, linkID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("db: list recent messaging thread conversations: %w", err)
+	}
+	defer rows.Close()
+	var out []RecentThreadConversation
+	for rows.Next() {
+		var r RecentThreadConversation
+		if err := rows.Scan(&r.ConversationID, &r.ProjectID, &r.Title, &r.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("db: scan recent messaging thread conversation: %w", err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
