@@ -319,6 +319,19 @@ func (b *Bridge) handleButton(ctx context.Context, li LinkInfo, ev channels.Inbo
 		// (one code path, one authorization). Verified + link/user-checked below.
 		return b.handleCommandButton(ctx, li, ev, payload)
 	}
+	if payload.Action == ButtonActionAlert {
+		// Task 7/11: an alert button routes to the notifier's handler. Same link/user binding
+		// check as the ask-card path (the payload's LinkID is MAC-bound, so a foreign-key click
+		// never reaches here); the handler re-authorizes before every RPC.
+		b.mu.Lock()
+		h := b.alertActions
+		b.mu.Unlock()
+		if h == nil || payload.LinkID != li.LinkID || ev.PlatformUserID != li.PlatformUserID {
+			b.recordCardRejection(ctx, tenantFromCtx(ctx), li.LinkID, "", "unknown_card")
+			return nil
+		}
+		return h.HandleAlertButton(ctx, li, ev, payload)
+	}
 	if payload.Action != ButtonActionAsk || strings.TrimSpace(payload.AskID) == "" {
 		b.recordCardRejection(ctx, tenantFromCtx(ctx), li.LinkID, payload.AskID, "unknown_card")
 		return nil
@@ -637,7 +650,8 @@ func (b *Bridge) recordCardAnswered(ctx context.Context, tenantID string, card d
 // recordCardRejection audits messaging.card.rejected (system actor): a forged payload, a foreign
 // clicker, an unknown card, or a card that was not open.
 func (b *Bridge) recordCardRejection(ctx context.Context, tenantID, linkID, askID, reason string) {
-	if tenantID == "" {
+	// A bridge without a pool (pure-routing unit tests) drops the audit rather than panics.
+	if tenantID == "" || b.opts.Pool == nil {
 		return
 	}
 	after, _ := json.Marshal(map[string]any{
