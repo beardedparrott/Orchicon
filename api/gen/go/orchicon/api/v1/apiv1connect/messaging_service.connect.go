@@ -72,6 +72,21 @@ const (
 	// MessagingServiceGetSlackManifestProcedure is the fully-qualified name of the MessagingService's
 	// GetSlackManifest RPC.
 	MessagingServiceGetSlackManifestProcedure = "/orchicon.api.v1.MessagingService/GetSlackManifest"
+	// MessagingServiceListConnectorKindsProcedure is the fully-qualified name of the MessagingService's
+	// ListConnectorKinds RPC.
+	MessagingServiceListConnectorKindsProcedure = "/orchicon.api.v1.MessagingService/ListConnectorKinds"
+	// MessagingServiceGetMessagingAccessProcedure is the fully-qualified name of the MessagingService's
+	// GetMessagingAccess RPC.
+	MessagingServiceGetMessagingAccessProcedure = "/orchicon.api.v1.MessagingService/GetMessagingAccess"
+	// MessagingServiceListDeadLetterDeliveriesProcedure is the fully-qualified name of the
+	// MessagingService's ListDeadLetterDeliveries RPC.
+	MessagingServiceListDeadLetterDeliveriesProcedure = "/orchicon.api.v1.MessagingService/ListDeadLetterDeliveries"
+	// MessagingServiceRetryDeliveryProcedure is the fully-qualified name of the MessagingService's
+	// RetryDelivery RPC.
+	MessagingServiceRetryDeliveryProcedure = "/orchicon.api.v1.MessagingService/RetryDelivery"
+	// MessagingServiceListFullsendGrantsProcedure is the fully-qualified name of the MessagingService's
+	// ListFullsendGrants RPC.
+	MessagingServiceListFullsendGrantsProcedure = "/orchicon.api.v1.MessagingService/ListFullsendGrants"
 )
 
 // MessagingServiceClient is a client for the orchicon.api.v1.MessagingService service.
@@ -94,6 +109,12 @@ type MessagingServiceClient interface {
 	RunSelfTest(context.Context, *connect.Request[v1.RunSelfTestRequest]) (*connect.Response[v1.RunSelfTestResponse], error)
 	// Manifest + pre-filled create-app link for the "Create Slack app" button (tasks 9/10).
 	GetSlackManifest(context.Context, *connect.Request[v1.GetSlackManifestRequest]) (*connect.Response[v1.GetSlackManifestResponse], error)
+	// Messaging epic 9/11. Clients: web (task 9); TUI lands in task 10.
+	ListConnectorKinds(context.Context, *connect.Request[v1.ListConnectorKindsRequest]) (*connect.Response[v1.ListConnectorKindsResponse], error)
+	GetMessagingAccess(context.Context, *connect.Request[v1.GetMessagingAccessRequest]) (*connect.Response[v1.GetMessagingAccessResponse], error)
+	ListDeadLetterDeliveries(context.Context, *connect.Request[v1.ListDeadLetterDeliveriesRequest]) (*connect.Response[v1.ListDeadLetterDeliveriesResponse], error)
+	RetryDelivery(context.Context, *connect.Request[v1.RetryDeliveryRequest]) (*connect.Response[v1.RetryDeliveryResponse], error)
+	ListFullsendGrants(context.Context, *connect.Request[v1.ListFullsendGrantsRequest]) (*connect.Response[v1.ListFullsendGrantsResponse], error)
 }
 
 // NewMessagingServiceClient constructs a client for the orchicon.api.v1.MessagingService service.
@@ -185,24 +206,59 @@ func NewMessagingServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(messagingServiceMethods.ByName("GetSlackManifest")),
 			connect.WithClientOptions(opts...),
 		),
+		listConnectorKinds: connect.NewClient[v1.ListConnectorKindsRequest, v1.ListConnectorKindsResponse](
+			httpClient,
+			baseURL+MessagingServiceListConnectorKindsProcedure,
+			connect.WithSchema(messagingServiceMethods.ByName("ListConnectorKinds")),
+			connect.WithClientOptions(opts...),
+		),
+		getMessagingAccess: connect.NewClient[v1.GetMessagingAccessRequest, v1.GetMessagingAccessResponse](
+			httpClient,
+			baseURL+MessagingServiceGetMessagingAccessProcedure,
+			connect.WithSchema(messagingServiceMethods.ByName("GetMessagingAccess")),
+			connect.WithClientOptions(opts...),
+		),
+		listDeadLetterDeliveries: connect.NewClient[v1.ListDeadLetterDeliveriesRequest, v1.ListDeadLetterDeliveriesResponse](
+			httpClient,
+			baseURL+MessagingServiceListDeadLetterDeliveriesProcedure,
+			connect.WithSchema(messagingServiceMethods.ByName("ListDeadLetterDeliveries")),
+			connect.WithClientOptions(opts...),
+		),
+		retryDelivery: connect.NewClient[v1.RetryDeliveryRequest, v1.RetryDeliveryResponse](
+			httpClient,
+			baseURL+MessagingServiceRetryDeliveryProcedure,
+			connect.WithSchema(messagingServiceMethods.ByName("RetryDelivery")),
+			connect.WithClientOptions(opts...),
+		),
+		listFullsendGrants: connect.NewClient[v1.ListFullsendGrantsRequest, v1.ListFullsendGrantsResponse](
+			httpClient,
+			baseURL+MessagingServiceListFullsendGrantsProcedure,
+			connect.WithSchema(messagingServiceMethods.ByName("ListFullsendGrants")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // messagingServiceClient implements MessagingServiceClient.
 type messagingServiceClient struct {
-	listConnections     *connect.Client[v1.ListConnectionsRequest, v1.ListConnectionsResponse]
-	createConnection    *connect.Client[v1.CreateConnectionRequest, v1.CreateConnectionResponse]
-	updateConnection    *connect.Client[v1.UpdateConnectionRequest, v1.UpdateConnectionResponse]
-	deleteConnection    *connect.Client[v1.DeleteConnectionRequest, v1.DeleteConnectionResponse]
-	getConnectionStatus *connect.Client[v1.GetConnectionStatusRequest, v1.GetConnectionStatusResponse]
-	listLinks           *connect.Client[v1.ListLinksRequest, v1.ListLinksResponse]
-	updateLink          *connect.Client[v1.UpdateLinkRequest, v1.UpdateLinkResponse]
-	revokeLink          *connect.Client[v1.RevokeLinkRequest, v1.RevokeLinkResponse]
-	createPairingCode   *connect.Client[v1.CreatePairingCodeRequest, v1.CreatePairingCodeResponse]
-	getPairingStatus    *connect.Client[v1.GetPairingStatusRequest, v1.GetPairingStatusResponse]
-	validateCredentials *connect.Client[v1.ValidateCredentialsRequest, v1.ValidateCredentialsResponse]
-	runSelfTest         *connect.Client[v1.RunSelfTestRequest, v1.RunSelfTestResponse]
-	getSlackManifest    *connect.Client[v1.GetSlackManifestRequest, v1.GetSlackManifestResponse]
+	listConnections          *connect.Client[v1.ListConnectionsRequest, v1.ListConnectionsResponse]
+	createConnection         *connect.Client[v1.CreateConnectionRequest, v1.CreateConnectionResponse]
+	updateConnection         *connect.Client[v1.UpdateConnectionRequest, v1.UpdateConnectionResponse]
+	deleteConnection         *connect.Client[v1.DeleteConnectionRequest, v1.DeleteConnectionResponse]
+	getConnectionStatus      *connect.Client[v1.GetConnectionStatusRequest, v1.GetConnectionStatusResponse]
+	listLinks                *connect.Client[v1.ListLinksRequest, v1.ListLinksResponse]
+	updateLink               *connect.Client[v1.UpdateLinkRequest, v1.UpdateLinkResponse]
+	revokeLink               *connect.Client[v1.RevokeLinkRequest, v1.RevokeLinkResponse]
+	createPairingCode        *connect.Client[v1.CreatePairingCodeRequest, v1.CreatePairingCodeResponse]
+	getPairingStatus         *connect.Client[v1.GetPairingStatusRequest, v1.GetPairingStatusResponse]
+	validateCredentials      *connect.Client[v1.ValidateCredentialsRequest, v1.ValidateCredentialsResponse]
+	runSelfTest              *connect.Client[v1.RunSelfTestRequest, v1.RunSelfTestResponse]
+	getSlackManifest         *connect.Client[v1.GetSlackManifestRequest, v1.GetSlackManifestResponse]
+	listConnectorKinds       *connect.Client[v1.ListConnectorKindsRequest, v1.ListConnectorKindsResponse]
+	getMessagingAccess       *connect.Client[v1.GetMessagingAccessRequest, v1.GetMessagingAccessResponse]
+	listDeadLetterDeliveries *connect.Client[v1.ListDeadLetterDeliveriesRequest, v1.ListDeadLetterDeliveriesResponse]
+	retryDelivery            *connect.Client[v1.RetryDeliveryRequest, v1.RetryDeliveryResponse]
+	listFullsendGrants       *connect.Client[v1.ListFullsendGrantsRequest, v1.ListFullsendGrantsResponse]
 }
 
 // ListConnections calls orchicon.api.v1.MessagingService.ListConnections.
@@ -270,6 +326,31 @@ func (c *messagingServiceClient) GetSlackManifest(ctx context.Context, req *conn
 	return c.getSlackManifest.CallUnary(ctx, req)
 }
 
+// ListConnectorKinds calls orchicon.api.v1.MessagingService.ListConnectorKinds.
+func (c *messagingServiceClient) ListConnectorKinds(ctx context.Context, req *connect.Request[v1.ListConnectorKindsRequest]) (*connect.Response[v1.ListConnectorKindsResponse], error) {
+	return c.listConnectorKinds.CallUnary(ctx, req)
+}
+
+// GetMessagingAccess calls orchicon.api.v1.MessagingService.GetMessagingAccess.
+func (c *messagingServiceClient) GetMessagingAccess(ctx context.Context, req *connect.Request[v1.GetMessagingAccessRequest]) (*connect.Response[v1.GetMessagingAccessResponse], error) {
+	return c.getMessagingAccess.CallUnary(ctx, req)
+}
+
+// ListDeadLetterDeliveries calls orchicon.api.v1.MessagingService.ListDeadLetterDeliveries.
+func (c *messagingServiceClient) ListDeadLetterDeliveries(ctx context.Context, req *connect.Request[v1.ListDeadLetterDeliveriesRequest]) (*connect.Response[v1.ListDeadLetterDeliveriesResponse], error) {
+	return c.listDeadLetterDeliveries.CallUnary(ctx, req)
+}
+
+// RetryDelivery calls orchicon.api.v1.MessagingService.RetryDelivery.
+func (c *messagingServiceClient) RetryDelivery(ctx context.Context, req *connect.Request[v1.RetryDeliveryRequest]) (*connect.Response[v1.RetryDeliveryResponse], error) {
+	return c.retryDelivery.CallUnary(ctx, req)
+}
+
+// ListFullsendGrants calls orchicon.api.v1.MessagingService.ListFullsendGrants.
+func (c *messagingServiceClient) ListFullsendGrants(ctx context.Context, req *connect.Request[v1.ListFullsendGrantsRequest]) (*connect.Response[v1.ListFullsendGrantsResponse], error) {
+	return c.listFullsendGrants.CallUnary(ctx, req)
+}
+
 // MessagingServiceHandler is an implementation of the orchicon.api.v1.MessagingService service.
 type MessagingServiceHandler interface {
 	ListConnections(context.Context, *connect.Request[v1.ListConnectionsRequest]) (*connect.Response[v1.ListConnectionsResponse], error)
@@ -290,6 +371,12 @@ type MessagingServiceHandler interface {
 	RunSelfTest(context.Context, *connect.Request[v1.RunSelfTestRequest]) (*connect.Response[v1.RunSelfTestResponse], error)
 	// Manifest + pre-filled create-app link for the "Create Slack app" button (tasks 9/10).
 	GetSlackManifest(context.Context, *connect.Request[v1.GetSlackManifestRequest]) (*connect.Response[v1.GetSlackManifestResponse], error)
+	// Messaging epic 9/11. Clients: web (task 9); TUI lands in task 10.
+	ListConnectorKinds(context.Context, *connect.Request[v1.ListConnectorKindsRequest]) (*connect.Response[v1.ListConnectorKindsResponse], error)
+	GetMessagingAccess(context.Context, *connect.Request[v1.GetMessagingAccessRequest]) (*connect.Response[v1.GetMessagingAccessResponse], error)
+	ListDeadLetterDeliveries(context.Context, *connect.Request[v1.ListDeadLetterDeliveriesRequest]) (*connect.Response[v1.ListDeadLetterDeliveriesResponse], error)
+	RetryDelivery(context.Context, *connect.Request[v1.RetryDeliveryRequest]) (*connect.Response[v1.RetryDeliveryResponse], error)
+	ListFullsendGrants(context.Context, *connect.Request[v1.ListFullsendGrantsRequest]) (*connect.Response[v1.ListFullsendGrantsResponse], error)
 }
 
 // NewMessagingServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -377,6 +464,36 @@ func NewMessagingServiceHandler(svc MessagingServiceHandler, opts ...connect.Han
 		connect.WithSchema(messagingServiceMethods.ByName("GetSlackManifest")),
 		connect.WithHandlerOptions(opts...),
 	)
+	messagingServiceListConnectorKindsHandler := connect.NewUnaryHandler(
+		MessagingServiceListConnectorKindsProcedure,
+		svc.ListConnectorKinds,
+		connect.WithSchema(messagingServiceMethods.ByName("ListConnectorKinds")),
+		connect.WithHandlerOptions(opts...),
+	)
+	messagingServiceGetMessagingAccessHandler := connect.NewUnaryHandler(
+		MessagingServiceGetMessagingAccessProcedure,
+		svc.GetMessagingAccess,
+		connect.WithSchema(messagingServiceMethods.ByName("GetMessagingAccess")),
+		connect.WithHandlerOptions(opts...),
+	)
+	messagingServiceListDeadLetterDeliveriesHandler := connect.NewUnaryHandler(
+		MessagingServiceListDeadLetterDeliveriesProcedure,
+		svc.ListDeadLetterDeliveries,
+		connect.WithSchema(messagingServiceMethods.ByName("ListDeadLetterDeliveries")),
+		connect.WithHandlerOptions(opts...),
+	)
+	messagingServiceRetryDeliveryHandler := connect.NewUnaryHandler(
+		MessagingServiceRetryDeliveryProcedure,
+		svc.RetryDelivery,
+		connect.WithSchema(messagingServiceMethods.ByName("RetryDelivery")),
+		connect.WithHandlerOptions(opts...),
+	)
+	messagingServiceListFullsendGrantsHandler := connect.NewUnaryHandler(
+		MessagingServiceListFullsendGrantsProcedure,
+		svc.ListFullsendGrants,
+		connect.WithSchema(messagingServiceMethods.ByName("ListFullsendGrants")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/orchicon.api.v1.MessagingService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case MessagingServiceListConnectionsProcedure:
@@ -405,6 +522,16 @@ func NewMessagingServiceHandler(svc MessagingServiceHandler, opts ...connect.Han
 			messagingServiceRunSelfTestHandler.ServeHTTP(w, r)
 		case MessagingServiceGetSlackManifestProcedure:
 			messagingServiceGetSlackManifestHandler.ServeHTTP(w, r)
+		case MessagingServiceListConnectorKindsProcedure:
+			messagingServiceListConnectorKindsHandler.ServeHTTP(w, r)
+		case MessagingServiceGetMessagingAccessProcedure:
+			messagingServiceGetMessagingAccessHandler.ServeHTTP(w, r)
+		case MessagingServiceListDeadLetterDeliveriesProcedure:
+			messagingServiceListDeadLetterDeliveriesHandler.ServeHTTP(w, r)
+		case MessagingServiceRetryDeliveryProcedure:
+			messagingServiceRetryDeliveryHandler.ServeHTTP(w, r)
+		case MessagingServiceListFullsendGrantsProcedure:
+			messagingServiceListFullsendGrantsHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -464,4 +591,24 @@ func (UnimplementedMessagingServiceHandler) RunSelfTest(context.Context, *connec
 
 func (UnimplementedMessagingServiceHandler) GetSlackManifest(context.Context, *connect.Request[v1.GetSlackManifestRequest]) (*connect.Response[v1.GetSlackManifestResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.MessagingService.GetSlackManifest is not implemented"))
+}
+
+func (UnimplementedMessagingServiceHandler) ListConnectorKinds(context.Context, *connect.Request[v1.ListConnectorKindsRequest]) (*connect.Response[v1.ListConnectorKindsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.MessagingService.ListConnectorKinds is not implemented"))
+}
+
+func (UnimplementedMessagingServiceHandler) GetMessagingAccess(context.Context, *connect.Request[v1.GetMessagingAccessRequest]) (*connect.Response[v1.GetMessagingAccessResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.MessagingService.GetMessagingAccess is not implemented"))
+}
+
+func (UnimplementedMessagingServiceHandler) ListDeadLetterDeliveries(context.Context, *connect.Request[v1.ListDeadLetterDeliveriesRequest]) (*connect.Response[v1.ListDeadLetterDeliveriesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.MessagingService.ListDeadLetterDeliveries is not implemented"))
+}
+
+func (UnimplementedMessagingServiceHandler) RetryDelivery(context.Context, *connect.Request[v1.RetryDeliveryRequest]) (*connect.Response[v1.RetryDeliveryResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.MessagingService.RetryDelivery is not implemented"))
+}
+
+func (UnimplementedMessagingServiceHandler) ListFullsendGrants(context.Context, *connect.Request[v1.ListFullsendGrantsRequest]) (*connect.Response[v1.ListFullsendGrantsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("orchicon.api.v1.MessagingService.ListFullsendGrants is not implemented"))
 }

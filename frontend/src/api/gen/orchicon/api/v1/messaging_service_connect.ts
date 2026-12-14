@@ -3,7 +3,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-import { CreateConnectionRequest, CreateConnectionResponse, CreatePairingCodeRequest, CreatePairingCodeResponse, DeleteConnectionRequest, DeleteConnectionResponse, GetConnectionStatusRequest, GetConnectionStatusResponse, GetPairingStatusRequest, GetPairingStatusResponse, GetSlackManifestRequest, GetSlackManifestResponse, ListConnectionsRequest, ListConnectionsResponse, ListLinksRequest, ListLinksResponse, RevokeLinkRequest, RevokeLinkResponse, RunSelfTestRequest, RunSelfTestResponse, UpdateConnectionRequest, UpdateConnectionResponse, UpdateLinkRequest, UpdateLinkResponse, ValidateCredentialsRequest, ValidateCredentialsResponse } from "./messaging_service_pb.js";
+import { CreateConnectionRequest, CreateConnectionResponse, CreatePairingCodeRequest, CreatePairingCodeResponse, DeleteConnectionRequest, DeleteConnectionResponse, GetConnectionStatusRequest, GetConnectionStatusResponse, GetMessagingAccessRequest, GetMessagingAccessResponse, GetPairingStatusRequest, GetPairingStatusResponse, GetSlackManifestRequest, GetSlackManifestResponse, ListConnectionsRequest, ListConnectionsResponse, ListConnectorKindsRequest, ListConnectorKindsResponse, ListDeadLetterDeliveriesRequest, ListDeadLetterDeliveriesResponse, ListFullsendGrantsRequest, ListFullsendGrantsResponse, ListLinksRequest, ListLinksResponse, RetryDeliveryRequest, RetryDeliveryResponse, RevokeLinkRequest, RevokeLinkResponse, RunSelfTestRequest, RunSelfTestResponse, UpdateConnectionRequest, UpdateConnectionResponse, UpdateLinkRequest, UpdateLinkResponse, ValidateCredentialsRequest, ValidateCredentialsResponse } from "./messaging_service_pb.js";
 import { MethodKind } from "@bufbuild/protobuf";
 
 /**
@@ -139,6 +139,53 @@ export const MessagingService = {
       name: "GetSlackManifest",
       I: GetSlackManifestRequest,
       O: GetSlackManifestResponse,
+      kind: MethodKind.Unary,
+    },
+    /**
+     * Messaging epic 9/11. Clients: web (task 9); TUI lands in task 10.
+     *
+     * @generated from rpc orchicon.api.v1.MessagingService.ListConnectorKinds
+     */
+    listConnectorKinds: {
+      name: "ListConnectorKinds",
+      I: ListConnectorKindsRequest,
+      O: ListConnectorKindsResponse,
+      kind: MethodKind.Unary,
+    },
+    /**
+     * @generated from rpc orchicon.api.v1.MessagingService.GetMessagingAccess
+     */
+    getMessagingAccess: {
+      name: "GetMessagingAccess",
+      I: GetMessagingAccessRequest,
+      O: GetMessagingAccessResponse,
+      kind: MethodKind.Unary,
+    },
+    /**
+     * @generated from rpc orchicon.api.v1.MessagingService.ListDeadLetterDeliveries
+     */
+    listDeadLetterDeliveries: {
+      name: "ListDeadLetterDeliveries",
+      I: ListDeadLetterDeliveriesRequest,
+      O: ListDeadLetterDeliveriesResponse,
+      kind: MethodKind.Unary,
+    },
+    /**
+     * @generated from rpc orchicon.api.v1.MessagingService.RetryDelivery
+     */
+    retryDelivery: {
+      name: "RetryDelivery",
+      I: RetryDeliveryRequest,
+      O: RetryDeliveryResponse,
+      kind: MethodKind.Unary,
+    },
+    /**
+     * @generated from rpc orchicon.api.v1.MessagingService.ListFullsendGrants
+     */
+    listFullsendGrants: {
+      name: "ListFullsendGrants",
+      I: ListFullsendGrantsRequest,
+      O: ListFullsendGrantsResponse,
       kind: MethodKind.Unary,
     },
   }
