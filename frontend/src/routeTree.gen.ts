@@ -25,6 +25,7 @@ import { Route as ProjectsRouteImport } from './routes/projects'
 import { Route as PoliciesRouteImport } from './routes/policies'
 import { Route as OverviewRouteImport } from './routes/overview'
 import { Route as OpsDeckRouteImport } from './routes/ops-deck'
+import { Route as MessagingRouteImport } from './routes/messaging'
 import { Route as ManageServerRouteImport } from './routes/manage-server'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as IdeaCloudRouteImport } from './routes/idea-cloud'
@@ -136,6 +137,11 @@ const OverviewRoute = OverviewRouteImport.update({
 const OpsDeckRoute = OpsDeckRouteImport.update({
   id: '/ops-deck',
   path: '/ops-deck',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MessagingRoute = MessagingRouteImport.update({
+  id: '/messaging',
+  path: '/messaging',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ManageServerRoute = ManageServerRouteImport.update({
@@ -314,6 +320,7 @@ export interface FileRoutesByFullPath {
   '/idea-cloud': typeof IdeaCloudRoute
   '/login': typeof LoginRoute
   '/manage-server': typeof ManageServerRoute
+  '/messaging': typeof MessagingRoute
   '/ops-deck': typeof OpsDeckRoute
   '/overview': typeof OverviewRoute
   '/policies': typeof PoliciesRoute
@@ -364,6 +371,7 @@ export interface FileRoutesByTo {
   '/idea-cloud': typeof IdeaCloudRoute
   '/login': typeof LoginRoute
   '/manage-server': typeof ManageServerRoute
+  '/messaging': typeof MessagingRoute
   '/ops-deck': typeof OpsDeckRoute
   '/overview': typeof OverviewRoute
   '/policies': typeof PoliciesRoute
@@ -415,6 +423,7 @@ export interface FileRoutesById {
   '/idea-cloud': typeof IdeaCloudRoute
   '/login': typeof LoginRoute
   '/manage-server': typeof ManageServerRoute
+  '/messaging': typeof MessagingRoute
   '/ops-deck': typeof OpsDeckRoute
   '/overview': typeof OverviewRoute
   '/policies': typeof PoliciesRoute
@@ -467,6 +476,7 @@ export interface FileRouteTypes {
     | '/idea-cloud'
     | '/login'
     | '/manage-server'
+    | '/messaging'
     | '/ops-deck'
     | '/overview'
     | '/policies'
@@ -517,6 +527,7 @@ export interface FileRouteTypes {
     | '/idea-cloud'
     | '/login'
     | '/manage-server'
+    | '/messaging'
     | '/ops-deck'
     | '/overview'
     | '/policies'
@@ -567,6 +578,7 @@ export interface FileRouteTypes {
     | '/idea-cloud'
     | '/login'
     | '/manage-server'
+    | '/messaging'
     | '/ops-deck'
     | '/overview'
     | '/policies'
@@ -618,6 +630,7 @@ export interface RootRouteChildren {
   IdeaCloudRoute: typeof IdeaCloudRoute
   LoginRoute: typeof LoginRoute
   ManageServerRoute: typeof ManageServerRoute
+  MessagingRoute: typeof MessagingRoute
   OpsDeckRoute: typeof OpsDeckRoute
   OverviewRoute: typeof OverviewRoute
   PoliciesRoute: typeof PoliciesRoute
@@ -766,6 +779,13 @@ declare module '@tanstack/react-router' {
       path: '/ops-deck'
       fullPath: '/ops-deck'
       preLoaderRoute: typeof OpsDeckRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/messaging': {
+      id: '/messaging'
+      path: '/messaging'
+      fullPath: '/messaging'
+      preLoaderRoute: typeof MessagingRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/manage-server': {
@@ -1010,6 +1030,7 @@ const rootRouteChildren: RootRouteChildren = {
   IdeaCloudRoute: IdeaCloudRoute,
   LoginRoute: LoginRoute,
   ManageServerRoute: ManageServerRoute,
+  MessagingRoute: MessagingRoute,
   OpsDeckRoute: OpsDeckRoute,
   OverviewRoute: OverviewRoute,
   PoliciesRoute: PoliciesRoute,
