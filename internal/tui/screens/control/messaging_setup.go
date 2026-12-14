@@ -287,12 +287,10 @@ func (m *Model) openTokensForm(connID string) {
 					}
 					out.conn = conn
 				}
-				// D8: the tokens are stored server-side as tenant secrets; the only copies this
-				// process holds are the request payload and these locals — zero both.
+				// D8: the tokens are stored server-side as tenant secrets; zero the locals this
+				// closure holds. (The request payload itself is already on the wire and must not
+				// be mutated underneath the recorder/transport.)
 				app, bot = "", ""
-				for k := range vals {
-					vals[k] = ""
-				}
 				return nil
 			},
 		}), nil
