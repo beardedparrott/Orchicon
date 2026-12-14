@@ -70,6 +70,18 @@ func (b *Bridge) enqueueReply(ctx context.Context, t deliveryTarget, text string
 	}, "", 0)
 }
 
+// enqueueEdit queues an edit of a previously delivered row (no buttons ever ride an edit).
+func (b *Bridge) enqueueEdit(ctx context.Context, t deliveryTarget, targetDeliveryID, text string) error {
+	_, err := b.insertDelivery(ctx, t, "edit", deliveryPayload{
+		ConnectionID:     t.ConnectionID,
+		ChatRef:          t.ChatRef,
+		ThreadRef:        t.ThreadRef,
+		Text:             text,
+		TargetDeliveryID: targetDeliveryID,
+	}, "", 0)
+	return err
+}
+
 // enqueueLiveEdit coalesces a live progress edit onto the placeholder's pending live-edit row:
 // only the newest text of a streaming turn is ever queued.
 func (b *Bridge) enqueueLiveEdit(ctx context.Context, t deliveryTarget, placeholderID, text string) error {
