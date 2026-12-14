@@ -206,6 +206,9 @@ func (b *Bridge) insertDeliveryTx(ctx context.Context, ttx *db.TenantTx, t deliv
 	return id, true, nil
 }
 
+// Kick wakes the delivery worker (exported for RetryDelivery, epic 9/11).
+func (b *Bridge) Kick() { b.kick() }
+
 // kick wakes the delivery worker.
 func (b *Bridge) kick() {
 	select {

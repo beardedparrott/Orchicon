@@ -58,6 +58,9 @@ type Service struct {
 	// bridge is the messaging bridge RunSelfTest posts alerts and the permission card through.
 	// Installed via SetBridge; nil makes the user self-test steps report "bridge not wired".
 	bridge SelfTestBridge
+	// kinds is the set of connector kinds registered in the channels registry (ListConnectorKinds,
+	// epic 9/11). Installed via SetConnectorKinds.
+	kinds map[string]bool
 }
 
 // SetSlackOptions installs the Slack connector options used by ValidateCredentials.
@@ -65,6 +68,15 @@ func (s *Service) SetSlackOptions(o slack.Options) { s.slackOpts = o }
 
 // SetBridge installs the bridge RunSelfTest drives for the fake alert and permission card.
 func (s *Service) SetBridge(b SelfTestBridge) { s.bridge = b }
+
+// SetConnectorKinds records which connector kinds are registered (ListConnectorKinds, epic 9/11).
+func (s *Service) SetConnectorKinds(kinds []string) {
+	m := make(map[string]bool, len(kinds))
+	for _, k := range kinds {
+		m[k] = true
+	}
+	s.kinds = m
+}
 
 var _ apiv1connect.MessagingServiceHandler = (*Service)(nil)
 
