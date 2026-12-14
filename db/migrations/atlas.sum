@@ -1,4 +1,4 @@
-h1:IQXt2H4UtYwXBhQZbyrn/5hkrSgAHm7UaLRP8JLdS+8=
+h1:onPylikSPJorEu+gGLEJ20Arf42YmaALpLViIGQR5v0=
 20260712192105_initial_schema.sql h1:Nmt8ON+bI6fpWFAB1ofgseoxZ2Yr19rlBSuSpWYESJU=
 20260712192105_initial_schema_down.sql h1:RDSZVdJtR8DJx9HvT6WrBdEOEoJpM/46JutUdlPs5wU=
 20260712223028_add_outbox.sql h1:+idZYfVIjOHjGIluT5JM5M0dMF6L1+VmeHeGy66DLEI=
@@ -225,3 +225,5 @@ h1:IQXt2H4UtYwXBhQZbyrn/5hkrSgAHm7UaLRP8JLdS+8=
 20261215000000_messaging_bridge_down.sql h1:T8Wm8JDlk35Wi89sGcjNpNgWu+bHkybBBRdD3h4nqrQ=
 20261216000000_messaging_cards.sql h1:T3L8go7qqFCfE6O/8vaTSFoL7zYXalr8voz5a7jyEcw=
 20261216000000_messaging_cards_down.sql h1:4FShuOjjbPegsuSp4736dLL2Y55v1xtqRtOeR/xTcbA=
+20261217000000_messaging_alerts.sql h1:yEowsje/F06ixGb6xdTcWOy6yLodfzZjs5nIRTi9ZJY=
+20261217000000_messaging_alerts_down.sql h1:KW+OPLTQ9quCFGC4rjYCd5viv6l+EXKvPYPbMktANRY=
