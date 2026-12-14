@@ -27,6 +27,13 @@ function hhmm(ts: { seconds: bigint; nanos: number } | undefined): string {
   return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
+/** dateOnly renders the link's creation timestamp as a short date (the "linked" date); empty
+ * when the server omitted it. */
+function dateOnly(ts: { seconds: bigint; nanos: number } | undefined): string {
+  if (!ts) return "";
+  return new Date(Number(ts.seconds) * 1000).toLocaleDateString();
+}
+
 export function StatusPage({
   connectionId,
   displayName,
@@ -140,6 +147,7 @@ export function StatusPage({
               <tr>
                 <th className="py-1 pr-4 font-medium">Platform</th>
                 <th className="py-1 pr-4 font-medium">Orchicon user</th>
+                <th className="py-1 pr-4 font-medium">Linked</th>
                 <th className="py-1 font-medium" />
               </tr>
             </thead>
@@ -148,6 +156,9 @@ export function StatusPage({
                 <tr key={l.id} data-testid={`linked-row-${l.id}`}>
                   <td className="py-1.5 pr-4">{l.platformDisplayName}</td>
                   <td className="py-1.5 pr-4">{l.orchiconUserId}</td>
+                  <td className="py-1.5 pr-4 text-muted-foreground" data-testid={`linked-date-${l.id}`}>
+                    {dateOnly(l.createdAt) || "—"}
+                  </td>
                   <td className="py-1.5 text-right">
                     {!readOnly ? (
                       <ConfirmButton

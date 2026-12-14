@@ -13,12 +13,18 @@ const deleteConnection = vi.fn();
 const revokeLink = vi.fn();
 const retryDelivery = vi.fn();
 
+// Fixed instant: 2026-02-14T12:00:00Z = 1771070400s.
+const LINK_CREATED_AT = { seconds: BigInt(1771070400), nanos: 0 };
+
 let linksData: {
   id: string;
   platformDisplayName: string;
   orchiconUserId: string;
+  createdAt?: { seconds: bigint; nanos: number };
   revokedAt?: undefined;
-}[] = [{ id: "link-1", platformDisplayName: "alice", orchiconUserId: "me" }];
+}[] = [
+  { id: "link-1", platformDisplayName: "alice", orchiconUserId: "me", createdAt: LINK_CREATED_AT },
+];
 
 vi.mock("@/api/messaging", () => ({
   useConnectionStatus: () => ({
@@ -64,7 +70,9 @@ beforeEach(() => {
   cleanup();
   vi.clearAllMocks();
   statusData = { state: "connected" };
-  linksData = [{ id: "link-1", platformDisplayName: "alice", orchiconUserId: "me" }];
+  linksData = [
+    { id: "link-1", platformDisplayName: "alice", orchiconUserId: "me", createdAt: LINK_CREATED_AT },
+  ];
   // The component chains .then() on these, so they must resolve.
   deleteConnection.mockResolvedValue(undefined);
   revokeLink.mockResolvedValue(undefined);
@@ -96,6 +104,24 @@ describe("AC6 — status page", () => {
     const pill = screen.getByTestId("status-pill");
     expect(pill.getAttribute("data-state")).toBe("error");
     expect(screen.getByTestId("status-last-error").textContent).toContain("token_revoked");
+  });
+
+  it("the Linked accounts table shows the linked date column", async () => {
+    renderPage();
+    const row = await screen.findByTestId("linked-row-link-1");
+    expect(row.textContent).toContain("alice");
+    expect(row.textContent).toContain("me");
+    const dateCell = screen.getByTestId("linked-date-link-1");
+    // Compare against the same toLocaleDateString() the component uses so the assertion is
+    // locale-independent.
+    expect(dateCell.textContent).toBe(new Date(1771070400000).toLocaleDateString());
+  });
+
+  it("a link without createdAt shows an em dash in the date column", async () => {
+    linksData = [{ id: "link-1", platformDisplayName: "alice", orchiconUserId: "me" }];
+    renderPage();
+    await screen.findByTestId("linked-row-link-1");
+    expect(screen.getByTestId("linked-date-link-1").textContent).toBe("—");
   });
 
   it("Revoke requires confirmation before the RPC fires", async () => {

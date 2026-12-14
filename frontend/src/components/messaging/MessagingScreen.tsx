@@ -12,6 +12,7 @@ import {
   useMessagingAccess,
 } from "@/api/messaging";
 import { useSession } from "@/auth/auth";
+import { DefaultsForm } from "./DefaultsForm";
 import { ErrorPanel } from "./ErrorPanel";
 import { MessagingSkeleton } from "./MessagingSkeleton";
 import { PlatformCards } from "./PlatformCards";
@@ -30,6 +31,8 @@ export function MessagingScreen() {
   const [forceStep, setForceStep] = useState<SetupStep | undefined>();
   // Which kind the user picked in the empty state (Slack today).
   const [picked, setPicked] = useState<string | undefined>();
+  // Status-page "Edit defaults" opens the step-4 defaults form in place of the status page.
+  const [editingDefaults, setEditingDefaults] = useState(false);
 
   // Hooks must run unconditionally (rules of hooks) — derive everything below AFTER them.
   const slackConn = (connections.data ?? []).find((c) => c.kind === "slack");
@@ -98,59 +101,84 @@ export function MessagingScreen() {
     );
   }
 
-  if (!slackConn) {
-    // Picked a platform with no connection yet: for Slack that's the wizard; anything else is
-    // "coming soon" (no available kind beyond Slack exists today).
-    return (
-      <div className="space-y-4" data-testid="messaging-setup">
-        <div className="flex items-center justify-between">
-          <h1 className="text-xl font-semibold tracking-tight">Set up {picked}</h1>
-        </div>
-        <SlackSetup
-          connectionId=""
-          tokensAlreadySaved={false}
-          initialStep={1}
+  // The wizard and the status page share ONE render path. That matters: when the first-time
+  // setup creates the connection ("Save & check" on a connectionId-less wizard), this screen
+  // re-renders with slackConn now set — keeping <SlackSetup> in the same tree position means it
+  // is UPDATED, not remounted, so the "•••• saved" view survives and the team/bot ids captured
+  // by validation (the Slack DM deep link) are not lost.
+  const tokensSaved = slackConn
+    ? hasCred(slackConn, "bot_token") && hasCred(slackConn, "app_token")
+    : false;
+  const derived = slackConn ? setupStepFor(slackConn, links.data ?? [], identityId) : 1;
+  const step = forceStep ?? (derived === "done" ? undefined : derived);
+  const showStatus =
+    !!slackConn && !!myLink && step === undefined && forceStep === undefined;
+
+  const body =
+    editingDefaults && myLink && slackConn ? (
+      <div className="space-y-4" data-testid="edit-defaults">
+        <DefaultsForm
+          link={myLink}
+          onSaved={() => setEditingDefaults(false)}
           readOnly={readOnly}
         />
+        <div>
+          <button
+            type="button"
+            className="text-sm text-muted-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => setEditingDefaults(false)}
+          >
+            ← Back to status
+          </button>
+        </div>
       </div>
+    ) : showStatus && slackConn ? (
+      <StatusPage
+        connectionId={slackConn.id}
+        displayName={slackConn.displayName}
+        enabled={slackConn.enabled}
+        onRotate={() => {
+          setForceStep(2);
+          setEditingDefaults(false);
+        }}
+        onEditDefaults={() => setEditingDefaults(true)}
+      />
+    ) : slackConn ? (
+      <SlackSetup
+        connectionId={slackConn.id}
+        myLink={myLink}
+        tokensAlreadySaved={tokensSaved}
+        initialStep={step ?? undefined}
+        canPair={access.data?.canPair ?? false}
+        readOnly={readOnly}
+      />
+    ) : (
+      <SlackSetup
+        connectionId=""
+        tokensAlreadySaved={false}
+        initialStep={1}
+        readOnly={readOnly}
+      />
     );
-  }
-
-  // Slack exists: derive the resume step from server state (D7), or honour the forced step
-  // (Rotate tokens re-enters step 2).
-  const tokensSaved = hasCred(slackConn, "bot_token") && hasCred(slackConn, "app_token");
-  const derived = setupStepFor(slackConn, links.data ?? [], identityId);
-  const step = forceStep ?? (derived === "done" ? undefined : derived);
 
   return (
-    <div className="space-y-4" data-testid="messaging-screen">
+    <div
+      className="space-y-4"
+      data-testid={slackConn ? "messaging-screen" : "messaging-setup"}
+    >
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight">Messaging</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Talk to Orchicon from Slack, Discord or Telegram DMs.
-          </p>
+          <h1 className="text-xl font-semibold tracking-tight">
+            {slackConn ? "Messaging" : `Set up ${picked}`}
+          </h1>
+          {slackConn ? (
+            <p className="mt-1 text-sm text-muted-foreground">
+              Talk to Orchicon from Slack, Discord or Telegram DMs.
+            </p>
+          ) : null}
         </div>
       </div>
-
-      {myLink && step === undefined && forceStep === undefined ? (
-        <StatusPage
-          connectionId={slackConn.id}
-          displayName={slackConn.displayName}
-          enabled={slackConn.enabled}
-          onRotate={() => setForceStep(2)}
-          onEditDefaults={undefined}
-        />
-      ) : (
-        <SlackSetup
-          connectionId={slackConn.id}
-          myLink={myLink}
-          tokensAlreadySaved={tokensSaved}
-          initialStep={step ?? undefined}
-          canPair={access.data?.canPair ?? false}
-          readOnly={readOnly}
-        />
-      )}
+      {body}
     </div>
   );
 }
