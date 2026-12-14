@@ -313,3 +313,19 @@ func TestTrimAskHistoryImagesClearsToolResultImages(t *testing.T) {
 		t.Errorf("trim mutated the caller's history")
 	}
 }
+
+// Task 4/11: the model-facing path must never receive a non-image media item — a PDF artefact rides
+// SessionEvent.Media, but ContentToolResult.Images is images-only.
+func TestImagesOnlyFiltersNonImages(t *testing.T) {
+	got := imagesOnly([]scheduler.ChatAttachment{
+		{Name: "sprite.png", MimeType: "image/png", Data: mediaPNG},
+		{Name: "report.pdf", MimeType: "application/pdf", Data: []byte("%PDF")},
+		{Name: "app.log", MimeType: "text/plain", Data: []byte("x")},
+	})
+	if len(got) != 1 || got[0].Name != "sprite.png" {
+		t.Fatalf("imagesOnly kept %+v, want only sprite.png", got)
+	}
+	if imagesOnly(nil) != nil {
+		t.Errorf("imagesOnly(nil) must be nil")
+	}
+}

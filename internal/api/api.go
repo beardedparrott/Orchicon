@@ -89,6 +89,9 @@ type Dependencies struct {
 	Dispatcher *scheduler.Dispatcher
 	// BlobStore is the object storage abstraction (local filesystem + S3).
 	BlobStore blobstore.Store
+	// ConsoleBaseURL is the public origin of the console, used to build the deep links the
+	// messaging bridge sends to chat platforms (task 4/11). Empty → links are the bare path.
+	ConsoleBaseURL string
 	// ProvidersService is the providers settings core.
 	ProvidersService *providers.Service
 	// PostgresDSN is the Postgres connection string for backup/restore.
@@ -527,6 +530,10 @@ func Mount(mux *http.ServeMux, deps *Dependencies) http.Handler {
 		Engine:   askSvc,
 		Log:      deps.Log,
 		Outbound: func(id string) (channels.Connector, bool) { return msgMgr.Connector(id) },
+		// Task 4/11: outbound file delivery reads its bytes from the same blob store the turn
+		// media writes to, and degrades to the console deep link built from ConsoleBaseURL.
+		Blobs:          deps.BlobStore,
+		ConsoleBaseURL: deps.ConsoleBaseURL,
 	})
 	go msgBridge.Run(context.Background())
 

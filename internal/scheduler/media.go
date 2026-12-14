@@ -17,6 +17,8 @@ import (
 	"fmt"
 	"path"
 	"strings"
+
+	"github.com/beardedparrott/orchicon/internal/mediatype"
 )
 
 const (
@@ -26,7 +28,19 @@ const (
 	// MaxMediaPerEvent is the per-event ceiling: a tool that returns forty screenshots must not turn
 	// into forty 10 MiB buffers in one event. Callers truncate; the tail is logged, not lost silently.
 	MaxMediaPerEvent = 8
+	// MaxFileMediaBytes is the per-item ceiling for a FILE artefact (a PDF, a zip, a log). It is
+	// larger than MaxMediaBytes because file artefacts are routinely bigger than screenshots.
+	// The rule itself lives in internal/mediatype (a leaf package mcpclient can import).
+	MaxFileMediaBytes = mediatype.MaxFileBytes
 )
+
+// IsFileMIME reports whether a mime type names a file artefact (as opposed to an image or a refusal).
+// Thin wrapper over mediatype.IsFile — see that package for the allow-list and why it lives there.
+func IsFileMIME(mime string) bool { return mediatype.IsFile(mime) }
+
+// FileExt maps a file mime type to a file extension (WITH the leading dot). Thin wrapper over
+// mediatype.FileExt.
+func FileExt(mime string) string { return mediatype.FileExt(mime) }
 
 // mediaDataURL is the prefix a data: URL carries before its metadata.
 const mediaDataURL = "data:"

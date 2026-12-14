@@ -324,7 +324,7 @@ func (b *Bridge) finalize(ctx context.Context, target deliveryTarget, convID, as
 		return // still a partial — the poller (or a retry of finalize) picks it up
 	}
 	chunks := renderFinal(msg, b.converter(ctx, target), targetMaxLen(ctx, b, target))
-	inserted, err := b.enqueueFinal(ctx, target, assistantID, chunks, b.placeholderFor(convID))
+	inserted, err := b.enqueueFinal(ctx, target, assistantID, chunks, finalFiles(msg, convID), b.placeholderFor(convID))
 	if err != nil {
 		b.log.Warn("messaging bridge: final enqueue failed", "conversation", convID, "error", err)
 		return

@@ -1,10 +1,15 @@
 package askorchicon
 
-// turn_media.go — AC3: turning the IMAGES a turn produced into attachments that survive it.
+// turn_media.go — AC3: turning the MEDIA a turn produced into attachments that survive it — images
+// AND allow-listed FILE artefacts (text, PDF, zip, json, gzip, tar, octet-stream; see internal/mediatype).
 //
-// THE PROBLEM THIS SOLVES. Every Ask adapter now reports a tool's images on SessionEvent.Media, but an
+// THE PROBLEM THIS SOLVES. Every Ask adapter now reports a tool's media on SessionEvent.Media, but an
 // event lives exactly as long as the drain loop reading it. Without this file the picture existed for the
 // duration of one turn and then vanished: the transcript said "I drew it" and held nothing.
+//
+// SCOPE OF PRODUCERS. Only the orchicon-native adapter can produce a non-image item today (an MCP tool
+// returning a blob resource — internal/mcpclient RenderRichResult). The claude/opencode/antigravity
+// adapters stay image-only: their transports carry files as paths or text, not inline blobs.
 //
 // THE RULE: bytes go to the blob store, the message row holds a REFERENCE. That keeps the row small (the
 // thing that made a screenshot-heavy turn reach 25.8MB gzipped was base64 in the row), keeps dedupe in
@@ -88,17 +93,23 @@ func (s *Service) storeTurnMedia(ctx context.Context, tenantID, convID, msgID st
 		if full {
 			break
 		}
-		if len(item.Data) == 0 || !scheduler.IsImageMIME(item.MimeType) {
+		isImg := scheduler.IsImageMIME(item.MimeType)
+		isFile := !isImg && scheduler.IsFileMIME(item.MimeType)
+		if len(item.Data) == 0 || (!isImg && !isFile) {
 			continue
 		}
-		if len(item.Data) > scheduler.MaxMediaBytes {
+		capBytes := scheduler.MaxMediaBytes
+		if !isImg {
+			capBytes = scheduler.MaxFileMediaBytes
+		}
+		if len(item.Data) > capBytes {
 			s.log.Warn("ask orchicon: turn media exceeds the size cap, dropping",
 				"conversation", convID, "name", item.Name, "size", len(item.Data))
 			continue
 		}
 
 		tm.mu.Lock()
-		name := mediaAttachmentName(item.Name, item.MimeType, tm)
+		name := mediaAttachmentName(item.Name, item.MimeType, isImg, tm)
 		tm.mu.Unlock()
 		ref := fmt.Sprintf("ask_orchicon/%s/%s/%s/%s", tenantID, convID, msgID, name)
 
@@ -122,7 +133,7 @@ func (s *Service) storeTurnMedia(ctx context.Context, tenantID, convID, msgID st
 			MimeType:       mime,
 			Size:           blob.Size,
 			Url:            mediaURLPrefix + url,
-			AttachmentType: "image",
+			AttachmentType: attachmentTypeFor(isImg, mime),
 		}
 
 		tm.mu.Lock()
@@ -133,17 +144,34 @@ func (s *Service) storeTurnMedia(ctx context.Context, tenantID, convID, msgID st
 	}
 }
 
+// attachmentTypeFor names the attachment kind a client renders by: images are "image", a PDF gets
+// its own "pdf" (the web/TUI render it as a document, not a picture), anything else on the file
+// allow-list is "file".
+func attachmentTypeFor(isImg bool, mime string) string {
+	if isImg {
+		return "image"
+	}
+	if strings.EqualFold(strings.TrimSpace(mime), "application/pdf") {
+		return "pdf"
+	}
+	return "file"
+}
+
 // mediaAttachmentName produces a safe, deduped file name for one attachment. CALLER HOLDS tm.mu.
 //
 // The name is model-chosen, so it is treated as hostile: path separators stripped, `..` removed, control
 // characters gone, capped at 128 bytes, and defaulted when the model gave nothing usable. Repeats within
 // the turn get a `-<k>` suffix so two pictures never share a ref.
-func mediaAttachmentName(raw, mime string, tm *turnMedia) string {
+func mediaAttachmentName(raw, mime string, isImg bool, tm *turnMedia) string {
 	base := scheduler.SanitizeMediaName(raw)
 	if base == "" {
 		// No usable name: a deterministic placeholder. The DEDUPE below is what makes a second unnamed
-		// image distinct, so keying the default off a running counter here would only double-number it.
-		base = "image" + scheduler.MediaExt(mime)
+		// attachment distinct, so keying the default off a running counter here would only double-number it.
+		if isImg {
+			base = "image" + scheduler.MediaExt(mime)
+		} else {
+			base = "file" + scheduler.FileExt(mime)
+		}
 	}
 	if n, seen := tm.names[base]; seen {
 		// `n` already means "this name has been used n times", so the next one is `-n` — using n+1 here

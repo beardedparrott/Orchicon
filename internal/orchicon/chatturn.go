@@ -731,6 +731,18 @@ func askToolDeadline() time.Duration {
 	return defaultAskToolDeadline
 }
 
+// imagesOnly keeps only the IMAGE items of a media list, for the model-facing path
+// (ContentToolResult.Images). File artefacts (a PDF, a zip) must never be rendered as image blocks.
+func imagesOnly(items []scheduler.ChatAttachment) []scheduler.ChatAttachment {
+	var out []scheduler.ChatAttachment
+	for _, it := range items {
+		if scheduler.IsImageMIME(it.MimeType) {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
 // runAskTool executes one native tool call under the deadline, so no tool can outlive the turn that is
 // waiting on it, and returns its text plus any images it produced.
 //
@@ -1250,10 +1262,15 @@ func (b *NativeBridge) executeToolCalls(ctx context.Context, bus *chatBus, worki
 		// IMAGES SURVIVE ONLY A CLEAN CALL. A tool that failed produced no image worth forwarding: its text
 		// is the error, and re-sending bytes alongside it would have the model look at a picture of the
 		// failure instead of reading it.
-		images := out.Images
+		media := out.Images
+		// MODEL CONTEXT STAYS IMAGE-ONLY. A non-image media item (a PDF artefact) must never reach
+		// ContentToolResult.Images — the anthropic/openai-compat renderers would send it as an image
+		// block. Files ride SessionEvent.Media (stored by askorchicon.turnMedia), not the model.
+		images := imagesOnly(media)
 		isErr := false
 		if toolErr != nil {
 			content = toolErr.Error()
+			media = nil
 			images = nil
 			isErr = true
 		}
@@ -1287,8 +1304,9 @@ func (b *NativeBridge) executeToolCalls(ctx context.Context, bus *chatBus, worki
 			IsError:    isErr,
 			// Media rides the event OUTSIDE Output (D15): events are passed in-process through a bounded
 			// channel, so a 10 MiB PNG belongs in a []byte field, not spliced into a string that also gets
-			// logged, mirrored to clients and replayed into model context.
-			Media: images,
+			// logged, mirrored to clients and replayed into model context. Non-image file artefacts ride
+			// too (task 4/11); the model-facing path filters them to images (imagesOnly).
+			Media: media,
 		})
 	}
 }

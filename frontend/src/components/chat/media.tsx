@@ -463,6 +463,10 @@ export function AttachmentList({
                 href={a.url}
                 target="_blank"
                 rel="noopener noreferrer"
+                // Task 4/11: a non-image attachment is a DOWNLOAD, not a document to render — the
+                // blob route already answers with Content-Disposition: attachment; the attribute
+                // makes the click a save in every webview the desktop app wraps.
+                download={a.name || undefined}
                 className="truncate rounded border border-border/60 bg-muted/40 px-1.5 py-0.5 text-xs text-muted-foreground hover:text-foreground"
               >
                 📎 {label}

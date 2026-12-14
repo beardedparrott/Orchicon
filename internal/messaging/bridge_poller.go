@@ -77,6 +77,7 @@ func (b *Bridge) pollTenant(ctx context.Context, tenantID string) (int, error) {
 		}
 		inserted, err := b.enqueueFinal(ctx, target, r.MessageID,
 			renderFinal(msg, b.converter(ctx, target), targetMaxLen(ctx, b, target)),
+			finalFiles(msg, r.ConversationID),
 			b.placeholderFor(r.ConversationID))
 		if err != nil {
 			b.log.Warn("messaging bridge: poller enqueue failed", "conversation", r.ConversationID, "error", err)

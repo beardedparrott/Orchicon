@@ -322,6 +322,51 @@ describe("AttachmentList", () => {
     expect(chip.closest("a")).toBeNull();
   });
 
+  // Task 4/11 AC4: a turn's FILE attachment (a PDF produced by a tool) renders as a DOWNLOAD CHIP
+  // with a 📎 label — never as a broken <img>. The chip's <a> carries the download attribute so
+  // the click saves the blob instead of navigating to it.
+  it("renders a turn's PDF/zip/log as a download chip, never an <img>", () => {
+    const { container } = render(
+      <AttachmentList
+        attachments={[
+          new Attachment({
+            name: "report.pdf",
+            mimeType: "application/pdf",
+            url: "/api/v1/blobs/ask_orchicon/t/c/m/report.pdf",
+            attachmentType: "pdf",
+            size: BigInt(1500),
+          }),
+          new Attachment({
+            name: "logs.zip",
+            mimeType: "application/zip",
+            url: "/api/v1/blobs/ask_orchicon/t/c/m/logs.zip",
+            attachmentType: "file",
+            size: BigInt(2048),
+          }),
+          new Attachment({
+            name: "app.log",
+            mimeType: "text/plain",
+            url: "/api/v1/blobs/ask_orchicon/t/c/m/app.log",
+            attachmentType: "file",
+            size: BigInt(100),
+          }),
+        ]}
+      />,
+    );
+    expect(container.querySelector("img")).toBeNull();
+    const links = Array.from(container.querySelectorAll("a"));
+    expect(links).toHaveLength(3);
+    const pdf = links.find((a) => (a.getAttribute("href") || "").endsWith("report.pdf"));
+    expect(pdf).toBeTruthy();
+    expect(pdf!.getAttribute("download")).toBe("report.pdf");
+    expect(pdf!.textContent).toContain("📎");
+    expect(pdf!.textContent).toContain("report.pdf");
+    const zip = links.find((a) => (a.getAttribute("href") || "").endsWith("logs.zip"));
+    expect(zip!.getAttribute("download")).toBe("logs.zip");
+    const log = links.find((a) => (a.getAttribute("href") || "").endsWith("app.log"));
+    expect(log!.getAttribute("download")).toBe("app.log");
+  });
+
   it("opens the lightbox from an attachment tile", () => {
     render(<AttachmentList attachments={[image("a.png", "image/png", "/api/v1/blobs/a")]} />);
     fireEvent.click(screen.getByAltText("a.png"));

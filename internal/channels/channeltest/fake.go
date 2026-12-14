@@ -95,6 +95,11 @@ type FakeConnector struct {
 	sendErrAll  error
 	sendTimes   []time.Time
 	failSendErr bool
+
+	// callLog is an append-only record of every outbound call ("send", "edit", "upload:<name>"),
+	// used by task 4/11 to prove files are uploaded AFTER the reply text. It survives everything
+	// else on this struct and is never mutated under the failure-injection paths.
+	callLog []string
 }
 
 type fakeFile struct {
@@ -151,6 +156,7 @@ func (f *FakeConnector) Start(ctx context.Context, sink channels.Sink) error {
 func (f *FakeConnector) Send(_ context.Context, m channels.OutMsg) (channels.PlatformMsgRef, error) {
 	f.mu.Lock()
 	f.sendTimes = append(f.sendTimes, time.Now())
+	f.callLog = append(f.callLog, "send")
 	var sendErr error
 	if len(f.sendErrs) > 0 {
 		sendErr = f.sendErrs[0]
@@ -208,6 +214,7 @@ func (f *FakeConnector) Edit(_ context.Context, ref channels.PlatformMsgRef, m c
 	for _, s := range f.sent {
 		if s.ChatRef == ref.ChatRef && ref.MessageID != "" {
 			f.edits = append(f.edits, Edited{Ref: ref, Msg: m})
+			f.callLog = append(f.callLog, "edit")
 			return nil
 		}
 	}
@@ -226,6 +233,7 @@ func (f *FakeConnector) UploadFile(_ context.Context, chatRef, name, mime string
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.uploads = append(f.uploads, Uploaded{ChatRef: chatRef, Name: name, MIME: mime, Data: data})
+	f.callLog = append(f.callLog, "upload:"+name)
 	return nil
 }
 
@@ -286,6 +294,14 @@ func (f *FakeConnector) Uploads() []Uploaded {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]Uploaded(nil), f.uploads...)
+}
+
+// CallLog implements Platform: the append-only record of outbound calls in order
+// ("send", "edit", "upload:<name>"), so a test can pin that files went up AFTER the text.
+func (f *FakeConnector) CallLog() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.callLog...)
 }
 
 // PutFile implements Platform.
