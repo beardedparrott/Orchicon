@@ -1,0 +1,40 @@
+┌─ Messaging ────────────────────────────────────────────────────────┐┌─ Detail ──────────────────────────────────────────────────────────┐ 
+│  Slack — Acme  slack · connected · 1 linked                        ││Messaging: Slack — Acme                                            │ 
+│1-1/1                                                               ││  kind slack                                                       │ 
+│                                                                    ││  name Slack — Acme                                                │ 
+│                                                                    ││  enabled yes                                                      │ 
+│                                                                    ││  status connected (yes live)                                      │ 
+│                                                                    ││  last event 2026-12-14 04:54 CST                                  │ 
+│                                                                    ││  last error —                                                     │ 
+│                                                                    ││  setup complete                                                   │ 
+│                                                                    ││  linked accounts @ada (link-ada)                                  │ 
+│                                                                    ││  fullsend active 1 — D0ALS2C9M2G                                  │ 
+│                                                                    ││  dead-lettered 0                                                  │ 
+│                                                                    ││  tokens app_token, bot_token stored                               │ 
+│                                                                    ││                                                                   │ 
+│                                                                    ││                                                                   │ 
+│                                                                    ││                                                                   │ 
+│                                                                    ││                                                                   │ 
+│                                                                    ││                                                                   │ 
+│                                                                    ││                                                                   │ 
+│                                                                    ││                                                                   │ 
+│                                                                    ││                                                                   │ 
+│                                                                    ││                                                                   │ 
+│                                                                    ││                                                                   │ 
+│                                                                    ││                                                                   │ 
+│                                                                    ││                                                                   │ 
+│                                                                    ││                                                                   │ 
+│                                                                    ││                                                                   │ 
+│                                                                    ││                                                                   │ 
+│                                                                    ││                                                                   │ 
+│                                                                    ││                                                                   │ 
+│                                                                    ││                                                                   │ 
+│                                                                    ││                                                                   │ 
+│                                                                    ││                                                                   │ 
+│                                                                    ││                                                                   │ 
+│                                                                    ││                                                                   │ 
+│                                                                    ││                                                                   │ 
+│                                                                    ││                                                                   │ 
+│                                                                    ││                                                                   │ 
+│                                                                    ││                                                                   │ 
+└────────────────────────────────────────────────────────────────────┘└───────────────────────────────────────────────────────────────────┘ 
