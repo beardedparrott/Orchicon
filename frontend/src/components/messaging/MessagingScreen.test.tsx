@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 
 let mockKinds: { data?: unknown[]; isPending: boolean; error: unknown; refetch: unknown };
-let mockAccess: { data?: { canWrite: boolean; canPair: boolean }; isPending: boolean; error: unknown };
+let mockAccess: { data?: { canWrite: boolean; canPair: boolean }; isPending: boolean; error: unknown; refetch: unknown };
 let mockConnections: { data?: unknown[]; isPending: boolean; error: unknown; refetch: unknown };
 let mockLinks: { data?: unknown[] };
 const refetchAll = vi.fn();
@@ -53,7 +53,7 @@ beforeEach(() => {
   cleanup();
   vi.clearAllMocks();
   mockKinds = { data: [slackKind, soonKind], isPending: false, error: null, refetch: vi.fn() };
-  mockAccess = { data: { canWrite: true, canPair: true }, isPending: false, error: null };
+  mockAccess = { data: { canWrite: true, canPair: true }, isPending: false, error: null, refetch: vi.fn() };
   mockConnections = { data: [], isPending: false, error: null, refetch: vi.fn() };
   mockLinks = { data: [] };
 });
@@ -61,7 +61,7 @@ beforeEach(() => {
 describe("AC7 — states", () => {
   it("loading shows the skeleton", () => {
     mockKinds = { isPending: true, error: null };
-    mockAccess = { isPending: true, error: null };
+    mockAccess = { isPending: true, error: null, refetch: vi.fn() };
     mockConnections = { isPending: true, error: null, refetch: vi.fn() };
     render(<MessagingScreen />);
     expect(screen.getByTestId("messaging-skeleton")).toBeTruthy();
@@ -85,7 +85,7 @@ describe("AC7 — states", () => {
   });
 
   it("permission-denied renders the read-only view with an explanation", () => {
-    mockAccess = { data: { canWrite: false, canPair: false }, isPending: false, error: null };
+    mockAccess = { data: { canWrite: false, canPair: false }, isPending: false, error: null, refetch: vi.fn() };
     mockConnections = { data: [conn(["app_token", "bot_token"])], isPending: false, error: null, refetch: vi.fn() };
     render(<MessagingScreen />);
     const ro = screen.getByTestId("messaging-readonly");
