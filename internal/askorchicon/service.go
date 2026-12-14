@@ -959,7 +959,9 @@ func (s *Service) GetModelCapabilities(ctx context.Context, req *connect.Request
 // --- helpers ---
 
 // recordAudit writes an actor-based audit row in the caller's tx, resolving the actor from the
-// request context.
+// request context. Rows written on behalf of a chat channel (the messaging bridge's acting-as
+// context carries AuthMethod "messaging") are tagged source=messaging in the After snapshot, so
+// the audit log shows the console and the phone apart (Messaging epic, task 6).
 func recordAudit(ctx context.Context, tx pgx.Tx, tenantID, action, targetType, targetID string, before, after json.RawMessage) error {
 	e := auth.ActorFromContext(ctx)
 	if e.TenantID == "" {
@@ -969,8 +971,24 @@ func recordAudit(ctx context.Context, tx pgx.Tx, tenantID, action, targetType, t
 	e.TargetType = targetType
 	e.TargetID = targetID
 	e.Before = before
-	e.After = after
+	e.After = withAuditSource(after, e.AuthMethod)
 	return audit.Record(ctx, tx, e)
+}
+
+// withAuditSource merges "source":"messaging" into the After snapshot when the acting identity is
+// a chat channel; other paths (web oidc/session, system) are untouched.
+func withAuditSource(after json.RawMessage, authMethod string) json.RawMessage {
+	if authMethod != "messaging" {
+		return after
+	}
+	obj := map[string]any{}
+	if len(after) > 0 {
+		if err := json.Unmarshal(after, &obj); err != nil {
+			obj = map[string]any{}
+		}
+	}
+	obj["source"] = "messaging"
+	return audit.Snapshot(obj)
 }
 
 func requireTenant(ctx context.Context) (string, error) {
