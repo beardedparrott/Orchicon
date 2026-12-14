@@ -25,6 +25,13 @@ func (s *Server) handleSocket(w http.ResponseWriter, r *http.Request) {
 	s.conns[c] = true
 	queued := s.queued
 	s.queued = nil
+	for _, q := range queued {
+		if m, ok := q.(map[string]any); ok {
+			if eid, _ := m["envelope_id"].(string); eid != "" {
+				s.delivered[eid] = true
+			}
+		}
+	}
 	s.mu.Unlock()
 
 	// hello, then everything the test queued before the first connection.
@@ -111,6 +118,11 @@ func (s *Server) Unacked() []string {
 	}
 	out := []string{}
 	for id := range s.sentEnvs {
+		// Only envelopes actually written to a live socket count as "owed an ack";
+		// ones queued for a socket that never came are not the connector's fault.
+		if !s.delivered[id] {
+			continue
+		}
 		if !acked[id] {
 			out = append(out, id)
 		}
@@ -165,6 +177,7 @@ func (s *Server) SendEnvelope(typ string, payload any) string {
 		s.mu.Unlock()
 		return envID
 	}
+	s.delivered[envID] = true
 	s.mu.Unlock()
 	for _, c := range live {
 		s.writeToConn(c, env)
@@ -257,8 +270,10 @@ func (s *Server) InjectBlockAction(user, channel, actionID, value, msgTS string)
 		"message_ts": msgTS,
 		"message":    map[string]any{"ts": msgTS, "thread_ts": msgTS},
 		"actions": []map[string]any{{
+			// "block_id" is REQUIRED: slack-go's ActionCallbacks.UnmarshalJSON routes actions
+			// to BlockActions only when the action carries a block_id field.
 			"type": "button", "action_id": actionID, "action_ts": "1700000001.000001",
-			"value": value,
+			"block_id": "orchicon_block", "value": value,
 		}},
 	})
 }

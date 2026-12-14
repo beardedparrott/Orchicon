@@ -101,14 +101,15 @@ type Server struct {
 	seq        int64
 
 	// Socket state.
-	conns    map[*wsConn]bool
-	queued   []any // envelopes queued before the first connection
-	sentEnvs map[string]time.Time
-	acks     []Ack
-	acksCond chan struct{} // signalled on every ack
-	connsN   int           // total dials of apps.connections.open
-	wsDials  int           // total websocket connections
-	upgrader websocket.Upgrader
+	conns     map[*wsConn]bool
+	queued    []any // envelopes queued before the first connection
+	sentEnvs  map[string]time.Time
+	delivered map[string]bool // envelopes actually written to a live socket
+	acks      []Ack
+	acksCond  chan struct{} // signalled on every ack
+	connsN    int           // total dials of apps.connections.open
+	wsDials   int           // total websocket connections
+	upgrader  websocket.Upgrader
 }
 
 type fileRec struct {
@@ -146,6 +147,7 @@ func New(t testing.TB, opts ...Option) *Server {
 		authErrs:  map[string]string{},
 		conns:     map[*wsConn]bool{},
 		sentEnvs:  map[string]time.Time{},
+		delivered: map[string]bool{},
 		acksCond:  make(chan struct{}),
 		upgrader:  websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }},
 	}

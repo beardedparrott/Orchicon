@@ -29,19 +29,29 @@ func eventsAPIToEvent(raw json.RawMessage) (*channels.InboundEvent, bool) {
 		// app_mention, reaction_*, etc. — nothing the DM bridge acts on.
 		return nil, false
 	}
+	out := messageToEvent(msg)
+	if out == nil {
+		return nil, false
+	}
+	return out, true
+}
+
+// messageToEvent applies the IM-only rule (D4) and maps a message event to an InboundEvent;
+// nil means drop.
+func messageToEvent(msg *slackevents.MessageEvent) *channels.InboundEvent {
 	// IM-only at the source (D4).
 	if msg.ChannelType != slackevents.ChannelTypeIM {
-		return nil, false
+		return nil
 	}
 	// Bot echo: our own messages carry bot_id and must not loop back.
 	if msg.BotID != "" {
-		return nil, false
+		return nil
 	}
 	// Only plain messages and file shares. message_changed/edited/deleted/... are dropped.
 	switch msg.SubType {
 	case "", "file_share":
 	default:
-		return nil, false
+		return nil
 	}
 
 	out := &channels.InboundEvent{
@@ -62,7 +72,21 @@ func eventsAPIToEvent(raw json.RawMessage) (*channels.InboundEvent, bool) {
 	} else {
 		out.Kind = channels.EventMessage
 	}
-	return out, true
+	return out
+}
+
+// eventsAPIToParsed maps an ALREADY-PARSED events_api envelope (the form socketmode delivers)
+// to an InboundEvent; nil means "ack and drop" — a non-IM message, a bot echo, an edit, or any
+// other channel_type/subtype (the IM-only rule, D4).
+func eventsAPIToParsed(eaev *slackevents.EventsAPIEvent) *channels.InboundEvent {
+	if eaev == nil {
+		return nil
+	}
+	msg, ok := eaev.InnerEvent.Data.(*slackevents.MessageEvent)
+	if !ok {
+		return nil
+	}
+	return messageToEvent(msg)
 }
 
 // slashToEvent maps a `slash_commands` envelope to an InboundEvent plus the immediate ack
@@ -75,14 +99,14 @@ func slashToEvent(sc slackapi.SlashCommand) (*channels.InboundEvent, map[string]
 	}
 	name := strings.TrimPrefix(sc.Command, "/")
 	ev := &channels.InboundEvent{
-		Kind:           channels.EventCommand,
-		PlatformUserID: sc.UserID,
+		Kind:             channels.EventCommand,
+		PlatformUserID:   sc.UserID,
 		PlatformUserName: sc.UserName,
-		ChatRef:        sc.ChannelID,
-		ChatKind:       channels.ChatDM,
-		MessageID:      "cmd:" + sc.TriggerID,
-		Text:           "/" + name + " " + sc.Text,
-		Command:        name,
+		ChatRef:          sc.ChannelID,
+		ChatKind:         channels.ChatDM,
+		MessageID:        "cmd:" + sc.TriggerID,
+		Text:             "/" + name + " " + sc.Text,
+		Command:          name,
 	}
 	ack := map[string]any{
 		"response_type": "ephemeral",
