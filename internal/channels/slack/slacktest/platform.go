@@ -101,10 +101,10 @@ func decodePost(c Call) channels.OutMsg {
 					text, _ = to["text"].(string)
 				}
 			}
+			// The form `text` is the authoritative fallback (Send now always sends it); section
+			// text is only used when a post carries blocks but no text fallback.
 			if out.Text == "" {
 				out.Text = text
-			} else {
-				out.Text += "\n" + text
 			}
 		case "actions":
 			raw, ok := b["elements"]

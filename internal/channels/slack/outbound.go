@@ -41,7 +41,13 @@ func (c *Connector) Send(ctx context.Context, m channels.OutMsg) (channels.Platf
 		if i == len(chunks)-1 && len(m.Buttons) > 0 {
 			blocks = append(blocks, buttonBlocks(m.Buttons)...)
 		}
-		opts := []slackapi.MsgOption{slackapi.MsgOptionBlocks(blocks...)}
+		opts := []slackapi.MsgOption{
+			// Blocks carry the rich rendering, but the `text` fallback is ALWAYS sent too:
+			// notifications, search and conversation history (which the bridge's reply waits on)
+			// read the legacy text field, and a blocks-only post leaves it empty.
+			slackapi.MsgOptionText(chunk, false),
+			slackapi.MsgOptionBlocks(blocks...),
+		}
 		if m.ThreadRef != "" {
 			opts = append(opts, slackapi.MsgOptionTS(m.ThreadRef))
 		}
@@ -67,6 +73,7 @@ func (c *Connector) Edit(ctx context.Context, ref channels.PlatformMsgRef, m cha
 		converted = strings.TrimRight(converted[:c.Limits().MaxTextLen-1], " ") + "…"
 	}
 	_, _, _, err := c.api.UpdateMessageContext(ctx, ref.ChatRef, ref.MessageID,
+		slackapi.MsgOptionText(converted, false),
 		slackapi.MsgOptionBlocks(blocksFor(converted)...))
 	return wrapErr(err)
 }
