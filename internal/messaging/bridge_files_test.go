@@ -6,10 +6,12 @@ package messaging
 import (
 	"bytes"
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/beardedparrott/orchicon/internal/channels"
 	"github.com/beardedparrott/orchicon/internal/channels/channeltest"
+	"github.com/beardedparrott/orchicon/internal/db"
 )
 
 func TestInboundFileCap(t *testing.T) {
@@ -65,5 +67,58 @@ func TestDownloadCappedEnforcesCap(t *testing.T) {
 	// A zero cap refuses everything.
 	if _, _, err := downloadCapped(ctx, fake, small, 0); err == nil {
 		t.Fatal("a zero cap passed")
+	}
+}
+
+// --- Part C: finalFiles + the over-limit line (no DB) -------------------------------
+
+func TestFinalFilesExtractsBlobURLs(t *testing.T) {
+	convID := "conv_9"
+	msg := db.MessageRow{Attachments: []byte(`[
+		{"name":"chart.png","mime_type":"image/png","size":2048,"url":"/api/v1/blobs/ask_orchicon/t/c/conv_9/chart.png"},
+		{"name":"no-url.txt","mime_type":"text/plain","size":10},
+		{"name":"logs.zip","mime_type":"application/zip","size":3072,"url":"/api/v1/blobs/ask_orchicon/t/c/conv_9/logs.zip"}
+	]`)}
+	got := finalFiles(msg, convID)
+	if len(got) != 2 {
+		t.Fatalf("finalFiles = %d, want 2 (only url entries)", len(got))
+	}
+	if got[0].Name != "chart.png" || got[0].BlobRef != "ask_orchicon/t/c/conv_9/chart.png" || got[0].ConvID != convID {
+		t.Errorf("first file = %+v", got[0])
+	}
+	if got[1].BlobRef != "ask_orchicon/t/c/conv_9/logs.zip" {
+		t.Errorf("second file blob_ref = %q", got[1].BlobRef)
+	}
+	if finalFiles(db.MessageRow{Attachments: []byte("[]")}, convID) != nil {
+		t.Error("an empty attachment array must yield no files")
+	}
+}
+
+func TestFileTooLargeLineCarriesConsoleLink(t *testing.T) {
+	b := &Bridge{opts: BridgeOptions{ConsoleBaseURL: "https://console.example/"}}
+	line := b.fileTooLargeLine(filePayload{Name: "big.zip", Size: 2 << 20, ConvID: "conv 9"})
+	if !strings.HasPrefix(line, FileLinkPrefix) {
+		t.Errorf("line = %q, want the 📎 prefix", line)
+	}
+	if !strings.Contains(line, "big.zip") || !strings.Contains(line, "2.1 MB") {
+		t.Errorf("line = %q, want the name and size", line)
+	}
+	if !strings.Contains(line, "https://console.example/ask-orchicon?conversationId=conv+9") {
+		t.Errorf("line = %q, want the console deep link (trimmed base, escaped id)", line)
+	}
+}
+
+func TestHumanBytes(t *testing.T) {
+	cases := []struct {
+		n    int64
+		want string
+	}{
+		{0, "0 B"}, {999, "999 B"}, {1000, "1.0 KB"}, {1500, "1.5 KB"},
+		{1_500_000, "1.5 MB"}, {2 << 20, "2.1 MB"},
+	}
+	for _, c := range cases {
+		if got := humanBytes(c.n); got != c.want {
+			t.Errorf("humanBytes(%d) = %q, want %q", c.n, got, c.want)
+		}
 	}
 }

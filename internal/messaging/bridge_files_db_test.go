@@ -97,3 +97,84 @@ func TestBridgeInboundFilesBecomeTurnAttachments(t *testing.T) {
 		}
 	}
 }
+
+// TestBridgeFinalUploadsFilesAfterText pins task 4/11 AC6: a final reply carrying a PNG and a zip
+// uploads BOTH as files, after the text, and a file over the platform limit is replaced by a text
+// line with a console deep link.
+func TestBridgeFinalUploadsFilesAfterText(t *testing.T) {
+	// MaxFileBytes 1MB: chart.png (2KB) and logs.zip (3KB) fit; big.zip (2MB) does not.
+	be := newBridgeEnv(t, channels.Limits{MaxTextLen: 200, CanEdit: true, SupportsThreads: true, MaxFileBytes: 1 << 20})
+
+	ctx := context.Background()
+	png := bytes.Repeat([]byte("P"), 2*1024)
+	zip := bytes.Repeat([]byte("Z"), 3*1024)
+	big := bytes.Repeat([]byte("B"), 2<<20)
+	for _, f := range []struct {
+		name, mime string
+		data       []byte
+	}{{"chart.png", "image/png", png}, {"logs.zip", "application/zip", zip}, {"big.zip", "application/zip", big}} {
+		// The refs the final row's attachments will point at: stored under a msg-scoped path.
+		ref := "ask_orchicon/" + be.env.tenantID + "/CONVFINAL/" + f.name
+		if _, err := be.blobs.Put(ctx, ref, f.mime, bytes.NewReader(f.data)); err != nil {
+			t.Fatalf("put %s: %v", f.name, err)
+		}
+	}
+	// The attachments JSON the final assistant row carries (protoc-gen-go json tags).
+	be.engine.mu.Lock()
+	be.engine.finalAttachments = []byte(`[
+	  {"name":"chart.png","mime_type":"image/png","size":2048,"url":"/api/v1/blobs/ask_orchicon/` + be.env.tenantID + `/CONVFINAL/chart.png"},
+	  {"name":"logs.zip","mime_type":"application/zip","size":3072,"url":"/api/v1/blobs/ask_orchicon/` + be.env.tenantID + `/CONVFINAL/logs.zip"},
+	  {"name":"big.zip","mime_type":"application/zip","size":2097152,"url":"/api/v1/blobs/ask_orchicon/` + be.env.tenantID + `/CONVFINAL/big.zip"}
+	]`)
+	be.engine.mu.Unlock()
+
+	be.deliver("m-final-files", "summarise")
+
+	waitFor(t, "both uploads", 15*time.Second, func() bool { return len(be.fake.Uploads()) >= 2 })
+	uploads := be.fake.Uploads()
+	if len(uploads) != 2 {
+		t.Fatalf("uploads = %d (%v), want 2", len(uploads), uploads)
+	}
+	if uploads[0].Name != "chart.png" || uploads[0].MIME != "image/png" || len(uploads[0].Data) != len(png) {
+		t.Errorf("first upload = %+v, want chart.png image/png", uploads[0].Name)
+	}
+	if uploads[1].Name != "logs.zip" || uploads[1].MIME != "application/zip" || len(uploads[1].Data) != len(zip) {
+		t.Errorf("second upload = %v, want logs.zip application/zip", uploads[1].Name)
+	}
+
+	// ORDER: every upload happened after the reply text (the edit of the placeholder).
+	log := be.fake.CallLog()
+	firstUpload, lastText := -1, -1
+	for i, e := range log {
+		if strings.HasPrefix(e, "upload:") && firstUpload < 0 {
+			firstUpload = i
+		}
+		if e == "edit" || e == "send" {
+			lastText = i
+		}
+	}
+	if firstUpload < 0 || firstUpload < lastText {
+		t.Errorf("uploads were not after the text: call log %v", log)
+	}
+
+	// The over-limit file was replaced by the 📎 console deep link line (the link carries the
+	// REAL conversation id, which the engine recorded when the turn started).
+	convID := be.engine.lastConv()
+	waitFor(t, "the over-limit line", 10*time.Second, func() bool {
+		for _, m := range be.fake.Sent() {
+			if strings.HasPrefix(m.Text, FileLinkPrefix) && strings.Contains(m.Text, "big.zip") &&
+				strings.Contains(m.Text, "/ask-orchicon?conversationId="+convID) {
+				return true
+			}
+		}
+		return false
+	})
+	if convID == "" {
+		t.Fatal("no conversation recorded")
+	}
+	for _, m := range be.fake.Sent() {
+		if strings.HasPrefix(m.Text, FileLinkPrefix) && !strings.Contains(m.Text, "big.zip") {
+			t.Errorf("an unexpected file link line was sent: %q", m.Text)
+		}
+	}
+}

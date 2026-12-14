@@ -50,11 +50,12 @@ type scriptEngine struct {
 
 	// task 4/11 recording: what the last turn start carried, and the blob store StoreChannelAttachment
 	// writes into so a test can prove the inbound bytes landed.
-	blobs       blobstore.Store
-	lastText    string
-	lastAtts    []*apiv1.AttachmentInput
-	lastConvID  string
-	startCount_ int
+	blobs      blobstore.Store
+	lastText   string
+	lastAtts   []*apiv1.AttachmentInput
+	lastConvID string
+	// finalAttachments is the attachments JSON written with the final row (task 4/11); empty → [].
+	finalAttachments []byte
 }
 
 func (e *scriptEngine) CreateConversation(ctx context.Context, req *connect.Request[apiv1.CreateConversationRequest]) (*connect.Response[apiv1.CreateConversationResponse], error) {
@@ -136,12 +137,16 @@ func (e *scriptEngine) writeFinal(ctx context.Context, convID, assistantID, cont
 		return
 	}
 	defer ttx.Rollback(ctx)
+	atts := e.finalAttachments
+	if len(atts) == 0 {
+		atts = []byte("[]")
+	}
 	if _, err := db.UpsertMessage(ctx, ttx.Tx, db.MessageRow{
 		ID: assistantID, TenantID: tenantID, ConversationID: convID, Role: "assistant",
 		Content:     content,
 		ToolCalls:   []byte("[]"),
 		ToolResults: []byte("[]"),
-		Attachments: []byte("[]"),
+		Attachments: atts,
 		Metadata:    []byte(`{"model_ref":"script","final":true}`),
 	}); err != nil && os.Getenv("BRIDGE_DEBUG") != "" {
 		fmt.Fprintf(os.Stderr, "BRIDGE_DEBUG: writeFinal upsert err=%v\n", err)
