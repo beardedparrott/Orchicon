@@ -136,15 +136,26 @@ func TestMessagingStatusHelpers(t *testing.T) {
 		t.Errorf("connection still has dead letters after requeue: %+v", after)
 	}
 
-	// Requeueing a non-dead-lettered row is ErrNotFound.
-	if _, err := db.RequeueMessagingDelivery(ctx, ttx.Tx, tenantID, otherID); err != nil &&
-		!errors.Is(err, db.ErrNotFound) {
-		t.Errorf("requeue wrong status = %v, want ErrNotFound", err)
+	// Requeueing a non-dead-lettered row is ErrNotFound: insert a fresh pending delivery and
+	// try to requeue it.
+	pendingID := db.NewID()
+	if _, err := db.InsertMessagingDelivery(ctx, ttx.Tx, tenantID, db.MessagingDeliveryRow{
+		ID: pendingID, TenantID: tenantID, LinkID: link.ID, Kind: "reply",
+		Payload: []byte(`{"text":"pending"}`),
+	}); err != nil {
+		t.Fatalf("insert pending delivery: %v", err)
 	}
-	// The other connection keeps its dead letter.
+	if _, err := db.RequeueMessagingDelivery(ctx, ttx.Tx, tenantID, pendingID); !errors.Is(err, db.ErrNotFound) {
+		t.Errorf("requeue pending row = %v, want ErrNotFound", err)
+	}
+	// A missing id is ErrNotFound too.
+	if _, err := db.RequeueMessagingDelivery(ctx, ttx.Tx, tenantID, "no-such-delivery"); !errors.Is(err, db.ErrNotFound) {
+		t.Errorf("requeue missing row = %v, want ErrNotFound", err)
+	}
+	// The other connection keeps its dead letter (it was never requeued).
 	otherRows, err := db.ListDeadLetterMessagingDeliveries(ctx, ttx.Tx, tenantID, other.ID, 0)
-	if err != nil || len(otherRows) != 1 {
-		t.Fatalf("other connection dead letters = %+v (%v)", otherRows, err)
+	if err != nil || len(otherRows) != 1 || otherRows[0].ID != otherID {
+		t.Fatalf("other connection dead letters = %+v (%v), want exactly %s", otherRows, err, otherID)
 	}
 
 	// Fullsend grants: one active, one expired. Only the active is listed.
