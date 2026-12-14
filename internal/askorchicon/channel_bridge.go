@@ -9,12 +9,14 @@ package askorchicon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	connect "connectrpc.com/connect"
 
 	apiv1 "github.com/beardedparrott/orchicon/api/gen/go/orchicon/api/v1"
 	"github.com/beardedparrott/orchicon/internal/chatlimits"
+	"github.com/beardedparrott/orchicon/internal/db"
 )
 
 var (
@@ -92,4 +94,42 @@ func (s *Service) StartTurnForChannel(ctx context.Context, convID, text string, 
 func (s *Service) TurnRunning(convID string) bool {
 	_, running := s.turns.get(convID)
 	return running
+}
+
+// StoreChannelAttachment stores one inbound platform file for a chat channel on behalf of the
+// messaging bridge (task 4/11): the same storage path as the RPC UploadAttachment — sanitised name,
+// the `ask_orchicon/<tenant>/<conv>/<name>` ref scheme, the conversation.attachment_uploaded audit
+// with source="messaging" — returned as the AttachmentInput the turn start carries, plus the stored
+// blob ref. The bridge gets the ref so its DB test can prove the bytes landed.
+func (s *Service) StoreChannelAttachment(ctx context.Context, convID, name, mime string, data []byte) (*apiv1.AttachmentInput, string, error) {
+	tenantID, err := requireTenant(ctx)
+	if err != nil {
+		return nil, "", connect.NewError(connect.CodeInternal, err)
+	}
+	if convID == "" {
+		return nil, "", connect.NewError(connect.CodeInvalidArgument, errEmptyChannelConv)
+	}
+	// Verify the conversation exists, exactly as UploadAttachment does.
+	ttx, err := s.pool.BeginTenantTx(ctx, tenantID)
+	if err != nil {
+		return nil, "", connect.NewError(connect.CodeInternal, err)
+	}
+	if _, err := db.GetConversation(ctx, ttx.Tx, tenantID, convID); err != nil {
+		ttx.Rollback(ctx)
+		return nil, "", connect.NewError(connect.CodeNotFound, errors.New("conversation not found"))
+	}
+	ttx.Rollback(ctx)
+
+	blob, storedName, err := s.StoreAttachment(ctx, tenantID, convID, name, mime, data, "messaging")
+	if err != nil {
+		if errors.Is(err, errBlobStoreUnavailable) {
+			return nil, "", connect.NewError(connect.CodeUnavailable, err)
+		}
+		return nil, "", connect.NewError(connect.CodeInternal, err)
+	}
+	ref := blob.Ref
+	if ref == "" {
+		ref = fmt.Sprintf("ask_orchicon/%s/%s/%s", tenantID, convID, storedName)
+	}
+	return &apiv1.AttachmentInput{Name: storedName, MimeType: mime, Data: data}, ref, nil
 }
